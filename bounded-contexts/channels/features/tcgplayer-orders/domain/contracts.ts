@@ -115,6 +115,8 @@ export type TcgplayerOrderToCheck = Readonly<{
       grade: string | null;
       /** Whether it is the one listed with its own photo. */
       photo: boolean;
+      /** Whether the whole line can be recorded on it. What can't be, the seller settles by hand. */
+      canChoose: boolean;
     }>[];
   }>[];
 }>;

@@ -781,7 +781,7 @@ fn OrderCheck<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, panel: &'a SalesPanel,
                             if let Some(grade) = &choice.grade { {grade} " · " }
                             {if choice.photo { p.orders_to_check_with_photo() } else { p.orders_to_check_without_photo() }}
                         </p>
-                        if panel.manage {
+                        if panel.manage && choice.can_choose {
                             <form method="post" action={url::ChannelOrdersToCheck { id: &panel.id }} data-patch>
                                 <input type="hidden" name={f.order_number} value={&order.order_number}>
                                 <input type="hidden" name={f.product_id} value={&question.product_id}>
@@ -793,6 +793,9 @@ fn OrderCheck<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, panel: &'a SalesPanel,
                     </li>
                 }
             </ul>
+            if question.choices.iter().any(|choice| !choice.can_choose) {
+                <p class={Muted}>{p.orders_to_check_by_hand()}</p>
+            }
         }
         if panel.manage {
             <form class={Row} method="post" action={url::ChannelOrdersToCheck { id: &panel.id }} data-patch>

@@ -39,7 +39,7 @@ import {
   type SaleAbsorptionClass,
 } from "../domain/absorption";
 import { readSaleAbsorption } from "../read-model/absorption";
-import { readLineCards } from "../read-model/line-cards";
+import { readLineCards, resolveCardTarget } from "../read-model/line-cards";
 import { readSellerOrderAnswer } from "../read-model/orders-to-check";
 import { resolveTcgplayerOrderSaleTarget } from "../../reconciliation/read-model/sale-target";
 import { findSoldCard, releaseLineCards } from "./sold-card";
@@ -446,10 +446,6 @@ async function interpretOrder(
   const started = new Set(observation.sale_started);
   // Read after the order was marked as processing: an answer given since then was refused as busy.
   const seller = await readSellerOrderAnswer(deps.db, connectionId, order.orderNumber);
-  if (!superseded && !order.lines.length && !order.cancelled)
-    return seller.leave
-      ? []
-      : [{ identity: "order", state: "gap", reason: "tcgplayer-order-identity-ambiguous", detail: null }];
   const absorbed = history ? (seller.record ? "sale" : history.absorbed) : null;
   const cancellation = await readCancellation(deps.db, accountId, connectionId, order.orderNumber);
   // Before anything says the read is done, so a stop in between only tells Inventory again.
@@ -476,6 +472,10 @@ async function interpretOrder(
         await giveBack({ productId, skuId }, cancellation.cancelled ? "order-cancelled" : "another-item-sold");
       }
   }
+  if (!superseded && !order.lines.length && !order.cancelled)
+    return seller.leave
+      ? []
+      : [{ identity: "order", state: "gap", reason: "tcgplayer-order-identity-ambiguous", detail: null }];
   // A sale the seller just asked to record needs no second look for being late.
   const backdated = !seller.record && Date.parse(now) - Date.parse(order.soldAt) >= threshold;
   let recordedLines = history?.recorded.size ?? 0;
@@ -546,10 +546,8 @@ async function interpretOrder(
     const target = sentTo
       ? { kind: "mapped" as const, ...sentTo }
       : sold?.kind === "card"
-        ? { kind: "mapped" as const, ...sold.card }
-        : sold?.kind === "unmappable"
-          ? sold
-          : await resolveTcgplayerOrderSaleTarget(deps.db, { accountId, connectionId, skuId: line.skuId!, soldAt });
+        ? await resolveCardTarget(deps.db, scope, sold.card)
+        : await resolveTcgplayerOrderSaleTarget(deps.db, { accountId, connectionId, skuId: line.skuId!, soldAt });
     if (target.kind === "unmappable") {
       outcomes.push({ identity, state: "gap", reason: "tcgplayer-order-unmapped", detail: target.reason });
       continue;
@@ -566,7 +564,7 @@ async function interpretOrder(
         await giveBack(line, "another-item-sold");
         continue;
       }
-      if (counted === "unsure" && !seller.record && !(sold?.kind === "card" && sold.saidBySeller)) {
+      if (counted === "unsure" && !seller.record && !(sold?.kind === "card" && sold.card.bySeller)) {
         unsureLines += 1;
         continue;
       }

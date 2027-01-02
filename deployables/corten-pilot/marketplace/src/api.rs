@@ -12609,6 +12609,8 @@ pub struct SoldCardChoice {
     pub grade: Option<String>,
     /// Whether it is the one listed with its own photo.
     pub photo: bool,
+    /// Whether the whole line can be recorded on it.
+    pub can_choose: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

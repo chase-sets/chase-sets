@@ -12,6 +12,8 @@ import type { ConnectorTransportServices } from "../../connector-feed/api/transp
 import type { AdmittedConnectorInboundEvent } from "../../connector-feed/read-model/inbound";
 import { tcgplayerSaleKey } from "../../tcgplayer-orders/domain/contracts";
 import { resolveOrderLineTarget } from "../../tcgplayer-orders/read-model/line-cards";
+import { classifySaleAbsorption } from "../../tcgplayer-orders/domain/absorption";
+import { readSaleAbsorption } from "../../tcgplayer-orders/read-model/absorption";
 import { readSellerOrderAnswer, readSkuNames } from "../../tcgplayer-orders/read-model/orders-to-check";
 import { describeUnlinkedLine } from "../domain/unlinked-line";
 import { acceptedReadyToShipSql } from "../read-model/pick-sales";
@@ -229,6 +231,11 @@ async function acceptUnmatchedOrder(
     observation.lines.map((line) => line.skuId),
   );
   const mayBeNamed = seller.now.getTime() - Date.parse(order.firstReadAt) < unnamedWaitMs;
+  // Which of several cards sold is found out, or asked, only for an order whose sale is being recorded.
+  const cardWillBeKnown =
+    ["sale", "snapshot-interval"].includes(
+      classifySaleAbsorption(await readSaleAbsorption(db, connectionId), observation.orderedAt),
+    ) && !(await readSellerOrderAnswer(db, connectionId, observation.externalOrderReference)).leave;
   const lines: ChannelOrderFulfillmentAcceptedPayload["lines"][number][] = [];
   const unlinked: number[] = [];
   for (const line of observation.lines) {
@@ -242,7 +249,9 @@ async function acceptUnmatchedOrder(
     }
     const sold = { saleKey, quantity: line.quantity, unitPriceAmount: line.unitPriceAmount };
     const stocked = await readStockedLine(db, accountId, connectionId, observation, line);
-    if (stocked) {
+    if (stocked === "unclear") {
+      if (cardWillBeKnown) return false;
+    } else if (stocked) {
       lines.push({ ...sold, ...stocked, inventoryItemId: null });
       continue;
     }
@@ -298,7 +307,8 @@ async function readStockedLine(
     line,
     soldAt: observation.orderedAt,
   });
-  if (target.kind !== "mapped") return null;
+  if (target.kind === "unclear") return target.kind;
+  if (target.kind === "unmappable") return null;
   const fact = await readListedItem(db, target.listingId, accountId);
   return fact?.item_title
     ? {

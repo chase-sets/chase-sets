@@ -6,7 +6,7 @@ import {
   type TcgplayerOrderToCheck,
   type TcgplayerSaleLine,
 } from "../domain/contracts";
-import { chooseLineCard } from "./line-cards";
+import { choosableCardSql, chooseLineCard } from "./line-cards";
 import { orderCheckReason, sellerOrderAnswer, type SellerOrderAnswer } from "../domain/order-check";
 
 // Issue: https://github.com/chase-sets/chase-sets/issues/12486
@@ -108,7 +108,7 @@ async function readCardsToChoose(
        SELECT card.order_reference,card.line_identity,jsonb_agg(jsonb_build_object(
            'inventoryItemId',card.inventory_item_id,'title',listing.item_title,
            'grade',NULLIF(concat_ws(' ',listing.graded_card->>'gradingCompany',listing.graded_card->>'grade'),''),
-           'photo',card.photo) ORDER BY card.photo DESC,card.inventory_item_id) AS choices
+           'photo',card.photo,'canChoose',${choosableCardSql}) ORDER BY card.photo DESC,card.inventory_item_id) AS choices
        FROM channel_order_line_cards card
        LEFT JOIN channels_listing_publication_facts listing ON listing.listing_id=card.listing_id
        WHERE card.connection_id=$1 AND card.order_reference=ANY($2::text[])

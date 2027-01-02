@@ -2,7 +2,6 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import {
   resolveInventoryItemSaleTarget,
   resolveTcgplayerOrderSaleTarget,
-  type ChannelExternalSaleUnmappableReason,
 } from "../../reconciliation/read-model/sale-target";
 
 // Issue: https://github.com/chase-sets/chase-sets/issues/7763
@@ -20,12 +19,15 @@ export const photoListingsTable = `CREATE TABLE IF NOT EXISTS channel_tcgplayer_
   )`;
 /**
  * The cards one order line could be. `waiting`: its stock still has to be held. `held`: it is. `chosen`: the line is
- * this card, said by the seller or the only one possible. `released`: it was another card, or none of them.
+ * this card, said by the seller (`by_seller`) or the only one possible. `released`: it was another card, or none of them.
+ * `quantity` is what the line asked for when the card was written down, which is all that is held for it, and
+ * `line_quantity` what it asks for now.
  */
 export const orderLineCardsTable = `CREATE TABLE IF NOT EXISTS channel_order_line_cards (
     connection_id text NOT NULL, order_reference text NOT NULL, line_identity text NOT NULL,
-    inventory_item_id text NOT NULL, listing_id text NOT NULL, storage_location_id text NOT NULL,
+    inventory_item_id text NOT NULL, listing_id text NOT NULL,
     photo boolean NOT NULL, state text NOT NULL CHECK (state IN ('waiting','held','chosen','released')),
+    quantity integer NOT NULL, line_quantity integer NOT NULL, by_seller boolean NOT NULL DEFAULT false,
     PRIMARY KEY (connection_id,order_reference,line_identity,inventory_item_id)
   )`;
 export const photoListingSkuIndex =
@@ -35,10 +37,12 @@ export type LineCard = Readonly<{
   lineIdentity: string;
   inventoryItemId: string;
   listingId: string;
-  storageLocationId: string;
   photo: boolean;
   state: "waiting" | "held" | "chosen" | "released";
+  quantity: number;
+  bySeller: boolean;
 }>;
+type PossibleCard = Pick<LineCard, "inventoryItemId" | "listingId" | "photo">;
 type Order = Readonly<{ connectionId: string; orderNumber: string }>;
 
 // TCGplayer stamps the sale and we stamp the listing, each by its own clock.
@@ -49,7 +53,7 @@ const exportsAsked = 20;
 export async function readLineCards(db: PgQueryable, order: Order): Promise<readonly LineCard[]> {
   const { rows } = await db.query<LineCard>(
     `SELECT line_identity AS "lineIdentity",inventory_item_id AS "inventoryItemId",listing_id AS "listingId",
-       storage_location_id AS "storageLocationId",photo,state
+       photo,state,quantity,by_seller AS "bySeller"
      FROM channel_order_line_cards WHERE connection_id=$1 AND order_reference=$2
      ORDER BY line_identity,photo DESC,inventory_item_id`,
     [order.connectionId, order.orderNumber],
@@ -60,11 +64,27 @@ export async function readLineCards(db: PgQueryable, order: Order): Promise<read
 export type PossibleCards =
   /** No listing with photos was for sale under the SKU, so the line is the ordinary stock. */
   | Readonly<{ kind: "ordinary" }>
-  | Readonly<{ kind: "unmappable"; reason: ChannelExternalSaleUnmappableReason }>
   /** `certain`: nothing else of the seller's was for sale under the SKU. */
-  | Readonly<{ kind: "cards"; certain: boolean; cards: readonly Omit<LineCard, "lineIdentity" | "state">[] }>;
+  | Readonly<{ kind: "cards"; certain: boolean; cards: readonly PossibleCard[] }>;
 
-/** The cards a sale of this SKU at this moment could be. */
+/**
+ * Whether a whole line can be recorded on this card: a listing with photos is one copy, and nothing is held beyond the
+ * quantity first asked for or after the cards were freed. What can't be is left to the seller to settle by hand.
+ */
+function coversLine(card: Pick<LineCard, "photo" | "quantity">, lineQuantity: number) {
+  return lineQuantity <= card.quantity && (!card.photo || lineQuantity === 1);
+}
+export const choosableCardSql =
+  "(card.state IN ('waiting','held') AND card.line_quantity<=card.quantity AND (NOT card.photo OR card.line_quantity=1))";
+/** The card a line is, unless the line has become more than that card. */
+export function chosenCard(cards: readonly LineCard[], lineQuantity: number) {
+  return cards.find((card) => card.state === "chosen" && coversLine(card, lineQuantity));
+}
+
+/**
+ * The cards a sale of this SKU at this moment could be, as far as Channels knows now: facts about the ordinary stock
+ * can still be on their way, so only the absence of any link to the SKU says there is none.
+ */
 export async function findPossibleCards(
   db: PgQueryable,
   sale: Readonly<{ accountId: string; connectionId: string; skuId: string; soldAt: string }>,
@@ -77,31 +97,36 @@ export async function findPossibleCards(
     [sale.connectionId, sale.accountId, sale.skuId, sale.soldAt],
   );
   if (!photos.length) return { kind: "ordinary" };
-  const cards: Omit<LineCard, "lineIdentity" | "state">[] = [];
-  let reason: ChannelExternalSaleUnmappableReason | null = null;
-  for (const { listing_id: listingId, inventory_item_id: inventoryItemId } of photos) {
-    const target = await resolveInventoryItemSaleTarget(db, { ...sale, inventoryItemId });
-    if (target.kind === "unmappable") reason ??= target.reason;
-    else cards.push({ inventoryItemId, listingId, storageLocationId: target.storageLocationId, photo: true });
-  }
+  const cards = photos.map((row) => ({
+    inventoryItemId: row.inventory_item_id,
+    listingId: row.listing_id,
+    photo: true,
+  }));
   const ordinary = await resolveTcgplayerOrderSaleTarget(db, sale);
-  if (ordinary.kind === "mapped") {
-    if (!cards.some((card) => card.inventoryItemId === ordinary.inventoryItemId)) {
-      const { inventoryItemId, listingId, storageLocationId } = ordinary;
-      cards.push({ inventoryItemId, listingId, storageLocationId, photo: false });
-    }
-  }
-  if (!cards.length) return { kind: "unmappable", reason: reason ?? "item-not-found" };
+  if (ordinary.kind === "mapped" && !cards.some((card) => card.inventoryItemId === ordinary.inventoryItemId))
+    cards.push({ inventoryItemId: ordinary.inventoryItemId, listingId: ordinary.listingId, photo: false });
   return {
     kind: "cards",
     cards,
     certain:
-      cards.length === 1 &&
-      reason === null &&
-      ordinary.kind === "unmappable" &&
-      ordinary.reason === "link-not-found" &&
-      !(await ordinaryCopiesExported(db, sale)),
+      cards.length === 1 && !(await ordinaryListingLinked(db, sale)) && !(await ordinaryCopiesExported(db, sale)),
   };
+}
+
+/** Whether any ordinary listing held the SKU's row at the sale or holds it now, whatever else is known about it. */
+async function ordinaryListingLinked(
+  db: PgQueryable,
+  sale: Readonly<{ connectionId: string; skuId: string; soldAt: string }>,
+) {
+  const { rows } = await db.query<{ linked: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM channels_channel_listing_links
+         WHERE connection_id=$1 AND channel_tcgplayer_listing_sku(external_listing_id)=$2
+           AND NOT (last_desired_intent='delist' AND publish_state='delisted'))
+       OR EXISTS (SELECT 1 FROM channel_tcgplayer_row_handovers
+         WHERE connection_id=$1 AND sku_id=$2 AND handed_over_at>$3::timestamptz) AS linked`,
+    [sale.connectionId, sale.skuId, sale.soldAt],
+  );
+  return rows[0]!.linked;
 }
 
 /** Whether the seller's own exports show ordinary copies of the SKU for sale that Chase Sets has no stock for. */
@@ -117,27 +142,39 @@ async function ordinaryCopiesExported(db: PgQueryable, sale: Readonly<{ connecti
   return rows.length > 0;
 }
 
-/** Keeps the question as it was first asked: a listing that ends later is still one of the answers. */
+/**
+ * Writes down the cards a line could be. One that turns up while the question is open is added, and none is taken
+ * away: a listing that ends later is still one of the answers.
+ */
 export async function keepLineCards(
   db: PgQueryable,
   order: Order,
   lineIdentity: string,
+  lineQuantity: number,
   possible: Extract<PossibleCards, { kind: "cards" }>,
+  first: boolean,
 ): Promise<void> {
+  const only = first && possible.certain && coversLine({ ...possible.cards[0]!, quantity: lineQuantity }, lineQuantity);
+  await db.query(
+    `UPDATE channel_order_line_cards SET line_quantity=$4
+     WHERE connection_id=$1 AND order_reference=$2 AND line_identity=$3 AND line_quantity<>$4`,
+    [order.connectionId, order.orderNumber, lineIdentity, lineQuantity],
+  );
   for (const card of possible.cards)
     await db.query(
       `INSERT INTO channel_order_line_cards
-         (connection_id,order_reference,line_identity,inventory_item_id,listing_id,storage_location_id,photo,state)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
+         (connection_id,order_reference,line_identity,inventory_item_id,listing_id,photo,state,quantity,
+          line_quantity)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8) ON CONFLICT DO NOTHING`,
       [
         order.connectionId,
         order.orderNumber,
         lineIdentity,
         card.inventoryItemId,
         card.listingId,
-        card.storageLocationId,
         card.photo,
-        possible.certain ? "chosen" : "waiting",
+        only ? "chosen" : "waiting",
+        lineQuantity,
       ],
     );
 }
@@ -159,7 +196,7 @@ export async function markLineCards(
 
 /**
  * The seller's answer to which card a line was, inside the caller's transaction and under the lock an interpretation
- * marks its order with. A second answer changes nothing. The question closes once no other line of the order asks.
+ * marks its order with. A second answer changes nothing, nor does a card that can't be the whole line. The question closes once no other line of the order asks.
  */
 export async function chooseLineCard(
   db: PgQueryable,
@@ -169,8 +206,9 @@ export async function chooseLineCard(
 ): Promise<void> {
   const open = [order.accountId, order.connectionId, order.orderNumber];
   const chosen = await db.query(
-    `UPDATE channel_order_line_cards card SET state='chosen'
+    `UPDATE channel_order_line_cards card SET state='chosen',by_seller=true
      WHERE connection_id=$2 AND order_reference=$3 AND line_identity=$4 AND inventory_item_id=$5
+       AND ${choosableCardSql}
        AND NOT EXISTS (SELECT 1 FROM channel_order_line_cards other WHERE other.connection_id=$2
          AND other.order_reference=$3 AND other.line_identity=$4 AND other.state='chosen')
        AND EXISTS (SELECT 1 FROM channel_order_attention WHERE account_id=$1 AND connection_id=$2
@@ -189,9 +227,19 @@ export async function chooseLineCard(
   );
 }
 
+/** Where a card's sale is taken from. */
+export async function resolveCardTarget(
+  db: PgQueryable,
+  scope: Readonly<{ accountId: string; connectionId: string }>,
+  card: Readonly<{ inventoryItemId: string; listingId: string }>,
+) {
+  const target = await resolveInventoryItemSaleTarget(db, { ...scope, inventoryItemId: card.inventoryItemId });
+  return target.kind === "mapped" ? { ...target, listingId: card.listingId } : target;
+}
+
 /**
  * What a line of an order sold, as far as it is known. `unclear`: it could be one of several cards and nobody said
- * which, so nothing may be read from the SKU.
+ * which, or its sale was not looked at yet, so nothing may be read from the SKU.
  */
 export async function resolveOrderLineTarget(
   db: PgQueryable,
@@ -199,22 +247,17 @@ export async function resolveOrderLineTarget(
     accountId: string;
     connectionId: string;
     orderNumber: string;
-    line: Readonly<{ productId: string; skuId: string }>;
+    line: Readonly<{ productId: string; skuId: string; quantity: number }>;
     soldAt: string;
   }>,
 ) {
   const identity = JSON.stringify([input.line.productId, input.line.skuId]);
   const cards = (await readLineCards(db, input)).filter((card) => card.lineIdentity === identity);
-  const chosen = cards.find((card) => card.state === "chosen");
-  if (chosen)
-    return {
-      kind: "mapped" as const,
-      listingId: chosen.listingId,
-      inventoryItemId: chosen.inventoryItemId,
-      storageLocationId: chosen.storageLocationId,
-    };
-  if (cards.length) return { kind: "unclear" as const };
-  return resolveTcgplayerOrderSaleTarget(db, { ...input, skuId: input.line.skuId });
+  const chosen = chosenCard(cards, input.line.quantity);
+  if (chosen) return resolveCardTarget(db, input, chosen);
+  const sale = { ...input, skuId: input.line.skuId };
+  if (cards.length || (await findPossibleCards(db, sale)).kind === "cards") return { kind: "unclear" as const };
+  return resolveTcgplayerOrderSaleTarget(db, sale);
 }
 
 /** The lines of these orders that sold a card listed with photos, which took nothing off the SKU's ordinary row. */

@@ -37871,13 +37871,14 @@ fn automatic_sales_api(method: &str, id: &str, body: &str) -> Response {
         ("GET", "conn_which_card") => {
             let mut on = state(true);
             let choice = |id: &str, title: &str, grade: Option<&str>| {
-                json!({ "inventoryItemId": id, "title": title, "grade": grade, "photo": grade.is_some() })
+                json!({ "inventoryItemId": id, "title": title, "grade": grade, "photo": grade.is_some(), "canChoose": id != "itm_part" })
             };
             on["toCheck"] = json!({ "count": 1, "orders": [{
                 "orderNumber": "T-CARD", "soldAt": "2026-12-21T14:30:00.000Z", "reasons": ["which-card"], "moreItems": 0,
                 "items": [{ "title": "Dragonite", "description": null, "productId": "8801", "quantity": 1, "inventoryItemId": null }],
                 "cards": [{ "productId": "8801", "skuId": "9901", "choices": [
-                    choice("itm_slab", "Dragonite Fossil", Some("PSA 9")), choice("itm_raw", "Dragonite", None)] }]
+                    choice("itm_slab", "Dragonite Fossil", Some("PSA 9")), choice("itm_raw", "Dragonite", None),
+                    choice("itm_part", "Dragonite Jungle", Some("PSA 8"))] }]
             }] });
             Json(on).into_response()
         }
@@ -39472,6 +39473,7 @@ async fn a_seller_says_which_of_several_cards_tcgplayer_sold() {
         "More than one of your cards could be the one that sold.",
         "Dragonite Fossil PSA 9 · Listed with its own photo This one sold",
         "Dragonite Listed without a photo This one sold",
+        "Dragonite Jungle PSA 8 · Listed with its own photo A card without a button can’t be the whole order line.",
         "None of these, I’ll change my stock myself",
     ] {
         assert!(words.contains(expected), "{expected}: {words}");

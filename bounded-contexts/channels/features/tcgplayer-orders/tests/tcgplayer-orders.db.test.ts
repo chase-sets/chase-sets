@@ -2489,8 +2489,8 @@ describeDb("TCGplayer connector sale interpretation", () => {
               productId: "202",
               skuId: "101",
               choices: [
-                { inventoryItemId: "slab-1", title: "Synthetic slab", grade: "PSA 10", photo: true },
-                { inventoryItemId: "item-1", grade: null, photo: false },
+                { inventoryItemId: "slab-1", title: "Synthetic slab", grade: "PSA 10", photo: true, canChoose: true },
+                { inventoryItemId: "item-1", grade: null, photo: false, canChoose: true },
               ],
             },
           ],
@@ -2581,6 +2581,101 @@ describeDb("TCGplayer connector sale interpretation", () => {
       }
     });
 
+    const choosable = async () =>
+      (await ordersToCheck())?.orders.flatMap(
+        (sold) => sold.cards?.flatMap(({ choices }) => choices.filter((choice) => choice.canChoose)) ?? [],
+      );
+
+    it("never records two copies on the one card that has its own photo", async () => {
+      await photoListing("slab-1", "101", historyClock(6 * 3_600_000)(0));
+      const at = historyClock(5 * 3_600_000);
+      await enableAutomaticSales(at(0));
+      await readHistory(at, 10, [soldOrder("SOLD", at(5), { lines: [{ ...one[0]!, quantity: 2 }] })]);
+      await pass();
+      expect(await heldStock()).toEqual({ "item-1": 2, "slab-1": 1 });
+      expect(await choosable()).toMatchObject([{ inventoryItemId: "item-1" }]);
+      await chooseCard("SOLD", "slab-1");
+      expect((await ordersToCheck())?.count).toBe(1);
+      await chooseCard("SOLD", "item-1");
+      await pass();
+      expect(await soldItems()).toEqual(["item-1"]);
+      expect(await heldStock()).toEqual({});
+    });
+
+    it.each([
+      ["before the seller answers", false],
+      ["after the seller answered", true],
+    ])("leaves a line that grew %s to the seller", async (_name, answered) => {
+      await photoListing("slab-1", "101", historyClock(6 * 3_600_000)(0));
+      const { at, end, sold } = await soldOne();
+      await pass();
+      if (answered) await chooseCard("SOLD", "slab-1");
+      await readHistory(at, end + 3601, [{ ...sold, lines: [{ ...one[0]!, quantity: 2 }] }]);
+      await pass();
+      expect(await sales()).toEqual([]);
+      expect(await heldStock()).toEqual({ "item-1": 1, "slab-1": 1 });
+      expect(await openOrderAttention()).toMatchObject([{ reason: "tcgplayer-order-card-unclear" }]);
+      expect(await choosable()).toEqual([]);
+      await answerOrder("SOLD", "handled");
+      await pass();
+      expect(await sales()).toEqual([]);
+      expect(await heldStock()).toEqual({});
+      expect(await openOrderAttention()).toEqual([]);
+    });
+
+    it("offers no card of a line that left the order and came back, since nothing is held for it", async () => {
+      await photoListing("slab-1", "101", historyClock(6 * 3_600_000)(0));
+      const { at, end, sold } = await soldOne();
+      await pass();
+      await readHistory(at, end + 3601, [{ ...sold, lines: [] }]);
+      await pass();
+      await readHistory(at, end + 9000, [sold]);
+      await pass();
+      expect(await heldStock()).toEqual({});
+      expect(await openOrderAttention()).toMatchObject([{ reason: "tcgplayer-order-card-unclear" }]);
+      expect(await choosable()).toEqual([]);
+      await chooseCard("SOLD", "slab-1");
+      await pass();
+      expect(await sales()).toEqual([]);
+    });
+
+    it.each([
+      ["no longer names a line", []],
+      ["names another card instead", [{ ...one[0]!, productId: "204", skuId: "103" }]],
+    ])("frees them when a later read of the order %s", async (_name, lines) => {
+      await photoListing("slab-1", "101", historyClock(6 * 3_600_000)(0));
+      const { at, end, sold } = await soldOne();
+      await pass();
+      expect(await heldStock()).toEqual({ "item-1": 1, "slab-1": 1 });
+      await readHistory(at, end + 3601, [{ ...sold, lines }]);
+      await pass();
+      expect(await heldStock()).toEqual({});
+      expect(await sales()).toEqual([]);
+    });
+
+    it.each([
+      ["the card with the photo", "channels_inventory_item_facts WHERE item_id='slab-1'"],
+      ["the ordinary listing", "channels_listing_publication_facts WHERE listing_id='listing-101'"],
+    ])("still asks about both when the facts of %s arrive late", async (_name, missing) => {
+      await photoListing("slab-1", "101", historyClock(6 * 3_600_000)(0));
+      const [table, where] = missing.split(" WHERE ");
+      await pools.channels.query(`CREATE TABLE late_facts AS SELECT * FROM ${table} WHERE ${where}`);
+      await pools.channels.query(`DELETE FROM ${table} WHERE ${where}`);
+      await soldOne();
+      await pass();
+      expect(await sales()).toEqual([]);
+      expect(await heldStock()).toMatchObject({ "slab-1": 1 });
+      expect(await openOrderAttention()).toMatchObject([{ reason: "tcgplayer-order-card-unclear" }]);
+      await pools.channels.query(`INSERT INTO ${table} SELECT * FROM late_facts`);
+      await pools.channels.query("DROP TABLE late_facts");
+      await pass();
+      expect(await heldStock()).toEqual({ "item-1": 1, "slab-1": 1 });
+      await chooseCard("SOLD", "slab-1");
+      await pass();
+      expect(await soldItems()).toEqual(["slab-1"]);
+      expect(await heldStock()).toEqual({});
+    });
+
     it("records at once when the photo listing is all that was for sale, and asks when the export shows more", async () => {
       const before = historyClock(6 * 3_600_000);
       await photoListing("slab-1", "103", before(0));
@@ -2611,6 +2706,15 @@ describeDb("TCGplayer connector sale interpretation", () => {
         { order_reference: "EXPORTED", reason: "tcgplayer-order-card-unclear" },
       ]);
       expect(await heldStock()).toEqual({ "slab-2": 1 });
+      // The seller looked this order up, so a count of the stock made since does not ask a second time.
+      await chooseCard("EXPORTED", "slab-2", "104");
+      await runtime(recorder(), undefined, async () => ({
+        countedAt: at(0).toISOString(),
+        correctedAt: at(60).toISOString(),
+      })).interpretConnection("connection-1");
+      expect(await soldItems()).toContain("slab-2");
+      expect(await heldStock()).toEqual({});
+      expect(await openOrderAttention()).toEqual([]);
     });
 
     it("packs nothing until the seller says which card, and then that one", async () => {
@@ -2622,6 +2726,15 @@ describeDb("TCGplayer connector sale interpretation", () => {
         SOLD: { type: "Standard (7-10 days)", shipTo: fulfillmentFixture().shipTo },
       });
       // Read hours ago, so it would be packed without a recorded sale, were it not for the question.
+      // Packing may look first, before anyone asked, and the recording may stop between its steps.
+      await fulfillment().interpretDueConnections();
+      const stopped = new Error("synthetic stop");
+      const stop = async () => {
+        throw stopped;
+      };
+      await expect(pass({ ...holds(), hold: stop })).rejects.toThrow(stopped);
+      await fulfillment().interpretDueConnections();
+      expect(await fulfillmentEvents()).toEqual([]);
       await pass();
       for (let time = 0; time < 2; time++) await fulfillment().interpretDueConnections();
       expect(await fulfillmentEvents()).toEqual([]);
