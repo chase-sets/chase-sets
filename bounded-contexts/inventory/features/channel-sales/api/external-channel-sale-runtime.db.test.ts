@@ -860,6 +860,34 @@ describeDb("external-channel-sale real event-store authority", () => {
       expect(await hold("first", "inv_two")).toEqual({ status: "active", heldQuantity: 1 });
     });
 
+    it("follows a card whose details were corrected, from the hold to the sale", async () => {
+      await eventStore.appendToStream({
+        streamId: "inventory.item-inv_slab",
+        expectedVersion: 1,
+        events: [
+          {
+            eventType: "inventory.item.adjusted",
+            payload: {
+              itemId: "inv_slab",
+              quantityDelta: -1,
+              reason: "Card details corrected",
+              reasonCode: "correction",
+              correctedToItemId: "inv_regraded",
+            },
+          },
+        ],
+        context,
+      });
+      await seedItem("inv_regraded", 1);
+      for (let repeat = 0; repeat < 2; repeat += 1)
+        expect(await hold("moved", "inv_slab")).toEqual({ status: "active", heldQuantity: 1 });
+      expect(await hold("other", "inv_regraded")).toEqual({ status: "nothing-free", heldQuantity: 0 });
+      expect(
+        await services.channelSales.record(command("moved", { inventoryItemId: "inv_slab" }), context),
+      ).toMatchObject({ status: "committed", sale: { appliedQuantity: 1, refusedQuantity: 0 } });
+      expect(await releases()).toEqual(["superseded"]);
+    });
+
     it("refuses another account and another tenant", async () => {
       await expect(
         held().hold({ accountId: "acc_other", saleKey: command("x").saleKey, itemId: "inv_slab", quantity: 1 }),
@@ -873,6 +901,18 @@ describeDb("external-channel-sale real event-store authority", () => {
         }),
       ).rejects.toThrow("reconciliation is required");
       expect(await countEvents("inventory.hold.placed")).toBe(0);
+
+      await hold("x", "inv_slab");
+      await services.channelSales.record(command("sold", { inventoryItemId: "inv_external" }), context);
+      for (const line of ["x", "sold"])
+        await expect(
+          createInventoryChannelSaleHoldsForPool(pool, { ...context, tenantId: "tnt_other" as never }).hold({
+            accountId,
+            saleKey: command(line).saleKey,
+            itemId: "inv_slab",
+            quantity: 1,
+          }),
+        ).rejects.toThrow("belongs to another owner");
     });
   });
 });

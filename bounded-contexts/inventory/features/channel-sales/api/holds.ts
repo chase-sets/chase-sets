@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
+import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { parseTypedId, type AccountId } from "@chase-sets/primitives/typed-ids";
 import type { InventoryRuntimeDeps } from "../../../support/runtime-support";
@@ -11,6 +12,7 @@ import {
   withInventorySystemHoldReleaseAuthority,
   type InventoryHoldServices,
 } from "../../holds/api/runtime";
+import { correctedItemOf, maximumCorrectedItems } from "../../inventory-items/api/corrected-item";
 import {
   decideInventoryItem,
   evolveInventoryItem,
@@ -43,18 +45,42 @@ export function createInventoryChannelSaleHolds(
     return accountId as AccountId;
   }
 
+  /** What is stored under this id, which must be this seller's. */
+  async function isStored(streamId: string, accountId: string) {
+    const [first] = await deps.eventStore.readStream({ streamId, limit: 1 });
+    if (first && (first.tenantId !== context.tenantId || first.payload.accountId !== accountId))
+      throw new InventoryDomainError("Channel sale hold belongs to another owner.");
+    return first !== undefined;
+  }
+
+  /** The item the named one's card is now: its details can have been corrected, as the sale follows it too. */
+  async function currentItemId(namedItemId: string) {
+    let itemId = namedItemId;
+    for (let followed = 0; ; followed += 1) {
+      const later = correctedItemOf(
+        await readCompleteStream(deps.eventStore, { streamId: `inventory.item-${itemId}` }),
+      );
+      if (!later) return itemId;
+      if (followed === maximumCorrectedItems)
+        throw new InventoryDomainError("This card was corrected too often to follow.");
+      itemId = later;
+    }
+  }
+
   return {
-    hold: async ({ accountId: rawAccountId, saleKey, itemId, quantity }) => {
+    hold: async ({ accountId: rawAccountId, saleKey, itemId: namedItemId, quantity }) => {
       const accountId = requireAccount(rawAccountId);
       ensurePositiveInteger(quantity, "Inventory holds require a positive quantity.");
       const channelSaleId = externalChannelSaleStreamId(saleKey);
-      const holdId = channelSaleHoldId(channelSaleId, itemId);
+      const holdId = channelSaleHoldId(channelSaleId, namedItemId);
       for (let attempt = 1; ; attempt += 1) {
-        const existing = await holds.getHoldState(holdId, accountId);
+        const existing = (await isStored(`inventory.hold-${holdId}`, accountId))
+          ? await holds.getHoldState(holdId, accountId)
+          : null;
         if (existing) return standing(existing.status === "active" ? existing.quantity : 0, existing.status);
         // A late repeat must not hold stock for a sale that is already recorded.
-        if ((await deps.eventStore.readStream({ streamId: channelSaleId, limit: 1 })).length > 0)
-          return standing(0, "recorded");
+        if (await isStored(channelSaleId, accountId)) return standing(0, "recorded");
+        const itemId = await currentItemId(namedItemId);
         const { availableQuantity } = await loadAuthoritativeInventoryStockSnapshot({
           db: deps.db,
           eventStore: deps.eventStore,

@@ -88,9 +88,15 @@ export type CancelExternalChannelSaleCommand = Pick<RecordExternalChannelSaleCom
 /** Safe to repeat, and to call for a sale Inventory never recorded. */
 export type CancelExternalChannelSale = (command: CancelExternalChannelSaleCommand) => Promise<void>;
 
-/** Who asks for one order line must do so one call at a time, its answer and cancellation included. */
+/**
+ * Whoever asks for one order line must do so one call at a time, across retries and workers, its answer and its
+ * cancellation included: a hold placed after either would never end.
+ */
 export type InventoryChannelSaleHolds = Readonly<{
-  /** Holds what is free of the item, at most `quantity`. Safe to repeat: an ended hold stays ended. */
+  /**
+   * Holds what is free of the item, or of the item its card became when its details were corrected, at most
+   * `quantity`. Safe to repeat: an ended hold stays ended. `release` takes the same item id.
+   */
   hold: (
     command: Readonly<{ accountId: string; saleKey: ExternalChannelSaleKeyV1; itemId: string; quantity: number }>,
   ) => Promise<HoldForChannelSaleResult>;
