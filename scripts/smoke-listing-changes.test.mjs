@@ -15,6 +15,8 @@ const away = "/api/marketplace/account/listing-availability";
 const unlisted = "/api/marketplace/account/unlisted-stock";
 const stock = "/api/inventory/items";
 const pictures = "https://assets.staging.chasesets.com";
+const evidence = "/api/marketplace/operations/return-intake/evidence";
+const evidenceKey = "return-intake/a1b2/rie_1/c3d4.png";
 const unanswered = "unanswered";
 
 /** What a card's page tells of a listing. */
@@ -52,9 +54,12 @@ async function run({
   isBehind = false,
   picturesAt = pictures,
   picture = () => new Response("webp", { headers: { "Content-Type": "image/webp" } }),
+  keep = () => answer({ attachment: { storageKey: evidenceKey } }, 201),
+  evidencePicture = () => new Response("", { status: 403 }),
 } = {}) {
   const asked = [];
   const loaded = [];
+  const kept = [];
   const made = new Map();
   const shown = new Map();
   const shop = { status: "available", away_window_starts_at: null };
@@ -151,6 +156,10 @@ async function run({
   const fetchImpl = async (url, init) => {
     const { pathname, origin } = new URL(url);
     const headers = new Headers(init.headers);
+    if (pathname === evidence || pathname === `/${evidenceKey}`) {
+      kept.push({ url, headers, body: init.body });
+      return pathname === evidence ? keep() : evidencePicture(origin);
+    }
     if (origin !== host) {
       loaded.push({ url, headers });
       return picture();
@@ -212,13 +221,14 @@ async function run({
     env: { ...staging, ...env },
     fetchImpl,
     headers: new Headers({ Authorization: "Bearer session_smoke" }),
+    adminHeaders: new Headers({ Authorization: "Bearer session_admin" }),
     registered: account,
     mayList,
   }).catch((error) => ({ error: error.message }));
   const warnings = warn.mock.calls.map(([line]) => line);
   warn.mockRestore();
   const changes = asked.filter(({ method }) => method !== "GET");
-  return { result, asked, loaded, changes, warnings, shop, item, listing, review, wasOnSale };
+  return { result, asked, loaded, kept, changes, warnings, shop, item, listing, review, wasOnSale };
 }
 const steps = ({ changes, listing }) =>
   changes.map(({ pathname }) => pathname.replace(`${listings}/${listing.id}/`, "").replace(/^\/api\//, ""));
@@ -375,6 +385,33 @@ describe("listing change probe", () => {
     expect(ran.loaded.every(({ url }) => url.startsWith(pictures))).toBe(true);
     expect(ran.listing.evidence.every(({ status }) => status === "removed")).toBe(true);
     expect(ran.wasOnSale).toHaveLength(2);
+    expect(ran.listing.status).toBe("withdrawn");
+    expect(ran.item.units).toBe(0);
+  });
+
+  it("stores a picture of a returned parcel as the admin and finds it closed to everybody else", async () => {
+    const { kept } = await run();
+    expect(kept.map(({ url }) => url)).toEqual([
+      `${host}${evidence}`,
+      `${pictures}/${evidenceKey}`,
+      `https://chase-sets-staging-catalog-assets.nyc3.digitaloceanspaces.com/${evidenceKey}`,
+    ]);
+    expect(kept.map(({ headers }) => headers.get("Authorization"))).toEqual(["Bearer session_admin", null, null]);
+    expect(kept[0].body.get("facilityId")).toBe("staging-smoke");
+    expect(kept[0].body.get("evidence").type).toBe("image/png");
+  });
+
+  it.each([
+    [{ evidencePicture: () => new Response("png") }, "that picture without signing in to return 403, got 200"],
+    [
+      { evidencePicture: (origin) => new Response("", { status: origin === pictures ? 403 : 200 }) },
+      "that picture without signing in to return 403, got 200",
+    ],
+    [{ keep: () => answer({ error: { code: "forbidden" } }, 403) }, "to return 201, got 403 forbidden"],
+    [{ keep: () => answer({ attachment: { storageKey: "https://elsewhere" } }, 201) }, "to say where it is kept."],
+  ])("fails where a picture of a returned parcel is not kept as it should be", async (options, reason) => {
+    const ran = await run(options);
+    expect(ran.result.error).toContain(reason);
     expect(ran.listing.status).toBe("withdrawn");
     expect(ran.item.units).toBe(0);
   });
