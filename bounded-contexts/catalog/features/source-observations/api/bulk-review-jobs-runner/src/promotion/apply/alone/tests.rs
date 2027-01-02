@@ -1,8 +1,9 @@
 use super::*;
 use crate::promotion::{
-    Entry,
-    apply::tests::{facts, item as made_of, picture, world_of},
+    By, Entry,
+    apply::tests::{WORKED_OUT, facts, item as made_of, picture, unnamed, world_of},
     item::{self, Item},
+    pictures::{Cause, Unmade, Why},
     profile::Pinned,
     rollout::Work,
     tests::{MOVED, World, done},
@@ -77,7 +78,11 @@ fn run_task(
     let unit = Unit {
         observation: " o1 ",
         task,
-        stores: made.is_ok(),
+        // What could not be made for a reason was tried, so there is a store.
+        stores: made
+            .as_ref()
+            .err()
+            .is_none_or(|unmade| unmade.cause.is_some()),
         rollout: &rollout,
     };
     done(async {
@@ -390,8 +395,14 @@ fn a_card_whose_picture_cannot_be_had_is_not_promoted() {
         "reason": "fetch failed", "diagnosticCode": "asset-processing-failed",
     });
     assert_eq!(told_of.value, value);
-    let (stream, _) = made_of(&failed);
-    assert!(failed.kinds(&stream).is_empty());
+    // Nothing says that its keys lead to an Item either.
+    let mut streams = failed.streams.iter();
+    let is_of = |stream: &str| {
+        [item::STREAM, keys::STREAM]
+            .iter()
+            .any(|of| stream.starts_with(of))
+    };
+    assert!(streams.all(|(stream, history)| !is_of(stream) || history.is_empty()));
 
     let mut world = pictured();
     let told = told(run_with(&mut world, &[], &Ok(Some(picture("a"))), 9));
@@ -523,6 +534,196 @@ fn a_plan_goes_on_with_its_own_picture() {
     let told = told(run_with(&mut whole, &[], &Ok(Some(renamed)), 9));
     assert_eq!(told.status, "promoted", "{}", told.value);
     assert_eq!(whole.streams[&stream], expected);
+}
+
+/// A card whose record names no picture, with what TCGdex answers at the address that was worked out.
+fn promo() -> World {
+    let mut world = unnamed();
+    world.contract = contract();
+    let fingerprint = retained::fingerprint(&world.versions[0], contract()).unwrap();
+    let record = &mut world.streams.get_mut(RECORD).unwrap()[0].payload;
+    record["sourceMappingFingerprint"] = fingerprint.into();
+    for (member, said) in [
+        ("cardVariantLabel", "Standard Set"),
+        ("cardVariantKey", "normal"),
+        ("category", "Pokemon"),
+        ("expansionId", "mep"),
+    ] {
+        record["normalized"][member] = said.into();
+    }
+    world
+}
+
+fn refused(cause: Cause) -> Made {
+    let words = "Words.".into();
+    let cause = Some(cause);
+    let why = Why::default();
+    Err(Unmade { words, cause, why })
+}
+
+/// The next record of that card, which says something else of it.
+fn renewed(world: &mut World, rarity: &str) {
+    let mut payload = world.streams[RECORD][0].payload.clone();
+    payload["normalized"]["rarity"] = rarity.into();
+    world.add(RECORD, "catalog.source-observation.changed", payload);
+}
+
+#[test]
+fn a_card_without_a_picture_where_one_was_looked_for_is_promoted() {
+    for cause in [Cause::NotFound, Cause::Invalid] {
+        let mut world = promo();
+        let first = told(run_with(&mut world, &[], &refused(cause), 9));
+        assert_eq!(first.status, "promoted", "{}", first.value);
+        assert_eq!(first.value.get("diagnosticCode"), None);
+        assert_eq!(shown(&world), [json!([]), json!([])]);
+        // It gets one once there is one, and keeps it when there is none any more.
+        renewed(&mut world, "Secret");
+        let second = told(run_with(&mut world, &[], &Ok(Some(picture("a"))), 9));
+        assert_eq!(second.status, "promoted", "{}", second.value);
+        let before = shown(&world);
+        assert_eq!(before[1], json!([picture("a")]));
+        renewed(&mut world, "Common");
+        let third = told(run_with(&mut world, &[], &refused(cause), 9));
+        assert_eq!(third.status, "promoted", "{}", third.value);
+        assert_eq!(shown(&world), before);
+        let (_, made) = made_of(&world);
+        assert_eq!(made.field("id-rarity"), Some(&json!("Common")));
+    }
+    let mut named = promo();
+    let record = &mut named.streams.get_mut(RECORD).unwrap()[0].payload;
+    record["sourcePayload"]["image"] = WORKED_OUT.into();
+    for (mut world, cause) in [(named, Cause::NotFound), (promo(), Cause::Passing)] {
+        let told = told(run_with(&mut world, &[], &refused(cause), 9));
+        assert_eq!(
+            (told.status, told.reason.as_deref()),
+            ("failed", Some("Words."))
+        );
+    }
+}
+
+/// What a refresh of an earlier release wrote to its Item, one command at a time, once it had bound
+/// its plan. This one binds it only. It found no picture.
+fn bound_before(world: &mut World) -> Vec<Entry> {
+    let rollout = Rollout::read(Work::Promotion, |_: &str| None).unwrap();
+    let unit = Unit {
+        observation: "o1",
+        task: &PROMOTE,
+        stores: true,
+        rollout: &rollout,
+    };
+    let writes: Result<Vec<session::Write>, Refusal> = done(async {
+        let mut step = begin(world, unit).await?;
+        let (placed, resolved) = loop {
+            step = match step {
+                Step::Again => begin(world, unit).await?,
+                Step::Next(rest) => go_on(world, unit, *rest, None).await?,
+                Step::Picture(_, rest) => match *rest {
+                    Rest::Referred(placed, resolved) => break (placed, resolved),
+                    rest => panic!("{rest:?}"),
+                },
+                step => panic!("{step:?}"),
+            };
+        };
+        let Placed {
+            author,
+            mapping,
+            mut session,
+            mode,
+            ..
+        } = placed;
+        assert_eq!(mode, Mode::Refresh);
+        let Author { revision, version } = &author;
+        let wanted = single::Wanted {
+            version,
+            provider: &revision.provider,
+            external: &revision.external,
+            mode,
+            item: &session.target,
+            facts: revision.facts(),
+            mapping: &mapping,
+            reference: &resolved.target,
+            picture: Picture::Kept,
+        };
+        let plan = planned(world, wanted, held(&session)?, false).await?;
+        let item = session.target.clone();
+        let asked = session::Plan {
+            item: &item,
+            mode: mode.name(),
+            commands: &plan.commands,
+            fingerprint: &plan.fingerprint,
+        };
+        let history = world.streams[&session.item_stream()].clone();
+        let (_, writes) = session.prepare(asked, &history)?;
+        assert!(stored(world, &writes).await?);
+        Ok(writes)
+    });
+    let execution = &writes.unwrap()[0].events[0].payload["execution"];
+    let batches = list(execution, "batches").iter();
+    let events = batches.flat_map(|batch| batch.as_array().unwrap());
+    let entry = |event: &Value| Entry {
+        kind: event["eventType"].as_str().unwrap().into(),
+        payload: event["payload"].clone(),
+        by: None,
+        at: None,
+    };
+    events.map(entry).collect()
+}
+
+#[test]
+fn a_plan_without_a_picture_is_finished_when_there_is_one() {
+    let written = |world: &World, stream: &str| -> Vec<(String, Value)> {
+        let history = world.streams[stream].iter();
+        let of = |entry: &Entry| (entry.kind.to_string(), entry.payload.clone());
+        history.map(of).collect()
+    };
+    for is_refresh in [false, true] {
+        let mut whole = promo();
+        told(run_with(&mut whole, &[], &refused(Cause::NotFound), 9));
+        let (stream, _) = made_of(&whole);
+        if is_refresh {
+            renewed(&mut whole, "Secret");
+            let events = bound_before(&mut whole);
+            whole.streams.get_mut(&stream).unwrap().extend(events);
+        } else {
+            whole.streams.get_mut(RECORD).unwrap().truncate(1);
+        }
+        let held = whole.streams[&stream].len();
+        // An earlier release stopped before the last of what it wrote to its Item, or before its
+        // record said so.
+        for kept in [held - 1, held] {
+            let mut world = whole.clone();
+            world.streams.get_mut(&stream).unwrap().truncate(kept);
+            let again = told(run_with(&mut world, &[], &Ok(Some(picture("a"))), 9));
+            assert_eq!(again.status, "promoted", "{}", again.value);
+            // A refresh that its Item holds all of is finished, so this is a further one.
+            let is_finished = is_refresh && kept == held;
+            let pictures = match is_finished {
+                true => json!([picture("a")]),
+                false => json!([]),
+            };
+            assert_eq!(shown(&world)[1], pictures, "{is_refresh} {kept}");
+            if !is_finished {
+                assert_eq!(written(&world, &stream), written(&whole, &stream));
+            }
+            let task = Task::Reapply(Choice::Now);
+            told(run_task(&mut world, &task, &[], &Ok(Some(picture("a"))), 9));
+            assert_eq!(shown(&world)[1], json!([picture("a")]));
+        }
+    }
+}
+
+#[test]
+fn a_refresh_that_stopped_before_its_record_said_so_takes_the_picture_there_is_now() {
+    let mut world = promo();
+    told(run_with(&mut world, &[], &refused(Cause::NotFound), 9));
+    renewed(&mut world, "Secret");
+    told(run_with(&mut world, &[], &refused(Cause::NotFound), 9));
+    assert_eq!(shown(&world)[1], json!([]));
+    // All it writes to its Item is one append, so the Item holds all of it or nothing.
+    world.streams.get_mut(RECORD).unwrap().pop();
+    let again = told(run_with(&mut world, &[], &Ok(Some(picture("a"))), 9));
+    assert_eq!(again.status, "promoted", "{}", again.value);
+    assert_eq!(shown(&world)[1], json!([picture("a")]));
 }
 
 /// One that a provider told of a set.
@@ -753,7 +954,7 @@ fn a_stream_that_moves_ends_the_try_and_the_next_one_does_it() {
         let entry = Entry {
             kind: "catalog.source-observation.deferred".into(),
             payload: json!({ "reviewStatus": "observed" }),
-            corrects: None,
+            by: None,
             at: None,
         };
         Some((RECORD.to_owned(), entry))
@@ -763,6 +964,66 @@ fn a_stream_that_moves_ends_the_try_and_the_next_one_does_it() {
     let ended = run_with(&mut world, &[], &Err("none".into()), 9);
     assert_eq!(ended.unwrap_err().words, MOVED);
     assert_eq!(run(&mut world).status, "promoted");
+    // While its Item is stored, which ends it with nothing written.
+    let mut world = self::world();
+    world.others = vec![note()];
+    assert_eq!(refusal(&mut world), CHANGED_MEANWHILE);
+    let mut streams = world.streams.iter();
+    let own = [item::STREAM, keys::STREAM];
+    assert!(streams.all(|(stream, history)| {
+        history.is_empty() || !own.iter().any(|of| stream.starts_with(of))
+    }));
+    assert_eq!(run(&mut world).status, "promoted");
+}
+
+#[test]
+fn a_revision_an_import_replaced_writes_no_item() {
+    let mut world = world();
+    let before = done(world.observation("o1")).unwrap();
+    let mut since = world.streams[RECORD][0].payload.clone();
+    since["sourceRecordHash"] = "h2".into();
+    recorded(&mut world, since);
+    world.outdated = vec![before; 9];
+    let streams = world.streams.clone();
+    assert_eq!(refusal(&mut world), source::CHANGED_SINCE);
+    assert_eq!(
+        world.streams.keys().collect::<Vec<_>>(),
+        streams.keys().collect::<Vec<_>>()
+    );
+    world.outdated.clear();
+    assert_eq!(run(&mut world).status, "promoted");
+}
+
+#[test]
+fn an_update_writes_what_changes_or_what_somebody_else_said_last() {
+    let mut world = world();
+    run(&mut world);
+    let (stream, _) = made_of(&world);
+    let own = || Some(By::Observation("o1".into()));
+    assert!(world.streams[&stream].iter().all(|entry| entry.by == own()));
+    let bound = |world: &World| -> usize {
+        let streams = world.streams.iter();
+        let of_keys = streams.filter(|(of, _)| of.starts_with(keys::STREAM));
+        of_keys.map(|(_, history)| history.len()).sum()
+    };
+    let (before, keys) = (world.streams[&stream].len(), bound(&world));
+    assert_eq!(reapplied(&mut world, &Choice::Now).status, "reapplied");
+    assert_eq!(
+        (world.streams[&stream].len(), bound(&world)),
+        (before, keys)
+    );
+
+    // Somebody says the same of the rarity, and the observation says it again for itself.
+    let same = json!({ "fieldId": "id-rarity", "value": "Rare" });
+    world.add(&stream, item::FIELD_SET, same.clone());
+    for _ in 0..2 {
+        reapplied(&mut world, &Choice::Now);
+        let history = &world.streams[&stream];
+        assert_eq!(history.len(), before + 2);
+        let last = history.last().unwrap();
+        assert_eq!((&last.payload, &last.by), (&same, &own()));
+    }
+    assert_eq!(bound(&world), keys);
 }
 
 #[test]

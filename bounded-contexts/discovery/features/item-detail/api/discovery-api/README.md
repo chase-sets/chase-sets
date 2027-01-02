@@ -76,7 +76,10 @@ the seven other contexts that share the prefix, and these of Discovery.
    minute and answered for up to ten while the next one is counted. Four are counted at once, and one that
    finds no place, or no connection, within ten seconds is 500, because it runs beside the requests that wait
    for it. So is one that takes more than 25 seconds. The items are always read anew. Each
-   process keeps its own counts and vectors, so two may tell counts that are ten minutes apart.
+   process keeps its own counts and vectors, so two may tell counts that are ten minutes apart. A count has
+   several slow statements. Together the counts leave one of this database's connections to every other
+   read, where the host may open two or more (`DATABASE_POOL_MAX`). A statement that waits for its turn
+   there uses up the count's 25 seconds.
 4. That somebody with a session searches is one event in a stream of its own for each session. An agent's
    search and a visitor's are not kept, and no search fails because its event could not be.
 5. A search is counted and timed under the names the TypeScript API uses, without its words. One whose
@@ -100,7 +103,9 @@ knows who asks. It follows `support/ucp-support/catalog.ts`.
    run `support/ucp-support/native-currencies.test.ts` with `--update=all`. In CI a difference fails.
 5. A link or a picture is told only where it is at the origin the caller used, over HTTPS, or at one of
    `CATALOG_ASSET_PUBLIC_BASE_URL` and `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL`.
-6. `agents/tools.rs` holds what the host's mount
+6. A checkout an agent begins asks for one Listing: whose card it is of and how many there still are. It has to be active,
+   with a price, and its seller active and selling.
+7. `agents/tools.rs` holds what the host's mount
    [`agent-tools`](../../../../../../deployables/platform-api/native/README.md#what-agents-find) offers of this context at
    `/mcp`: the search, an item and a feed of products for everybody, and for operators a job of Google Shopping, its
    rows, and three syncs that only look at what they would send.

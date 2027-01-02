@@ -1,7 +1,7 @@
 # Platform Operations API
 
-Twenty-nine reads, for the staff who work through what waits for them and set the limits of the site, and
-for the buyer and the seller of a support request. Forty changes: what people say of the site, what staff
+Thirty reads, for the staff who work through what waits for them and set the limits of the site, and
+for the buyer and the seller of a support request. Forty-two changes: what people say of the site, what staff
 make of it, what they do about something that was reported and about an account that stands out, the help pages they looked at again, the limits
 themselves, and what becomes of a support request, down to its decision and the remedy that pays it. They are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
@@ -41,6 +41,9 @@ single routes back, such as `POST /api/experience/platform-feedback/{id}/archive
 | `POST /api/marketplace/support-requests/{id}/responses` and `/offers/{offerId}/accept` | `support.manage` | `participants.rs` |
 | `POST /api/marketplace/support-requests`, where it names no photos | `support.manage` | `participants/opening.rs` |
 | `POST /api/marketplace/support-requests/{id}/evidence`, where it names no files | `support.manage` | `participants.rs` |
+| `GET /api/marketplace/support-requests/{id}/attachments/{attachmentId}` | `support.view`, asked by the handler | `attachments.rs` |
+| `POST /api/marketplace/support-requests/{id}/attachments` | `support.manage`, asked by the handler | `attachments.rs` |
+| `POST /api/marketplace/support-requests/participant-attempts/{attemptId}/attachments` | `support.manage` | `participants/intake.rs` |
 | `POST /api/marketplace/support-requests/{id}/resolve`, which refuses every party | `support.manage` | `operators.rs` |
 | `POST /api/marketplace/support-requests/ops/{id}/escalate`, `/cancel`, `/close` and `/return-delivery` | `support.platform.manage` | `operators.rs` |
 | `POST /api/marketplace/support-requests/ops/{id}/evidence`, where it names no files | `support.platform.manage` | `operators.rs` |
@@ -79,8 +82,9 @@ account's payouts and knows which accounts are the operator's own. `flows.rs` ho
 
 `policy_console.rs` answers `GET /api/platform/policy-console`, `/{policyKey}` and
 `/{policyKey}/documents/{documentId}`, for `platform-policy.view`, and `POST /{policyKey}/revisions`, for
-`platform-policy.manage`. They read the policies of ten contexts, so the host has a name of its own for them,
-`policy-console`, and answers them only where that is named. No environment names it.
+`platform-policy.manage`. They read the policies of eleven contexts, so the host has a name of its own for them,
+`policy-console`, and answers them only where that is named, as in staging and
+previews.
 
 1. Which policies there are, what each is for and what holds of it while nobody has set it is in `src/policies.json`.
    `deployables/platform-api/__tests__/native-policy-console.test.ts` writes that file from the policies themselves,
@@ -90,16 +94,16 @@ account's payouts and knows which accounts are the operator's own. `flows.rs` ho
 3. All three wait for what Platform Operations projects, not for what the other contexts do.
 4. Its login needs `SELECT` on `platform_policy_documents` and `platform_policy_document_history` in the databases of
    Platform Operations, Payments, Identity, Settlement, Commercial Terms, Marketplace, Pricing, Public Presence,
-   Discovery and Ordering, and what a wait for Platform Operations reads. To set a policy it also needs, in the
-   databases of Platform Operations, Payments, Settlement, Commercial Terms, Marketplace and Discovery, `SELECT` and
-   `INSERT` on `event_store_events`, `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, and `USAGE` on
-   `event_store_events_global_position_seq`.
+   Discovery, Ordering and Channels, and what a wait for Platform Operations reads. To set a policy it also needs, in the
+   databases of Platform Operations, Payments, Identity, Settlement, Commercial Terms, Marketplace, Public Presence,
+   Discovery, Pricing, Ordering and Channels, `SELECT` and `INSERT` on `event_store_events`, `SELECT`, `INSERT` and
+   `UPDATE` on `event_store_streams`, and `USAGE` on `event_store_events_global_position_seq`.
 
 Setting a policy:
 
-1. This host sets the policies whose values it can judge: those that the crates of six contexts export as `POLICIES`.
-   Each judges a value by its context's own rules, those of Platform Operations in `policies.rs`, `remedy_policy.rs`
-   and `policy_values.rs`. `policy_console.rs` of the host lists the six. The TypeScript API
+1. This host sets the policies whose values it can judge: those that the crates of eleven contexts export as
+   `POLICIES`. Each judges a value by its context's own rules, those of Platform Operations in `policies.rs`,
+   `remedy_policy.rs` and `policy_values.rs`. `policy_console.rs` of the host lists the eleven. The TypeScript API
    sets every other policy, and is sent the request before its body is read.
 2. What is from now on changes the document in force, or makes one. What is from later on is a new document, and the
    one in force ends where it begins, in one append. While the value in force cannot be read, nothing can be set for
@@ -132,17 +136,16 @@ a short `status` beside it.
 
 ## What the host relays
 
-1. Below `/api/marketplace/support-requests`: what was attached, and who looked at it.
+1. Below `/api/marketplace/support-requests`: who looked at the photos of a case, `/ops/{id}/attachments/access-audit`.
 2. `POST /api/platform/policy-console/{policyKey}/revisions` for a policy this host cannot judge, and all of the
    console where `policy-console` is not named. The host also relays
    `/support-reference-lookup/{reference}`, `/operations-attention`, `/insights/ops/summary`, `/insights/ops/series`
    and `/insights/offer-economics/summary` unless `platform-control` is on, which answers them
    (`features/projection-operations/api/platform-control-api`), and `/provider-connections` unless `catalog-providers`
    is on beside it.
-3. The other `POST`s: to attach files to a support request.
-4. Evidence that names files or an upload, by its body and whoever sends it, and a request that is opened with photos.
-   The TypeScript API has the store of the files, and records who asked for them. Until this host has both, these
-   routes cannot do without it.
+3. Evidence that names files or an upload, by its body and whoever sends it, and a request that is opened with photos.
+4. The three routes of photos where this host has no bucket, and the two that take some where it has no program to
+   draw them with (`photos_left`), or too little room. [Photos of a case](#photos-of-a-case) says more.
 
 A test fails when the context has a `GET` that is neither served nor in this list, and when the feedback has a route
 or a permission this host does not know.
@@ -176,7 +179,29 @@ For the changes it also needs:
 To ask for a review of payouts it needs the same three on Settlement's database, and `SELECT` on its
 `event_store_events`. On Identity's it needs `SELECT` on `identity_user_memberships`, `event_store_events`,
 `event_projection_group_generations`, `event_projection_blocked_streams`, `event_projection_recovery_markers`,
-`event_subscription_checkpoints` and `event_subscription_applications`.
+`event_subscription_checkpoints` and `event_subscription_applications`. For the photos of a case it needs `SELECT` on
+`auth_identity_account_capabilities` of Auth's, which tells whose staff may look at every case. That is read only where
+this host has a bucket.
+
+## Photos of a case
+
+They are in the bucket the TypeScript API is given for the photos of a listing, as private objects. This host uses it
+when `MARKETPLACE_LISTING_PHOTO_STORAGE_KIND` is `s3` and `MARKETPLACE_LISTING_PHOTO_S3_BUCKET`, `_REGION`,
+`_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY` are all set. A photo is drawn anew by a program of its own, which
+`NATIVE_LISTING_PICTURE_MAKER` and `NATIVE_LISTING_PICTURE_LIBRARY` name. What that does, which sample it has to draw
+first as the TypeScript does, and how much memory it may take is in the
+[README of evidence pictures](../../../features/support-requests/api/native-evidence-pictures/README.md). No
+environment gives this host a bucket or the program.
+
+Three kinds of streams are written besides those of the cases:
+
+1. `support.evidence-access-{id}`: who asked for a photo of the case or to add some, and what was decided.
+2. `support.attachment-operation-{id}-{upload}`: each step of an upload. The
+   [cleanup locator](../../../features/support-requests/read-model/cleanup-locator-runner) reads the same events, and
+   its crate decides which comes next.
+3. `support.participant-intake-{id}-{upload}`: what an upload for a case that is not opened yet was for.
+
+As in the TypeScript, these events name no trace, and no answer about photos names them in its commit headers.
 
 ## What it refuses and what it keeps
 
@@ -416,6 +441,27 @@ Of a change:
 51. Once the payouts are held, a later action by somebody else no longer refuses the review. When the answer is
     500 the payouts may be held without the action. The same request sent again finishes it, and holds nothing
     twice. When others decided about the hold each of four times the answer is 409 `conflict`.
+52. A photo is told to the buyer and the seller of its case, and to staff whose account was given
+    `support.evidence.any-case` beside their role. To anybody else the case is not there. Who asked and what was
+    decided is recorded before the answer, also where it is no. Nothing is recorded of a case that is not there, nor
+    of a guest who has no part in it. Where it cannot be recorded, nobody is told anything: 503
+    `evidence_unavailable`.
+53. A photo is one that evidence of the case names. One that is not named, not in the bucket, of another type or with
+    another digest is 404 `not_found` with the same words. While the bucket cannot say it is 503.
+54. An upload has a name of its own in `X-Support-Attachment-Operation-Id`, a length, and up to five photos of at most
+    10 MiB. They are JPEG, PNG or WebP, by what they are and by what they say they are, and have at most 25 million
+    pixels. Each is drawn anew, and what came is never kept.
+55. Every step of an upload is stored before the bucket is asked. The same upload sent again, to either host, goes on
+    from there and is answered as the first time. With other photos it is 503 `attachment_upload_failed`. Where the
+    bucket did not say what became of a photo the answer is 503 `storage-unavailable`, and none is put again before
+    somebody looked. Where it refused one, or has something else there, the upload has ended and its photos go.
+56. Photos for a case that is not opened yet belong to the attempt that will open it, and to its order, kind and
+    lines. The same upload for anything else is 400 `attachment_reference_unknown`.
+57. Nothing is stored of an upload before all of its photos are drawn. Where one of them is refused, who asked is
+    recorded all the same, and of an upload for a case to come what it is for. The TypeScript records both before it
+    draws. No photo is begun 40 seconds after the first: 503 `storage-unavailable`.
+58. A form that says it is `application/x-www-form-urlencoded` is 400 `invalid-multipart`, where the TypeScript finds
+    no photo in it. One with more than 1 MiB beside its photos goes to the TypeScript API.
 
 ## Proof
 

@@ -11,6 +11,7 @@ import { createPostgresNotificationOutbox } from "@chase-sets/notification-outbo
 import type { PostageLabelProvider, PostageProviderWebhookGateway } from "@chase-sets/postage-labels";
 import { createFulfillmentShipmentRuntime } from "../../features/shipments/api/runtime";
 import { createFulfillmentReturnShipmentRuntime } from "../../features/return-shipments/api/runtime";
+import { createUnidentifiedPackageEventStore } from "../../features/return-shipments/api/unidentified-package-event-store";
 import type { ReturnFacilityDirectory } from "../../features/return-shipments/domain/facility-directory";
 import type {
   ReturnIntakeEvidenceCanonicalizer,
@@ -79,6 +80,7 @@ export function createFulfillmentServices(
   const notificationOutbox = ports?.notificationOutbox ?? createPostgresNotificationOutbox({ db });
   const returnShipments = createFulfillmentReturnShipmentRuntime({
     eventStore,
+    unidentifiedPackageEventStore: createUnidentifiedPackageEventStore(pool, eventStore),
     db,
     postageLabelProvider: ports?.postageLabelProvider,
     facilityDirectory: ports?.returnFacilityDirectory,

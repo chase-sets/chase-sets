@@ -4,6 +4,7 @@
 use crate::{
     Refused, Stop,
     command::{Commands, Event, Record, Status, read},
+    first_records::Begun,
     must, order, sent,
     structure::{
         About, Described, DimensionRule, FieldRule, dimension_rules, field_rules, nothing,
@@ -66,7 +67,7 @@ const ARCHIVED: &str = "catalog.blueprint.archived";
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Blueprint {
+pub(crate) struct Blueprint {
     #[serde(flatten)]
     about: Described,
     component_ids: Vec<String>,
@@ -108,6 +109,13 @@ impl Blueprint {
         rules.len() == was.len()
             && both.clone().all(|(rule, was)| rule.allows_all_that(was))
             && both.any(|(rule, was)| rule.allows_more_than(was))
+    }
+}
+
+impl Begun for Blueprint {
+    fn eased(&self, rules: &Value) -> Option<Event> {
+        // Refused unless it only makes Fields optional.
+        Command::SetFields(read(rules)?).decide(Some(self)).ok()
     }
 }
 

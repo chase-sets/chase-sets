@@ -41,6 +41,7 @@ discovery-projections = [
     "dep:chase-sets-catalog-dimension-runner",
     "dep:chase-sets-catalog-display-template-runner",
     "dep:chase-sets-catalog-field-runner",
+    "dep:chase-sets-catalog-integration-jobs-runner",
     "dep:chase-sets-catalog-item-runner",
     "dep:chase-sets-catalog-measure-resolution-runner",
     "dep:chase-sets-catalog-measures-runner",
@@ -50,6 +51,7 @@ discovery-projections = [
     "dep:chase-sets-catalog-recompute-jobs-runner",
     "dep:chase-sets-catalog-reference-data-runner",
     "dep:chase-sets-catalog-scope-registry-runner",
+    "dep:chase-sets-catalog-scope-sync-batch-runner",
     "dep:chase-sets-catalog-source-observation-runner",
     "dep:chase-sets-channel-account-closure-runner",
     "dep:chase-sets-channel-fulfillment-item-facts-runner",
@@ -61,6 +63,7 @@ discovery-projections = [
     "dep:chase-sets-channels-desired-state-runner",
     "dep:chase-sets-channels-drift-runner",
     "dep:chase-sets-channels-ebay",
+    "dep:chase-sets-channels-ebay-card-origins-runner",
     "dep:chase-sets-channels-ebay-credential-refresh-runner",
     "dep:chase-sets-channels-ebay-deletion-consumer-runner",
     "dep:chase-sets-channels-ebay-listing-check-runner",
@@ -283,6 +286,8 @@ discovery-projections = [
     "dep:chase-sets-support-request-page-runner",
     "dep:chase-sets-support-return-label-runner",
     "dep:chase-sets-support-shipment-source-runner",
+    "dep:chase-sets-worker-front",
+    "dep:chase-sets-worker-settings",
     "dep:getrandom",
     "dep:libc",
     "dep:tokio",
@@ -349,6 +354,7 @@ chase-sets-catalog-component-runner = { path = "../../../bounded-contexts/catalo
 chase-sets-catalog-dimension-runner = { path = "../../../bounded-contexts/catalog/features/dimensions/read-model/dimension-runner", features = ["native-postgres"], optional = true }
 chase-sets-catalog-display-template-runner = { path = "../../../bounded-contexts/catalog/features/display-templates/read-model/display-template-runner", features = ["native-postgres"], optional = true }
 chase-sets-catalog-field-runner = { path = "../../../bounded-contexts/catalog/features/fields/read-model/field-runner", features = ["native-postgres"], optional = true }
+chase-sets-catalog-integration-jobs-runner = { path = "../../../bounded-contexts/catalog/features/source-observations/api/integration-jobs-runner", features = ["native-postgres"], optional = true }
 chase-sets-catalog-item-runner = { path = "../../../bounded-contexts/catalog/features/catalog-items/read-model/catalog-item-runner", features = ["native-postgres"], optional = true }
 chase-sets-catalog-measure-resolution-runner = { path = "../../../bounded-contexts/catalog/features/product-measures/read-model/measure-resolution-runner", features = ["native-postgres"], optional = true }
 chase-sets-catalog-measures-runner = { path = "../../../bounded-contexts/catalog/features/product-measures/read-model/measures-runner", features = ["native-postgres"], optional = true }
@@ -358,6 +364,7 @@ chase-sets-catalog-provider-scope-refresh-runner = { path = "../../../bounded-co
 chase-sets-catalog-recompute-jobs-runner = { path = "../../../bounded-contexts/catalog/support/runtime-support/recompute-jobs-runner", features = ["native-postgres"], optional = true }
 chase-sets-catalog-reference-data-runner = { path = "../../../bounded-contexts/catalog/features/reference-data/read-model/reference-data-runner", features = ["native-postgres"], optional = true }
 chase-sets-catalog-scope-registry-runner = { path = "../../../bounded-contexts/catalog/features/scope-registry/read-model/scope-registry-runner", features = ["native-postgres"], optional = true }
+chase-sets-catalog-scope-sync-batch-runner = { path = "../../../bounded-contexts/catalog/features/scope-sync-batches/api/batch-runner", features = ["native-postgres"], optional = true }
 chase-sets-catalog-source-observation-runner = { path = "../../../bounded-contexts/catalog/features/source-observations/read-model/source-observation-runner", features = ["native-postgres"], optional = true }
 chase-sets-channel-account-closure-runner = { path = "../../../bounded-contexts/channels/features/account-closure/integrations/account-closure-runner", features = ["native-postgres"], optional = true }
 chase-sets-channel-fulfillment-item-facts-runner = { path = "../../../bounded-contexts/channels/features/order-fulfillment-observations/read-model/item-facts-runner", features = ["native-postgres"], optional = true }
@@ -369,6 +376,7 @@ chase-sets-channels-connection-runner = { path = "../../../bounded-contexts/chan
 chase-sets-channels-desired-state-runner = { path = "../../../bounded-contexts/channels/features/listing-composition/integrations/desired-state-runner", features = ["native-postgres"], optional = true }
 chase-sets-channels-drift-runner = { path = "../../../bounded-contexts/channels/features/reconciliation/api/drift-reconciliation-runner", features = ["native-postgres"], optional = true }
 chase-sets-channels-ebay = { path = "../../../bounded-contexts/channels/features/ebay-connection/api/ebay-client", features = ["native-postgres"], optional = true }
+chase-sets-channels-ebay-card-origins-runner = { path = "../../../bounded-contexts/channels/features/ebay-card-origins/api/card-origins-runner", features = ["native-postgres"], optional = true }
 chase-sets-channels-ebay-credential-refresh-runner = { path = "../../../bounded-contexts/channels/features/ebay-connection/api/credential-refresh-runner", features = ["native-postgres"], optional = true }
 chase-sets-channels-ebay-deletion-consumer-runner = { path = "../../../bounded-contexts/channels/features/ebay-account-deletion/api/deletion-consumer-runner", features = ["native-postgres"], optional = true }
 chase-sets-channels-ebay-listing-check-runner = { path = "../../../bounded-contexts/channels/features/ebay-connection/api/listing-check-runner", features = ["native-postgres"], optional = true }
@@ -599,6 +607,8 @@ chase-sets-object-storage = { path = "../../../infrastructure/object-storage/nat
 chase-sets-observability = { path = "../../../infrastructure/observability/native", optional = true }
 chase-sets-ses-email = { path = "../../../infrastructure/ses-email/native", optional = true }
 chase-sets-stripe = { path = "../../../infrastructure/stripe-connect/native", optional = true }
+chase-sets-worker-front = { path = "../../../infrastructure/platform-runtime/native-worker-front", optional = true }
+chase-sets-worker-settings = { path = "../../../infrastructure/platform-runtime/native-worker-settings", optional = true }
 serde_json = "1"
 
 # A Windows development machine serves the host on owner-only named pipes.

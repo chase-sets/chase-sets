@@ -10,9 +10,9 @@ import { signedIn } from "./settlement-adjusting";
 
 type Headers = Readonly<Record<string, string>>;
 
-const admin: CallerName = "platform admin";
-const own = "/api/public/catalog/operator-session";
-const table = "catalog_operator_session_grants";
+export const admin: CallerName = "platform admin";
+export const own = "/api/public/catalog/operator-session";
+export const table = "catalog_operator_session_grants";
 const minute = 60_000;
 /** Where the callers' pages are: a name under `.test` is reached in plaintext. */
 const page: Headers = { origin: `http://${publicHost}`, "sec-fetch-site": "same-origin" };
@@ -31,7 +31,7 @@ const unpair = (grant: string | undefined, more: Partial<Ask> = {}): Ask => ({
 });
 
 /** A process counts for itself how often it was asked. New ones have counted nothing. */
-const anew = (bench: Bench) => bench.waitForHandledEvents(false);
+export const anew = (bench: Bench) => bench.waitForHandledEvents(false);
 
 const grantOf = ({ json }: Answer) => {
   const { grant } = json<{ grant: string }>();
@@ -44,7 +44,7 @@ const without = ({ text }: Answer) =>
 const bySide = ({ typescript, native }: Answers) => ({ typescript: grantOf(typescript), native: grantOf(native) });
 
 /** Makes a grant on both sides, which only its maker is told, and of which only the hash is stored. */
-async function make(bench: Bench, name: string) {
+export async function make(bench: Bench, name: string) {
   const { compare, databases } = bench;
   const grants = bySide(await compare.same(name, 200, mint(bench), { told: without }));
   compare.note(`${name}, the grants`, grants.typescript === grants.native ? "are one" : null);
@@ -59,7 +59,7 @@ async function make(bench: Bench, name: string) {
 }
 
 /** Every grant there ever was. The hashes are looked at where one is made. */
-const stored = ({ compare, databases }: Bench, name: string) =>
+export const stored = ({ compare, databases }: Bench, name: string) =>
   compare.rows(
     name,
     (side) => databases.on(side, "catalog"),
@@ -72,7 +72,7 @@ const living = async ({ databases }: Bench, side: Side) =>
       .query<{ count: number }>(`SELECT count(*)::int AS count FROM ${table} WHERE revoked_at IS NULL`)
   ).rows[0]!.count;
 
-const append = async ({ databases }: Bench, member: number, eventType: string, payload: object) => {
+export const append = async ({ databases }: Bench, member: number, eventType: string, payload: object) => {
   for (const side of sides)
     await createPostgresEventStore({ pool: databases.on(side, "identity") }).appendToStream({
       streamId: `identity.membership-${id("mbr", member)}`,
@@ -84,7 +84,7 @@ const append = async ({ databases }: Bench, member: number, eventType: string, p
       events: [{ eventType: `identity.membership.${eventType}`, payload: payload as never }],
     });
 };
-const granted = (member: number, more: object = {}) => ({
+export const granted = (member: number, more: object = {}) => ({
   membershipId: id("mbr", member),
   userId: id("usr", member),
   accountId: accounts.platform,
@@ -154,7 +154,7 @@ export async function makers(bench: Bench) {
 }
 
 /** The native host turns a change from another site's page away before a route sees it, as everywhere. */
-async function turnedAway({ compare }: Bench, name: string, ask: Ask) {
+export async function turnedAway({ compare }: Bench, name: string, ask: Ask) {
   const { status, text } = await compare.alone(name, "native", ask);
   const isIt = status === 403 && text.includes("Cross-site request refused.");
   compare.note(name, isIt ? null : `is ${status} ${text.slice(0, 200)}`);
@@ -369,7 +369,7 @@ export async function crowds(bench: Bench) {
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Takes the lock everyone waits for, on both sides. */
-async function held({ databases }: Bench, during: () => Promise<void>) {
+export async function held({ databases }: Bench, during: () => Promise<void>) {
   const clients = await Promise.all(sides.map((side) => databases.on(side, "catalog").connect()));
   try {
     for (const client of clients) await client.query("SELECT pg_advisory_lock(84518450)");
@@ -382,7 +382,7 @@ async function held({ databases }: Bench, during: () => Promise<void>) {
   }
 }
 
-const unknown = () => randomBytes(32).toString("base64url");
+export const unknown = () => randomBytes(32).toString("base64url");
 
 /** What nobody has or what was ended needs no turn. What ran out does, because it may be renewed just then. */
 async function renewing(bench: Bench) {
@@ -515,20 +515,13 @@ export async function limits(bench: Bench) {
   await anew(bench);
 }
 
-/** What the extension is asked for and sends is the TypeScript API's to answer. */
+/** What the extension sends is the TypeScript API's to answer. */
 export async function relayed(bench: Bench) {
   const { compare } = bench;
   const grant = randomBytes(32).toString("base64url");
   const headers = { authorization: `Bearer ${grant}` };
-  const batch = "00000000-0000-4000-8000-000000000001";
-  for (const [method, path] of [
-    ["GET", "/observation-requests/current"],
-    ["PUT", `/observation-batches/${batch}/parts/0`],
-    ["POST", `/observation-batches/${batch}/complete`],
-    ["POST", "/scope-observations/tcgplayer-set-names"],
-    ["POST", "/catalog-observations/tcgplayer-sealed-products"],
-  ] as const) {
-    const ask: Ask = { method, path: `${own}${path}`, headers, ...(method === "GET" ? {} : { body: {} }) };
+  for (const [method, path] of [["POST", "/catalog-observations/tcgplayer-sealed-products"]] as const) {
+    const ask: Ask = { method, path: `${own}${path}`, headers, body: {} };
     const { typescript, native } = await compare.ask(ask);
     compare.note(
       `${method} ${path}`,

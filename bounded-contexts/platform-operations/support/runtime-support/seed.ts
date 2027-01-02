@@ -4,7 +4,6 @@ import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-po
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { identitySeedIds } from "@chase-sets/identity-seed";
 import type { PolicyDefinition } from "@chase-sets/platform-policy/define-policy";
-import { createPolicyDocumentUnlessStored } from "@chase-sets/platform-policy/replacement";
 import type { AccountId, OrderId, SupportRequestId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import { createPlatformOperationsServices, type PlatformOperationsServices } from "./services";
 import {
@@ -45,7 +44,7 @@ export async function seedPlatformOperationsDatabase(
 
 async function seedPlatformRemedyPolicy(services: PlatformOperationsServices) {
   try {
-    await seedPolicyDocumentIfMissing(
+    await seedFirstPolicyDocument(
       services,
       createSeedContext(),
       platformRemedyPolicy,
@@ -70,7 +69,7 @@ async function seedPlatformRemedyPolicy(services: PlatformOperationsServices) {
  */
 async function seedSupportDeadlinePolicy(services: PlatformOperationsServices) {
   try {
-    await seedPolicyDocumentIfMissing(
+    await seedFirstPolicyDocument(
       services,
       createSeedContext(),
       supportDeadlinePolicy,
@@ -95,47 +94,21 @@ function createSeedContext(): EventStoreContext {
 }
 
 /**
- * Seeds a platform-policy document with the launch value so behavior is
- * byte-identical at cutover: the compiled fallback and this seeded document
- * agree on every value. A policy document's id is assigned by the
- * platform-policy machinery itself (not pre-registered), so idempotency is
- * checked against the policy key rather than a fixed seed id.
+ * Puts a policy's launch value in force when the policy never had a document.
+ * The launch value is the compiled fallback, so nothing changes by it.
  */
-async function seedPolicyDocumentIfMissing<Value>(
+async function seedFirstPolicyDocument<Value>(
   services: PlatformOperationsServices,
   context: EventStoreContext,
   definition: PolicyDefinition<Value>,
   value: Value,
   effectiveFrom: string,
 ) {
-  if (await policyDocumentExists(services.db, definition.policyKey)) {
-    return;
-  }
-
-  await createPolicyDocumentUnlessStored(
-    services.policies,
+  await services.policies.createFirstPolicyDocument(
     definition,
-    {
-      value,
-      status: "active",
-      effectiveFrom,
-      effectiveUntil: null,
-      actorUserId: identitySeedIds.demo.userId,
-    },
+    { value, effectiveFrom, effectiveUntil: null, actorUserId: identitySeedIds.demo.userId },
     context,
   );
-}
-
-async function policyDocumentExists(db: Pick<PgTransactionalPool, "query">, policyKey: string): Promise<boolean> {
-  try {
-    const existing = await db.query(
-      "SELECT 1 FROM platform_policy_documents WHERE policy_key = $1 AND status = 'active' LIMIT 1",
-      [policyKey],
-    );
-    return existing.rows.length > 0;
-  } catch {
-    return false;
-  }
 }
 
 export async function seedPlatformFeedbackData(

@@ -14,14 +14,16 @@
 //! dispatches that command.
 use super::{
     Error, Handler,
-    handler::{STREAM_PAGE, next_version},
-    source::{Audit, STREAM, fact},
+    handler::{Asked, Read, STREAM_PAGE, next_version},
+    source::{Audit, READ_STREAM, STREAM, fact},
     statements::Question,
 };
 use crate::{
     Fact, Stamped,
     event_store::{self, APPEND_LOCK, SHARE_APPEND, category, context_name, payload_limit},
-    js, time,
+    js,
+    signals::Operation,
+    time,
 };
 use serde_json::Value;
 use std::collections::HashSet;
@@ -54,7 +56,8 @@ const INSERT: &str = "INSERT INTO event_store_events (event_id, stream_id, strea
     ORDER BY new.place
     RETURNING global_position";
 const MOVE_HEADS: &str = "UPDATE event_store_streams AS head SET current_version = given.version, updated_at = $3::text::timestamptz
-    FROM unnest($1::text[], $2::bigint[]) AS given (stream, version) WHERE head.stream_id = given.stream";
+    FROM unnest($1::text[], $2::bigint[]) AS given (stream, version) WHERE head.stream_id = given.stream
+    RETURNING head.stream_id";
 /// Sends each `wake`, in the order given.
 const NOTIFY_ALL: &str = "SELECT pg_notify('platform_event_store_commits', given.wake)
     FROM unnest($1::text[]) WITH ORDINALITY AS given (wake, place) ORDER BY given.place";
@@ -171,6 +174,7 @@ impl Handler<'_> {
         let mut history = Vec::new();
         loop {
             let from = next_version(&history)?;
+            let read = Operation::begin(READ_STREAM);
             let rows = self
                 .query(&statement, &[&stream, &from, &STREAM_PAGE])
                 .await?;
@@ -178,11 +182,40 @@ impl Handler<'_> {
             for row in &rows {
                 history.push(fact(row).ok_or(Error::Handler)?);
             }
+            read.done();
             if !full {
                 next_version(&history)?;
                 return Ok(history);
             }
         }
+    }
+
+    /// `target_stream`, and after it the rows that `reads` answer, as `all` asks them: in the
+    /// same round trip, unless the stream is longer than a page, and one before it where a text
+    /// has to be prepared.
+    pub async fn target_stream_then(
+        &self,
+        stream: &str,
+        reads: &[Read<'_>],
+    ) -> Result<(Vec<Fact>, Vec<Vec<tokio_postgres::Row>>), Error> {
+        let first: [&(dyn ToSql + Sync); 3] = [&stream, &1_i64, &STREAM_PAGE];
+        let read = Operation::begin(READ_STREAM);
+        let mut answers = self.read_all((STREAM, &first), reads).await?;
+        let page = answers.remove(0);
+        if page.len() as i64 == STREAM_PAGE {
+            read.done();
+            let history = self.target_stream(stream).await?;
+            let mut answers = Vec::with_capacity(reads.len());
+            for (sql, params) in reads {
+                answers.push(self.query(&self.prepare(sql).await?, params).await?);
+            }
+            return Ok((history, answers));
+        }
+        let history = page.iter().map(|row| fact(row).ok_or(Error::Handler));
+        let history = history.collect::<Result<Vec<_>, _>>()?;
+        read.done();
+        next_version(&history)?;
+        Ok((history, answers))
     }
 
     /// `target_stream` for a handler that calls a read that fails transient, so
@@ -449,11 +482,16 @@ impl Handler<'_> {
         if rendered.is_empty() {
             return Ok(());
         }
+        let append = Operation::begin(match appends {
+            [_] => "append_to_stream_in_transaction",
+            _ => "append_to_streams_in_transaction",
+        });
         // What is written here is the append's.
         let only_reads = std::mem::take(&mut self.only_reads);
         let keys = self.owner_keys(&writes).await?;
         self.enrol(&keys).await?;
         self.insert_batch(context, &rendered).await?;
+        append.done();
         self.only_reads = only_reads;
         Ok(())
     }
@@ -469,8 +507,33 @@ impl Handler<'_> {
         let ms = clock()?;
         let now = time::iso(ms).ok_or(Error::State)?;
         let streams: Vec<_> = writes.iter().map(|(write, ..)| write.stream).collect();
-        self.run(HOLD_HEADS, &[&streams, &now]).await?;
-        let heads = self.rows(READ_HEADS, &[&streams]).await?;
+        let count: usize = writes.iter().map(|(write, ..)| write.events.len()).sum();
+        let count = i32::try_from(count).map_err(|_| Error::State)?;
+        let waking = self.wakes.unwrap_or_else(|| wakes(self.target));
+        let texts = [
+            HOLD_HEADS,
+            READ_HEADS,
+            RANDOM,
+            SHARE_APPEND,
+            INSERT,
+            MOVE_HEADS,
+            NOTIFY_ALL,
+        ];
+        let used = if waking { 7 } else { 6 };
+        let questions = self.questions(&texts[..used]).await?;
+        let [hold, read, random, share, insert, move_heads, notify @ ..] = questions.as_slice()
+        else {
+            return Err(Error::State);
+        };
+        let sent: [Asked<'_>; 3] = [
+            (hold, &[&streams, &now]),
+            (read, &[&streams]),
+            (random, &[&count]),
+        ];
+        let answers = self.ask_all(&sent).await?;
+        let [_, heads, randoms] = answers.as_slice() else {
+            return Err(Error::State);
+        };
         if heads.len() != writes.len() {
             return Err(Error::Handler);
         }
@@ -479,38 +542,21 @@ impl Handler<'_> {
                 return Err(Error::Database);
             }
         }
-        let count: usize = writes.iter().map(|(write, ..)| write.events.len()).sum();
-        let count = i32::try_from(count).map_err(|_| Error::State)?;
-        let randoms = self.rows(RANDOM, &[&count]).await?;
-        let rows = rows(writes, ms, &randoms).ok_or(Error::State)?;
+        let rows = rows(writes, ms, randoms).ok_or(Error::State)?;
         let versions = writes.iter().map(|(write, ..)| {
             let events = i64::try_from(write.events.len()).ok()?;
             write.loaded.checked_add(events)
         });
         let versions = versions.collect::<Option<Vec<_>>>().ok_or(Error::State)?;
-        let waking = self.wakes.unwrap_or_else(|| wakes(self.target));
-        let insert = self.question(INSERT).await?;
-        let move_heads = self.question(MOVE_HEADS).await?;
-        let notify = match waking {
-            true => Some(self.question(NOTIFY_ALL).await?),
-            false => None,
-        };
-
-        self.rows(SHARE_APPEND, &[&APPEND_LOCK]).await?;
-        if let Some(since) = self.append_locked {
-            since.get_or_init(Instant::now);
-        }
         let mut positions = Vec::with_capacity(rows.len());
+        let mut share = Some(share);
         for part in parts(rows.iter().map(|row| (row.size(), row.occurred.is_some()))) {
-            self.insert(context, &insert, &now, &rows[part], &mut positions)
+            let first = share.take();
+            self.insert(context, first, insert, &now, &rows[part], &mut positions)
                 .await?;
         }
-        let moved = self.tell(&move_heads, &[&streams, &versions, &now]).await?;
-        if moved != writes.len() as u64 {
-            return Err(Error::State);
-        }
-        if let Some(notify) = notify {
-            let mut wakes = Vec::with_capacity(writes.len());
+        let mut wakes = Vec::new();
+        if waking {
             let mut first = 0;
             for (write, ..) in writes {
                 let end = first + write.events.len();
@@ -527,10 +573,23 @@ impl Handler<'_> {
                 wakes.extend(wake);
                 first = end;
             }
-            if !wakes.is_empty() {
-                // Delivered only if this transaction commits.
-                self.ask(&notify, &[&wakes]).await?;
-            }
+        }
+        let moves: [&(dyn ToSql + Sync); 3] = [&streams, &versions, &now];
+        let told: [&(dyn ToSql + Sync); 1] = [&wakes];
+        let mut sent: Vec<Asked<'_>> = vec![(move_heads, &moves)];
+        // Delivered only if this transaction commits.
+        sent.extend(
+            notify
+                .iter()
+                .filter(|_| !wakes.is_empty())
+                .map(|notify| (notify, &told[..])),
+        );
+        let answers = self.ask_all(&sent).await?;
+        if answers
+            .first()
+            .is_none_or(|moved| moved.len() != writes.len())
+        {
+            return Err(Error::State);
         }
         let events = rows.into_iter().map(|row| row.id);
         self.note(events.zip(positions.iter().copied()));
@@ -538,10 +597,12 @@ impl Handler<'_> {
         Ok(())
     }
 
-    /// Stores these events and adds the position each was given.
+    /// Stores these events and adds the position each was given. `share` takes the append lock
+    /// first, which a position is assigned under.
     async fn insert(
         &self,
         context: &Context,
+        share: Option<&Question>,
         insert: &Question,
         now: &str,
         rows: &[Row<'_>],
@@ -557,35 +618,42 @@ impl Handler<'_> {
         let metadata: Vec<_> = rows.iter().map(|row| row.metadata.as_str()).collect();
         let occurred: Vec<_> = rows.iter().map(|row| row.occurred).collect();
         let audit = &context.audit;
-        let stored = self
-            .ask(
-                insert,
-                &[
-                    &audit.tenant_id,
-                    &now,
-                    &audit.performed_by_user_id,
-                    &audit.for_account_id,
-                    &context.trace_id,
-                    &context.span_id,
-                    &context.parent_span_id,
-                    &context.trace_state,
-                    &ids,
-                    &streams,
-                    &versions,
-                    &contexts,
-                    &categories,
-                    &kinds,
-                    &payloads,
-                    &metadata,
-                    &occurred,
-                ],
-            )
-            .await
-            .map_err(|error| match error {
-                // `parts` keeps those that name a time apart from those that do not.
-                Error::Handler if rows.iter().any(|row| row.occurred.is_some()) => Error::Database,
-                error => error,
-            })?;
+        let values: [&(dyn ToSql + Sync); 17] = [
+            &audit.tenant_id,
+            &now,
+            &audit.performed_by_user_id,
+            &audit.for_account_id,
+            &context.trace_id,
+            &context.span_id,
+            &context.parent_span_id,
+            &context.trace_state,
+            &ids,
+            &streams,
+            &versions,
+            &contexts,
+            &categories,
+            &kinds,
+            &payloads,
+            &metadata,
+            &occurred,
+        ];
+        self.ready().await?;
+        let lock = async {
+            if let Some(share) = share {
+                self.answer((share, &[&APPEND_LOCK])).await?;
+                if let Some(since) = self.append_locked {
+                    since.get_or_init(Instant::now);
+                }
+            }
+            Ok(())
+        };
+        // In this order: what is polled first is sent first.
+        let (locked, stored) = tokio::join!(biased; lock, self.answer((insert, &values)));
+        let stored = locked.and(stored).map_err(|error| match error {
+            // `parts` keeps those that name a time apart from those that do not.
+            Error::Handler if rows.iter().any(|row| row.occurred.is_some()) => Error::Database,
+            error => error,
+        })?;
         if stored.len() != rows.len() {
             return Err(Error::State);
         }

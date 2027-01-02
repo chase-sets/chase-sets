@@ -1,13 +1,19 @@
-# Fulfillment carrier event retry
+# Fulfillment carrier events
 
-The opt-in `native-postgres` feature runs one leased pass of
-`fulfillment.carrier-event-retry`, on the shared runner's `postgres::steps`. It tries
-the stored tracking and refund events again that found no shipment or return when they
-came, and finishes those whose request stopped halfway. It reads stored events only and
-never asks a carrier.
+The opt-in `native-postgres` feature runs leased passes of two jobs on the shared
+runner's `postgres::steps`:
 
-This crate selects nothing. A worker hands the job to its native host when
+- `fulfillment.carrier-event-retry` tries the stored tracking and refund events again
+  that found no shipment or return when they came, and finishes those whose request
+  stopped halfway. It reads stored events only and never asks a carrier.
+- `fulfillment.postage-label-void-reconciliation` follows the voids of channel order
+  labels (`../postage-operation-runner`), and then asks the carrier about
+  [refunds it never decided](#undecided-refunds).
+
+This crate selects nothing. A worker hands a job to its native host when
 `WORKER_NATIVE_JOBS` lists it, which is empty by default.
+
+Up to [Undecided Refunds](#undecided-refunds) this is about the first job.
 
 A pass takes the lease `job:fulfillment.carrier-event-retry` and claims the job's row in
 `platform_scheduled_runners`, as the worker's own runner does, so while both workers know
@@ -59,6 +65,33 @@ codes. On the event's last try `given-up-` stands before it.
 - `not-stored`: the database did not take it.
 - `given-up-no-subject-found`: the last try found no shipment and no return.
 
+## Undecided refunds
+
+The carrier tells us in a message whether it gives a voided label's money back. A message
+that never came leaves the void undecided. So three days after the carrier accepted the
+void of a shipment's label, the second job reads there how the refund stands. It never asks
+for a refund.
+
+1. It takes one void at a time, the oldest first, and claims it for a day, whatever the look
+   comes to. A void without a tenant gets its shipment's in the same statement. The void's
+   `updated_at` and generation stay, since the carrier's message matches it by them.
+2. A decision is stored as an event of its own, `refund-check:<operation>:<time>`, and
+   applied as the carrier's message would be. Once it is stored, the first job finishes what
+   stops halfway.
+3. A pass asks about 20 voids at most, begins none after its first 25 seconds, and ends
+   after three that failed. The channel labels' voids come first and begin none after ten
+   seconds, so one that EasyPost does not answer leaves time for these.
+
+A pass names a void by its operation:
+
+- after 30 days, `undecided`, `no-refund-at-carrier`, or `other-postage-account` for one of
+  another account or mode, which is not asked about;
+- when the decision could not be applied, with the result of its event, such as `unmatched`
+  or `authority-mismatch`, where the incumbent says `not-applied` and has the result as its
+  `detail`, but `quarantined` for an event that it quarantined;
+- when the carrier could not be asked, or its answer not be stored, with the codes of
+  `postage-operation-runner` or of the first job, where the incumbent says `failed`.
+
 ## Differences from the incumbent
 
 - What an event does, and that it is done, is one transaction. The incumbent stores the
@@ -70,6 +103,8 @@ codes. On the event's last try `given-up-` stands before it.
 - An event whose claim has lapsed and was taken over changes nothing.
 - A failure has a code in place of the error's name.
 - A pass that loses the database or its lease ends there.
+- The second job begins no look after 25 seconds of its pass. The incumbent asks about all
+  twenty however long the carrier takes.
 
 ## Grants
 
@@ -81,6 +116,8 @@ codes. On the event's last try `given-up-` stands before it.
   `fulfillment_return_shipment_operator_pages`; SELECT and INSERT on
   `event_store_events`; USAGE on `event_store_events_global_position_seq`; SELECT, INSERT
   and UPDATE on `event_store_streams`.
+- For the second job, INSERT on `fulfillment_postage_provider_events` too, and what
+  `postage-operation-runner` names for the label voids.
 - Control plane: SELECT, INSERT and UPDATE on `platform_scheduled_runners` beside the
   lease grants every group needs.
 
@@ -92,5 +129,7 @@ events, the events' rows, the voids, the tenant bindings and the returns' receip
 covers each kind of scan and refund, repeated events and events out of order, unknown
 shipments, when an event is due, events that fail or contradict the records,
 returns, a void that moves meanwhile, a lost claim, a lost lease, a second worker, a
-stopped process and a pass that runs out of time. `src/tests/text.rs` pins the
-incumbent's text.
+stopped process and a pass that runs out of time. The second job is in
+`deployables/platform-worker/__tests__/native-label-void-job-parity.db.test.ts`, over a
+stand-in for EasyPost. Its binary is this crate's example
+`fulfillment_postage_operation_runner_parity`. `src/tests/text.rs` pins the incumbent's text.

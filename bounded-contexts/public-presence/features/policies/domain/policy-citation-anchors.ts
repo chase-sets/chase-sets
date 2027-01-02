@@ -219,9 +219,14 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
   },
   {
     ref: `${termsSeed}#seed-schedule-call`,
-    token: 'await seedMarketplaceSalesFeeScheduleIfMissing(services, context, "2026-07-03T00:00:00.000',
+    token: "await reconcileCriticalCommercialTermsPolicies(services, context);",
   },
-  { ref: `${termsSeed}#seed-schedule`, token: "async function seedMarketplaceSalesFeeScheduleIfMissing(", after: 19 },
+  {
+    ref: `${termsSeed}#seed-schedule`,
+    token: "value: MARKETPLACE_SALES_FEE_SCHEDULE_LAUNCH_POLICY_VALUE,",
+    before: 3,
+    after: 6,
+  },
   {
     ref: `${publicPolicyValuesTests}#schedule-values`,
     token: '"commercial-terms.marketplace-sales-fee-schedule": {',
@@ -735,7 +740,7 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
   },
   {
     ref: "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts#acceptance-status-subject",
-    token: "Resolves whether a subject (user and/or account) has accepted",
+    token: "Resolves whether the paying person under this account has accepted",
     after: 1,
   },
   {

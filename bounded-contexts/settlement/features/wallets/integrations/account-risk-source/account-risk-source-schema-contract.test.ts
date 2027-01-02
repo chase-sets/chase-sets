@@ -65,14 +65,15 @@ const migrationIds = [
 // their kept-fact store to index.ts, with Payments' answer on a failed refund passed to those handlers, three
 // additive wallet read-model columns with boot expansions and a migration,
 // the prepaid items and kept funding facts tables, a retention exemption for the items, and Prepaid Balance in the
-// liability sum. The shared durable job work units gain an index of each job's open units, and their claim finds each
-// job's oldest units in a step of its own, with no schema statement changed. The shared bootstrap runs the event
+// liability sum. The shared durable job work units gain an index of each job's open units, and their claim finds the
+// oldest units of the first jobs in a step of its own, with no schema statement changed. The shared bootstrap runs the event
 // store's old table upgrades once from the ledger, drops its redundant indexes and repairs an interrupted index
 // build; no Settlement statement or its order changes.
 // An operator's release of a hold adds its tool handlers to index.ts and one unlogged table.
 // The shared bootstrap exports the migrations every context begins with and how it names a concurrent index, for the
 // export of the schema; no statement, order or boot step changes. It also drops four event indexes that no read uses,
 // in the migrations that run before Settlement's own.
+// The shared notification outbox can ask once more right before it sends a delivery; its table and indexes are unchanged.
 // Full source pins include imports, exports, every executable member and opaque expressions.
 const composedSources = {
   "bounded-contexts/settlement/index.ts": "14c9124e2f42d587e0154b20e236cc4a2742f1accb44a30bf1c9a6198841a246",
@@ -104,14 +105,14 @@ const composedSources = {
     "18c137e6be5fcd9492b53deb24631ad64542e1126e96acbc1e7a928ff8b2ddc2",
   "infrastructure/event-core-postgres/index.ts": "f573ef2f50ac4717ea37bf8098b92a3e4ece6c8405a4c794af0592a2c9111924",
   "infrastructure/event-core-postgres/schema.ts": "d3b934ec1f197f16b9ce2d2d12016b6283e25d874d46ec1bd09824d63b6ba2e0",
-  "infrastructure/notification-outbox/index.ts": "2ea55c76739c2040b55547b0a23b23d0f7de071572d61ebe518caeacb8bf778e",
+  "infrastructure/notification-outbox/index.ts": "1f9414e8cb9885fc201354294f26dc7db2392d5d5e5c0f6e27f681018a019bc4",
   "infrastructure/platform-policy/schema.ts": "144796507d5469fb3a2fece7a539081cecd200a8708b509362f00d801cc95be7",
   "infrastructure/platform-runtime/durable-job-store.ts":
     "4a517a65c40ccb3efeab77fbeb6a466d314eaede5e903cac28ee26720c54ab74",
   "infrastructure/platform-runtime/durable-job-work-units.ts":
-    "2735c6c4fcb0a25624aab21cbdac8569872f7543194faa5f1e57de21893324c1",
+    "4dd9bd78afa436559b711de7aea0743573a3ad164121a3ce832db493b6cbf5e4",
   "infrastructure/bounded-context-runtime/schema.ts":
-    "1a41e61f15316c031012a8fc8013b47a323af1ead29c92388a976a82e768b845",
+    "06816203a754d28d776f905e1e649a7da3f31c451cfee5db332ba021b9b2e08e",
 } as const;
 
 function declarations(text: string) {

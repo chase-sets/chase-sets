@@ -254,19 +254,31 @@ export async function loadInventoryStockHolds(input: {
   let cursor = "";
   let expectedTotal: number | undefined;
   for (;;) {
-    // DISTINCT enumerates streams only. No event, terminal or quantity is
+    // UNION enumerates each stream once. No event, terminal or quantity is
     // removed from the complete history subsequently folded for each stream.
+    // Each part has partial indexes of its own (read-model/schema.ts of holds).
+    // Only the last one looks at the Holds of other items, and it compares
+    // two small indexes. It looks at an event only until the table is vacuumed.
     const result = await input.db.query<HoldStreamRow>(
       `WITH candidates AS (
-         SELECT DISTINCT stream_id FROM event_store_events
+         SELECT stream_id FROM event_store_events
          WHERE tenant_id = $1 AND stream_context_name = 'inventory'
            AND stream_category = 'inventory.hold'
-           AND (payload ->> 'itemId' = $3 OR
-             NOT EXISTS (SELECT 1 FROM event_store_events AS placement
-               WHERE placement.stream_id = event_store_events.stream_id
-                 AND placement.event_type = 'inventory.hold.placed') OR
-             (payload ->> 'accountId' = $2 AND event_type = 'inventory.hold.placed'
-               AND NOT (payload ? 'itemId')))
+           AND payload ->> 'itemId' = $3
+         UNION
+         SELECT stream_id FROM event_store_events
+         WHERE tenant_id = $1 AND stream_context_name = 'inventory'
+           AND stream_category = 'inventory.hold'
+           AND payload ->> 'accountId' = $2 AND event_type = 'inventory.hold.placed'
+           AND NOT (payload ? 'itemId')
+         UNION
+         SELECT stream_id FROM event_store_events
+         WHERE tenant_id = $1 AND stream_context_name = 'inventory'
+           AND stream_category = 'inventory.hold'
+           AND event_type <> 'inventory.hold.placed'
+           AND NOT EXISTS (SELECT 1 FROM event_store_events AS placement
+             WHERE placement.stream_id = event_store_events.stream_id
+               AND placement.event_type = 'inventory.hold.placed')
        ), counted AS (SELECT stream_id, COUNT(*) OVER () AS total FROM candidates)
        SELECT counted.stream_id, total, stream.current_version FROM counted
        LEFT JOIN event_store_streams AS stream ON stream.stream_id = counted.stream_id

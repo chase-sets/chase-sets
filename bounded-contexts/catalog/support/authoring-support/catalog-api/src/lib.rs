@@ -21,10 +21,14 @@ mod components;
 mod contents;
 pub mod counts;
 mod coverage;
+pub mod creating;
 pub mod dates;
 mod dimensions;
 mod discoveries;
 mod fields;
+pub mod first_contents;
+pub mod first_profiles;
+pub mod first_records;
 mod held;
 mod impact;
 mod import_changes;
@@ -40,7 +44,7 @@ mod lines;
 mod mappings;
 mod measure_impact;
 mod measure_sent;
-mod measures;
+pub mod measures;
 mod observation;
 mod observations;
 mod order;
@@ -59,16 +63,17 @@ mod reviews;
 mod revised;
 mod routes;
 mod schedule;
+mod scope_promotion;
 mod scope_states;
 mod scopes;
 mod sent;
+mod set_imports;
 mod structure;
 mod table;
 mod templates;
 mod text;
 mod uses;
 
-pub use review_jobs::{BOUND, SEND_WINDOW};
 pub use routes::{CONTEXT, PROJECTIONS};
 
 /// What a job of Catalog that writes items and reference data without a request decides with.
@@ -96,22 +101,24 @@ pub mod requests {
         authoring::told as authoring_model,
         batches::{
             add as add_batch, completed as completed_batch, importing_again,
-            lock as lock_importing_again,
+            lock as lock_importing_again, lock_ledger, overlap as batch_overlap,
+            under_way as batch_under_way,
         },
         command::not_stored,
         impact::{Scope, Use},
-        imports::{
-            active as active_imports, reapplying, recent as recent_imports, run as sync_run,
-        },
+        import_changes::UNSUPPORTED,
+        imports::{active as active_imports, recent as recent_imports, run as sync_run, under_way},
         item::is_truthy,
         observations::{candidates, list as observations, promotion_outcome},
         profile::{IMPORT, Selector, Unit, Version, stored_mapping},
         profile_rules::{FLOWS, Fault, contract_faults},
         profiles::{Named, activate, all as profile_reviews, references},
-        review_jobs::{Asked, Reapplied, named, promote, scope},
+        queue::context as job_context,
+        review_jobs::{Asked, Reapplied, import, named, promote, scope},
         schedule::list as refresh_schedules,
+        scope_states::read as sync_scope,
         scopes::{NOT_FOUND as NO_SCOPE_RECORD, one as scope_record},
-        sent::{any, id},
+        sent::{any, id, without_nul},
     };
 }
 

@@ -10,7 +10,8 @@ mod clock;
 mod deferred;
 mod handler;
 mod later;
-pub use handler::{Cursor, Handler};
+pub mod rewrite;
+pub use handler::{Cursor, Handler, Read, Sent};
 pub use source::Audit;
 
 /// The database that holds the request terminals of the owner keys a
@@ -76,15 +77,20 @@ pub trait Projection {
     /// projection (`Error::Waiting`) or has blocked its stream, does not hold back the
     /// ones after it. Every member of the group says the same.
     const INDEPENDENT: bool = false;
+    /// `leaves` is asked about the page's next event whatever its stream, unless that
+    /// stream is blocked. What is left then has to be kept by the projection, and the
+    /// next event's handler does all of it, also when it has nothing to do with its own.
+    const LEAVES_ACROSS_STREAMS: bool = false;
     fn apply(
         &self,
         handler: &mut Handler<'_>,
         event: &Fact,
     ) -> impl Future<Output = Result<(), Error>>;
     /// Whether `event`'s handler may leave work to `next` (`Handler::may_leave`), its
-    /// stream's next event, which the same transaction applies right after it or not at
-    /// all. Nobody else ever sees the state between the two. `next`'s handler does
-    /// whatever was left, and finds the events that left it in `Handler::left`.
+    /// stream's next event (or see `LEAVES_ACROSS_STREAMS`), which the same transaction
+    /// applies right after it or not at all. Nobody else ever sees the state between the
+    /// two. `next`'s handler does whatever was left, and finds the events that left it in
+    /// `Handler::left`.
     /// Each event keeps its own ledger row, and a rejection is recorded for the event
     /// it belongs to: when `next` cannot answer for one before it, its handler returns
     /// a transient error, and the page's events run again one by one. Never for a

@@ -22,6 +22,7 @@ import {
   servicesOf,
   until,
 } from "../../source-observations/api/bulk-review-jobs-native-runner-parity.test-support";
+import { PENDING } from "../../source-observations/api/integration-jobs-native-runner-parity.test-support";
 import { createCatalogProviderIntegrationProfileVersionStore } from "../../source-observations/api/provider-integration-profile-store";
 import {
   BATCHES,
@@ -138,7 +139,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await native.query(`GRANT SELECT,UPDATE ON ${BATCHES},${UNITS} TO ${roles[0]};
         GRANT SELECT,INSERT,UPDATE ON ${JOBS},${STATE} TO ${roles[0]};
         GRANT SELECT,INSERT ON ${[JOB_EVENTS, ...LINKS].join()} TO ${roles[0]};
-        GRANT SELECT,INSERT,UPDATE ON ${REQUESTS} TO ${roles[0]};
+        GRANT SELECT,INSERT,UPDATE ON ${REQUESTS},catalog_source_observation_integration_work_units TO ${roles[0]};
         GRANT SELECT,UPDATE ON ${PARTS} TO ${roles[0]};
         GRANT SELECT,INSERT,UPDATE,DELETE ON ${LEASES} TO ${roles[0]};
         GRANT SELECT ON catalog_provider_integration_profile_versions,catalog_provider_scope_mappings,catalog_merge_candidates,${[SETS, RECORDS, ...PAID]}
@@ -174,7 +175,7 @@ async function withProbe(
         }).toString();
         return u.href;
       });
-      await work(({ owner = WORKER, variables = {} } = {}): Pass => {
+      await work(({ owner = WORKER, variables = {}, lane } = {}): Pass => {
         const proc = spawn(config.binary, [], {
           env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
           stdio: ["pipe", "pipe", "ignore"],
@@ -191,7 +192,7 @@ async function withProbe(
         proc.stdin.on("error", () => {});
         const set = { NODE_ENV: process.env.NODE_ENV, DEPLOYMENT_ENVIRONMENT: process.env.DEPLOYMENT_ENVIRONMENT };
         const given = { target, control, marker: config.marker, interval: 1, owner };
-        proc.stdin.end(JSON.stringify({ ...given, variables: { ...set, ...variables } }));
+        proc.stdin.end(JSON.stringify({ ...given, lane, variables: { ...set, ...variables } }));
         return {
           receipt: async () => {
             if (!(await done)) throw new Error("scope sync batch runner exited without receipt");
@@ -337,7 +338,20 @@ it.skipIf(!config)(
       const incumbent = servicesOf(inc);
       const turn = (services = incumbent, claimOwnerId = WORKER) =>
         services.scopeSyncBatches.processNextScopeSyncBatch({ claimOwnerId, claimTtlMs: TTL });
-      await withProbe(config, passwords, async (start) => {
+      await withProbe(config, passwords, async (begin) => {
+        /** A pass that does something is one that the worker would have asked for. */
+        const start: Start = (input) => {
+          const begun = all(native, PENDING).then((found) => ({ waited: found.length > 0, pass: begin(input) }));
+          return {
+            receipt: async () => {
+              const { waited, pass } = await begun;
+              const receipt = await pass.receipt();
+              if (/^ran [1-9]/u.test(receipt)) expect(waited, receipt).toBe(true);
+              return receipt;
+            },
+            crash: async () => (await begun).pass.crash(),
+          };
+        };
         const pass = () => start().receipt();
         const note = (label: string, line: string) => receipts.push(label + "=" + line);
         const both = [native, inc] as const;
@@ -353,6 +367,7 @@ it.skipIf(!config)(
         };
 
         // An idle turn.
+        expect(await all(native, PENDING)).toEqual([]);
         note("a-idle", await pass());
 
         // One run of each end, alone in its batch.
@@ -451,7 +466,10 @@ it.skipIf(!config)(
 
         // A database that refuses ends the pass and not the scope.
         await given([native], "hindered", [whole]);
-        await native.query(`REVOKE UPDATE ON ${BATCHES} FROM ${roles[0]}`);
+        // One column is enough to lock the batch, which comes before the scope is taken.
+        await native.query(
+          `REVOKE UPDATE ON ${BATCHES} FROM ${roles[0]};GRANT UPDATE(batch_id) ON ${BATCHES} TO ${roles[0]}`,
+        );
         note("d-refused", await pass());
         note("d-refused-says", await said(native, "hindered"));
         await native.query(
@@ -746,6 +764,12 @@ it.skipIf(!config)(
       "p-by-id=ran 1 0 wakes 5 | job#1 completed: mtgjson set asked job#2, mtgjson single-card asked job#3, scryfall single-card asked job#4, tcgplayer sealed-product asked job#5",
       "p-by-id-set=running told | scope_tsp running job#1 1",
       "p-by-id-requests=job#5 extension-sealed-products queued queued line 1 of job#1 waits 2061 Time Spiral",
+      "p-typed=ran 1 0 wakes 5 | job#1 completed: mtgjson set asked job#2, mtgjson single-card asked job#3, scryfall single-card asked job#4, tcgplayer sealed-product asked job#5",
+      "p-typed-set=running told | scope_tsp running job#1 1",
+      "p-typed-requests=job#5 extension-sealed-products queued queued line 1 of job#1 waits 2061 Time Spiral",
+      "p-from-page=ran 1 0 wakes 5 | job#1 completed: mtgjson set asked job#2, mtgjson single-card asked job#3, scryfall single-card asked job#4, tcgplayer sealed-product asked job#5",
+      "p-from-page-set=running told | scope_tsp running job#1 1",
+      "p-from-page-requests=job#5 extension-sealed-products queued queued line 1 of job#1 waits 2061 Time Spiral",
       "p-unlisted=ran 1 0 wakes 4 | job#1 completed: mtgjson set asked job#2, mtgjson single-card asked job#3, scryfall single-card asked job#4",
       "p-unlisted-set=running told | scope_tsp running job#1 1",
       "p-unlisted-requests=none",
@@ -789,6 +813,30 @@ it.skipIf(!config)(
       "p-cards-again=ran 1 0 wakes 2 | job#4 completed: tcgplayer single-card asked job#5, ygoprodeck single-card skipped job#3",
       "p-cards-again-again=running told | scope_lob running job#4 1",
       "p-cards-again-requests=job#2 extension-sealed-products completed completed line 2 of job#1 closed 77 Legend of Blue Eyes, job#5 extension-sealed-products queued queued line 2 of job#4 waits 77 Legend of Blue Eyes",
+      "p-two-units=ran 1 0 wakes 4 | job#1 completed: tcgdex single-card asked job#2, tcgplayer sealed-product asked job#3, tcgplayer single-card asked job#4",
+      "p-two-units-two=running told | scope_df running job#1 1",
+      "p-two-units-requests=job#3 extension-sealed-products queued queued line 3 of job#1 waits 1411 Dragon Frontiers, job#4 extension-sealed-products queued queued line 3 of job#1 waits 1411 Dragon Frontiers",
+      "p-two-units-one-answered=ran 1 0 wakes 0 | job#1 completed: tcgdex single-card asked job#2, tcgplayer sealed-product asked job#3, tcgplayer single-card asked job#4",
+      "p-two-units-one-answered-two=running told | scope_df running job#1 1 scope-sync-worker until 2 min",
+      "p-two-units-one-answered-requests=job#3 extension-sealed-products completed completed line 3 of job#1 closed 1411 Dragon Frontiers, job#4 extension-sealed-products queued queued line 3 of job#1 waits 1411 Dragon Frontiers",
+      "p-two-units-answered=ran 1 1 wakes 0 | job#1 completed: tcgdex single-card asked job#2, tcgplayer sealed-product asked job#3, tcgplayer single-card asked job#4",
+      "p-two-units-answered-two=completed ended told | scope_df completed job#1 1 ended",
+      "p-two-units-answered-requests=job#3 extension-sealed-products completed completed line 3 of job#1 closed 1411 Dragon Frontiers, job#4 extension-sealed-products completed completed line 3 of job#1 closed 1411 Dragon Frontiers",
+      "p-two-units-asked=ran 1 0 wakes 4 | job#1 completed: tcgdex single-card asked job#2, tcgplayer sealed-product asked job#3, tcgplayer single-card asked job#4",
+      "p-two-units-asked-two=running told | scope_df running job#1 1",
+      "p-two-units-asked-requests=job#3 extension-sealed-products queued queued line 3 of job#1 waits 1411 Dragon Frontiers, job#4 extension-sealed-products queued queued line 3 of job#1 waits 1411 Dragon Frontiers",
+      "p-two-units-one-asked=ran 1 0 wakes 1 | job#1 completed: tcgdex single-card asked job#2, tcgplayer sealed-product asked job#3, tcgplayer single-card asked job#4",
+      "p-two-units-one-asked-two=running told | scope_df running job#1 1",
+      "p-two-units-one-asked-requests=job#3 extension-sealed-products queued queued line 3 of job#1 waits 1411 Dragon Frontiers, job#4 extension-sealed-products queued queued line 3 of job#1 waits 1411 Dragon Frontiers",
+      "p-two-units-both-asked=ran 1 0 wakes 0 | job#1 completed: tcgdex single-card asked job#2, tcgplayer sealed-product asked job#3, tcgplayer single-card asked job#4",
+      "p-two-units-both-asked-two=running told | scope_df running job#1 1",
+      "p-two-units-both-asked-requests=job#3 extension-sealed-products queued queued line 3 of job#1 waits 1411 Dragon Frontiers, job#4 extension-sealed-products queued queued line 3 of job#1 waits 1411 Dragon Frontiers",
+      "p-one-for-both=ran 1 0 wakes 4 | job#1 completed: tcgdex single-card asked job#2, tcgplayer sealed-product asked job#3, tcgplayer single-card asked job#4",
+      "p-one-for-both-two=running told | scope_df running job#1 1",
+      "p-one-for-both-requests=job#3 extension-sealed-products queued queued line 3 of job#1 waits 1411 Dragon Frontiers, job#4 extension-sealed-products queued queued line 3 of job#1 waits 1411 Dragon Frontiers",
+      "p-one-for-both-answered=ran 1 1 wakes 0 | job#1 completed: tcgdex single-card asked job#2, tcgplayer sealed-product asked job#3, tcgplayer single-card asked job#3",
+      "p-one-for-both-answered-two=failed ended told | scope_df failed job#1 1 Scope Sync Run ended partial: tcgplayer / tcgplayer:pokemon:single-card:source-observation-import (failed). ended",
+      "p-one-for-both-answered-requests=job#3 extension-sealed-products completed completed line 3 of job#1 closed 1411 Dragon Frontiers, job#4 extension-sealed-products completed completed line 3 of job#1 closed 1411 Dragon Frontiers",
       "q-draft=ran 1 1 wakes 0 | no run",
       "q-draft-refused=failed ended told | scope_magic failed 1 Set-name discovery requires an active Catalog scope. ended",
       "q-draft-requests=none",
@@ -829,6 +877,10 @@ it.skipIf(!config)(
       "$-tried-tried=running told | scope_op running job#1 1",
       "$-tried-again=ran 1 1 wakes 1 | job#3 failed This import takes 2 Scrydex requests. The batch may make 3 and has used 2.: scrydex single-card refused This import takes 2 Scrydex requests. The batch may make 3 and has used 2.",
       "$-tried-again-tried=failed ended told | scope_op failed job#3 2 This import takes 2 Scrydex requests. The batch may make 3 and has used 2. ended",
+      "$-went-on=ran 1 0 wakes 2 | job#1 completed: scrydex single-card asked job#2",
+      "$-went-on-went=running told | scope_op running job#1 1",
+      "$-left-open=ran 1 0 wakes 0 | job#1 queued: none",
+      "$-left-open-went=running told | scope_op running job#1 1",
       "$-refused=ran 1 1 wakes 1 | job#1 failed This import takes 2 Scrydex requests. The batch may make 1 and has used 0.: scrydex single-card refused This import takes 2 Scrydex requests. The batch may make 1 and has used 0.",
       "$-refused-guarded=queued told | scope_op failed job#1 1 This import takes 2 Scrydex requests. The batch may make 1 and has used 0. ended, scope_oq queued 0",
       "$-refused-next=ran 1 0 wakes 2 | job#2 completed: scrydex single-card asked job#3",
@@ -878,6 +930,17 @@ it.skipIf(!config)(
       "y-fifth-one=failed ended told | scope_tsp failed 5 Scope Sync Run could not be advanced. ended",
       "z-cancelled=ran 1 0 | job#1 completed: mtgjson set asked job#2, mtgjson single-card asked job#3, scryfall single-card asked job#4",
       "z-cancelled-one=cancelled ended told | scope_tsp cancelled job#1 1 ended",
+      "z-cancelled-paid=ran 1 0 | job#1 completed: scrydex single-card asked job#2",
+      "z-cancelled-paid-one=cancelled ended told | scope_op cancelled job#1 1 ended",
+      "z-cancelled-paid-import=failed Operator cancelled provider import job.",
+      "q-lane=ran 4 2 | job#1 completed: mtgjson single-card asked job#2, scryfall single-card asked job#3",
+      "q-lane-one=running told | scope_tsp running job#1 1 scope-sync-worker until 2 min",
+      "q-lane-import=completed 1 | asked 2",
+      "q-lane-import=completed 1 | asked 2",
+      "q-lane-disabled=ran 1 0 | job#1 completed: mtgjson single-card asked job#2, scryfall single-card asked job#3",
+      "q-lane-disabled-one=running told | scope_tsp running job#1 1",
+      "q-lane-disabled-import=queued 0 | asked 0",
+      "q-lane-disabled-import=queued 0 | asked 0",
     ]);
   },
   900_000,

@@ -1,6 +1,8 @@
 import { describeParity } from "./native-parity/spec";
 
 const session = () => import("./native-parity/operator-session");
+const requests = () => import("./native-parity/operator-requests");
+const setNames = () => import("./native-parity/operator-set-names");
 
 describeParity(
   "the native host keeps the grant of the operators' extension as the TypeScript API does",
@@ -16,6 +18,15 @@ describeParity(
     "a turn that does not come": async () => (await session()).waits,
     "a write that fails": async () => (await session()).failures,
     "how often one may ask": async () => (await session()).limits,
+    "who asks what to look at": async () => (await requests()).askers,
+    "what the extension is asked for": async () => (await requests()).turns,
+    "what is not wanted any more": async () => (await requests()).stale,
+    "whose grant it is": async () => (await requests()).owners,
+    "a question whose answer is lost": async () => (await requests()).losses,
+    "who sends sets, and what is a list of them": async () => (await setNames()).senders,
+    "sets nobody asked for": async () => (await setNames()).lists,
+    "what answers a request": async () => (await setNames()).answers,
+    "sets that cannot be kept": async () => (await setNames()).unkept,
     "what is left to the TypeScript API": async () => (await session()).relayed,
     logs: async () => (await session()).logs,
   },

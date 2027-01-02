@@ -1,16 +1,18 @@
 //! The schedule: with it the host polls, admits and recovers the groups the worker names
 //! instead of being asked for each pass (see the crate `chase-sets-projection-schedule`).
 //! Its socket takes two lines. `schedule.run`, then a JSON line for each group and one
-//! that starts them: the groups are scheduled until the worker sends another line or
-//! hangs up, and what happens to them is told as JSON lines meanwhile. `schedule.hold
-//! <group>`: the schedule leaves that group alone while the connection is open, so that a
-//! pass the worker asks for itself never meets a scheduled one. A third, `jobs.run`, starts
-//! the schedule of the host's jobs (see `job_schedule`).
+//! that starts them: the groups are scheduled until the worker sends `stop` or hangs up,
+//! and what happens to them is told as JSON lines meanwhile. The worker may tell of an event
+//! with `look <context>`, which only hurries the next look there. `schedule.hold <group>`:
+//! the schedule leaves that group alone while the connection is open, so that a pass the
+//! worker asks for itself never meets a scheduled one. A third, `jobs.run`, starts the
+//! schedule of the host's jobs (see `job_schedule`).
 //!
 //! A scheduled pass is a request to the group's own socket like any other, so one place
 //! decides what runs, and a pass that ends uncertainly retires the host as ever.
 use crate::guard::Told;
 use crate::job_schedule::JobSchedule;
+use crate::operator::{Asked as Target, Verbs};
 use crate::reach::Refused;
 use crate::{Accept, IO_LIMIT, read_frame, wait_stop};
 use chase_sets_projection_runner::Replay;
@@ -19,7 +21,7 @@ use chase_sets_projection_schedule::{
     decide::{Group, Member, Reset},
     places::{Places, Share},
     postgres::Databases,
-    schedule::{Event, Gate, Host, RunReply, Scheduled, StepReply, schedule},
+    schedule::{Beside, Event, Gate, Host, Looks, RunReply, Scheduled, StepReply, schedule},
     wire::{self, Asked},
 };
 use std::{
@@ -56,6 +58,8 @@ pub struct Hosted<'a> {
     path: &'a Path,
     run: &'static str,
     recover: &'static str,
+    /// What its socket takes that only an operator brings about.
+    pub on_request: Verbs,
     attested: Arc<str>,
     group: Group,
     /// Every context its passes open a session on.
@@ -66,12 +70,12 @@ pub struct Hosted<'a> {
 }
 
 impl<'a> Hosted<'a> {
-    /// `verbs`: of a pass and of a recovery step. `further`: the contexts it opens beyond
+    /// `verbs`: of a pass, of a recovery step, of an operator's rebuild and of their retry. `further`: the contexts it opens beyond
     /// its sources and target. None for a group without a subscription.
     pub fn new(
         name: &'static str,
         path: &'a Path,
-        verbs: [&'static str; 2],
+        verbs: [&'static str; 4],
         attested: Arc<str>,
         replays: &[&'static Replay],
         further: impl IntoIterator<Item = &'static str>,
@@ -79,12 +83,13 @@ impl<'a> Hosted<'a> {
         let first = replays.first()?;
         let sources = replays.iter().map(|replay| replay.source);
         let tables: Vec<_> = [first.target].into_iter().chain(further).collect();
-        let [run, recover] = verbs;
+        let [run, recover, rebuild, retry] = verbs;
         Some(Self {
             name,
             path,
             run,
             recover,
+            on_request: Verbs { rebuild, retry },
             attested,
             group: Group {
                 context: first.target,
@@ -131,6 +136,14 @@ impl<'a> Hosted<'a> {
 
     pub fn runner_name(&self) -> String {
         self.group.runner_name()
+    }
+
+    pub fn path(&self) -> &Path {
+        self.path
+    }
+
+    pub fn attested(&self) -> &str {
+        &self.attested
     }
 }
 
@@ -181,13 +194,15 @@ pub struct Scheduler<'a> {
     places: &'a Places,
     told: &'a Told,
     pub jobs: JobSchedule<'a>,
+    /// What the running schedule is told of its sources.
+    looks: Looks,
     running: Cell<bool>,
     /// The contexts the running schedule could not read when it last looked.
     unread: RefCell<Vec<&'static str>>,
 }
 
 /// The groups by index, as they are scheduled, and how often to look at them.
-type Named = (Vec<usize>, Vec<Scheduled>, Duration);
+type Named = (Vec<usize>, Vec<Scheduled>, Duration, Beside);
 
 type Connection<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
 
@@ -210,6 +225,7 @@ impl<'a> Scheduler<'a> {
             places,
             told,
             jobs,
+            looks: Looks::default(),
             running: Cell::new(false),
             unread: RefCell::default(),
         }
@@ -306,6 +322,59 @@ impl<'a> Scheduler<'a> {
         let _ = timeout(IO_LIMIT, write.shutdown()).await;
     }
 
+    /// The groups, as these lines name them to the schedule. None when it would refuse one.
+    pub async fn groups(&self, lines: &str) -> Option<Vec<(usize, Scheduled)>> {
+        let (selected, scheduled, ..) = self.named(&mut lines.as_bytes()).await.ok()?;
+        Some(selected.into_iter().zip(scheduled).collect())
+    }
+
+    /// One of them, as an operator's request reaches it.
+    pub fn target<'t>(&'t self, i: usize, group: &'t Group) -> Target<'t> {
+        Target {
+            hosted: &self.hosted[i],
+            group,
+            gate: &self.gates[i],
+        }
+    }
+
+    pub fn names(&self) -> Vec<&'static str> {
+        self.hosted.iter().map(|hosted| hosted.name).collect()
+    }
+
+    /// Looks at a source at once if a schedule is under way.
+    pub fn look(&self, source: &str) {
+        self.looks.look_now(source);
+    }
+
+    pub fn databases(&self) -> &Databases<'a> {
+        &self.databases
+    }
+
+    /// A schedule that this process starts itself, by the lines a worker would send to the socket,
+    /// and what it answers, line by line. It ends after `stopping`, or when it was refused.
+    pub async fn driven(
+        &self,
+        verb: &str,
+        lines: &str,
+        stopping: watch::Receiver<bool>,
+        mut told: impl FnMut(&str),
+    ) {
+        let (near, far) = tokio::io::duplex(LINE_LIMIT as usize);
+        let (read, write) = tokio::io::split(far);
+        let answering = self.answer(BufReader::new(read), write, stopping);
+        let asking = async {
+            let (read, mut write) = tokio::io::split(near);
+            let request = format!("{verb} {}{lines}", self.attested);
+            // One that is refused before all is written still says why.
+            let _ = write.write_all(request.as_bytes()).await;
+            let mut read = BufReader::new(read);
+            while let Some(line) = line(&mut read).await {
+                told(&line);
+            }
+        };
+        tokio::join!(answering, asking);
+    }
+
     /// Keeps the schedule away from a group until the worker hangs up. `busy`: a recovery
     /// is under way, which can take many turns, or one of its databases does not answer.
     async fn hold(
@@ -343,7 +412,7 @@ impl<'a> Scheduler<'a> {
         stopping: watch::Receiver<bool>,
     ) {
         let named = timeout(NAMING_LIMIT, self.named(&mut read)).await;
-        let (selected, scheduled, poll) = match named {
+        let (selected, scheduled, poll, beside) = match named {
             Ok(Ok(named)) => named,
             Ok(Err(Some(group))) => {
                 tell(write, &format!("refused {group}\n")).await;
@@ -369,7 +438,7 @@ impl<'a> Scheduler<'a> {
         let gone = Notify::new();
         let stop = async {
             tokio::select! {
-                _ = line(&mut read) => {}
+                () = self.listen(&mut read) => {}
                 () = wait_stop(stopping) => {}
                 () = gone.notified() => {}
             }
@@ -388,7 +457,9 @@ impl<'a> Scheduler<'a> {
                 // First, so that the worker knows which refuse before anything else.
                 biased;
                 () = self.tell_refused() => {}
-                () = schedule(&scheduled, &gates, &self.databases, &turns, poll, stop) => {}
+                () = schedule(
+                    &scheduled, &gates, &self.databases, &turns, poll, beside, &self.looks, stop,
+                ) => {}
             }
             self.told.close();
         };
@@ -405,6 +476,16 @@ impl<'a> Scheduler<'a> {
             }
         };
         tokio::join!(scheduling, telling);
+    }
+
+    /// Passes on what the worker tells of its sources, until it says anything else or hangs up.
+    async fn listen(&self, read: &mut (impl AsyncBufRead + Unpin)) {
+        while let Some(line) = line(read).await {
+            let Some(source) = line.strip_prefix("look ") else {
+                return;
+            };
+            self.looks.look_now(source);
+        }
     }
 
     /// Tells which contexts refuse, now and whenever that changes. Never ends by itself.
@@ -430,9 +511,10 @@ impl<'a> Scheduler<'a> {
                 Asked::Start { poll, beside } => {
                     for (i, scheduled) in selected.iter().zip(&mut scheduled) {
                         let share = || self.hosted[*i].share(self.hosted);
-                        scheduled.share = beside.then(share).flatten();
+                        let shares = beside != Beside::None;
+                        scheduled.share = shares.then(share).flatten();
                     }
-                    return Ok((selected, scheduled, poll));
+                    return Ok((selected, scheduled, poll, beside));
                 }
                 Asked::Group {
                     name,
@@ -502,7 +584,7 @@ impl Turns<'_> {
     /// Asks the group's socket, and tells that its turn began and ended.
     async fn ask(&self, group: usize, verb: &str) -> Result<String, Cause> {
         let hosted = self.hosted[group];
-        self.places.share(hosted.name, self.shares[group].as_ref());
+        self.places.asks(hosted.name, self.shares[group].as_ref());
         self.told.line(wire::turn(hosted.name, false));
         let reply = ask(hosted.path, verb, &hosted.attested).await;
         self.told.line(wire::turn(hosted.name, true));

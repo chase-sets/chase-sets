@@ -18,6 +18,7 @@ use crate::{
     offer_changes::{self, admit, earlier, hash, history, incomplete, refused},
     offer_policies::{self, Policy},
     offers::{self, MISSING},
+    outside::Outside,
     photos, policy_changes,
     previews::{self, Terms},
     recovery::{self, Unproven},
@@ -116,6 +117,7 @@ pub struct Market<'a> {
     pub terms: &'a Terms,
     /// Ordering's, where an order takes its place.
     pub orders: &'a Pool,
+    pub outside: &'a Outside,
 }
 
 /// `GET /account/offers/matches/{id}/terms-preview`
@@ -227,18 +229,18 @@ fn known(id: &str, listing: &str) -> Result<(), Stop> {
 }
 
 /// What a seller asks for.
-#[derive(Debug, PartialEq)]
-struct Asked {
-    id: String,
-    listing: String,
+#[derive(Debug, Default, PartialEq)]
+pub struct Asked {
+    pub id: String,
+    pub listing: String,
     /// Of the fee the seller was shown.
-    fingerprint: Option<String>,
-    name: String,
-    hash: Option<String>,
-    batch: Option<String>,
-    size: Option<f64>,
+    pub fingerprint: Option<String>,
+    pub name: String,
+    pub hash: Option<String>,
+    pub batch: Option<String>,
+    pub size: Option<f64>,
     /// The offers of the batch, each with its listing.
-    offers: Vec<(String, String)>,
+    pub offers: Vec<(String, String)>,
 }
 
 impl Asked {
@@ -341,7 +343,8 @@ pub async fn accept(
         Ok(body) => body,
         Err(refused) => return Ok(refused),
     };
-    match accepted(market, maker, id, &body).await {
+    let made = async { accepted(market, maker, Asked::read(id, &body)?).await };
+    match made.await {
         Ok(done) => Ok(Answer::new(StatusCode::CREATED, answered(&done))),
         Err(stop) => refused(stop),
     }
@@ -360,9 +363,8 @@ pub async fn stored_of(
 }
 
 /// `acceptOffer`
-async fn accepted(market: Market<'_>, maker: &Maker, id: &str, body: &Value) -> Result<Done, Stop> {
+pub async fn accepted(market: Market<'_>, maker: &Maker, asked: Asked) -> Result<Done, Stop> {
     let (db, seller) = (market.db, maker.account());
-    let asked = Asked::read(id, body)?;
     known(&asked.id, &asked.listing)?;
     let attempt = asked.attempt(seller)?;
     if let Some(first) = earlier(db, maker, &attempt).await? {
@@ -416,6 +418,14 @@ async fn accepted(market: Market<'_>, maker: &Maker, id: &str, body: &Value) -> 
         return Err(Stop::Refused(
             "Seller does not have enough active supply to accept this offer.",
         ));
+    }
+    match market.outside.sells(seller, &listing.item).await {
+        Ok(false) => {}
+        Ok(true) => return Err(not_eligible(&asked.listing)),
+        Err(failed) => {
+            tracing::error!("whether an item is listed elsewhere: {}", failed.0);
+            return Err(unavailable());
+        }
     }
 
     let at = now();
@@ -479,9 +489,7 @@ async fn accepted(market: Market<'_>, maker: &Maker, id: &str, body: &Value) -> 
         Err(_) => {
             // It may be there although the answer was lost.
             give_back(market.orders, &place).await;
-            let words = "We can't accept offers right now. Try again in a few minutes.";
-            let code = "offer_order_admission_unavailable";
-            return Err(unready(code, words, json!({})));
+            return Err(unavailable());
         }
     }
 
@@ -673,6 +681,12 @@ fn unready(code: &str, words: &str, details: Value) -> Stop {
         _ => StatusCode::CONFLICT,
     };
     Stop::Told(Box::new(Answer::new(status, json!({ "error": error }))))
+}
+
+/// Nothing was accepted, and the same may be sent again.
+fn unavailable() -> Stop {
+    let words = "We can't accept offers right now. Try again in a few minutes.";
+    unready("offer_order_admission_unavailable", words, json!({}))
 }
 
 fn not_open(status: &str) -> Stop {

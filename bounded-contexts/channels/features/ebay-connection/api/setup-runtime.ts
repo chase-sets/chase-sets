@@ -1,3 +1,4 @@
+import { recordCommittedEvents, runWithEventCommitMetadata } from "@chase-sets/event-core/consistency";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { parseIsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
@@ -204,7 +205,7 @@ export function createEbaySellerSetupRuntime(deps: {
     },
     async select(target: Target, value: unknown, context: EventStoreContext) {
       const { command, requested, unseen } = await createRequested(target, parseSetupCommand(value));
-      return epochs.transaction([`connection/${target.connectionId}`], (db: PgQueryable) =>
+      const save = (db: PgQueryable) =>
         deps.ebayConnection.withSellerSetupCredential(
           target,
           async (_db, envelope, material) => {
@@ -302,11 +303,17 @@ export function createEbaySellerSetupRuntime(deps: {
             if (command.expectedSetupGeneration > 0) {
               await checkNewSetup(target, db, envelope, context, deps.censusLimits);
             }
-            return { selection, status: result.state.status };
+            return { answer: { selection, status: result.state.status }, storedEvents: result.storedEvents };
           },
           db,
-        ),
+        );
+      // The command handler records its events when it appends them, here before the commit. A caller waits for the
+      // events an answer names, so they are kept from it until the transaction has stored them.
+      const { answer, storedEvents } = await epochs.transaction([`connection/${target.connectionId}`], (db) =>
+        runWithEventCommitMetadata(() => save(db)),
       );
+      recordCommittedEvents(storedEvents, "channels");
+      return answer;
     },
   };
 }

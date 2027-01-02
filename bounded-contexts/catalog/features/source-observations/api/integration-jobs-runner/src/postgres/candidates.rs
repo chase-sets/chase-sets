@@ -11,7 +11,7 @@ use crate::candidates::{
 };
 use crate::record;
 use chase_sets_catalog_bulk_review_jobs_runner::promotion::{
-    Correction, Entry, Refusal, item,
+    By, Correction, Entry, Refusal, item,
     source::{self, Revision},
     text,
 };
@@ -158,7 +158,7 @@ async fn places(claim: &mut Claim<'_, '_>, rows: &[&Row]) -> Result<(Units, Vec<
     let read = async |held: &mut Held<'_, '_>| {
         let mut units = Units::default();
         for provider in &providers {
-            for stored in versions(held, provider).await? {
+            for stored in versions(&**held, provider).await? {
                 let of = &stored.version;
                 units.add(&of.provider, &of.key, &of.version, &of.unit);
             }
@@ -261,7 +261,7 @@ async fn histories(
         history.push(Entry {
             kind: at(&row, 2)?,
             payload: at(&row, 3)?,
-            corrects: corrected.as_deref().map(Correction::of),
+            by: corrected.as_deref().map(Correction::of).map(By::Candidate),
             at: None,
         });
     }

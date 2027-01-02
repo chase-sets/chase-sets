@@ -58,7 +58,6 @@ describe("preview Postgres connection demand (#10022)", () => {
 
     expect([...new Set(inventory.map((row) => row.process))].sort()).toEqual([
       "platform-api",
-      "platform-api exec representative-commerce-state:production",
       "platform-api-native",
       "platform-bootstrap",
       "platform-worker",
@@ -139,14 +138,19 @@ describe("preview Postgres connection demand (#10022)", () => {
     const maximum = Number(
       envEntry(JSON.parse(readSource(runtimeValuesPath)), "platform-api", "DATABASE_POOL_MAX").value,
     );
-    const databases = nativeApiPreviewHost.nativeHost.componentEnv.filter((name) => name.startsWith("DATABASE_URL_"));
-    const pools = inventory.filter((row) => row.process === "platform-api-native");
-    expect(pools.map(({ pool }) => pool)).toEqual(
-      databases
-        .map((name) => name.slice(13).toLowerCase())
-        .map((name) => `cs_preview_${name}@chase_sets_preview_${name}`),
+    const { componentEnv } = nativeApiPreviewHost.nativeHost;
+    const databases = componentEnv.filter((name) => name.startsWith("DATABASE_URL_"));
+    const opened = inventory.filter((row) => row.process === "platform-api-native");
+    const pools = opened.filter((row) => row.reason === "native API host pools");
+    const names = [...databases.map((name) => name.slice(13).toLowerCase()), "control"];
+    expect(pools.map(({ pool }) => pool).sort()).toEqual(
+      names.map((name) => `cs_preview_${name}@chase_sets_preview_${name}`).sort(),
     );
     expect(pools.every((row) => row.phase === "runtime" && row.max === maximum)).toBe(true);
+    // Open streams and calls of agents' tools have a pool of their own beside the one of the control database.
+    expect(opened.filter((row) => !pools.includes(row)).map(({ pool, max }) => [pool, max])).toEqual([
+      ["cs_preview_control@chase_sets_preview_control", Math.floor(maximum / 3)],
+    ]);
   });
 
   it("refuses a native host that serves the picker until its Collections sessions are counted", () => {
@@ -294,8 +298,8 @@ describe("preview Postgres connection demand (#10022)", () => {
       previewPostgresDemand({
         readSource: withSource(".github/workflows/platform-ephemeral-verification.yml", (source) =>
           source.replace(
-            "run representative-commerce-state:production",
-            "run representative-commerce-state:production\n          kubectl exec pod -- pnpm --filter @chase-sets/app-platform-api run admin-qa-actor-fixtures:production",
+            "run: pnpm run smoke:platform",
+            "run: kubectl exec pod -- pnpm --filter @chase-sets/app-platform-api run bootstrap:production\n      - run: pnpm run smoke:platform",
           ),
         ),
       }),

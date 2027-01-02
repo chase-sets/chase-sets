@@ -4,6 +4,7 @@ import { PlatformPolicyDomainError } from "@chase-sets/platform-policy/domain";
 import { getPolicyDocument, listActivePolicyDocuments, listPolicyRegistry } from "@chase-sets/platform-policy/queries";
 import { pickEffectiveCandidate } from "@chase-sets/platform-policy/resolver";
 import type { JsonValue } from "@chase-sets/primitives/json";
+import { isCommitOutcomeUnknown } from "@chase-sets/platform-runtime/commit-outcome";
 import type { PlatformOperationsApiEnv } from "../../../api";
 import type {
   CreatePolicyConsoleRevisionRequest,
@@ -245,6 +246,7 @@ export function createPolicyConsoleRoutes(entries: readonly PolicyConsoleEntry[]
       const result = await createScheduledOrImmediateRevision(entry, body, access.actor.userId, context);
       return c.json(result, 201);
     } catch (error) {
+      if (isCommitOutcomeUnknown(error)) throw error;
       return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
     }
   });

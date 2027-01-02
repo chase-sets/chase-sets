@@ -2,8 +2,8 @@ name: Check the Corten pilot
 description: >-
   Export the pilot's text, tokens and nav, then run corten check (cargo fmt, corten fmt, clippy -D warnings,
   the scripts' types and the tests) over the Corten pilot workspace at the pinned Corten revision. Called by
-  corten-pilot.yml (advisory, every change) and platform-pr.yml's Corten Pilot Check (required for the
-  pilot's marketplace and platform paths), so the two cannot drift. Runs after checkout.
+  platform-pr.yml's Corten Pilot Check (required for every change that can alter its result) and
+  corten-pilot.yml (main, daily and when the saved build is missing), so the two cannot drift. Runs after checkout.
 runs:
   using: composite
   steps:

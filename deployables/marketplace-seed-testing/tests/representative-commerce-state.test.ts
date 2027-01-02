@@ -708,17 +708,18 @@ async function insertRepresentativeCatalogSource(pools: MarketplaceSeedRuntimePo
       representativeCatalogItem.updatedAt,
     ],
   );
+  // The item's one row: its one measure and the Product that has it.
   await pools.catalog.query(
-    `INSERT INTO catalog_resolved_product_measures (
-       product_id,
-       catalog_item_id,
-       selected_options,
-       measure_snapshot,
-       updated_at
-     ) VALUES ($1, $2, $3::jsonb, $4::jsonb, $5)
-     ON CONFLICT (product_id) DO UPDATE SET
-       selected_options = EXCLUDED.selected_options,
-       measure_snapshot = EXCLUDED.measure_snapshot,
+    `INSERT INTO catalog_item_product_measures (catalog_item_id, measures, products, updated_at)
+     VALUES (
+       $2,
+       jsonb_build_array($4::jsonb - 'productId' - 'selectedOptions'),
+       jsonb_build_object($1::text, jsonb_build_array(0, $3::jsonb)),
+       $5
+     )
+     ON CONFLICT (catalog_item_id) DO UPDATE SET
+       measures = EXCLUDED.measures,
+       products = EXCLUDED.products,
        updated_at = EXCLUDED.updated_at`,
     [
       representativeProductId(),

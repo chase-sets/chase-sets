@@ -1,5 +1,6 @@
 import type { ScheduledJobDeclaration } from "@chase-sets/bounded-context-module";
 import {
+  ebayCardOriginsWaitingSql,
   ebayListingChecksWaitingSql,
   ebayListingLabelsWaitingSql,
   ebayListingPhotosWaitingSql,
@@ -161,6 +162,30 @@ function googleShoppingLane(kind: string, workflow: string, also: readonly strin
   });
 }
 
+/** One lane of the jobs operators queue to reject, defer or promote many of the providers' records. */
+const catalogReviews = (name: string) =>
+  Object.freeze({
+    targetContextName: "catalog",
+    // An item that joins or leaves a category closes the repricing requests that counted on where it was.
+    furtherContextNames: Object.freeze(["marketplace"] as const),
+    intervalMs: 1_000,
+    pendingSql: durableLaneWork(name, {
+      jobs: "catalog_source_observation_bulk_review_jobs",
+      units: { table: "catalog_source_observation_bulk_review_work_units", kinds: REVIEW_JOB_KINDS, backoff: true },
+      also: [
+        // A job no unit is left to end, once it is old enough for a pass to end it.
+        "SELECT 1 FROM catalog_source_observation_bulk_review_jobs AS job WHERE job.status IN ('queued', 'running')" +
+          ` AND job.job_kind IN (${REVIEW_JOB_KINDS.map((kind) => `'${kind}'`).join(", ")})` +
+          " AND (job.claimed_until IS NULL OR job.claimed_until <= now()) AND job.created_at <= now() - interval '5 minutes'" +
+          " AND NOT EXISTS (SELECT 1 FROM catalog_source_observation_bulk_review_work_units AS unit WHERE unit.job_id = job.job_id" +
+          " AND unit.state NOT IN ('completed', 'failed', 'skipped'))",
+      ],
+    }),
+    long: true,
+    promotesCatalog: true,
+    waitsForReaders: true,
+  } as const);
+
 export const NATIVE_JOBS = Object.freeze({
   // Marketplace: ends an away window or a pause whose resume time has passed.
   "marketplace.seller-availability-restore-sweep": Object.freeze({
@@ -213,8 +238,9 @@ export const NATIVE_JOBS = Object.freeze({
   // confirmed it, puts it on sale.
   "marketplace.unlisted-stock-work": Object.freeze({
     targetContextName: "marketplace",
-    // The prices, the fees, the names of a seller's own market, and a seller Commercial Terms does not have yet.
-    furtherContextNames: Object.freeze(["pricing", "commercial-terms", "inventory", "identity"] as const),
+    // The prices, the fees, the names of a seller's own market, a seller Commercial Terms does not have yet, and the
+    // items that may still sell in an eBay listing.
+    furtherContextNames: Object.freeze(["pricing", "commercial-terms", "inventory", "identity", "channels"] as const),
     intervalMs: 1_000,
     pendingSql:
       "SELECT 1 FROM marketplace_unlisted_stock_reviews" +
@@ -474,7 +500,7 @@ export const NATIVE_JOBS = Object.freeze({
     asksEasyPost: true,
   }),
   // Fulfillment: follows channel label voids the carrier has not settled, and gives a refunded label's
-  // postage back to the seller's wallet.
+  // postage back to the seller's wallet. Then it asks about the refunds of shipments' labels the carrier never decided.
   "fulfillment.postage-label-void-reconciliation": Object.freeze({
     targetContextName: "fulfillment",
     furtherContextNames: Object.freeze(["settlement"] as const),
@@ -679,6 +705,17 @@ export const NATIVE_JOBS = Object.freeze({
     asksOutside: true,
     usesEbay: true,
   }),
+  // Channels: takes a card off sale here whose eBay listing sold or ended, and puts it back once the seller says it is
+  // still there. Once a day it reads eBay's search for the sellers whose listings nobody else looks at. It has nothing
+  // to do without an application.
+  "channels.ebay-card-origins": Object.freeze({
+    targetContextName: "channels",
+    furtherContextNames: Object.freeze(["marketplace"] as const),
+    intervalMs: 30_000,
+    pendingSql: ebayCardOriginsWaitingSql,
+    asksOutside: true,
+    usesEbay: true,
+  }),
   // Inventory: matches the TCGplayer SKUs a seller's answer or a Catalog change reopened, from the facts they have.
   "inventory.channel-sku-rematch": Object.freeze({
     targetContextName: "inventory",
@@ -767,26 +804,41 @@ export const NATIVE_JOBS = Object.freeze({
     }),
     long: true,
   }),
-  // Catalog: works through the jobs operators queue to reject, defer or promote many of the providers' records.
-  "job:catalog.source-observation-bulk-jobs.lane-1": Object.freeze({
+  // Catalog: work through the jobs operators queue to reject, defer or promote many of the providers' records.
+  "job:catalog.source-observation-bulk-jobs.lane-1": catalogReviews("job:catalog.source-observation-bulk-jobs.lane-1"),
+  "job:catalog.source-observation-bulk-jobs.lane-2": catalogReviews("job:catalog.source-observation-bulk-jobs.lane-2"),
+  // Catalog: imports the providers' records and brings promoted ones up to date. Before its jobs it sees to
+  // the scopes of the batches that ask for imports, and to the requests for the operator's browser extension.
+  "job:catalog.source-observation-integration-jobs.lane-1": Object.freeze({
     targetContextName: "catalog",
-    // An item that joins or leaves a category closes the repricing requests that counted on where it was.
+    // As the lane above: an item that is brought up to date may join or leave a category.
     furtherContextNames: Object.freeze(["marketplace"] as const),
     intervalMs: 1_000,
-    pendingSql: durableLaneWork("job:catalog.source-observation-bulk-jobs.lane-1", {
-      jobs: "catalog_source_observation_bulk_review_jobs",
-      units: { table: "catalog_source_observation_bulk_review_work_units", kinds: REVIEW_JOB_KINDS, backoff: true },
+    pendingSql: durableLaneWork("job:catalog.source-observation-integration-jobs.lane-1", {
+      jobs: "catalog_source_observation_integration_durable_jobs",
+      kinds: ["import"],
+      units: { table: "catalog_source_observation_integration_work_units", kinds: ["reapply"], backoff: true },
       also: [
-        // A job no unit is left to end, once it is old enough for a pass to end it.
-        "SELECT 1 FROM catalog_source_observation_bulk_review_jobs AS job WHERE job.status IN ('queued', 'running')" +
-          ` AND job.job_kind IN (${REVIEW_JOB_KINDS.map((kind) => `'${kind}'`).join(", ")})` +
-          " AND (job.claimed_until IS NULL OR job.claimed_until <= now()) AND job.created_at <= now() - interval '5 minutes'" +
-          " AND NOT EXISTS (SELECT 1 FROM catalog_source_observation_bulk_review_work_units AS unit WHERE unit.job_id = job.job_id" +
+        // A job no unit is left to end, once all its units have been written.
+        "SELECT 1 FROM catalog_source_observation_integration_durable_jobs AS job WHERE job.status IN ('queued', 'running')" +
+          " AND job.job_kind IN ('reapply') AND (job.claimed_until IS NULL OR job.claimed_until <= now())" +
+          " AND (job.status <> 'queued' OR coalesce(job.progress->>'total', '') = '0' OR job.created_at <= now() - interval '5 minutes')" +
+          " AND NOT EXISTS (SELECT 1 FROM catalog_source_observation_integration_work_units AS unit WHERE unit.job_id = job.job_id" +
           " AND unit.state NOT IN ('completed', 'failed', 'skipped'))",
+        // A scope that waits to be started, or that nobody has looked at for a while.
+        "SELECT 1 FROM catalog_scope_sync_batch_units AS unit JOIN catalog_scope_sync_batches AS batch ON batch.batch_id = unit.batch_id" +
+          " WHERE unit.state IN ('queued', 'running') AND batch.status IN ('queued', 'running')" +
+          " AND (unit.claimed_until IS NULL OR unit.claimed_until < now())",
+        // A request that waits while none is open, or the open one once nobody answered it in time.
+        "SELECT 1 FROM catalog_set_name_requests AS request WHERE request.closed_at IS NULL AND CASE WHEN request.deadline IS NULL" +
+          " THEN NOT EXISTS (SELECT 1 FROM catalog_set_name_requests AS opened WHERE opened.closed_at IS NULL AND opened.deadline IS NOT NULL)" +
+          " ELSE request.deadline <= clock_timestamp() OR (request.attempt_until <= clock_timestamp() AND (request.attempts = 2" +
+          " OR EXISTS (SELECT 1 FROM catalog_sealed_request_parts AS part WHERE part.request_id = request.request_id))) END",
       ],
     }),
     long: true,
     promotesCatalog: true,
+    importsCatalog: true,
   }),
   // Every context and the control plane: deletes the rows each no longer keeps.
   // It runs hourly, as DEFAULT_RETENTION_SWEEP_RUNNER_INTERVAL_MS has it.
@@ -1042,6 +1094,15 @@ export function nativeJobAsksCatalogProviders(name: NativeJobName) {
 
 export function nativeJobPromotesCatalog(name: NativeJobName) {
   return "promotesCatalog" in NATIVE_JOBS[name];
+}
+
+/** Whether it holds back a set's promotion while those who show its cards are far behind, which the host reads through the pools. */
+export function nativeJobWaitsForReaders(name: NativeJobName) {
+  return "waitsForReaders" in NATIVE_JOBS[name];
+}
+
+export function nativeJobImportsCatalog(name: NativeJobName) {
+  return "importsCatalog" in NATIVE_JOBS[name];
 }
 
 export function nativeJobSends(name: NativeJobName) {

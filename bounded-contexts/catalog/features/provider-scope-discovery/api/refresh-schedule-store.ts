@@ -134,11 +134,13 @@ export async function setProviderRefreshPaused(
   return row ? toScheduleRecord(row) : null;
 }
 
-// Atomically claim providers that are due for a scheduled scan. Advancing
-// next_run_at inside the claim keeps concurrent worker replicas from double
-// scanning the same provider even without an external lock: only the UPDATE
-// that wins the row advances the clock, and every later claimant sees the
-// pushed-out next_run_at.
+// Atomically claim the provider that has been due for a scheduled scan the
+// longest, and no other: a scan holds the provider's whole set list in memory,
+// so those that fall due together take one pass each. Advancing next_run_at
+// inside the claim keeps concurrent worker replicas from double scanning the
+// same provider even without an external lock: only the UPDATE that wins the
+// row advances the clock, and every later claimant sees the pushed-out
+// next_run_at.
 export async function claimDueProviderRefreshes(
   db: PgQueryable,
   input: Readonly<{ now?: Date }> = {},
@@ -149,10 +151,17 @@ export async function claimDueProviderRefreshes(
      SET next_run_at = $1::timestamptz + make_interval(secs => interval_ms / 1000.0),
          last_run_started_at = $1::timestamptz,
          updated_at = now()
-     WHERE schedule_enabled = true
-       AND manual_only = false
-       AND paused = false
-       AND (next_run_at IS NULL OR next_run_at <= $1::timestamptz)
+     WHERE provider_key = (
+       SELECT provider_key
+       FROM catalog_provider_refresh_schedule
+       WHERE schedule_enabled = true
+         AND manual_only = false
+         AND paused = false
+         AND (next_run_at IS NULL OR next_run_at <= $1::timestamptz)
+       ORDER BY next_run_at NULLS FIRST, provider_key
+       LIMIT 1
+       FOR UPDATE SKIP LOCKED
+     )
      RETURNING *`,
     [now.toISOString()],
   );

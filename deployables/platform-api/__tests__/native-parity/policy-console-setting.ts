@@ -1,4 +1,5 @@
 import { setTimeout as pause } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import type { PlatformApiContextName } from "../../src/config";
 import { atOnce, everyCaller, type Bench } from "./bench";
 import type { Answer } from "./compare";
@@ -51,6 +52,18 @@ const others: Readonly<Record<string, (launch: Row) => Row>> = {
   }),
   "payments.wallet-funding-limits": (launch) => ({ ...launch, minimumAmount: "6.00" }),
   "payments.card-authentication": (launch) => ({ ...launch, highPaymentAmount: "99999999.99" }),
+  "identity.terms-of-service-active-version": () => ({ version: " v12\n" }),
+  "public-presence.beta-waves": ({ waves, operationsGates }) => ({
+    operationsGates: { ...(operationsGates as Row), maxCheckoutFailureRatePercent: " 2.5 ", ...more },
+    publicLaunchAt: "2026-09-01",
+    waves: [
+      { ...(waves as Row[])[0], waveNumber: [1], inviteCount: "0x10", ...more },
+      { ...(waves as Row[])[1], opensAt: "2026-08-07 02:00+02:00" },
+      { ...(waves as Row[])[2], rolloutExposurePercent: "50" },
+    ],
+    ...more,
+  }),
+  "public-presence.waitlist-emails": () => ({ postalAddress: " 1 Example\n\tStreet,\u00a0 Testville\ufeff ", ...more }),
   "settlement.clearance-window": () => ({
     baseClearanceDays: "3",
     extendedClearanceDays: [8],
@@ -111,7 +124,75 @@ const others: Readonly<Record<string, (launch: Row) => Row>> = {
   }),
   "platform-operations.seller-compliance-cohort": () => ({ ...cohort, ...more }),
   "discovery.query-vocabulary": () => ({ expansions: { zard: " Shiny  Charizard ", bb: "booster box" } }),
+  "ordering.shipping-rates": (launch) => ({ ...launch, letterAmount: "0.00", parcelIncludedOunces: 1000 }),
+  "pricing.bulk-reprice-ingestion": (launch) => ({
+    ...launch,
+    ...more,
+    enabled: true,
+    chunkSize: " 50 ",
+    yieldIntervalMs: null,
+    maxActiveJobsPerAccount: [1],
+    createJobRateLimitMax: null,
+  }),
+  "pricing.economics": (launch) => ({
+    ...launch,
+    sellerHandlingCapPerUnitAmount: "1.25",
+    costBasisDiscountPerUnitAmount: "-0.05",
+    defaultDailyReturnHurdle: -1e-7,
+  }),
+  "pricing.forecast-ledger": () => ({ horizonsDays: [7, 90], adoptedForecastKind: "own-2", adoptionHorizonDays: 7 }),
+  "pricing.demand-curve": ({ freshForHours: _, ...launch }) => ({
+    ...launch,
+    conditionOrder: ["Tr\u00e8s", "near"],
+    percentiles: [1, 99],
+    zipfExponentBounds: { minimum: 0.1, maximum: 0.1 },
+  }),
+  "pricing.market-estimate": ({ outlierPriceRatio: _, ...launch }) => ({
+    ...launch,
+    ...more,
+    lookbackDays: "0x10",
+    minimumEffectiveSampleSize: " 1.5 ",
+    sourceWeights: { platformVerifiedTrade: true, platformTrade: 0.5, externalComp: "0.5", ...more },
+  }),
+  "pricing.market-analytics-display": (launch) => ({ ...launch, ...more, publicPageHistoryWindowDays: "30" }),
+  "pricing.market-stat-hygiene": (launch) => ({ ...launch, ...more, lookbackDays: { short: [7], long: 7 } }),
+  "pricing.provider-observation": (launch) => ({
+    ...launch,
+    freeShippingThreshold: "99999999999.00",
+    sales: { ...(launch.sales as Row), conditions: [1, 1, 0], listingType: "All" },
+  }),
+  "pricing.repricing-management": () => ({ digestSettleMinutes: 120 }),
+  "pricing.repricing-engine": ({ shippingBasketHistoryDays: _, ...launch }) => ({
+    ...launch,
+    ...more,
+    repauseCooldownHours: null,
+    lastSoldFreshForDays: "1.5",
+  }),
+  "pricing.price-signal": () => ({ productsPerPass: 1 }),
   "marketplace.offer-payment-consent": () => ({ approvedConsentVersion: "offer-automatic-charge-v1" }),
+  "channels.tcgplayer-staged-import-dispatch": () => ({ minimumRequestStartIntervalSeconds: 600 }),
+  "channels.outbound-kill-switch": () => ({
+    heldConnectionIds: ["chc_one", "\u{1f409}", "\uffee"],
+    heldProviderKeys: ["ebay"],
+  }),
+  "channels.tcgplayer-staged-import": () => ({ maxRowsPerBatch: 1 }),
+  "channels.tcgplayer-manual-claim-lease": () => ({ leaseMs: 60_000 }),
+  "channels.connector-transport": ({ liveExportIntervalSeconds: _, ...launch }) => ({ ...launch, leaseMs: 7_200_000 }),
+  "channels.outbound-operation-budget": () => ({
+    providers: {
+      "tcgplayer:production": { disabled: true, maxBackoffMs: 86_400_000, windowMs: 1_000 },
+      "ebay:sandbox": {},
+    },
+    incidentMultiplier: 0.1,
+  }),
+  "channels.reconciliation": ({ snapshotMaxAgeMs: _, ...launch }) => ({ ...launch, backdatingAttentionAfterMs: 0 }),
+  "channels.connection-health": () => ({
+    failureBudgetCount: 1,
+    windowSeconds: 1,
+    consecutiveFailureThreshold: 2_592_000,
+  }),
+  // It has one value, whichever way that is written.
+  "channels.ebay-seller-setup-reconciliation": ({ cadenceSeconds, ...launch }) => ({ ...launch, cadenceSeconds }),
 };
 const keys = Object.keys(others);
 /** The policies set here, and the contexts that have them. */
@@ -180,8 +261,15 @@ function* bent(value: unknown, deep = 2): Generator<unknown> {
 
 /** What else is tried of some policies: names they do not know, and what one part may be beside another. */
 const othersTried: Readonly<Record<string, (launch: Row) => Iterable<unknown>>> = {
+  "identity.terms-of-service-active-version": (launch) => [
+    ...named(launch),
+    ...["v0", "v02", "V2", "v2.0", "v2 3", `v${"1".repeat(100)}`, ["v2"]].map((version) => ({ version })),
+  ],
   "marketplace.listing-report-auto-unlist": named,
   "platform-operations.risk-alert-thresholds": named,
+  "public-presence.beta-waves": wavesTried,
+  "public-presence.waitlist-emails": () =>
+    ["a", "\u{1f409}", " a"].flatMap((word) => [150, 151, 300, 301].map((n) => ({ postalAddress: word.repeat(n) }))),
   "platform-operations.seller-compliance-cohort": () => [
     ...bent(cohort, 3),
     { ...cohort, activated: false, currencyCode: null, lookbackMonths: 11 },
@@ -192,7 +280,131 @@ const othersTried: Readonly<Record<string, (launch: Row) => Iterable<unknown>>> 
     { ...cohort, disclosureGrossCents: 1_000_000_000_000 },
     { ...cohort, currencyCode: "\u00df" },
   ],
+  "channels.tcgplayer-staged-import-dispatch": (launch) =>
+    around(launch, { minimumRequestStartIntervalSeconds: [60, 600] }),
+  "channels.outbound-kill-switch": holdsTried,
+  "channels.tcgplayer-staged-import": (launch) => around(launch, { maxRowsPerBatch: [1, 1_000_000] }),
+  "channels.tcgplayer-manual-claim-lease": (launch) => around(launch, { leaseMs: [60_000, 7_200_000] }),
+  "channels.connector-transport": (launch) =>
+    around(launch, {
+      leaseMs: [60_000, 7_200_000],
+      pollWindowSeconds: [1, 3_600],
+      maxOperationsPerClaim: [1, 1_000_000],
+      maxIngestBytes: [1_048_576, 134_217_728],
+      maxIngestRecords: [1, 1_000_000],
+      liveExportIntervalSeconds: [60, 86_400],
+    }),
+  "channels.outbound-operation-budget": budgetsTried,
+  "channels.reconciliation": (launch) =>
+    around(launch, {
+      cadenceMs: [60_000, 86_400_000],
+      saleLookbackMs: [3_600_000, 7_776_000_000],
+      backdatingAttentionAfterMs: [0, 7_776_000_000],
+      gapPersistenceRuns: [1, 100],
+      maxListingsPerRun: [1, 100_000],
+      maxSaleLinesPerRun: [1, 100_000],
+      attentionListingLimit: [1, 1_000],
+      snapshotMaxAgeMs: [1, 7_776_000_000],
+    }),
+  "channels.connection-health": (launch) =>
+    around(launch, {
+      windowSeconds: [1, 2_592_000],
+      consecutiveFailureThreshold: [1, 2_592_000],
+      failureBudgetCount: [1, 2_592_000],
+    }),
+  "channels.ebay-seller-setup-reconciliation": named,
 };
+/** Names a policy does not know, and each of its numbers at its bounds and just beyond them. */
+function around(launch: Row, bounds: Readonly<Record<string, readonly [number, number]>>): readonly unknown[] {
+  const numbers = Object.entries(bounds).flatMap(([name, [least, most]]) =>
+    [least - 1, least, most, most + 1].map((number) => ({ ...launch, [name]: number })),
+  );
+  return [...named(launch), ...numbers];
+}
+/** Lists that are too long, hold what is no name, or have their names twice or in another order. */
+function holdsTried(launch: Row) {
+  const many = Array.from({ length: 1_001 }, (_, n) => String(n).padStart(4, "0"));
+  const lists = [many, many.slice(1), ["b", "a"], ["a", "a"], ["a", "A"], ["A", "a"], ["b", "a", 1], ["a", "b", ""]];
+  const longest = ["a".repeat(128), "a".repeat(129), "\u{1f409}".repeat(64), "\u{1f409}".repeat(65)];
+  // JavaScript puts the halves of a character before the last ones that have none.
+  const halves = [
+    ["\u{1f409}", "\uffee"],
+    ["\uffee", "\u{1f409}"],
+  ];
+  const tried = [...lists, ...longest.map((name) => [name]), ...halves];
+  return [
+    ...named(launch),
+    ...tried.flatMap((names) => [
+      { heldProviderKeys: names, heldConnectionIds: [] },
+      { heldProviderKeys: [], heldConnectionIds: names },
+    ]),
+  ];
+}
+/** Providers by names there are and by others, and what each may have instead of the usual budget. */
+function budgetsTried(launch: Row) {
+  const of = (providers: unknown) => ({ ...launch, providers });
+  const limits = {
+    maxRequestsPerWindow: 1_000_000,
+    windowMs: 1_000,
+    maxInFlightPerConnection: 1,
+    maxAttempts: 50,
+    baseBackoffMs: 1,
+    maxBackoffMs: 1,
+    disabled: false,
+  };
+  const one = (part: Row) => of({ "ebay:sandbox": { ...limits, ...part } });
+  const names = ["ebay", "ebay:staging", "eBay:sandbox", "1a:sandbox", ":sandbox", "a_b:sandbox", "a-1:production"];
+  return [
+    ...named(launch),
+    ...[0.09, 0.1, 10, 10.1].map((incidentMultiplier) => ({ ...launch, incidentMultiplier })),
+    ...bent(one({}), 3),
+    ...[...names, `${"a".repeat(100)}:sandbox`, `${"a".repeat(101)}:sandbox`].map((name) => of({ [name]: {} })),
+    ...named({ "ebay:sandbox": [] }).map(of),
+    ...named(limits).map((more) => of({ "ebay:sandbox": more })),
+    of({ "ebay:sandbox": { baseBackoffMs: 300_000 } }),
+    of({ "ebay:sandbox": { baseBackoffMs: 300_001 } }),
+    of({ "ebay:sandbox": { maxBackoffMs: 1_000 } }),
+    of({ "ebay:sandbox": { maxBackoffMs: 999 } }),
+    one({ maxAttempts: 51, windowMs: 999 }),
+    one({ disabled: "no", maxAttempts: 0 }),
+  ];
+}
+/** Waves and a launch in another order, and ones in a day of their own form that both hosts read. */
+function wavesTried(launch: Row) {
+  const waves = launch.waves as Row[];
+  const on = (at: number, part: Row) => ({
+    ...launch,
+    waves: waves.map((wave, n) => (n === at ? { ...wave, ...part } : wave)),
+  });
+  const gates = (part: Row) => ({ ...launch, operationsGates: { ...(launch.operationsGates as Row), ...part } });
+  return [
+    ...bent(launch, 3),
+    { ...launch, waves: [...waves].reverse() },
+    { ...launch, waves: [...waves, waves[0]] },
+    on(1, { opensAt: waves[0]!.opensAt }),
+    on(1, { opensAt: waves[2]!.opensAt }),
+    on(0, { opensAt: "2026-08-07T01:00:00+01:00" }),
+    on(0, { opensAt: "2026-08-07T00:00:00.5+01:00" }),
+    on(0, { opensAt: "soon", inviteCount: 0 }),
+    on(0, { rolloutExposurePercent: 11, opensAt: 1 }),
+    on(2, { inviteCount: 100_000 }),
+    on(2, { inviteCount: 100_001 }),
+    { ...launch, publicLaunchAt: waves[2]!.opensAt },
+    gates({ maxCheckoutFailureRatePercent: 100 }),
+    gates({ maxCheckoutFailureRatePercent: 100.5 }),
+    gates({ maxCheckoutFailureRatePercent: 0.001 }),
+  ];
+}
+/**
+ * The first wave, or the launch, that is on a day JavaScript makes up of a text that is no ISO timestamp. The native host
+ * sets none of them.
+ */
+function onDayMadeUp(value: unknown) {
+  const { waves, publicLaunchAt } = (value ?? {}) as Row;
+  const opens = Array.isArray(waves) ? waves.map((wave) => (wave as Row | null)?.opensAt) : [];
+  const days = [...opens.map((day, n) => [`Wave ${n + 1} opensAt`, day] as const), ["Public launch", publicLaunchAt]];
+  return days.find(([, day]) => typeof day === "string" && /\d/u.test(day) && !/^\d{4}-/u.test(day))?.[0];
+}
 /** Names a policy does not know. JavaScript walks those that are a place in a list before the others. */
 function named(launch: Row) {
   return [{ b: 1, a: 1 }, { b: 1, "01": 1, "12": 1, "3": 1 }, { "": 1, b: 1 }, { b: 1, "": 1 }, { constructor: 1 }].map(
@@ -215,8 +427,16 @@ export async function refusals(bench: Bench) {
     const never = { effectiveFrom: "soon" };
     const taken = new Set<string>();
     const further = othersTried[key]?.(launch) ?? [];
-    for (const [n, value] of [...oddities, launch, others[key]!(launch), ...bent(launch), ...further].entries()) {
-      const { native } = await compare.same(`${key}: value ${n}`, 400, post(bench, key, { value, ...never }));
+    const tried = [{ ...launch, ...more }, others[key]!(launch), ...bent(launch), ...further];
+    for (const [n, value] of [...oddities, launch, ...tried].entries()) {
+      const ask = post(bench, key, { value, ...never });
+      const madeUp = key === "public-presence.beta-waves" ? onDayMadeUp(value) : undefined;
+      if (madeUp) {
+        const answer = await compare.alone(`${key}: day ${n}`, "native", ask, "front", 400);
+        says(bench, `${key}: day ${n}`, answer, `${String(madeUp)} must be an ISO timestamp.`);
+        continue;
+      }
+      const { native } = await compare.same(`${key}: value ${n}`, 400, ask);
       if (native.status === 400) taken.add(String(native.json<{ error: Row }>().error.message));
     }
     compare.note(`${key}: what is said`, taken.has(unheard) && taken.size > 1 ? null : [...taken].join(" | "));
@@ -317,7 +537,9 @@ export async function setting(bench: Bench) {
     door: "back",
     made: { version: 1, scheduled: true },
   });
-  await step("is changed into the next", (policy) => ({ ...launch(policy), effectiveFrom: from }), {
+  // It runs into the sooner one alone: of several, either host names whichever it reads first.
+  const into = { effectiveFrom: from, effectiveUntil: "2030-03-01T00:00:00Z" };
+  await step("is changed into the next", (policy) => ({ ...launch(policy), ...into }), {
     status: 400,
     told: covered,
   });
@@ -390,7 +612,7 @@ export async function troubled(bench: Bench) {
   const { policies, contexts } = await governed();
   await seen(bench, contexts);
   let year = 2_040;
-  for (const context of ["settlement", "platform-operations"] as const) {
+  for (const context of ["settlement", "platform-operations", "channels"] as const) {
     const { dies, leaves, crowd, align, gaps } = writesIn(context);
     const policy = policies.find(({ contextName }) => contextName === context)!;
     const { policyKey: key } = policy;
@@ -430,6 +652,49 @@ export async function troubled(bench: Bench) {
   }
   const reads = policies.map(({ policyKey }) => at(one(policyKey), operator));
   await atOnce(bench, "the policies after it", [200], reads);
+}
+
+/** Many publish the first document of a policy at once, each another value, and the one that is told so holds. */
+export async function first(bench: Bench) {
+  const { compare, at, databases } = bench;
+  const context = "channels";
+  const { crowd, align, gaps } = writesIn(context);
+  const tables = ["platform_policy_document_history", "platform_policy_documents"];
+  for (const side of sides)
+    for (const table of [...tables, "event_store_events", "event_store_streams"])
+      await databases.on(side, context).query(`DELETE FROM ${table}`);
+  await align(bench);
+  await pause(1_100);
+  const policies = (await governed()).policies.filter(({ contextName }) => contextName === context);
+  const source = (answer: Answer) => answer.json<Overview>().current.source;
+  const held = new Map<string, unknown>();
+  for (const policy of policies) {
+    const { policyKey: key } = policy;
+    const { native } = await compare.same(`${key} that nobody has set`, 200, at(one(key), operator));
+    expected(bench, `${key} that nobody has set`, native, () => source(native), "fallback");
+    const values = [launched(policy), others[key]!(launched(policy))];
+    const bodies = Array.from({ length: 12 }, (_, n) => ({
+      value: values[n % 2],
+      effectiveFrom: "2026-01-01T00:00:00Z",
+    }));
+    const asks = bodies.map((body) => post(bench, key, body));
+    const told = await crowd(bench, `${key} first set by many`, [201, 400], asks, (done) => done);
+    const done = bodies.filter((_, n) => told[n]!.status === 201);
+    compare.note(`${key} first set by many`, done.length === 1 ? null : `${done.length} are stored`);
+    for (const answer of told) if (answer.status === 400) says(bench, `${key} first set by another`, answer, changed);
+    // All of them asked of one side's rows.
+    await compare.alone(`${key} first set on the other side`, "typescript", post(bench, key, done[0]), "front", 201);
+    await align(bench);
+    held.set(key, done[0]!.value);
+  }
+  await seen(bench, [context]);
+  for (const { policyKey: key } of policies) {
+    const { native } = await compare.same(`${key} that one has set`, 200, at(one(key), operator));
+    expected(bench, `${key} that one has set`, native, () => source(native), "policy");
+    const value = native.json<Overview>().current.value;
+    compare.note(`${key} that one has set`, isDeepStrictEqual(value, held.get(key)) ? null : "holds another value");
+  }
+  await gaps(bench);
 }
 
 /** Only who manages policies sets one. */

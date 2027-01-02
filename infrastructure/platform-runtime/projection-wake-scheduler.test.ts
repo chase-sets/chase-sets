@@ -1056,6 +1056,7 @@ describe("delegated projection wakes", () => {
         const onFailure = vi.fn();
         const outcomes: string[] = [];
         const onPass = vi.fn();
+        const onServed = vi.fn();
         const blockedStreams: number[] = [];
         const pump = startProjectionDispatchPump({
           dispatch: f.dispatch,
@@ -1064,6 +1065,7 @@ describe("delegated projection wakes", () => {
           onFailure,
           recover: createNativeProjectionDispatchRecovery(f.dispatch, { workSignalStore: f.workSignalStore }),
           onPass,
+          onServed,
           // Telemetry that throws must not stop the pump.
           onStatus: (status) => {
             blockedStreams.push(status.blockedStreamCount);
@@ -1087,8 +1089,9 @@ describe("delegated projection wakes", () => {
         f.port.recover.mockResolvedValueOnce({ kind: "contended" });
         await vi.advanceTimersByTimeAsync(5_000);
         expect(outcomes).toEqual(["blocked"]);
-        // A rebuild held open has neither completed nor failed.
+        // A rebuild held open has neither completed nor failed, but this worker's host is at it.
         expect(onPass).not.toHaveBeenCalled();
+        expect(onServed).toHaveBeenCalled();
         expect(new Set(blockedStreams)).toEqual(new Set([1]));
         // That worker then completes the rebuild, and this one's next pass finds the group serving.
         f.state.rebuilding = undefined;
@@ -1439,6 +1442,7 @@ describe("delegated projection wakes", () => {
       f.state.recovery = true;
       const asked: number[] = [];
       const outcomes: string[] = [];
+      const onServed = vi.fn();
       f.port.recover.mockImplementation(async () => {
         asked.push(Date.now() / 1_000);
         return { kind: "failed", waits: true };
@@ -1448,11 +1452,13 @@ describe("delegated projection wakes", () => {
         workSignalStore: f.store.store,
         pollIntervalMs: 1000,
         onFailure: vi.fn(),
-        recover: createNativeProjectionDispatchRecovery(f.dispatch),
+        recover: createNativeProjectionDispatchRecovery(f.dispatch, { onStep: onServed }),
         onRecovery: (outcome) => outcomes.push(outcome),
+        onServed,
       });
       await vi.advanceTimersByTimeAsync(18_000);
       await pump.stop();
+      expect(onServed).not.toHaveBeenCalled();
       expect(asked).toEqual([0, 1, 3, 7, 12, 17]);
       expect(outcomes).toEqual(asked.map(() => "failed"));
     } finally {
@@ -3214,7 +3220,6 @@ describe("work signal cleanup runner", () => {
             expiredWakeIntents: 2,
             prunedWakeIntents: 3,
             prunedCheckpointReadiness: 4,
-            prunedCheckpointWaiters: 1,
             reclaimedPinnedWakeIntents: 0,
             reclaimedOrphanTransactions: 0,
             remainingPinnedWakeIntents: 0,
@@ -3228,7 +3233,7 @@ describe("work signal cleanup runner", () => {
 
     const result = await runner.runOnce();
 
-    expect(result).toMatchObject({ processed: 10, state: "caught-up" });
+    expect(result).toMatchObject({ processed: 9, state: "caught-up" });
     expect(scheduledClaims).toEqual([{ runnerName: "work-signals.cleanup", intervalMs: 45_000 }]);
     expect(cleanupCalls).toEqual([{ limit: 250 }]);
     expect(completions).toEqual(["work-signals.cleanup"]);

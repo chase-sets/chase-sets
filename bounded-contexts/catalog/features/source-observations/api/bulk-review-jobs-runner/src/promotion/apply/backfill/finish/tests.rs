@@ -3,6 +3,7 @@ use super::*;
 use crate::promotion::tests::World;
 
 const FIELD: &str = "id-type";
+const LINKED: &str = "catalog.catalog-item.external-catalog-item-reference-linked";
 const SKIPPED: &str = "skipped-not-eligible";
 const STANDARD: &str = "Standard Set";
 const FOIL: &str = "Standard Set Foil";
@@ -130,7 +131,7 @@ fn an_item_gets_the_finish_its_card_was_printed_in_once() {
     assert_eq!(finish, &json!({ "fieldId": FIELD, "value": FOIL }));
     // The one that is sold in either finish stays, and the next import links the other.
     assert_eq!(unlinked["externalKey"], "product:1");
-    assert!({ written.iter() }.all(|entry| entry.corrects == Some(Correction::of("c1"))));
+    assert!({ written.iter() }.all(|entry| entry.corrects() == Some(&Correction::of("c1"))));
     assert_eq!(products(&world), ["product:9"]);
     let before = world.streams.clone();
     assert_eq!(run(&mut world, "job_3").status, SKIPPED);
@@ -202,6 +203,29 @@ fn a_corrected_name_comes_with_the_finish() {
     assert_eq!(title["values"]["en"], "Card LV.X");
     assert_eq!(has(&world, "id-name"), title);
     assert_eq!(run(&mut world, "job_3").status, SKIPPED);
+}
+
+#[test]
+fn an_item_gets_a_better_name_for_the_finish_it_has() {
+    let (mut world, stream) = promoted();
+    let mut named = finish(STANDARD, &["normal"], &["product:1"]);
+    named["cardVariantLabel"] = "Special Print - Cosmos Foil".into();
+    // Another finish in between that nobody promoted does not take its products away.
+    says(&mut world, &foil());
+    let by_hand = json!({ "providerKey": "tcgplayer", "externalKey": "product:2" });
+    world.add(&stream, LINKED, by_hand);
+    says(&mut world, &named);
+    assert_eq!(run(&mut world, "job_2").status, "promoted");
+    assert_eq!(has(&world, FIELD), "Special Print - Cosmos Foil");
+    // Nor the one that someone linked by hand, nor the one its record no longer names.
+    assert_eq!(products(&world), ["product:1", "product:2", "product:9"]);
+    assert_eq!(run(&mut world, "job_3").status, SKIPPED);
+
+    let own = json!({ "fieldId": FIELD, "value": "My Own Foil" });
+    world.add(&stream, FIELD_SET, own);
+    says(&mut world, &standard());
+    assert_eq!(run(&mut world, "job_4").status, SKIPPED);
+    assert_eq!(has(&world, FIELD), "My Own Foil");
 }
 
 #[test]

@@ -84,6 +84,7 @@ const noRows = () => vi.fn(async (_query: unknown) => ({ items: [], total: 0 }))
 
 function createServices() {
   const commandHandler = vi.fn(async (_input: unknown) => ({
+    storedEvents: [{ eventId: "evt_1", globalPosition: "1" }],
     version: 2,
     state: { status: "active", badges: [], keyPrefix: "key" },
   }));

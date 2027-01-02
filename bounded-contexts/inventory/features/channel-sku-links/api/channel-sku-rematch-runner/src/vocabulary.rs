@@ -44,6 +44,14 @@ pub const PRINTINGS: &[Synonym] = &[
     ("enchanted", &["Enchanted", "Alternate Art", "Alt Art"]),
 ];
 
+/// A Yu-Gi-Oh! card's printings, which are its editions.
+pub const YUGIOH_PRINTINGS: &[Synonym] = &[
+    ("unlimited", &["Unlimited", "Unlimited Edition"]),
+    ("first-edition", &["1st Edition", "First Edition", "1st"]),
+    ("limited", &["Limited", "Limited Edition"]),
+    ("duel-terminal", &["Duel Terminal"]),
+];
+
 pub const LANGUAGES: &[Synonym] = &[("english", &["English", "EN"])];
 
 /// The printings a Catalog Card Variant label proves.
@@ -55,10 +63,23 @@ pub const VARIANTS: &[Synonym] = &[
         "Shadowless - Red Cheeks",
         &["unlimited", "unlimited-holofoil"],
     ),
+    ("1999-2000 Print", &["unlimited", "unlimited-holofoil"]),
     ("1st Edition", &["first-edition", "first-edition-holofoil"]),
     ("Parallel Set - Reverse Foil", &["reverse-holofoil"]),
-    ("Premium Parallel Set - Poke Ball", &["holofoil"]),
+    ("Parallel Set", &["reverse-holofoil"]),
+    ("Parallel Set - Energy Foil", &["reverse-holofoil"]),
+    ("Parallel Set - Firework Foil", &["reverse-holofoil"]),
+    ("Parallel Set - Set Logo Stamp", &["reverse-holofoil"]),
+    (
+        "Premium Parallel Set - Poke Ball",
+        &["holofoil", "reverse-holofoil"],
+    ),
     ("Premium Parallel Set - Master Ball", &["holofoil"]),
+    ("Premium Parallel Set - Dusk Ball", &["reverse-holofoil"]),
+    ("Premium Parallel Set - Friend Ball", &["reverse-holofoil"]),
+    ("Premium Parallel Set - Love Ball", &["reverse-holofoil"]),
+    ("Premium Parallel Set - Quick Ball", &["reverse-holofoil"]),
+    ("Premium Parallel Set - Team Rocket", &["reverse-holofoil"]),
     ("Nonfoil", &["normal"]),
     ("Foil", &["foil"]),
     ("Etched Foil", &["foil"]),

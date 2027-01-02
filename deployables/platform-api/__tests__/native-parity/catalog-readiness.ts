@@ -24,8 +24,9 @@ const account = (credits: Readonly<Record<string, unknown>>): Reply => ({
 export const well = account({ credits_remaining: 900, total_credits_consumed: 100 });
 
 /** The body, with the host that the native side has for the address of a sample product of TCGplayer. */
-export const sameHost = ({ text }: Answer) =>
-  readable(text.replaceAll("https://mp-search-api.tcgplayer.com/", "https://provider.example/"));
+export const neutralHost = (text: string) =>
+  text.replaceAll("https://mp-search-api.tcgplayer.com/", "https://provider.example/");
+export const sameHost = ({ text }: Answer) => readable(neutralHost(text));
 
 /** Both sides with a stand-in for Scrydex, and what one of the two pages is asked with. */
 export const providers = (bench: Bench, scrydex: Scrydex, page = path) => {
@@ -157,6 +158,9 @@ export const answered = withScrydex(async (bench, scrydex) => {
 export const stopped = withScrydex(async (bench, scrydex) => {
   const { start, asks, both, same } = providers(bench, scrydex);
   scrydex.answer(well);
+  const { rows: before } = await bench.databases.on("typescript", "catalog").query<{
+    row: unknown;
+  }>(`SELECT to_jsonb(one) AS row FROM ${versions} one WHERE provider_key IN ('tcgdex', 'tcgplayer')`);
   const card = "tcgdex:pokemon:single-card:source-observation-import";
   for (const settings of [
     { CATALOG_INTEGRATION_CONTROL_PLANE_MODE: "read-only", CATALOG_INTEGRATION_DISABLED_PROVIDER_ADAPTERS: "scryfall" },
@@ -200,6 +204,12 @@ export const stopped = withScrydex(async (bench, scrydex) => {
   await both(`DELETE FROM ${versions} WHERE provider_key = 'tcgplayer'`);
   await both(`UPDATE ${versions} SET active = true WHERE provider_key = 'tcgdex' AND lifecycle = 'active'`);
   await same("no version of TCGplayer");
+  // The other phases find what the Catalog came with.
+  await both(
+    `INSERT INTO ${versions} SELECT (jsonb_populate_record(NULL::${versions}, one)).* FROM jsonb_array_elements($1::jsonb) one
+      ON CONFLICT (provider_key, profile_key, profile_version) DO UPDATE SET profile_json = excluded.profile_json`,
+    [JSON.stringify(before.map(({ row }) => row))],
+  );
 });
 
 /** A check that cannot be kept is an error for who waited, and is told to whoever asks next. */
@@ -233,7 +243,6 @@ export const leftAlone = withScrydex(async (bench, scrydex) => {
     "no team": { SCRYDEX_TEAM_ID: "" },
     "another environment": { DEPLOYMENT_ENVIRONMENT: "test" },
     production: { DEPLOYMENT_ENVIRONMENT: "production" },
-    "a window for requests": { CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "true" },
     "a setting that means nothing": { CATALOG_INTEGRATION_WORKER_MODE: "sometimes" },
     "another address": { NATIVE_SCRYDEX_ACCOUNT_BASE_URL: "http://example.test" },
   } as Readonly<Record<string, Settings>>)) {

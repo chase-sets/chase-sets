@@ -62,7 +62,7 @@ static LISTS: Context = Context {
             Relayed {
                 method: Method::POST,
                 path: "/api/lists/{listId}/files",
-                asked: Some(Asked::Larger(FILES)),
+                asked: Some(Asked::Larger(room::Most::fixed(FILES))),
             },
             Relayed {
                 method: Method::GET,
@@ -234,13 +234,24 @@ fn owning(upstream: SocketAddr, known: &[&'static Context], enabled: &str, excep
         "PLATFORM_CONTROL_DATABASE_URL" => Some("postgresql://nobody@localhost:1/control".into()),
         "DATABASE_POOL_CONNECTION_TIMEOUT_MS" => Some("200".into()),
         "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL" => Some("https://photos.example.test".into()),
+        "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND" => Some("s3".into()),
+        "MARKETPLACE_LISTING_PHOTO_S3_BUCKET"
+        | "MARKETPLACE_LISTING_PHOTO_S3_REGION"
+        | "MARKETPLACE_LISTING_PHOTO_S3_ACCESS_KEY_ID"
+        | "MARKETPLACE_LISTING_PHOTO_S3_SECRET_ACCESS_KEY" => Some("fixture".into()),
+        // Any place that is there will do, since nothing is drawn here.
+        "NATIVE_LISTING_PICTURE_MAKER" | "NATIVE_LISTING_PICTURE_LIBRARY" => {
+            Some(std::env::temp_dir().to_str().unwrap().to_owned())
+        }
         "NATIVE_SCRYDEX_CREDENTIALS" => Some("missing".into()),
         "STRIPE_PUBLISHABLE_KEY" => Some("pk_test_fixture".into()),
         "NATIVE_STRIPE_SECRET_KEY" => Some("sk_test_fixture".into()),
         "STRIPE_CONNECT_WEBHOOK_SECRET" => Some("whsec_fixture".into()),
         "STRIPE_WEBHOOK_SECRET" => Some("whsec_fixture".into()),
         "PLATFORM_INTERNAL_AUTH_SECRET" => Some("something".into()),
-        "DEPLOYMENT_ENVIRONMENT" => Some("test".into()),
+        // The connector's drill signs in in staging alone.
+        "DEPLOYMENT_ENVIRONMENT" => Some("staging".into()),
+        chase_sets_auth_api::persona::VERIFIER => Some("0".repeat(64)),
         "VOYAGE_API_KEY" => Some("fixture-voyage-key".into()),
         "CHASE_SETS_TRUST_FORWARDED_HEADERS" => Some("true".into()),
         "CHASE_SETS_CHECKOUT_CLOSED" => Some("false".into()),
@@ -250,7 +261,7 @@ fn owning(upstream: SocketAddr, known: &[&'static Context], enabled: &str, excep
 }
 
 async fn host() -> SocketAddr {
-    host_before(nobody().await).await
+    host_before(nobody()).await
 }
 
 async fn host_before(upstream: SocketAddr) -> SocketAddr {
@@ -289,7 +300,7 @@ async fn ask(host: SocketAddr, request: String, named: &[&str]) -> (u16, Vec<Str
 /// What Kubernetes asks by a pod's address is answered by this process, and the same by the names of the API.
 #[tokio::test]
 async fn a_host_that_answers_for_the_whole_api_tells_of_its_own_health() {
-    let config = owning(nobody().await, CONTEXTS, "platform-health", "");
+    let config = owning(nobody(), CONTEXTS, "platform-health", "");
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let host = listener.local_addr().unwrap();
     tokio::spawn(corten::serve_wrapped(vec![listener], caller, app(config)));
@@ -324,8 +335,8 @@ async fn a_host_that_answers_for_the_whole_api_tells_of_its_own_health() {
     }
 }
 
-/// Every context this build knows, enabled together: each finds the databases its handlers ask for,
-/// and no route is answered by another's rule.
+/// Every context this build knows, enabled alone and together: each finds the databases its handlers ask for,
+/// no route is answered by another's rule, and those outside `/api` have an address here.
 #[tokio::test]
 async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
     let names: Vec<_> = CONTEXTS.iter().map(|context| context.mount.name).collect();
@@ -337,6 +348,7 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
             "agent-documents",
             "agent-tools",
             "auth",
+            "authenticity",
             "catalog",
             "catalog-promotions",
             "catalog-providers",
@@ -347,6 +359,8 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
             "commercial-terms",
             "customer-feedback",
             "discovery",
+            "ebay-account-deletion",
+            "ebay-sellers",
             "fulfillment",
             "identity",
             "inventory",
@@ -368,7 +382,13 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
             "settlement"
         ]
     );
-    let config = owning(nobody().await, CONTEXTS, &names.join(","), "");
+    let upstream = nobody();
+    for name in &names {
+        // Ends here when a handler asks for a database that only another context says it reads.
+        drop(app(owning(upstream, CONTEXTS, name, "")));
+    }
+    let config = owning(upstream, CONTEXTS, &names.join(","), "");
+    let mut elsewhere = Vec::new();
     for context in CONTEXTS {
         // Those without which a route of this context is relayed.
         let needed = context.mount.relayed.iter().filter_map(|one| {
@@ -387,9 +407,24 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
                 .route(&rule.method, &path, None, &headers)
                 .unwrap();
             assert!(std::ptr::eq(owned.rule, rule), "{} {path}", rule.method);
+            if !path.starts_with("/api/") {
+                elsewhere.push(format!("{} {path}", rule.method));
+            }
         }
     }
-    app(config);
+    assert!(elsewhere.len() > 20, "{elsewhere:?}");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = listener.local_addr().unwrap();
+    tokio::spawn(corten::serve_wrapped(vec![listener], caller, app(config)));
+    let mut asked = tokio::task::JoinSet::new();
+    for line in elsewhere {
+        let ask = async move { (exchange(host, &request(&line, &[], "")).await, line) };
+        asked.spawn(ask);
+    }
+    // Corten has a page for an address nobody has.
+    for (answer, line) in asked.join_all().await {
+        assert!(!answer.contains("<html"), "{line}");
+    }
 }
 
 /// The TypeScript API refuses these routes for all contexts at once while nobody may check out. A context that
@@ -435,7 +470,7 @@ fn a_context_that_sells_is_told_whether_checkout_is_open() {
 /// They are the only routes outside `/api`, and need nothing of a database that does not answer.
 #[tokio::test]
 async fn agent_documents_are_answered_under_the_name_they_were_asked_at() {
-    let config = owning(nobody().await, CONTEXTS, "agent-documents", "");
+    let config = owning(nobody(), CONTEXTS, "agent-documents", "");
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let host = listener.local_addr().unwrap();
     tokio::spawn(corten::serve_wrapped(vec![listener], caller, app(config)));
@@ -759,6 +794,43 @@ async fn only_the_routes_listed_are_answered_here() {
     for header in ["X-After: 1", "x-after:"] {
         assert_eq!(one(&[header]).await.0, 502, "{header}");
     }
+}
+
+/// Told to answer alone, the host refuses at each place where it would ask the TypeScript API.
+#[tokio::test]
+async fn a_host_that_answers_alone_asks_nobody_else() {
+    let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let except = "GET /api/lists/handed-back";
+    let mut config = owning(upstream.local_addr().unwrap(), &[&LISTS], "lists", except);
+    config.is_alone = true;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = listener.local_addr().unwrap();
+    tokio::spawn(corten::serve_wrapped(vec![listener], caller, app(config)));
+    let refused =
+        r#"{"error":{"code":"not_native","message":"This request cannot be answered here."}}"#;
+    for line in [
+        "GET /api/lists/handed-back",
+        "GET /api/lists/forecast",
+        "PUT /api/lists",
+        "GET /api/lists/",
+        "GET /health",
+        // What a handler leaves, and what there is no room for.
+        "GET /api/lists/a/left",
+        "POST /api/lists/a/left",
+        "GET /api/lists/a/large",
+        "POST /api/lists/only-stored/large",
+    ] {
+        let (status, headers, body) = ask(host, request(line, &[], "{}"), &["cache-control"]).await;
+        assert_eq!(
+            (status, headers, body.as_str()),
+            (501, vec!["cache-control: no-store".to_owned()], refused),
+            "{line}"
+        );
+    }
+    let own = ask(host, request("GET /api/lists/a", &[], ""), &[]).await;
+    assert_eq!(own.0, 200);
+    let asked = timeout(Duration::from_millis(200), upstream.accept()).await;
+    assert!(asked.is_err());
 }
 
 #[tokio::test]

@@ -2,12 +2,17 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { normalizePath } from "./repo.mjs";
 
+const codeFiles = ["*.ts", "*.tsx", "*.mts", "*.mjs", "*.js", "*.cjs"];
 const withoutExtension = (file) => file.replace(/\.[cm]?[jt]sx?$/, "");
 
 // Reading the whole checkout takes about a second, and the repository read guard classifies many files in one process.
 const quotedPathsByCheckout = new Map();
 
-/** Lists each TypeScript file with the relative paths and package names it quotes. Throws when the search fails. */
+/**
+ * Lists each code file with the relative paths and package names it quotes. Throws when the search fails. Prettier keeps
+ * imports in double quotes. Not followed: a path built at run time, an import of a directory for its index, a wildcard
+ * package export and a query such as ?raw. No import of a repository script goes through the last three.
+ */
 function readQuotedPaths(baseDir) {
   const known = quotedPathsByCheckout.get(baseDir);
   if (known) return known;
@@ -15,7 +20,7 @@ function readQuotedPaths(baseDir) {
   let output;
   try {
     // Without -a, a file with a NUL byte prints one line that names no path.
-    output = execFileSync("git", ["grep", "-azoE", "--full-name", pattern, "--", "*.ts", "*.tsx"], {
+    output = execFileSync("git", ["grep", "-azoE", "--full-name", pattern, "--", ...codeFiles], {
       cwd: baseDir,
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
@@ -59,16 +64,28 @@ export function readTestImporters(baseDir, workspaces) {
   return importers;
 }
 
+function usersOf(file, importers, through = /./) {
+  const found = new Set([file]);
+  for (const user of found) {
+    for (const importer of importers.get(withoutExtension(user)) ?? []) if (through.test(importer)) found.add(importer);
+  }
+  return [...found];
+}
+
+/** Returns the unit tests and Vitest configurations that import a repository script, directly or through other files. */
+export function unitTestsOfScript(script, importers) {
+  return usersOf(script, importers).filter((file) =>
+    /(?<!\.db)\.test\.tsx?$|(?:^|\/)vitest\.config\.(?:ts|mjs)$/.test(file),
+  );
+}
+
 /**
  * Returns the DB tests that use a changed test helper, when more DB tests than other tests use it. The unit
  * tests already cover the rest: one DB test uses the native API comparison's helpers and about a hundred others do.
+ * Only TypeScript importers count, so that a unit test behind a script does not outvote a DB test.
  */
 export function dbTestsOfHelper(helper, importers) {
-  const found = new Set([helper]);
-  for (const file of found) {
-    for (const importer of importers.get(withoutExtension(file)) ?? []) found.add(importer);
-  }
-  const tests = [...found].filter((file) => /\.(?:test|spec)\.tsx?$/.test(file));
+  const tests = usersOf(helper, importers, /\.tsx?$/).filter((file) => /\.(?:test|spec)\.tsx?$/.test(file));
   const dbTests = tests.filter((file) => /\.db\.test\.tsx?$/.test(file));
   return dbTests.length * 2 > tests.length ? dbTests : [];
 }

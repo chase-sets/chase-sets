@@ -95,6 +95,11 @@ type RunnerCensus = Record<
 >;
 function expectedCensus(profile: "landing" | "proof" | "public", enabled = true) {
   const recorded = structuredClone(baseline.profiles[`${profile}:${enabled ? "enabled" : "disabled"}`]);
+  // Only the jobs that promote cards kept a setting for their lanes.
+  for (const group of ["jobs", "inventory-jobs"] as const)
+    recorded[group] = recorded[group].filter(
+      ({ name }) => !name.endsWith(".lane-2") || name.startsWith("job:catalog.source-observation-bulk-jobs."),
+    );
   // The lanes that send listing changes left the group of the long jobs for one of their own.
   const sends = ({ name }: { name: string }) => name.startsWith("job:channels.outbound-operations.");
   const expected: RunnerCensus = {
@@ -345,6 +350,67 @@ describe("static worker job registry", () => {
       expect.objectContaining({ tenantId: "tnt_identity" }),
     );
     await expect(runner.runOnce()).rejects.toThrow("1 interrupted order creation(s)");
+  });
+
+  it("tells Catalog's bulk promotion how far the admin item list, search and the item pages are behind", async () => {
+    const input = censusInput("proof");
+    const reader = (targetContextName: string, projectionName: string, checkpoint: string) => ({
+      targetContextName,
+      projectionName,
+      subscriptionRunners: [
+        { sourceContextName: "marketplace", refreshStatus: vi.fn(), getSourcePool: vi.fn() },
+        {
+          sourceContextName: "catalog",
+          refreshStatus: vi.fn(async () => ({ lastGlobalPosition: checkpoint })),
+          getSourcePool: () => ({ query: async () => ({ rows: [{ last: "9000" }] }) }),
+        },
+      ],
+    });
+    const readers = [
+      reader("catalog", "catalog-admin-catalog-item-projection", "9000"),
+      reader("discovery", "discovery-search-item-projection", "7500"),
+      reader("discovery", "discovery-item-detail-projection", "8900"),
+    ];
+    const held: boolean[] = [];
+    const processNextBulkReviewJob = vi.fn(
+      async ({ promotionReaderWait }: { promotionReaderWait: { claimed(): void; holds(): Promise<boolean> } }) => {
+        promotionReaderWait.claimed();
+        held.push(await promotionReaderWait.holds());
+        return 0;
+      },
+    );
+    const lanes = Object.values(
+      createPlatformWorkerJobComposition(
+        {
+          ...input,
+          services: { ...input.services, catalog: { sourceObservations: { processNextBulkReviewJob } } },
+          runtime: { ...input.runtime, projectionGroups: readers as never },
+        },
+        censusRetention,
+      ),
+    )
+      .flat()
+      .filter(({ name }) => name.startsWith("job:catalog.source-observation-bulk-jobs.lane-"));
+    expect(lanes).toHaveLength(2);
+
+    for (const lane of lanes) await lane.runOnce();
+
+    // Both lanes share one wait, and so one read.
+    expect(held).toEqual([true, true]);
+    for (const { subscriptionRunners } of readers) {
+      expect(subscriptionRunners[0]!.refreshStatus).not.toHaveBeenCalled();
+      expect(subscriptionRunners[1]!.refreshStatus).toHaveBeenCalledExactlyOnceWith({ sourceHead: false });
+    }
+    expect(input.logger.info).toHaveBeenCalledWith(
+      "Catalog bulk promotion is waiting for search and item pages to catch up.",
+      expect.objectContaining({
+        readers: [
+          { reader: "catalog.catalog-admin-catalog-item-projection", eventsBehind: "0" },
+          { reader: "discovery.discovery-search-item-projection", eventsBehind: "1500" },
+          { reader: "discovery.discovery-item-detail-projection", eventsBehind: "100" },
+        ],
+      }),
+    );
   });
 
   it("worker factory and scheduled job ownership is complete", async () => {
@@ -799,7 +865,7 @@ describe("static worker job registry", () => {
   it("keeps Catalog bulk on landing and source-only services eligible without activating other groups", () => {
     const input = censusInput("landing");
     const result = createPlatformWorkerJobComposition(input, censusRetention);
-    expect(result.jobs).toHaveLength(6);
+    expect(result.jobs).toHaveLength(4);
     expect(result.scheduled).toEqual([]);
     expect(result.dispatch).toEqual([]);
     expect(result["inventory-jobs"]).toEqual([]);

@@ -38,6 +38,23 @@ If a run asks for several, the last in the order of `Completion` holds.
 Under `run_steps_to_end_fenced` a run that was not completed is due again within a
 minute, not after the job's interval. Use it for a list that one pass may not finish.
 
+## What a host can count
+
+A host that calls `signals::watch` is told what its metrics count: each read of an event store and
+each append to one, as `chase_sets_event_store_operations_total` and
+`chase_sets_event_store_operation_duration_ms` with the labels `operation` and `status`, and what a lane
+counts of its jobs. The operations are `read_all`, `read_stream`, `append_to_stream_in_transaction` and
+`append_to_streams_in_transaction`.
+
+- Each page that is read counts once. A long stream's first page can be read twice, and then counts twice.
+- The time of `read_all` is that of the page alone. In the TypeScript event store it includes the
+  look at how far reading is safe, so the two times are not comparable.
+- What `target_stream_then` reads together with a stream is in the stream's time, and its failure
+  counts as the stream's.
+- A read or an append that a pass leaves, because its time is up, its lease is lost or the worker
+  stops, counts as `error`.
+- An append whose transaction is rolled back later has counted as `ok`, as in the TypeScript event store.
+
 ## When an event waits for another projection
 
 A handler that finds that another projection has not applied its event yet returns
@@ -159,6 +176,11 @@ says whether a fact's successor would write over all it does; the handler then a
   fault is quarantined and no other.
 - Once a page may start no further event, a fact leaves nothing more, so the page still ends.
 
+The parts of a Product Measure Publication use it in all five groups that read them
+(`postgres::measures`). Where its completion is in the same page, a part is checked and not
+staged, and the completion takes the parts from `Handler::left`. Where the page ends between
+them, the parts are staged as TypeScript stages them, so either runtime can go on from there.
+
 The runner never offers it to a reaction or a signalling projection. A projection with
 cascades may offer it for facts that have none. One that visits a cascade site all the same
 ends the page, and each of its facts runs alone.
@@ -209,6 +231,10 @@ native lane and a TypeScript one take turns. A lane has to keep these rules:
 - **Name the kinds that can be left open.** A job whose units have all ended, but that
   nothing ended, stays open forever unless `Jobs::reconciled` names its kind and
   `Lane::reconcile` says how it ends.
+- **Count in `Lane::told`.** It hears how each claim ended once that is stored, and `signals` hands
+  a count to the host's metrics. A claim that was lost is told as released. It is not called for a
+  claim that the pass keeps for the next one, where the database did not say whether the end was
+  stored, nor for a whole job that is failed because its attempts were used up.
 
 A claim that a pass kept for the next one belongs to `parked:<schedule name>` until then, or
 to `parked:<schedule name>~last` if it is a job's last attempt. The host runs each lane once

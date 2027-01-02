@@ -11,13 +11,20 @@ use serde_json::Value;
 
 /// The streams `loadInventoryStockHolds` reads, all of them in one statement. One nobody can say the
 /// item of counts as well, and is then refused.
-pub const HOLDS: &str = "SELECT DISTINCT stream_id FROM event_store_events \
+pub const HOLDS: &str = "SELECT stream_id FROM event_store_events \
     WHERE tenant_id = $1 AND stream_context_name = 'inventory' AND stream_category = 'inventory.hold' \
-        AND (payload ->> 'itemId' = $3 OR \
-            NOT EXISTS (SELECT 1 FROM event_store_events AS placement \
-                WHERE placement.stream_id = event_store_events.stream_id \
-                    AND placement.event_type = 'inventory.hold.placed') OR \
-            (payload ->> 'accountId' = $2 AND event_type = 'inventory.hold.placed' AND NOT (payload ? 'itemId'))) \
+        AND payload ->> 'itemId' = $3 \
+    UNION \
+    SELECT stream_id FROM event_store_events \
+    WHERE tenant_id = $1 AND stream_context_name = 'inventory' AND stream_category = 'inventory.hold' \
+        AND payload ->> 'accountId' = $2 AND event_type = 'inventory.hold.placed' AND NOT (payload ? 'itemId') \
+    UNION \
+    SELECT stream_id FROM event_store_events \
+    WHERE tenant_id = $1 AND stream_context_name = 'inventory' AND stream_category = 'inventory.hold' \
+        AND event_type <> 'inventory.hold.placed' \
+        AND NOT EXISTS (SELECT 1 FROM event_store_events AS placement \
+            WHERE placement.stream_id = event_store_events.stream_id \
+                AND placement.event_type = 'inventory.hold.placed') \
     ORDER BY stream_id";
 /// Whole histories, each with the version its stream has at the same moment.
 pub const HISTORIES: &str = "SELECT event.stream_id, event.stream_version, stream.current_version, event.event_type, \

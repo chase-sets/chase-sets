@@ -1,4 +1,5 @@
 import { isPgConnectionLevelError } from "@chase-sets/event-core-postgres";
+import { isCommitOutcomeUnknown } from "./commit-outcome";
 import { databaseFailureCode, isConnectTimeout } from "./database-failure";
 import { isDomainError } from "./error-handler";
 
@@ -13,7 +14,7 @@ const isUnhandledVariant = (error: unknown): error is Error =>
  * when it can't tell: many refusals are plain errors, and some carry a code of their own.
  */
 export function isInternalFailure(error: unknown): boolean {
-  if (isUnhandledVariant(error)) return true;
+  if (isUnhandledVariant(error) || isCommitOutcomeUnknown(error)) return true;
   if (isDomainError(error)) return false;
   if (PROGRAM_ERRORS.some((kind) => error instanceof kind)) return true;
   if (typeof error !== "object" || error === null) return false;

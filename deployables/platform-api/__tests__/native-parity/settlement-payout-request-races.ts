@@ -56,17 +56,21 @@ export async function duringIt(bench: Bench, write: Caught, meanwhile: Meanwhile
   const [first, second] = sides.map((side) => on(bench, side));
   const undo = [await trap(first!, false, write), await trap(second!, false, write)];
   let asked: Promise<unknown> = Promise.resolve();
-  await holding(first!, (one) =>
-    holding(second!, async (other) => {
-      asked = ask();
-      // It is waited for below, and fails there.
-      asked.catch(() => {});
-      await Promise.all([one(), other()]);
-      for (const side of sides) await meanwhile(side, (await payouts(bench, side))[0]!);
-    }),
-  );
+  try {
+    await holding(first!, (one) =>
+      holding(second!, async (other) => {
+        asked = ask();
+        // It is waited for below, and fails there.
+        asked.catch(() => {});
+        await Promise.all([one(), other()]);
+        for (const side of sides) await meanwhile(side, (await payouts(bench, side))[0]!);
+      }),
+    );
+  } finally {
+    await asked.catch(() => {});
+    for (const drop of undo) await drop();
+  }
   await asked;
-  for (const drop of undo) await drop();
 }
 
 /** Stores what somebody else says of a payout that was only asked for. */
@@ -185,6 +189,29 @@ export async function takenOver(bench: Bench) {
     await does(bench, `${name}, again`, 201, pays(bench, ten, "a key"), [], status);
   }
 
+  // Somebody asked Stripe for it and is gone. Whatever is on record of that, a check looks at Stripe first.
+  const asks =
+    (kind: string, status: string): Meanwhile =>
+    (side, payout) =>
+      on(bench, side).query(
+        `INSERT INTO settlement_provider_operations
+            (operation_key, provider_name, operation_kind, account_id, payout_id, idempotency_key, status, created_at, updated_at)
+          VALUES ('payout:' || $1 || ':' || $2, 'stripe', $2, $3, $1, 'settlement:payout:' || $1, $4, $5, $5)`,
+        [payout, kind, account, status, at],
+      );
+  for (const [kind, status] of [
+    ["platform-transfer-create", "pending"],
+    ["platform-transfer-create", "succeeded"],
+    ["platform-transfer-create", "failed"],
+    ["connected-account-payout-create", "pending"],
+  ] as const) {
+    const name = `a ${kind} is ${status}`;
+    await has(bench);
+    const ask = () => does(bench, name, 201, pays(bench, ten, "a key"), [plenty], "requested");
+    await duringIt(bench, hold, asks(kind, status), ask);
+    await does(bench, `${name}, again`, 201, pays(bench, ten, "a key"), [], "requested");
+  }
+
   // The hold is gone by the time Stripe answers.
   const slow = (reply: Reply): Reply => ({ ...reply, after: 1_500 });
   const loses = [
@@ -216,7 +243,7 @@ export async function takenOver(bench: Bench) {
 }
 
 /** What each thing was named that Stripe was asked to make on the native side. */
-const namesAsked = (bench: Bench) =>
+export const namesAsked = (bench: Bench) =>
   stripeOf(bench)
     .asked()
     .native.flatMap(({ headers }) => headers.filter((header) => header.startsWith("idempotency-key: ")));
@@ -266,13 +293,13 @@ export async function interruptions(bench: Bench) {
   };
   const operations = "settlement_provider_operations";
   // How the TypeScript API answers when its database fails there, how many things Stripe was asked to make, and what
-  // the same key is told then: nothing was begun, or nobody knows yet, or how it is.
-  type Then = "anew" | "unknown" | "requested" | "in-transit";
+  // the same key is told then: the payout is made now, or it is as it was.
+  type Then = "anew" | "requested" | "in-transit";
   const found: readonly (readonly [Death, refused: number, made: number, Then])[] = [
     [row("the key", "settlement_payout_request_idempotency", "INSERT"), 503, 0, "anew"],
-    [deaths(requested)[0], 400, 0, "unknown"],
-    [entry("payout"), 400, 0, "unknown"],
-    [entry("fee"), 400, 0, "unknown"],
+    [deaths(requested)[0], 400, 0, "anew"],
+    [entry("payout"), 400, 0, "anew"],
+    [entry("fee"), 400, 0, "anew"],
     [deaths(requested)[1], 400, 0, "requested"],
     [row("the hold", "settlement_work_claims", "INSERT"), 201, 0, "requested"],
     [row("what is asked", operations, "INSERT"), 201, 0, "requested"],
@@ -304,18 +331,14 @@ export async function interruptions(bench: Bench) {
     compare.note(name, before.length === made ? null : `Stripe was asked for ${before.length} things, not ${made}`);
     compare.note(name, new Set(before).size === before.length ? null : "asked for one thing twice");
     stripe.answers(then === "anew" ? allWell : []);
-    const isUnknown = then === "unknown";
-    const { text, json } = await compare.alone(`${name}, again`, "native", ask, "front", isUnknown ? 503 : 201);
-    if (isUnknown) compare.note(name, text.includes("payout_request_unconfirmed") ? null : `says ${text}`);
-    else {
-      const { status } = json<{ status: string }>();
-      compare.note(name, status === (then === "anew" ? "in-transit" : then) ? null : `is ${status}`);
-    }
+    const again = await compare.alone(`${name}, again`, "native", ask, "front", 201);
+    const { status } = again.json<{ status: string }>();
+    compare.note(name, status === (then === "anew" ? "in-transit" : then) ? null : `is ${status}`);
     if (then !== "anew") compare.note(name, namesAsked(bench).length === 0 ? null : "asked Stripe again");
     const many = (await payouts(bench, "native")).length;
-    compare.note(name, many === (isUnknown ? 0 : 1) ? null : `there are ${many} payouts`);
+    compare.note(name, many === 1 ? null : `there are ${many} payouts`);
     const { left } = await sound(bench, name);
-    compare.note(name, left === (isUnknown ? 50_000 : 49_000) ? null : `the wallet has ${left}`);
+    compare.note(name, left === 49_000 ? null : `the wallet has ${left}`);
   }
 
   const name = "nobody waits";

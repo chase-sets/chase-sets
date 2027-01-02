@@ -41,7 +41,7 @@ const everywhere = async ({ databases }: Bench, sql: string, values: readonly un
 
 let ordered = 80_000;
 /** An order of its own, which the owner bought from the stranger. */
-async function order({ databases }: Bench, change: Line = {}, lines = true) {
+export async function order({ databases }: Bench, change: Line = {}, lines = true) {
   const order_id = id("ord", (ordered += 1));
   const line = (lineId: string, more: Line) => ({
     lineId,
@@ -94,7 +94,7 @@ const shipped = ({ databases }: Bench, order_id: string, delivered_at: string | 
   ).then(() => shipment_id);
 };
 /** From here on the worker says that it has read every shipment, or that it reads them again. */
-const known = (bench: Bench, state = "active") =>
+export const known = (bench: Bench, state = "active") =>
   everywhere(
     bench,
     `INSERT INTO event_projection_group_generations (target_context_name, projection_name, state, updated_at)

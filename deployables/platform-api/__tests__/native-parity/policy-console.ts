@@ -197,7 +197,7 @@ export async function revised(bench: Bench) {
   const { compare, at } = bench;
   await forget(bench);
   const policies = await known();
-  for (const key of ["pricing.price-signal", "ordering.shipping-rates"]) {
+  for (const key of ["payments.wallet-funding-account-limits", "settlement.staging-proof-credit"]) {
     const { contextName, defaultValue: value } = policies.find(({ policyKey }) => policyKey === key)!;
     const set = async (when: string, body: Row, revisions: number, upcoming: number) => {
       const title = `${key} ${when}`;
@@ -214,7 +214,9 @@ export async function revised(bench: Bench) {
     };
     await set("is set", { effectiveFrom: "2026-01-01T00:00:00Z" }, 1, 0);
     await set("is changed", { effectiveFrom: "2026-02-01T00:00:00+02:00" }, 2, 0);
-    await set("is to change", { effectiveFrom: "2031-01-01T00:00:00Z", effectiveUntil: "2032-01-01T00:00:00Z" }, 1, 1);
+    // The proof credit has one document, whatever it is from.
+    const later = { effectiveFrom: "2031-01-01T00:00:00Z", effectiveUntil: "2032-01-01T00:00:00Z" };
+    await set("is to change", later, contextName === "settlement" ? 3 : 1, 1);
   }
 }
 
@@ -272,7 +274,7 @@ export async function unreadable(bench: Bench) {
   await compare.same("the policies again", 200, at(all, operator));
 }
 
-/** Many who ask at once, each of whom reads ten databases. */
+/** Many who ask at once, each of whom reads eleven databases. */
 export async function together(bench: Bench) {
   const asks = Array.from({ length: 32 }, () => bench.at(all, operator));
   await atOnce(bench, "the policies, asked by many", [200], asks);

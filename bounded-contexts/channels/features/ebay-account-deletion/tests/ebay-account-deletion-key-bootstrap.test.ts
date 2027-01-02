@@ -34,31 +34,28 @@ describe("ebay-account-deletion-key-bootstrap", () => {
       expect(fetcher).toHaveBeenCalledTimes(2);
     },
   );
-  it.each(["mint", "key"])(
-    "fails %s closed, emits bounded failure classes and does not cache failure",
-    async (stage) => {
-      const successful = keyFetcher();
-      let fail = true;
-      const fetcher = vi.fn<typeof fetch>(async (url, init) => {
-        if (fail && String(url).includes("/oauth2/token") === (stage === "mint"))
-          return new Response("synthetic-secret-marker", { status: 403 });
-        return successful(url, init);
-      });
-      const fixture = signedApp({}, fetcher);
-      expect((await post(fixture.app)).status).toBe(503);
-      expect(fixture.recordReceipt).not.toHaveBeenCalled();
-      expect(fixture.record.mock.lastCall?.[0]).toMatchObject({
-        tokenMint: stage === "mint" ? "refused" : "succeeded",
-        keyFetch: stage === "mint" ? "not-attempted" : "refused",
-      });
-      fail = false;
-      expect((await post(fixture.app)).status).toBe(200);
-      expect(fetcher).toHaveBeenCalledTimes(3);
-      expect(JSON.stringify(fixture.record.mock.calls)).not.toMatch(
-        /synthetic-(secret|username|eias|notification|access-token)/,
-      );
-    },
-  );
+  it.each(["mint", "key"])("fails %s closed, emits bounded failure classes and asks again", async (stage) => {
+    const successful = keyFetcher();
+    let fail = true;
+    const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+      if (fail && String(url).includes("/oauth2/token") === (stage === "mint"))
+        return new Response("synthetic-secret-marker", { status: 403 });
+      return successful(url, init);
+    });
+    const fixture = signedApp({}, fetcher);
+    expect((await post(fixture.app)).status).toBe(503);
+    expect(fixture.recordReceipt).not.toHaveBeenCalled();
+    expect(fixture.record.mock.lastCall?.[0]).toMatchObject({
+      tokenMint: stage === "mint" ? "refused" : "succeeded",
+      keyFetch: stage === "mint" ? "not-attempted" : "refused",
+    });
+    fail = false;
+    expect((await post(fixture.app)).status).toBe(200);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(JSON.stringify(fixture.record.mock.calls)).not.toMatch(
+      /synthetic-(secret|username|eias|notification|access-token)/,
+    );
+  });
   it("reuses tokens until the refresh margin and expires/evicts bounded keys", async () => {
     const fetcher = keyFetcher();
     let now = 0;
@@ -73,7 +70,11 @@ describe("ebay-account-deletion-key-bootstrap", () => {
     now = 6_900_000;
     expect((await send("synthetic-1")).status).toBe(200);
     expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/oauth2/token"))).toHaveLength(2);
-    for (let i = 2; i <= 129; i++) expect((await send(`synthetic-${i}`)).status).toBe(200);
+    for (let i = 2; i <= 129; i++) {
+      if (i % 5 === 0) now += 60_000;
+      expect((await send(`synthetic-${i}`)).status).toBe(200);
+    }
+    now += 60_000;
     const before = fetcher.mock.calls.length;
     await send("synthetic-1");
     expect(fetcher).toHaveBeenCalledTimes(before + 1);

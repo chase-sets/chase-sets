@@ -133,8 +133,8 @@ it.skipIf(!config?.host)(
         expect(rows.items[0]?.category_ids).toEqual(ids);
         const applications = await ledger(native);
         expect(applications).toEqual(await ledger(inc));
-        expect(new Set(applications.map((row) => row.event_id)).size).toBe(3 + ids.length);
-        expect(applications).toHaveLength(3 + ids.length);
+        expect(new Set(applications.map((row) => row.event_id)).size).toBe(8 + ids.length);
+        expect(applications).toHaveLength(8 + ids.length);
         await untouched(native);
         const receipt = { runner_name: runnerName, owner_id: owner, fencing_token: String(fence) };
         expect(await plane.listRunnerStatuses()).toContainEqual(expect.objectContaining(receipt));
@@ -182,6 +182,13 @@ it.skipIf(!config?.host)(
         await append(category(parent), "category.created", { categoryId: parent, ...fields("parent", null) });
         await append(category(child), "category.created", { categoryId: child, ...fields("child", parent) });
         await append(itemStream, "catalog-item.created", { itemId: item });
+        // One item that ends active and one that ends retired: each rebuild below replays both
+        // over what is stored and has to arrive at the same counts.
+        await append(itemStream, "catalog-item.published", {});
+        await append("catalog.item-item_retired", "catalog-item.created", { itemId: "item_retired" });
+        await append("catalog.item-item_retired", "catalog-item.category-assigned", { categoryId: parent });
+        await append("catalog.item-item_retired", "catalog-item.published", {});
+        await append("catalog.item-item_retired", "catalog-item.retired", {});
         const first = await assign(parent);
         await runA();
         await confirm(first, "worker-a", [parent]);
@@ -277,7 +284,6 @@ it.skipIf(!config?.host)(
           };
           const enqueue = async (requiredPosition: string) => {
             const input = { ...target, requiredPosition, origin: "relay" as const };
-            await signals.addCheckpointWaiter(input);
             await signals.enqueueProjectionWakeIntent({ ...input, priorityLane: "standard" });
           };
           // No listener or push dispatcher: both durable work and polling must stand alone.
@@ -332,6 +338,7 @@ it.skipIf(!config?.host)(
             // under its lease; the TypeScript recovery can finish a rebuild the host
             // started, and the next pass adopts the new generation.
             const recovered = await data(native);
+            expect(recovered.output.map((row) => row.item_count)).toEqual([1, 1]);
             const generationOf = async () =>
               (
                 await native.query<{ active_generation: string; state: string }>(
@@ -492,10 +499,6 @@ it.skipIf(!config?.host)(
         expect((await control.query("SELECT state FROM platform_projection_wake_intents")).rows).toEqual([
           { state: "completed" },
         ]);
-        expect(
-          (await control.query("SELECT satisfied_at IS NOT NULL AS ready FROM platform_projection_checkpoint_waiters"))
-            .rows,
-        ).toEqual([{ ready: true }, { ready: true }]);
         expect(
           (await control.query("SELECT ready_position FROM platform_projection_checkpoint_readiness")).rows,
         ).toEqual([{ ready_position: last }]);
@@ -980,6 +983,117 @@ it.skipIf(!config || config.host)(
         }
         console.info(
           "b: failed page rolled back before ordered retry, durable transient then retry, 23514 and 22003 quarantined/deferred streams with independent progress and cursor parity",
+        );
+
+        // The native runner moves a stored count by what an item's event changes; the incumbent
+        // counts every time. Both must show the same count after every step.
+        const shelf = "category_shelf",
+          late = "category_late";
+        const assigned = (id: string, categoryId: string) =>
+          append("catalog.item-" + id, "catalog-item.category-assigned", { categoryId });
+        const removed = (id: string, categoryId: string) =>
+          append("catalog.item-" + id, "catalog-item.category-removed", { categoryId });
+        const turned = (id: string, to: "published" | "retired" | "archived") =>
+          append("catalog.item-" + id, "catalog-item." + to);
+        const created = (id: string) => append("catalog.item-" + id, "catalog-item.created", { itemId: id });
+        async function counts(processed: number, expected: Record<string, number>) {
+          expect(await probe(head, processed)).toBe("matched");
+          await ts();
+          await parity();
+          await horizon(head);
+          const { output } = await data(native);
+          expect(Object.fromEntries(output.map((row) => [row.category_id, row.item_count]))).toMatchObject(expected);
+        }
+        await append(category(shelf), "category.created", { categoryId: shelf, ...fields("shelf", parent) });
+        await created("one");
+        await assigned("one", shelf);
+        await counts(3, { [shelf]: 0 });
+        for (const [to, count] of [
+          ["published", 1],
+          ["published", 1],
+          ["retired", 0],
+          ["archived", 0],
+          ["published", 1],
+        ] as const) {
+          await turned("one", to);
+          await counts(1, { [shelf]: count });
+        }
+        // Assigned twice counts once, and one removal takes both away.
+        await assigned("one", shelf);
+        await counts(1, { [shelf]: 1 });
+        await turned("one", "retired");
+        await turned("one", "published");
+        await counts(2, { [shelf]: 1 });
+        await removed("one", shelf);
+        await counts(1, { [shelf]: 0 });
+        await removed("one", shelf);
+        await counts(1, { [shelf]: 0 });
+        // Removed while inactive, then active without the category.
+        await assigned("one", shelf);
+        await turned("one", "retired");
+        await counts(2, { [shelf]: 0 });
+        await removed("one", shelf);
+        await turned("one", "published");
+        await counts(2, { [shelf]: 0 });
+        // One page in which items take the category before, with and after becoming active.
+        for (const id of ["two", "three"]) await created(id);
+        await assigned("two", shelf);
+        await turned("two", "published");
+        await turned("three", "published");
+        await assigned("three", shelf);
+        await assigned("one", shelf);
+        await assigned("one", child);
+        await removed("two", shelf);
+        await assigned("two", shelf);
+        await counts(10, { [shelf]: 3 });
+        // The items come before their category, which counts them when it is created.
+        await assigned("one", late);
+        await assigned("two", late);
+        await turned("two", "retired");
+        await counts(3, { [shelf]: 2 });
+        expect((await data(native)).output.some((row) => row.category_id === late)).toBe(false);
+        await append(category(late), "category.created", { categoryId: late, ...fields("late", null) });
+        await counts(1, { [late]: 1 });
+        await turned("two", "published");
+        await counts(1, { [late]: 2, [shelf]: 3 });
+        // A page that fails halfway is applied again from rows and counts as they were before it.
+        for (const db of [native, inc])
+          await db.query(`CREATE SEQUENCE half_attempt; CREATE FUNCTION fail_half() RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN IF NEW.catalog_item_id='half' AND NEW.status='active' AND nextval('half_attempt')=1 THEN
+                        RAISE EXCEPTION USING ERRCODE='40001',MESSAGE='category transaction interrupted'; END IF;
+                    RETURN NEW; END $$;
+                    CREATE TRIGGER half_failure BEFORE UPDATE ON discovery_category_catalog_items FOR EACH ROW EXECUTE FUNCTION fail_half()`);
+        await native.query("GRANT SELECT,USAGE ON SEQUENCE half_attempt TO category_target_writer");
+        await created("whole");
+        await assigned("whole", shelf);
+        await turned("whole", "published");
+        await created("half");
+        await assigned("half", shelf);
+        await turned("half", "published");
+        await turned("three", "archived");
+        await counts(7, { [shelf]: 4 });
+        for (const db of [native, inc])
+          expect(Number((await db.query("SELECT last_value FROM half_attempt")).rows[0]!.last_value)).toBeGreaterThan(
+            1,
+          );
+        // Without a stored count the items are counted, and the event's change is added once.
+        await native.query("DELETE FROM discovery_categories WHERE category_id=$1", [shelf]);
+        await turned("half", "retired");
+        await counts(1, { [shelf]: 3 });
+        await native.query("DELETE FROM discovery_categories WHERE category_id=$1", [shelf]);
+        await turned("half", "published");
+        await counts(1, { [shelf]: 4 });
+        // Only an event of the category counts its items again.
+        await native.query("UPDATE discovery_categories SET item_count=item_count+5 WHERE category_id=$1", [shelf]);
+        await turned("three", "published");
+        expect(await probe(head, 1)).toBe("matched");
+        await ts();
+        const drifted = (await data(native)).output.find((row) => row.category_id === shelf);
+        expect(drifted).toMatchObject({ item_count: 10 });
+        await append(category(shelf), "category.published");
+        await counts(1, { [shelf]: 5 });
+        console.info(
+          "g: counts moved by item events, in pages, before the category, after a failed page; recounted by it",
         );
       });
     } finally {

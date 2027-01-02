@@ -541,13 +541,13 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
       ],
       [
         "bounded-contexts/commercial-terms/support/runtime-support/seed.ts#seed-schedule-call",
-        /await seedMarketplaceSalesFeeScheduleIfMissing/,
+        /await reconcileCriticalCommercialTermsPolicies/,
       ],
       [
         "bounded-contexts/commercial-terms/support/runtime-support/seed.ts#seed-schedule",
-        /async function seedMarketplaceSalesFeeScheduleIfMissing/,
+        /await services\.policies\.createFirstPolicyDocument\(\s*marketplaceSalesFeeSchedulePolicy,/,
         /value: MARKETPLACE_SALES_FEE_SCHEDULE_LAUNCH_POLICY_VALUE/,
-        /status: "active"/,
+        /effectiveFrom: "2026-07-03T00:00:00.000Z"/,
       ],
       [
         "bounded-contexts/public-presence/features/help/api/public-policy-values.test.ts#schedule-values",
@@ -703,17 +703,17 @@ describe("founders clause-level source authority", () => {
         /\.applyBulkListingPriceUpdates\(\{ \.\.\.batch, updates: unknownUpdates \}\)/,
       ],
       [
-        "bounded-contexts/pricing/support/runtime-support/worker-jobs.ts:198-213",
+        "bounded-contexts/pricing/support/runtime-support/worker-jobs.ts:195-210",
         /marketplaceListingGatewayForAccount: \(accountId\)/,
         /marketplace\.listings!\.applyBulkListingPriceUpdates!\(/,
       ],
       [
-        "bounded-contexts/pricing/support/runtime-support/worker-jobs.ts:265-284",
+        "bounded-contexts/pricing/support/runtime-support/worker-jobs.ts:262-281",
         /marketplaceGatewayForAccount: \(accountId\)/,
         /marketplace\.listings!\.applyBulkListingPriceUpdates!\(/,
       ],
       [
-        "bounded-contexts/pricing/support/runtime-support/worker-jobs.ts:342-357",
+        "bounded-contexts/pricing/support/runtime-support/worker-jobs.ts:338-353",
         /marketplaceListingGatewayForAccount: \(accountId\)/,
         /marketplace\.listings!\.applyBulkListingPriceUpdates!\(/,
       ],

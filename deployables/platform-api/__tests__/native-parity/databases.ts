@@ -49,25 +49,30 @@ export type Databases = Readonly<{
  *
  * `grants` names what the native host's login may do in each context it reads or writes; anything
  * else it tried would fail the request. In a context without an entry it may read what a wait asks for.
+ *
+ * The platform's own database is one for both sides where it has their streams.
  */
 export async function createDatabases(
   config: ParityConfig,
-  contexts: readonly DatabaseName[],
+  all: readonly DatabaseName[],
   grants: Readonly<Partial<Record<DatabaseName, readonly string[]>>>,
   seed: (urls: ContextUrls) => Promise<void>,
   hasStreams = false,
 ): Promise<Databases> {
+  const controlUrl = new URL(config.url);
+  controlUrl.pathname = `/${controlName}`;
+  const isShared = hasStreams && all.includes(control);
+  const contexts = all.filter((context) => !isShared || context !== control);
   const name = (owner: string, context: string) => `${owner}_${context.replaceAll("-", "_")}`;
   const urlsOf = (owner: string) =>
     Object.fromEntries(
-      [...contextNames, ...(contexts.includes(control) ? ([control] as const) : [])].map((context) => {
+      [...contextNames, ...(all.includes(control) ? ([control] as const) : [])].map((context) => {
+        if (isShared && context === control) return [context, controlUrl.href];
         const url = new URL(config.url);
         url.pathname = `/${contexts.includes(context) ? name(owner, context) : "not_part_of_this_test"}`;
         return [context, url.href];
       }),
     ) as Readonly<Record<DatabaseName, string>>;
-  if (hasStreams && contexts.includes(control))
-    throw new Error("the platform's own database is either shared or each side's own");
   const admin = createMultiContextTestPools({ admin: config.url.href });
   const password = randomBytes(32).toString("hex");
   try {
@@ -96,10 +101,18 @@ export async function createDatabases(
     } finally {
       await closeMultiContextTestPools(pools);
     }
+    if (hasStreams) {
+      await admin.admin.query(`CREATE DATABASE ${controlName}`);
+      const shared = createMultiContextTestPools({ [control]: controlUrl.href });
+      try {
+        await bootstrapPlatformControlPlane(shared[control]!);
+      } finally {
+        await closeMultiContextTestPools(shared);
+      }
+    }
     await seed(templates);
 
     await admin.admin.query(`CREATE ROLE ${role} LOGIN PASSWORD '${password}'`);
-    if (hasStreams) await admin.admin.query(`CREATE DATABASE ${controlName}`);
     for (const context of contexts) {
       await admin.admin.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1", [
         name("template", context),
@@ -117,8 +130,6 @@ export async function createDatabases(
   const poolsOf = (side: Side) =>
     createMultiContextTestPools(Object.fromEntries(contexts.map((context) => [context, urls[side][context]])));
   const pools = { typescript: poolsOf("typescript"), native: poolsOf("native") };
-  const controlUrl = new URL(config.url);
-  controlUrl.pathname = `/${controlName}`;
   const shared = createMultiContextTestPools<string>(hasStreams ? { control: controlUrl.href } : {});
   const counted = () => {
     const pool = shared.control;
@@ -126,7 +137,7 @@ export async function createDatabases(
     return pool;
   };
   const on = (side: Side, context: DatabaseName) => {
-    const pool = pools[side][context];
+    const pool = isShared && context === control ? shared.control : pools[side][context];
     if (!pool) throw new Error(`${context} is not part of this test`);
     return pool;
   };
@@ -135,12 +146,11 @@ export async function createDatabases(
     for (const side of sides) await closeMultiContextTestPools(pools[side]);
   };
   try {
-    for (const context of contexts) {
+    for (const context of all) {
       const allowed = grants[context] ?? (context === control ? [] : waits);
       for (const grant of allowed) await on("native", context).query(`GRANT ${grant} TO ${role}`);
     }
     if (hasStreams) {
-      await bootstrapPlatformControlPlane(counted());
       await counted().query(
         `GRANT SELECT, INSERT, UPDATE, DELETE ON platform_realtime_stream_leases, platform_realtime_stream_counters TO ${role}`,
       );

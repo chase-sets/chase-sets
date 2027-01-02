@@ -16,7 +16,7 @@ use chase_sets_catalog_promotions_api::{
     options::{EMPTY, Stored, whole},
     previewed,
 };
-use chase_sets_catalog_scope_sync_batch_runner::postgres::planned::{limited, planned};
+use chase_sets_catalog_scope_sync_batch_runner::postgres::planned::{limited, planned_for_page};
 use chase_sets_catalog_workbench::{
     daily::{self, Asked, Listed},
     lists::List,
@@ -39,7 +39,7 @@ const AUDIENCE: &str = "daily";
 const UNAVAILABLE: &str = "Provider source options are unavailable.";
 
 /// What a page is made from, or the answer where there is no page.
-async fn read(asking: &Asking, caller: &Caller, url: &mut Url) -> Result<Read, Failed> {
+pub async fn read(asking: &Asking, caller: &Caller, url: &mut Url) -> Result<Read, Failed> {
     if daily::asks_for_evidence(url) {
         return Ok(Err(Answer::relayed()));
     }
@@ -55,9 +55,9 @@ async fn read(asking: &Asking, caller: &Caller, url: &mut Url) -> Result<Read, F
     Ok(baseline.ok_or_else(Answer::relayed))
 }
 
-type Read = Result<Baseline, Answer>;
+pub type Read = Result<Baseline, Answer>;
 
-fn untold(_: Unfit) -> Failed {
+pub fn untold(_: Unfit) -> Failed {
     Failed("a page that cannot be told".into())
 }
 
@@ -180,7 +180,8 @@ async fn plan(asking: &Asking, scope: &Value) -> Option<(Value, Vec<String>)> {
     });
     let versions = versions.await.ok()??;
     let db = Connection(Mutex::new(db));
-    let plan = planned(&db, &asking.environment, &versions, scope).await;
+    // The page names units before it knows the mappings of the set, so it cannot name the one for its cards.
+    let plan = planned_for_page(&db, &asking.environment, &versions, scope).await;
     let plan = plan.ok()?.ok()?;
     let limited = limited(&db, &plan).await;
     // Where the limits are not known, no unit is offered that spends credits.

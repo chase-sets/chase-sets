@@ -5,6 +5,8 @@
       "enabled": true,
       "kind": "service",
       "replicas": 1,
+      "terminationGracePeriodSeconds": 45,
+      "preStopSleepSeconds": 5,
       "image": "",
       "command": "exec /usr/local/bin/corten-pilot-admin",
       "env": [
@@ -35,6 +37,8 @@
       "enabled": true,
       "kind": "service",
       "replicas": 1,
+      "terminationGracePeriodSeconds": 45,
+      "preStopSleepSeconds": 5,
       "image": "",
       "command": "exec /usr/local/bin/corten-pilot-marketplace",
       "env": [
@@ -80,6 +84,8 @@
       "enabled": true,
       "kind": "service",
       "replicas": 1,
+      "terminationGracePeriodSeconds": 45,
+      "preStopSleepSeconds": 5,
       "image": "",
       "command": "exec /usr/local/bin/corten-pilot-public",
       "env": [
@@ -163,6 +169,8 @@
       "enabled": true,
       "kind": "service",
       "replicas": 1,
+      "terminationGracePeriodSeconds": 45,
+      "preStopSleepSeconds": 5,
       "image": "",
       "command": "exec /usr/local/bin/corten-pilot-admin",
       "env": [
@@ -193,6 +201,8 @@
       "enabled": true,
       "kind": "service",
       "replicas": 1,
+      "terminationGracePeriodSeconds": 45,
+      "preStopSleepSeconds": 5,
       "image": "",
       "command": "exec /usr/local/bin/corten-pilot-marketplace",
       "env": [
@@ -235,6 +245,8 @@
       "enabled": true,
       "kind": "service",
       "replicas": 1,
+      "terminationGracePeriodSeconds": 45,
+      "preStopSleepSeconds": 5,
       "image": "",
       "command": "exec /usr/local/bin/corten-pilot-public",
       "env": [
@@ -288,6 +300,38 @@
       "value": "true"
     }
   ],
+  "stagingWorkerListingPhotoEnv": [
+    {
+      "name": "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND",
+      "value": "s3"
+    },
+    {
+      "name": "MARKETPLACE_LISTING_PHOTO_S3_BUCKET",
+      "value": "chase-sets-staging-catalog-assets"
+    },
+    {
+      "name": "MARKETPLACE_LISTING_PHOTO_S3_REGION",
+      "value": "nyc3"
+    },
+    {
+      "name": "MARKETPLACE_LISTING_PHOTO_S3_ENDPOINT",
+      "value": "https://nyc3.digitaloceanspaces.com"
+    },
+    {
+      "name": "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL",
+      "value": "https://assets.staging.chasesets.com"
+    },
+    {
+      "name": "MARKETPLACE_LISTING_PHOTO_S3_ACCESS_KEY_ID",
+      "secret": true,
+      "secretKey": "CATALOG_ASSET_S3_ACCESS_KEY_ID"
+    },
+    {
+      "name": "MARKETPLACE_LISTING_PHOTO_S3_SECRET_ACCESS_KEY",
+      "secret": true,
+      "secretKey": "CATALOG_ASSET_S3_SECRET_ACCESS_KEY"
+    }
+  ],
   "stagingPrepaidBalanceEnv": [
     {
       "name": "SETTLEMENT_PREPAID_BALANCE_ENABLED",
@@ -303,7 +347,8 @@
     {
       "name": "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
       "secret": true,
-      "secretKey": "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256"
+      "secretKey": "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
+      "optional": true
     }
   ],
   "productionEbayEnv": [
@@ -327,6 +372,26 @@
     {
       "name": "EBAY_LISTING_PHOTOS_ENABLED",
       "value": "true"
+    }
+  ],
+  "productionPrepaidBalanceEnv": [
+    {
+      "name": "SETTLEMENT_PREPAID_BALANCE_ENABLED",
+      "value": "false"
+    }
+  ],
+  "productionWalletFundingEnv": [
+    {
+      "name": "PRODUCTION_WALLET_FUNDING_APPROVED",
+      "value": "false"
+    },
+    {
+      "name": "PRODUCTION_WALLET_FUNDING_REFERENCE",
+      "value": ""
+    },
+    {
+      "name": "PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST",
+      "value": ""
     }
   ],
   "productionEnvOverrides": {
@@ -537,6 +602,10 @@
           "value": "false"
         },
         {
+          "name": "CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED",
+          "value": "false"
+        },
+        {
           "name": "ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS",
           "value": ""
         },
@@ -629,10 +698,6 @@
         {
           "name": "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE",
           "value": ""
-        },
-        {
-          "name": "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-          "value": "false"
         },
         {
           "name": "CHASE_SETS_INTERNAL_API_ORIGIN",
@@ -988,20 +1053,8 @@
           "value": "8080"
         },
         {
-          "name": "PROJECTION_INLINE_APPLY_ENABLED",
-          "value": "false"
-        },
-        {
           "name": "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
           "value": "true"
-        },
-        {
-          "name": "READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED",
-          "value": "false"
-        },
-        {
-          "name": "READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED",
-          "value": "false"
         },
         {
           "name": "REALTIME_BACKGROUND_MAINTENANCE_ENABLED",
@@ -1169,6 +1222,10 @@
           "value": ""
         },
         {
+          "name": "CHASE_SETS_PUBLIC_ORIGIN",
+          "value": ""
+        },
+        {
           "name": "SUPPORT_EVIDENCE_CLEANUP_BINDING_JSON",
           "value": ""
         },
@@ -1212,19 +1269,11 @@
           "value": "s3"
         },
         {
-          "name": "CATALOG_AUTHORING_BULK_JOB_LANE_COUNT",
-          "value": "1"
-        },
-        {
           "name": "CATALOG_AUTHORING_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB",
           "value": "1"
         },
         {
           "name": "CATALOG_AUTHORING_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS",
-          "value": "1"
-        },
-        {
-          "name": "CHANNELS_OUTBOUND_OPERATION_LANE_COUNT",
           "value": "1"
         },
         {
@@ -1282,10 +1331,6 @@
         {
           "name": "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE",
           "value": ""
-        },
-        {
-          "name": "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-          "value": "false"
         },
         {
           "name": "CHASE_SETS_MARKETPLACE_INDEXING",
@@ -1468,10 +1513,6 @@
           "secretKey": "GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET"
         },
         {
-          "name": "INVENTORY_IMPORT_BATCH_JOB_LANE_COUNT",
-          "value": "1"
-        },
-        {
           "name": "INVENTORY_IMPORT_BATCH_JOB_MAX_ACTIVE_CLAIMS_PER_JOB",
           "value": "1"
         },
@@ -1531,10 +1572,6 @@
           "value": "8080"
         },
         {
-          "name": "PRICING_RECOMMENDATION_JOB_LANE_COUNT",
-          "value": "1"
-        },
-        {
           "name": "PRICING_RECOMMENDATION_JOB_MAX_ACTIVE_CLAIMS_PER_JOB",
           "value": "1"
         },
@@ -1580,10 +1617,6 @@
           "secretKey": "SES_SOURCE_ARN"
         },
         {
-          "name": "SETTLEMENT_PAYOUT_RECONCILIATION_JOB_LANE_COUNT",
-          "value": "1"
-        },
-        {
           "name": "SETTLEMENT_PAYOUT_RECONCILIATION_JOB_MAX_ACTIVE_CLAIMS_PER_JOB",
           "value": "1"
         },
@@ -1601,10 +1634,6 @@
         },
         {
           "name": "SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS",
-          "value": "1"
-        },
-        {
-          "name": "SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT",
           "value": "1"
         },
         {
@@ -1878,7 +1907,15 @@
           "value": "false"
         },
         {
+          "name": "CHASE_SETS_NATIVE_SCHEMA_APPLY",
+          "value": "false"
+        },
+        {
           "name": "CHASE_SETS_NATIVE_SCHEMA_LOOK",
+          "value": "false"
+        },
+        {
+          "name": "CHASE_SETS_NATIVE_SEED",
           "value": "false"
         },
         {
@@ -2069,6 +2106,7 @@
         "backoffLimit": 0,
         "activeDeadlineSeconds": 890,
         "ttlSecondsAfterFinished": 600,
+        "nativeCommand": "",
         "hook": {
           "enabled": true,
           "events": ["pre-install", "pre-upgrade"],

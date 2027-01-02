@@ -7,6 +7,7 @@ import {
   EARLY_WALLET_HISTORY,
   EVERY_WALLET_EVENT_TYPE,
   IRREGULAR_WALLET_HISTORY,
+  PENDING_REFUND_WALLET_HISTORY,
 } from "./wallet-history.test-data";
 
 /**
@@ -19,14 +20,18 @@ const FOLD_DIGESTS: Readonly<Record<number, string>> = {
   2: "ba3314e43e70d71939d96b52ba97ce0bb361be5ec1e574db13ac880fed282200",
   // A paid card refund that failed goes back to its lot: one new event type and reservation status.
   3: "582b50f8baadbbf970222ab12433c0780f50daef57af900d3ba8bc29e8543765",
+  // A refund that was pending clears with its sale and takes from available balance: one new event field.
+  4: "0ea540984cebba8fec93dcfd7d7b190f6cb85beb5c6db6fbfc7e2f555c0c4a3f",
 };
 
 type Fold = (state: WalletState, event: WalletEvent) => WalletState;
 
+const BEFORE_PENDING_REFUNDS = [COMPLETE_WALLET_HISTORY, EARLY_WALLET_HISTORY, IRREGULAR_WALLET_HISTORY];
+
 /** Covers the state after every event, so a change that a later event hides still shows. */
-function foldDigest(evolve: Fold) {
+function foldDigest(evolve: Fold, histories = [...BEFORE_PENDING_REFUNDS, PENDING_REFUND_WALLET_HISTORY]) {
   const digest = createHash("sha256");
-  for (const history of [COMPLETE_WALLET_HISTORY, EARLY_WALLET_HISTORY, IRREGULAR_WALLET_HISTORY]) {
+  for (const history of histories) {
     history.reduce((state, event) => {
       const next = evolve(state, event);
       digest.update(JSON.stringify(next));
@@ -44,6 +49,7 @@ describe("wallet snapshot contents", () => {
     ["with every event type, card money included", COMPLETE_WALLET_HISTORY],
     ["from before negative balance events", EARLY_WALLET_HISTORY],
     ["with irregular events", IRREGULAR_WALLET_HISTORY],
+    ["with a refund that was pending with its sale", PENDING_REFUND_WALLET_HISTORY],
   ])("continues a history %s from a snapshot after any event to the full replay's state", (_title, events) => {
     const replayed = stored(events.reduce(evolveWallet, initialWalletState));
     for (let cut = 1; cut <= events.length; cut += 1) {
@@ -83,6 +89,10 @@ describe("wallet snapshot version", () => {
     ).toBe(FOLD_DIGESTS[WALLET_SNAPSHOT_SCHEMA_VERSION]);
   });
 
+  it("folds histories without a pending refund as version 3 did", () => {
+    expect(foldDigest(evolveWallet, BEFORE_PENDING_REFUNDS)).toBe(FOLD_DIGESTS[3]);
+  });
+
   it.each<[string, Fold]>([
     ["a new state member", (state, event) => ({ ...evolveWallet(state, event), added: null }) as WalletState],
     [
@@ -99,6 +109,13 @@ describe("wallet snapshot version", () => {
         event.data.fundsStatus === "pending" &&
         event.data.direction === "debit"
           ? { ...evolveWallet(state, event), pendingBalanceAmount: state.pendingBalanceAmount }
+          : evolveWallet(state, event),
+    ],
+    [
+      "a cleared refund that raises the available balance",
+      (state, event) =>
+        event.type === "settlement.wallet.ledger-entry-available-recorded"
+          ? evolveWallet(state, { ...event, data: { ...event.data, direction: undefined } })
           : evolveWallet(state, event),
     ],
     [

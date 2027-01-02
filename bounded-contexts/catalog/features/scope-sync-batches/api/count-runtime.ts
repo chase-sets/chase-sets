@@ -10,11 +10,6 @@ import {
   scrydexCountQuery,
   type ScrydexOnePieceProviderAdapterOptions,
 } from "../../source-observations/api/providers/scrydex/adapter";
-import {
-  runCatalogProviderWork,
-  runProviderSendRequest,
-} from "../../source-observations/api/providers/provider-send-admission";
-import type { CatalogProviderSendRuntime } from "../../source-observations/api/providers/provider-send-runtime";
 import { createPgCatalogProviderOptionQueryCacheStore } from "../../source-observations/api/providers/provider-option-query-cache";
 import {
   CountAcquisitionRefused,
@@ -28,9 +23,9 @@ import {
   type CountTarget,
 } from "../domain/count-acquisition";
 import { scrydexPeriodReserveSchema } from "../domain/scrydex-billing-period";
-import type { ScopeSyncBatchSelection } from "../domain/batch";
+import { ScopeSyncBatchOverlapError, type ScopeSyncBatchSelection } from "../domain/batch";
 import { createCountStore, lockCountHeadroom } from "../read-model/count-store";
-import { createScopeSyncBatchStore } from "../read-model/store";
+import { createScopeSyncBatchStore, type ScopeSyncBatchSnapshot } from "../read-model/store";
 import { createCountAcquisition } from "./count-acquisition";
 import { resolveScopeSyncCountMembership } from "./planner";
 
@@ -51,7 +46,6 @@ export function createScopeSyncCountRuntime(deps: {
   accountRevision: string;
   profiles: CatalogProviderIntegrationProfileVersionReader;
   adapterOptions: ScrydexOnePieceProviderAdapterOptions;
-  providerSendRuntime?: CatalogProviderSendRuntime | null;
   now?: () => string;
 }) {
   const policy = createCatalogIntegrationRolloutControlPolicyFromEnv();
@@ -170,21 +164,31 @@ export function createScopeSyncCountRuntime(deps: {
     resolve,
     now: deps.now,
     allowed: () => Boolean(deps.adapterOptions.credentials?.apiKey && deps.adapterOptions.credentials?.teamId),
-    send: (query) => {
-      const send = () =>
-        runProviderSendRequest(
-          {
-            provider: "scrydex",
-            category: "card-force",
-            unitKey: query.unitKey,
-            coordinate: query.parentValue,
-            language: query.languageCode,
-          },
-          () => acquireScrydexPageOneCount(query, deps.adapterOptions),
-        );
-      return deps.providerSendRuntime ? runCatalogProviderWork(deps.providerSendRuntime.admission, send) : send();
-    },
+    send: (query) => acquireScrydexPageOneCount(query, deps.adapterOptions),
   });
+  type Batches = ReturnType<typeof createScopeSyncBatchStore>;
+  /** Called under the headroom lock, which is held until commit, so of two batches at the same moment one sees the other. */
+  async function refuseOverlap(batches: Batches, batchId: string, scopeRecordId?: string) {
+    const holder = await batches.findPaidOverlap(batchId, scopeRecordId);
+    if (holder) throw new ScopeSyncBatchOverlapError(holder);
+  }
+  /** Under the same lock as a new batch and the start of a paid import, so each sees what the other stored. */
+  function inBatchTurn<T>(work: (batches: Batches) => Promise<T>): Promise<T> {
+    return withPgTransaction(deps.pool, async (tx) => {
+      await lockCountHeadroom(tx, deps.store.slot);
+      return work(createScopeSyncBatchStore(tx));
+    });
+  }
+  function reopenBatch(
+    reopen: (batches: Batches) => Promise<ScopeSyncBatchSnapshot | null>,
+    scopeRecordId?: string,
+  ): Promise<ScopeSyncBatchSnapshot | null> {
+    return inBatchTurn(async (batches) => {
+      const batch = await reopen(batches);
+      if (batch) await refuseOverlap(batches, batch.batchId, scopeRecordId);
+      return batch;
+    });
+  }
   const owner = (context: EventStoreContext) =>
     countFingerprint({
       tenantId: context.tenantId,
@@ -224,6 +228,18 @@ export function createScopeSyncCountRuntime(deps: {
       return input.view === "preparation" ? deps.store.preparationView(quote) : deps.store.retainedQuote(quote);
     },
     countSpend: (input: { before?: string; limit?: number }) => deps.store.history(input.limit, input.before),
+    cancelBatch: (batchId: string, context: EventStoreContext) =>
+      inBatchTurn(async (batches) => {
+        const batch = await batches.cancel(batchId, context);
+        // Read in the same turn: an import that a resume starts afterwards is not one of them.
+        return { batch, paidImports: batch ? await batches.listActivePaidImports(batchId) : [] };
+      }),
+    recordTerminal: (input: Parameters<Batches["repository"]["recordTerminal"]>[0]) =>
+      withPgTransaction(deps.pool, (tx) => createScopeSyncBatchStore(tx).repository.recordTerminal(input)),
+    resumeBatch: (batchId: string, context: EventStoreContext) =>
+      reopenBatch((batches) => batches.resume(batchId, context)),
+    retryBatchUnit: (batchId: string, scopeRecordId: string, context: EventStoreContext) =>
+      reopenBatch((batches) => batches.retryUnit(batchId, scopeRecordId, context), scopeRecordId),
     reserveBatch: (input: Parameters<ReturnType<typeof createScopeSyncBatchStore>["create"]>[0]) =>
       withPgTransaction(deps.pool, async (tx) => {
         const batches = createScopeSyncBatchStore(tx);
@@ -239,6 +255,10 @@ export function createScopeSyncCountRuntime(deps: {
           if (started) return started;
         }
         await lockCountHeadroom(tx, deps.store.slot);
+        if (!confirmedPreviewAt) {
+          const started = await batches.findUnderWay(planFingerprint, input.context);
+          if (started) return started;
+        }
         if (await deps.store.allocationConflict(tx)) throw new CountAcquisitionRefused();
         const cacheStore = deps.adapterOptions.cacheStore ? createPgCatalogProviderOptionQueryCacheStore(tx) : null;
         for (const plan of input.plans)
@@ -256,7 +276,9 @@ export function createScopeSyncCountRuntime(deps: {
                 throw new CountAcquisitionRefused();
             }
           }
-        return batches.create(input);
+        const batch = await batches.create(input);
+        await refuseOverlap(batches, batch.batchId);
+        return batch;
       }),
   };
 }

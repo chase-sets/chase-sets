@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import { drainLocalProjectionHandlerSets } from "@chase-sets/bounded-context-runtime";
 import {
@@ -40,6 +40,7 @@ import {
   type PromotionTargetExclusion,
   type PromotionTargetSession,
 } from "../api/promotion/promotion-target-exclusion";
+import { PROMOTION_READER_CHECK_MS, PROMOTION_READER_STALLED_MS } from "../api/promotion/promotion-reader-wait";
 import { sourceObservationTargetId } from "../api/promotion/promotion-target-identity";
 import {
   normalizeCatalogProviderSourceObservation,
@@ -726,6 +727,205 @@ describeDb("Catalog Merge Candidate scope bulk review jobs (db)", () => {
       [job.jobId],
     );
     expect(ended.rows).toHaveLength(1);
+  });
+
+  describe("a set's promotion while search and the item pages are behind", () => {
+    const otherScopeRecordId = "scope_bulk_other_set";
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    let behind: bigint | Error;
+    let standsStill = false;
+    let reads = 0;
+
+    beforeEach(() => {
+      // Only the clock that the lanes and their wait read; the database driver keeps its timers.
+      vi.useFakeTimers({ toFake: ["performance"] });
+      logger.info.mockClear();
+      logger.warn.mockClear();
+      behind = 0n;
+      standsStill = false;
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** The worker's two lanes, told by the host how far one reader is behind. */
+    function twoLanes() {
+      const lanes = catalogModule.workerJobFactories
+        .createCatalogBulkJobRunners({
+          services: { catalog: { sourceObservations: runtime } },
+          config: {
+            workerId: "waiting",
+            leaseTtlMs: 30_000,
+            sourceObservationBulkJobLaneCount: 2,
+            sourceObservationBulkJobWorkflowMaxActiveClaims: 2,
+            sourceObservationBulkJobMaxActiveClaimsPerJob: 2,
+          },
+          ports: {
+            readCatalogPromotionReaderLag: async () => {
+              if (behind instanceof Error) throw behind;
+              return [
+                {
+                  targetContextName: "discovery",
+                  projectionName: "discovery-search-item-projection",
+                  eventsBehind: behind,
+                  // A reader that works has moved at every read.
+                  checkpoint: String(standsStill ? 7 : (reads += 1)),
+                  rebuilding: false,
+                },
+              ];
+            },
+          },
+          logger,
+        } as unknown as Parameters<typeof catalogModule.workerJobFactories.createCatalogBulkJobRunners>[0])
+        .filter((runner) => runner.name.includes("source-observation-bulk-jobs"));
+      expect(lanes).toHaveLength(2);
+      /** A pass of each lane; how many units the two ended. */
+      const pass = async () =>
+        (await Promise.all(lanes.map((lane) => lane.runOnce()))).reduce((sum, { processed }) => sum + processed, 0);
+      return {
+        lanes,
+        pass,
+        async drain() {
+          let ended = 0;
+          for (let handled = await pass(); handled > 0; handled = await pass()) ended += handled;
+          return ended;
+        },
+      };
+    }
+
+    const atTheNextCheck = (worst: bigint | Error) => {
+      behind = worst;
+      vi.advanceTimersByTime(PROMOTION_READER_CHECK_MS);
+    };
+    const logged = (level: "info" | "warn") => logger[level].mock.calls.map(([, fields]) => fields.type);
+
+    async function promoteSetOf(cards: number) {
+      const candidates = candidateWriter(pools.catalog, eventStore);
+      for (const index of range(cards)) {
+        await candidates.create(`cand_wait_${pad(index)}`, snapshot(`cand_wait_${pad(index)}`));
+      }
+      return runtime.enqueueCatalogMergeCandidateBulkJob({ kind: "merge-candidate-promote", scopeRecordId, context });
+    }
+
+    it("claims no further card above the upper limit, and goes on only at the lower one", async () => {
+      const promotion = await promoteSetOf(6);
+      const { lanes, pass, drain } = twoLanes();
+
+      // Nothing promoted lately, so nothing is read for the first card. The readers are read before the second.
+      behind = 1_500n;
+      expect((await lanes[0]!.runOnce()).processed).toBe(1);
+      expect((await lanes[1]!.runOnce()).processed).toBe(0);
+      expect(await requireJob(runtime, promotion.jobId)).toMatchObject({
+        status: "running",
+        progress: { completed: 1, total: 6 },
+      });
+
+      // Below the upper limit, above the lower one: still waiting.
+      atTheNextCheck(600n);
+      expect(await pass()).toBe(0);
+
+      // A deferral of another set is not held up.
+      await seedScopeRecord(pools.catalog, otherScopeRecordId);
+      const conflict = snapshot("cand_other_conflict", { blocking: true });
+      await candidateWriter(pools.catalog, eventStore).create("cand_other_conflict", {
+        ...conflict,
+        identity: { ...conflict.identity, scopeRecordId: otherScopeRecordId },
+      });
+      const deferral = await runtime.enqueueCatalogMergeCandidateBulkJob({
+        kind: "merge-candidate-defer",
+        scopeRecordId: otherScopeRecordId,
+        reason: "Deferred while a promotion waits.",
+        context,
+      });
+      expect(await drain()).toBeGreaterThan(0);
+      expect(await requireJob(runtime, deferral.jobId)).toMatchObject({ status: "completed" });
+      expect(await requireJob(runtime, promotion.jobId)).toMatchObject({
+        status: "running",
+        progress: { completed: 1, total: 6 },
+      });
+
+      atTheNextCheck(500n);
+      await drain();
+      expect(await requireJob(runtime, promotion.jobId)).toMatchObject({
+        status: "completed",
+        progress: { completed: 6, total: 6 },
+      });
+      expect(logged("info")).toEqual(["catalog.promotion.reader_wait_started", "catalog.promotion.reader_wait_ended"]);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("goes on when the readers cannot be read", async () => {
+      const promotion = await promoteSetOf(4);
+      const { lanes, pass, drain } = twoLanes();
+      behind = 5_000n;
+      expect((await lanes[0]!.runOnce()).processed).toBe(1);
+      expect(await pass()).toBe(0);
+
+      atTheNextCheck(new Error("connection refused"));
+      await drain();
+
+      expect(await requireJob(runtime, promotion.jobId)).toMatchObject({
+        status: "completed",
+        progress: { completed: 4, total: 4 },
+      });
+      expect(logged("warn")).toEqual(["catalog.promotion.reader_lag_unread"]);
+    });
+
+    it("ends the wait, and says nothing more, once the set's promotion is cancelled", async () => {
+      const promotion = await promoteSetOf(4);
+      const { lanes, pass } = twoLanes();
+      behind = 5_000n;
+      expect((await lanes[0]!.runOnce()).processed).toBe(1);
+      expect(await pass()).toBe(0);
+
+      // A promotion is left, so the log repeats that it waits.
+      vi.advanceTimersByTime(5 * 60_000);
+      expect(await pass()).toBe(0);
+      expect(logged("info")).toEqual([
+        "catalog.promotion.reader_wait_started",
+        "catalog.promotion.reader_wait_continues",
+      ]);
+
+      await runtime.cancelCatalogMergeCandidateBulkJob({ jobId: promotion.jobId, context });
+      vi.advanceTimersByTime(5 * 60_000);
+      await pass();
+      expect(logged("info")).toEqual([
+        "catalog.promotion.reader_wait_started",
+        "catalog.promotion.reader_wait_continues",
+        "catalog.promotion.reader_wait_ended",
+      ]);
+      expect(logger.info.mock.calls.at(-1)![0]).toContain("no set's promotion is left");
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("goes on without a reader that is behind and does not move, also with the next set", async () => {
+      const promotion = await promoteSetOf(4);
+      const { lanes, pass, drain } = twoLanes();
+      behind = 5_000_000n;
+      standsStill = true;
+      expect((await lanes[0]!.runOnce()).processed).toBe(1);
+      vi.advanceTimersByTime(PROMOTION_READER_STALLED_MS - PROMOTION_READER_CHECK_MS);
+      expect(await pass()).toBe(0);
+
+      atTheNextCheck(5_000_000n);
+      await drain();
+      expect(await requireJob(runtime, promotion.jobId)).toMatchObject({
+        status: "completed",
+        progress: { completed: 4, total: 4 },
+      });
+      expect(logged("warn")).toEqual(["catalog.promotion.reader_stalled"]);
+
+      const next = await runtime.enqueueCatalogMergeCandidateBulkJob({
+        kind: "merge-candidate-promote",
+        scopeRecordId,
+        context,
+      });
+      atTheNextCheck(5_000_000n);
+      await drain();
+      expect(await requireJob(runtime, next.jobId)).toMatchObject({ status: "completed" });
+      expect(logger.warn).toHaveBeenCalledOnce();
+    });
   });
 
   describe("operator cancel", () => {
@@ -1911,15 +2111,31 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       return Object.fromEntries(stored.rows.map((row) => [row.event_type, row.count]));
     }
     const bound = "catalog.promotion-target.bound";
+    /** Whether each binding of the Item carries the events that created it. */
+    async function bindingsCarryEvents(catalogItemId: string): Promise<readonly boolean[]> {
+      const stored = await pool.query<{ carries: boolean }>(
+        `SELECT payload ? 'execution' AS carries FROM event_store_events
+         WHERE event_type = $1 AND payload->>'targetId' = $2`,
+        [bound, catalogItemId],
+      );
+      return stored.rows.map((row) => row.carries);
+    }
 
     it("are none when a record is promoted again unchanged, and only its change afterwards", async () => {
+      let catalogItemId = "";
       const promote = async () => {
-        await services.sourceObservations.promoteObservation({ observationId: "obs_counted", context });
+        const promoted = await services.sourceObservations.promoteObservation({
+          observationId: "obs_counted",
+          context,
+        });
+        catalogItemId = promoted.catalogItemId!;
         await drainLocalProjectionHandlerSets("catalog", pool, services.sourceObservations.projectors);
       };
       await record("obs_counted", "251");
       // The record itself, its card at the provider and the product it names.
       expect(await eventsOf(promote)).toMatchObject({ [bound]: 3, "catalog.catalog-item.created": 1 });
+      // The record is marked after this append, so a retry still reads from them what created the Item.
+      expect(await bindingsCarryEvents(catalogItemId)).toEqual([true, true, true]);
       expect(await eventsOf(promote)).toEqual({});
 
       await record("obs_counted", "251", {}, "Second Illustrator");
@@ -1935,12 +2151,14 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
         await submit();
         await drainWorker(services.sourceObservations);
       };
-      await arrange("create", "obs_counted_card", "252");
+      const { expectedTarget } = await arrange("create", "obs_counted_card", "252");
       expect(await eventsOf(promote)).toMatchObject({
         [bound]: 3,
         "catalog.catalog-item.created": 1,
         "catalog.merge-candidate.promotion-applied": 1,
       });
+      // The candidate keeps the plan, and the Item has the events.
+      expect(await bindingsCarryEvents(expectedTarget)).toEqual([false, false, false]);
       expect(await eventsOf(promote)).toEqual({});
 
       await record("obs_counted_card", "252", { releaseYear: 2024 }, "Second Illustrator");
@@ -1981,6 +2199,247 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       expect((await readItem(other.expectedTarget)).state.fieldValues).toContainEqual(
         expect.objectContaining({ value: 2024 }),
       );
+    });
+  });
+
+  describe("two promotion lanes", () => {
+    const lanesOf = (sourceObservations: Runtime) =>
+      catalogModule.workerJobFactories
+        .createCatalogBulkJobRunners({
+          services: { catalog: { sourceObservations } },
+          config: {
+            workerId: "two-lanes",
+            leaseTtlMs: 30_000,
+            sourceObservationBulkJobLaneCount: 2,
+            sourceObservationBulkJobWorkflowMaxActiveClaims: 2,
+            sourceObservationBulkJobMaxActiveClaimsPerJob: 2,
+          },
+        } as unknown as Parameters<typeof catalogModule.workerJobFactories.createCatalogBulkJobRunners>[0])
+        .filter((runner) => runner.name.includes("source-observation-bulk-jobs"));
+
+    /** Both lanes take passes, as the worker's two slots give them, until every job has ended. */
+    async function workInTwoLanes(sourceObservations: Runtime, jobIds: readonly string[]): Promise<void> {
+      const lanes = lanesOf(sourceObservations);
+      expect(lanes).toHaveLength(2);
+      const open = async () => {
+        const jobs = await Promise.all(jobIds.map((jobId) => requireJob(services.sourceObservations, jobId)));
+        return jobs.some((job) => job.status === "queued" || job.status === "running");
+      };
+      await Promise.all(
+        lanes.map(async (lane) => {
+          while (await open()) {
+            if ((await lane.runOnce()).processed === 0) await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+        }),
+      );
+    }
+
+    /** Holds the first lane where this runs until the other one comes there too, so the two cards overlap. */
+    function meeting(): () => Promise<void> {
+      let arrived = 0;
+      let meet = () => {};
+      const met = new Promise<void>((resolve) => (meet = resolve));
+      return async () => {
+        arrived += 1;
+        if (arrived === 2) meet();
+        await Promise.race([
+          met,
+          new Promise((_, reject) => setTimeout(() => reject(new Error("The other lane never came")), 20_000).unref()),
+        ]);
+      };
+    }
+
+    async function arrangeCards(prefix: string, firstLocalId: number, count: number): Promise<readonly string[]> {
+      const candidateIds: string[] = [];
+      for (const index of range(count)) {
+        candidateIds.push(
+          (await arrange("create", `obs_${prefix}_${index}`, String(firstLocalId + index))).candidateId,
+        );
+      }
+      return candidateIds;
+    }
+
+    async function expectAppliedOnce(candidateIds: readonly string[]): Promise<void> {
+      for (const candidateId of candidateIds) {
+        expect(await candidateEvents(candidateId)).toMatchObject({ approved: 1, planned: 1, applied: 1 });
+      }
+    }
+
+    /** No record of a set or series exists twice, whichever card came first. */
+    async function expectReferenceRecordsOnce(): Promise<void> {
+      const twice = await pool.query(
+        `SELECT payload->>'typeKey' AS type_key, payload->>'key' AS key FROM event_store_events
+         WHERE event_type = 'catalog.reference-record.created' GROUP BY 1, 2 HAVING count(*) > 1`,
+      );
+      expect(twice.rows).toEqual([]);
+    }
+
+    /** The counts only rise, reach the total, and the job ends once. */
+    async function expectOneEnding(jobId: string, total: number): Promise<void> {
+      const told = await pool.query<{ status: string; completed: number }>(
+        `SELECT snapshot->>'status' AS status, (snapshot->'progress'->>'completed')::integer AS completed
+         FROM catalog_source_observation_bulk_review_job_events WHERE job_id = $1 ORDER BY sequence`,
+        [jobId],
+      );
+      const counts = told.rows.map((row) => row.completed);
+      expect(counts).toEqual([...counts].sort((left, right) => left - right));
+      expect(counts.at(-1)).toBe(total);
+      expect(told.rows.filter((row) => row.status === "completed")).toHaveLength(1);
+      expect(told.rows.at(-1)!.status).toBe("completed");
+    }
+
+    it("apply each card of a new set once, with one set and one ending", async () => {
+      const candidateIds = await arrangeCards("lanes", 201, 6);
+      const job = await submit();
+      await workInTwoLanes(runtimeWith({ beforeItem: meeting() }), [job.jobId]);
+
+      const completed = await requireJob(services.sourceObservations, job.jobId);
+      expect(completed).toMatchObject({
+        status: "completed",
+        progress: { completed: 6, total: 6 },
+        result: { requested: 6, promoted: 6, failed: 0 },
+      });
+      expect(completed.result!.outcomes.map((outcome) => outcome.candidateId).sort()).toEqual([...candidateIds].sort());
+      await expectAppliedOnce(candidateIds);
+      expect(await itemCreations()).toBe(6);
+      await expectReferenceRecordsOnce();
+      await expectOneEnding(job.jobId, 6);
+    });
+
+    it("apply a card once that two jobs ask for at the same moment", async () => {
+      // Each job has this card only, so both lanes hold it, planned on the same history, when they meet.
+      const candidateIds = await arrangeCards("jobs", 211, 1);
+      const jobs = [await submit(), await submit()];
+      await workInTwoLanes(
+        runtimeWith({ beforeItem: meeting() }),
+        jobs.map((job) => job.jobId),
+      );
+
+      const ended = await Promise.all(jobs.map((job) => requireJob(services.sourceObservations, job.jobId)));
+      expect(ended.map((job) => job.result!.outcomes[0]!.status).sort()).toEqual(["promoted", "skipped-not-eligible"]);
+      await expectAppliedOnce(candidateIds);
+      expect(await itemCreations()).toBe(1);
+      expect(reconcileCatalogMergeCandidateApplications(ended).applied.size).toBe(1);
+      await expectReferenceRecordsOnce();
+      for (const job of jobs) await expectOneEnding(job.jobId, 1);
+    });
+
+    it("bring two cards to an item they share when both planned on the same history of it", async () => {
+      await record("obs_shared_first", "221");
+      await services.sourceObservations.promoteObservation({ observationId: "obs_shared_first", context });
+      const itemId = sourceObservationTargetId("obs_shared_first");
+      const candidateIds: string[] = [];
+      for (const [id, localId] of [
+        ["obs_shared_a", "222"],
+        ["obs_shared_b", "223"],
+      ] as const) {
+        await record(id, localId);
+        candidateIds.push(
+          await candidateFrom([id], (snapshot) => ({
+            ...snapshot,
+            promotionIntent: "update-catalog-item",
+            matches: { ...snapshot.matches, catalogItemId: itemId },
+          })),
+        );
+      }
+      const job = await submit();
+      await workInTwoLanes(runtimeWith({ beforeItem: meeting() }), [job.jobId]);
+
+      const { outcomes } = (await requireJob(services.sourceObservations, job.jobId)).result!;
+      expect(outcomes.map((outcome) => outcome.appliedCatalogItemId ?? outcome.reason)).toEqual([itemId, itemId]);
+      await expectAppliedOnce(candidateIds);
+      expect(await itemCreations()).toBe(1);
+      await expectOneEnding(job.jobId, 2);
+    });
+
+    it("bring two cards to one new item when each was about to make its own", async () => {
+      const candidateIds: string[] = [];
+      for (const [id, localId] of [
+        ["obs_shared_c", "224"],
+        ["obs_shared_d", "225"],
+      ] as const) {
+        await record(id, localId);
+        candidateIds.push(
+          await candidateFrom([id], (snapshot) => ({
+            ...snapshot,
+            proposedExternalCatalogItemReferences: snapshot.proposedExternalCatalogItemReferences.map((reference) => ({
+              ...reference,
+              externalKey: "product:synthetic-shared",
+            })),
+          })),
+        );
+      }
+      const job = await submit();
+      await workInTwoLanes(runtimeWith({ beforeItem: meeting() }), [job.jobId]);
+
+      const { outcomes } = (await requireJob(services.sourceObservations, job.jobId)).result!;
+      expect(outcomes.map((outcome) => outcome.reason ?? outcome.status)).toEqual(["promoted", "promoted"]);
+      expect(new Set(outcomes.map((outcome) => outcome.appliedCatalogItemId)).size).toBe(1);
+      await expectAppliedOnce(candidateIds);
+      expect(await itemCreations()).toBe(1);
+      await expectOneEnding(job.jobId, 2);
+    });
+
+    it.each(["lost", "new"] as const)(
+      "apply a card once when its lost owner still runs and the %s owner writes first",
+      async (writesFirst) => {
+        const candidateIds = await arrangeCards("late", 241, 1);
+        const job = await submit();
+        /** An owner that stops right before it writes the Item, until it is let go. */
+        function ownerThatWaits() {
+          let arrive = () => {};
+          let go = () => {};
+          const arrived = new Promise<void>((resolve) => (arrive = resolve));
+          const released = new Promise<void>((resolve) => (go = resolve));
+          const pass = processOne(
+            runtimeWith({
+              beforeItem: () => {
+                arrive();
+                return released;
+              },
+            }),
+          );
+          return { arrived, finish: () => (go(), pass) };
+        }
+        const lost = ownerThatWaits();
+        await lost.arrived;
+        await abandonUnitClaims(pool, job.jobId, candidateIds);
+        const next = ownerThatWaits();
+        await next.arrived;
+        for (const owner of writesFirst === "lost" ? [lost, next] : [next, lost]) await owner.finish();
+        await resumeWorker(pool, services.sourceObservations);
+
+        expect(await requireJob(services.sourceObservations, job.jobId)).toMatchObject({
+          status: "completed",
+          result: { requested: 1, promoted: 1, failed: 0 },
+        });
+        await expectAppliedOnce(candidateIds);
+        expect(await itemCreations()).toBe(1);
+        await expectOneEnding(job.jobId, 1);
+      },
+    );
+
+    it("finish a card that a lost worker left half applied, beside the other cards", async () => {
+      const candidateIds = await arrangeCards("half", 231, 4);
+      const job = await submit();
+      await expect(processOne(runtimeWith({ crash: "c" }))).resolves.toBe(0);
+      const planned = await Promise.all(candidateIds.map((candidateId) => candidateEvents(candidateId)));
+      const half = candidateIds.filter((_, index) => planned[index]!.planned === 1);
+      expect(half).toHaveLength(1);
+      expect(await itemCreations()).toBe(1);
+      await abandonUnitClaims(pool, job.jobId, half);
+
+      await workInTwoLanes(services.sourceObservations, [job.jobId]);
+
+      expect(await requireJob(services.sourceObservations, job.jobId)).toMatchObject({
+        status: "completed",
+        progress: { completed: 4, total: 4 },
+        result: { requested: 4, promoted: 4, failed: 0 },
+      });
+      await expectAppliedOnce(candidateIds);
+      expect(await itemCreations()).toBe(4);
+      await expectReferenceRecordsOnce();
+      await expectOneEnding(job.jobId, 4);
     });
   });
 
@@ -2696,7 +3155,6 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       jobId: "job_legacy_queued",
       units: [{ unitId: straggler, unitKind: "merge-candidate-promote", payload: { candidateId: straggler } }],
     });
-    // A pre-cutover job holds no provider-send binding, so drain it without the send gate.
     await drainWorker(runtimeWith({}));
     const legacy = await requireJob(services.sourceObservations, "job_legacy_queued");
     expect(legacy).toMatchObject({ promotionApplicationVersion: null, result: { promoted: 0, failed: 1 } });

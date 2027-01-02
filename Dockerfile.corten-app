@@ -67,26 +67,40 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     cargo build --release --locked -p corten-pilot-public
 
+# What a compiled app needs at run time: glibc, libgcc and the certificates. The chart starts it with sh.
 FROM ghcr.io/chase-sets/ci-mirror-node:24-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS runtime
+RUN set -eu; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates dash libc6 libgcc-s1; \
+    libraries="$(ldd /bin/sh | grep -o '/[^ ]*')"; \
+    directory="$(dirname "$(printf '%s\n' "$libraries" | grep '/libc\.so')")"; \
+    mkdir -p /out/tmp; \
+    chmod 1777 /out/tmp; \
+    cp -L --parents /bin/sh $libraries "$directory/libgcc_s.so.1" "$directory/libm.so.6" \
+      /etc/nsswitch.conf /etc/ssl/certs/ca-certificates.crt /out
 
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates \
-  && rm -rf /var/lib/apt/lists/*
-USER node
+FROM scratch AS minimal
+USER 1000:1000
+ENV PATH=/usr/local/bin:/bin
 ENV HOST=0.0.0.0
 ENV PORT=8080
 EXPOSE 8080
 
 # Each release reuses the compiled app from the previous release's image when its Cargo inputs are
-# unchanged. --link keeps that layer independent of the runtime stage, which is always rebuilt.
-FROM runtime AS admin
+# unchanged, so the app is the first layer and does not depend on the runtime stage, which is always
+# rebuilt. Its files follow without --link: with two linked layers, a release that reuses only one of
+# them leaves an image in which BuildKit no longer finds the app.
+FROM minimal AS admin
 COPY --link --from=build-admin /app/deployables/corten-pilot/target/release/corten-pilot-admin /usr/local/bin/corten-pilot-admin
+COPY --from=runtime /out/ /
 CMD ["/usr/local/bin/corten-pilot-admin"]
 
-FROM runtime AS marketplace
+FROM minimal AS marketplace
 COPY --link --from=build-marketplace /app/deployables/corten-pilot/target/release/corten-pilot-marketplace /usr/local/bin/corten-pilot-marketplace
+COPY --from=runtime /out/ /
 CMD ["/usr/local/bin/corten-pilot-marketplace"]
 
-FROM runtime AS public
+FROM minimal AS public
 COPY --link --from=build-public /app/deployables/corten-pilot/target/release/corten-pilot-public /usr/local/bin/corten-pilot-public
+COPY --from=runtime /out/ /
 CMD ["/usr/local/bin/corten-pilot-public"]

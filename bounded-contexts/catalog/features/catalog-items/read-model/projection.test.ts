@@ -1197,4 +1197,63 @@ describe("Catalog Item projections", () => {
       expect.anything(),
     ]);
   });
+
+  it.each([
+    ["created", [["blueprint", "bpr_a"]], ["cat_a"]],
+    ["published", [["blueprint", "bpr_a"]], ["cat_a"]],
+    ["deprecated", [["blueprint", "bpr_a"]], ["cat_a"]],
+    ["archived", [["blueprint", "bpr_a"]], ["cat_a"]],
+    [
+      "revised",
+      [
+        ["blueprint", "bpr_b"],
+        ["blueprint", "bpr_a"],
+      ],
+      ["cat_a", "cat_b"],
+    ],
+    [
+      "revised",
+      [
+        ["blueprint", "bpr_a"],
+        ["global", null],
+      ],
+      ["cat_a", "cat_b", "cat_c"],
+    ],
+    ["published", [["global", null]], ["cat_a", "cat_b", "cat_c"]],
+    ["published", [["category", "ctg_1"]], ["cat_a", "cat_b", "cat_c"]],
+    ["published", [["reference-record", "ref_1"]], ["cat_a", "cat_b", "cat_c"]],
+    ["published", [["blueprint", "bpr_without_items"]], null],
+  ] as const)("queues only the items a %s display template is for: %j", async (change, targets, queued) => {
+    const blueprintByItem = { cat_a: "bpr_a", cat_b: "bpr_b", cat_c: "bpr_c" };
+    const inserts: unknown[] = [];
+    const query = vi.fn(async (sql: string, params: readonly unknown[] = []) => {
+      if (sql.includes("FROM event_store_events")) {
+        expect(params).toEqual(["catalog.display-template-dtp_1", 4, targets.length]);
+        return { rows: targets.map(([target_kind, target_id]) => ({ target_kind, target_id })) };
+      }
+      if (sql.includes("SELECT catalog_item_id FROM catalog_items")) {
+        const blueprintIds = params[0] as readonly string[] | undefined;
+        return {
+          rows: Object.entries(blueprintByItem)
+            .filter(([, blueprintId]) => !blueprintIds || blueprintIds.includes(blueprintId))
+            .map(([catalog_item_id]) => ({ catalog_item_id })),
+        };
+      }
+      if (sql.includes("INSERT INTO catalog_item_display_identity_recompute_work")) {
+        inserts.push(params[0]);
+      }
+      return { rows: [] };
+    });
+    const type = `catalog.display-template.${change}`;
+
+    await buildCatalogAdminCatalogItemProjectionHandlers({ query } as never)[type]?.({
+      type,
+      streamId: "catalog.display-template-dtp_1",
+      streamVersion: 4,
+      data: {},
+      timing: { recordedAt: "2026-05-17T00:00:00.000Z" },
+    } as never);
+
+    expect(inserts).toEqual(queued === null ? [] : [queued]);
+  });
 });

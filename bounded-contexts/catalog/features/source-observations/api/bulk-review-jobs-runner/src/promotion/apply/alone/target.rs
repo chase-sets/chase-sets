@@ -1,7 +1,7 @@
 //! Which Item an observation becomes or joins when it is promoted by itself:
 //! `source-observation-target-exclusion.ts` and `promotion-profile-authority.ts`.
 use super::{
-    super::{Failed, SEARCHES, Session, Store, discovery, fenced},
+    super::{Failed, Session, Store, discovery},
     retained::{self, Proof},
 };
 use crate::promotion::{
@@ -141,6 +141,8 @@ pub(super) async fn acquired<S: Store>(
         && source.status == row.status
         && source.item == row.item;
     must(is_same, "promotion-target-source-projection-outdated")?;
+    // An older revision than the record has now writes no Item.
+    must(row.is_last_of(&history), source::CHANGED_SINCE)?;
     let mut options: HashMap<String, Value> = HashMap::new();
     for of in list(source.facts(), "externalProductReferences") {
         let pair = Pair::of(of).ok_or(Refusal::from(keys::INVALID))?;
@@ -159,27 +161,17 @@ pub(super) async fn acquired<S: Store>(
     let targets = [Some(search.fallback.as_str()), selected];
     let targets: IndexSet<&str> = targets.into_iter().flatten().collect();
     let targets: Vec<String> = targets.into_iter().map(str::to_owned).collect();
-    let mut is_allowed = false;
-    for _ in 0..SEARCHES {
-        store.ready().await?;
-        let evidence = discovery::discover(store, search.keys.clone(), &targets).await?;
-        let mut guards = Guards::default();
-        let target = search.select(store, &evidence, &mut guards, authority);
-        let target = target.await?;
-        let operation = store.operation().await?;
-        let (mut session, writes) = Session::open(evidence, target, operation)?;
-        for (stream, version) in guards.0 {
-            session.guard(&stream, version)?;
-        }
-        if !is_allowed {
-            authority.check(store, row).await?;
-            is_allowed = true;
-        }
-        if fenced(store, &mut session, writes).await? {
-            return Ok(session);
-        }
+    store.ready().await?;
+    let evidence = discovery::discover(store, search.keys.clone(), &targets).await?;
+    let mut guards = Guards::default();
+    let target = search.select(store, &evidence, &mut guards, authority);
+    let target = target.await?;
+    let operation = store.operation().await?;
+    let mut session = Session::open(evidence, target, operation)?.of(&row.id);
+    for (stream, version) in guards.0 {
+        session.guard(&stream, version)?;
     }
-    Err(Refusal::from("promotion-target-rediscovery-exhausted").into())
+    Ok(session)
 }
 
 impl Search<'_> {

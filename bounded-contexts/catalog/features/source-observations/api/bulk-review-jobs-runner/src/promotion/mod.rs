@@ -91,16 +91,44 @@ impl From<&str> for Refusal {
 pub struct Entry {
     pub kind: String,
     pub payload: Value,
-    /// Why an applied candidate added it.
-    pub corrects: Option<Correction>,
+    /// Who wrote it, where its metadata say so.
+    pub by: Option<By>,
     /// Its place among all events of the store. One that was not read from there has none.
     pub at: Option<i64>,
+}
+
+impl Entry {
+    /// Why an applied candidate added it.
+    pub fn corrects(&self) -> Option<&Correction> {
+        match &self.by {
+            Some(By::Candidate(why)) => Some(why),
+            _ => None,
+        }
+    }
 }
 
 /// Two events are the same that say the same, wherever they are stored.
 impl PartialEq for Entry {
     fn eq(&self, other: &Self) -> bool {
-        self.kind == other.kind && self.payload == other.payload && self.corrects == other.corrects
+        self.kind == other.kind && self.payload == other.payload && self.by == other.by
+    }
+}
+
+/// Who wrote an event of an Item, as its metadata say.
+#[derive(Debug, Clone, PartialEq)]
+pub enum By {
+    /// An applied candidate.
+    Candidate(Correction),
+    /// The promotion, or the update, of this observation by itself.
+    Observation(String),
+}
+
+impl By {
+    pub fn metadata(&self) -> Value {
+        match self {
+            Self::Candidate(why) => why.metadata(),
+            Self::Observation(id) => json!({ "promotedFromObservationId": id }),
+        }
     }
 }
 
@@ -121,7 +149,7 @@ impl Correction {
         }
     }
 
-    pub fn metadata(&self) -> Value {
+    fn metadata(&self) -> Value {
         let mut metadata = json!({ "correctedByCandidateId": self.candidate });
         if let Some([observation, external, hash]) = &self.english {
             metadata["rarityFromEnglishObservationId"] = observation.as_str().into();
@@ -148,4 +176,14 @@ pub fn list<'a>(of: &'a Value, member: &str) -> &'a [Value] {
     of.get(member)
         .and_then(Value::as_array)
         .map_or(&[], Vec::as_slice)
+}
+
+/// Whether JavaScript takes this for true.
+pub fn is_truthy(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => false,
+        Value::Number(number) => number.as_f64() != Some(0.0),
+        Value::String(text) => !text.is_empty(),
+        _ => true,
+    }
 }

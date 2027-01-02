@@ -1,6 +1,6 @@
 import { createPostgresMcpAuditLog } from "@chase-sets/platform-runtime/mcp-audit-log";
 import type { McpAuditSink, McpIdempotencyStore } from "@chase-sets/platform-runtime/mcp";
-import { createPostgresUcpIdempotencyStore } from "@chase-sets/platform-runtime/ucp";
+import { createPostgresUcpIdempotencyStore, type UcpIdempotencyStore } from "@chase-sets/platform-runtime/ucp";
 import type { Bench } from "./bench";
 import { role, sides, type Databases, type Side } from "./databases";
 import { until } from "./streams";
@@ -9,11 +9,15 @@ const log = "platform_mcp_audit_log";
 const keys = "platform_ucp_idempotency_records";
 /** The platform's own database is one for both sides, so the TypeScript side has tables of its own beside them. */
 const its = (table: string) => (side: Side) => (side === "native" ? table : `typescript.${table}`);
-const logOf = its(log);
+export const logOf = its(log);
 export const keysOf = its(keys);
 
 /** What the TypeScript API keeps of what agents call. */
-export type CallsKept = Readonly<{ audit: McpAuditSink; idempotencyStore: McpIdempotencyStore }>;
+export type CallsKept = Readonly<{
+  audit: McpAuditSink;
+  idempotencyStore: McpIdempotencyStore;
+  checkoutsKept: UcpIdempotencyStore;
+}>;
 
 /** Where each side keeps what agents called. What is behind the native host writes where that one does. */
 export async function openCallLogs(databases: Databases): Promise<(side: Side) => CallsKept> {
@@ -28,10 +32,12 @@ export async function openCallLogs(databases: Databases): Promise<(side: Side) =
       control.query(text.replaceAll(log, logOf(side)).replaceAll(keys, keysOf(side)), values);
     const db = { query } as Parameters<typeof createPostgresMcpAuditLog>[0];
     const kept = createPostgresMcpAuditLog(db);
+    const lives = { retentionMs: 7 * 24 * 60 * 60 * 1000 };
     return {
       // As `main.ts` does: who called is not told when it could not be kept.
       audit: (record) => kept.record(record).catch(() => undefined),
-      idempotencyStore: createPostgresUcpIdempotencyStore<unknown>(db, { retentionMs: 7 * 24 * 60 * 60 * 1000 }),
+      idempotencyStore: createPostgresUcpIdempotencyStore<unknown>(db, lives),
+      checkoutsKept: createPostgresUcpIdempotencyStore(db, lives),
     };
   };
 }
@@ -51,7 +57,9 @@ export async function sameKept({ compare, databases }: Bench, name: string, leas
   const control = databases.control();
   const kept = async (side: Side) => {
     const { rows } = await control.query<{ row: string; called: string }>(
-      `SELECT (to_jsonb(kept) - 'id' - 'occurred_at' - 'created_at')::text AS row,
+      // A refusal can tell a plan, which says when it was made.
+      `SELECT regexp_replace((to_jsonb(kept) - 'id' - 'occurred_at' - 'created_at')::text,
+            '\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z', 'a time', 'g') AS row,
           concat_ws(' ', outcome, tool_name, limit_kind) AS called
         FROM ${logOf(side)} kept ORDER BY 1`,
     );

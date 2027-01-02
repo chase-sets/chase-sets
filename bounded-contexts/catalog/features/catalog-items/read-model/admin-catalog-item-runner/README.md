@@ -27,7 +27,9 @@ and quarantine. Each fact does what
    an item without a page: that item's creation is still ahead in this
    replay, and queues its recompute and writes its pages. A rebuild meets
    these facts first, while `catalog_items` may already hold every item.
-4. A display template fact only queues every item's recompute.
+4. A display template fact only queues recomputes: those of its Blueprint's items, or of
+   every item when it is for anything else. What it is for is read from the template's own
+   stream as of that fact. A revision also queues the items it was for before.
 
 An import stores up to ten facts of one item in a row. Such a run refreshes the pages
 once, for its last fact (`Projection::leaves`), because each refresh folds the item's
@@ -60,6 +62,13 @@ once for the whole refresh and an identity's hash depends on them. The second
 writes, and leaves the fact to the next pass when another transaction deleted
 an item or gave it another record in between. The incumbent carries every item
 at once instead.
+
+What needs no other answer is sent together and waited for once: an item's templates,
+aliases, names and the first level of the records it names, then each further level of
+those, then its three writes with the fact's patch behind them. A fact that leaves its
+refresh to the next sends its queue entry with its patch. PostgreSQL runs them in the
+order in which they are sent, which is the incumbent's for the writes, and the first that
+fails decides what becomes of the fact.
 
 The group's reset truncates the two page tables and replays every fact, as
 its `truncate-owned-tables` strategy does. Identities and recompute work are

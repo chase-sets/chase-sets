@@ -24,6 +24,7 @@ import { all } from "./marketplace-reads";
 import { align, context, doors, refused, says, storing, tell } from "./marketplace-review-told";
 import * as strikes from "./marketplace-strikes";
 import { listing, ownWords, photo, photoId, words, type Row } from "./marketplace-words";
+import { draw, form, multipart, type File, type Part } from "./picture-forms";
 
 const [no, evidence, noForm, noPhoto] = [
   "listing_command_rejected",
@@ -42,65 +43,8 @@ const before = [
 const shown = (bench: Bench, told: readonly Told[] = [], change: Row = {}) =>
   listed(bench, told, { evidence: before, ...change });
 /** One photo is kept in this many files. */
-const files = 7;
-const mebibyte = 1024 * 1024;
-
-type File = Readonly<{ name: string; type?: string | undefined; body: Buffer }>;
-/** A part of a form: what a field says, or a file. */
-type Part = readonly [name: string, said: string | File];
-const boundary = "parity-form";
-const multipart = { "content-type": `multipart/form-data; boundary=${boundary}` } as const;
-const form = (...parts: readonly Part[]) =>
-  Buffer.concat([
-    ...parts.flatMap(([name, said]) => {
-      const file = typeof said === "string" ? undefined : said;
-      const type = file?.type === undefined ? "" : `\r\nContent-Type: ${file.type}`;
-      const about = file ? `; filename="${file.name}"${type}` : "";
-      const head = `--${boundary}\r\nContent-Disposition: form-data; name="${name}"${about}\r\n\r\n`;
-      return [Buffer.from(head), typeof said === "string" ? Buffer.from(said) : said.body, Buffer.from("\r\n")];
-    }),
-    Buffer.from(`--${boundary}--\r\n`),
-  ]);
-
-type Tone = (x: number, y: number, channel: number) => number;
-/** A picture before it is written as a file. */
-const pixels = (width: number, height: number, channels: 1 | 3 | 4, tone: Tone) => {
-  const raw = Buffer.alloc(width * height * channels);
-  for (let at = 0; at < raw.length; at += 1) {
-    const pixel = Math.floor(at / channels);
-    raw[at] = tone(pixel % width, Math.floor(pixel / width), at % channels) & 0xff;
-  }
-  return sharp(raw, { raw: { width, height, channels } });
-};
-const shades: Tone = (x, y, channel) => (x * (channel + 2) + y * 3 + (x >> 4) * (y >> 4) * 37) % 251;
-const isEdge = (x: number, y: number) => x < 20 || y < 30 || x > 280 || y > 380;
-const drawings = {
-  // Lying on its side, as a phone writes it.
-  turned: () => pixels(640, 400, 3, shades).withMetadata({ orientation: 6 }).jpeg({ quality: 90 }).toBuffer(),
-  // One can see through parts of it, and nobody sees its edge.
-  edged: () =>
-    pixels(300, 420, 4, (x, y, c) => (c < 3 ? shades(x, y, c) : isEdge(x, y) ? 0 : 90 + (x % 160)))
-      .png()
-      .toBuffer(),
-  grey: () => pixels(200, 260, 1, shades).jpeg().toBuffer(),
-  // Larger than every size that is made of it.
-  large: () => pixels(1_300, 1_800, 3, shades).webp({ quality: 80 }).toBuffer(),
-  small: () => pixels(40, 56, 3, shades).png().toBuffer(),
-} as const;
-type Drawing = keyof typeof drawings;
-const types = {
-  turned: "image/jpeg",
-  edged: "image/png",
-  grey: "image/jpeg",
-  large: "image/webp",
-  small: "image/png",
-} as const;
-const drawn = new Map<Drawing, Promise<Buffer>>();
-async function draw(which: Drawing, more: Partial<File> = {}): Promise<File> {
-  const body = drawn.get(which) ?? drawings[which]();
-  drawn.set(which, body);
-  return { name: `${which}.img`, type: types[which], body: await body, ...more };
-}
+export const files = 7;
+export const mebibyte = 1024 * 1024;
 
 type Named = Readonly<Record<string, string>>;
 const send = ({ at }: Bench, path: string, body: unknown, headers: Named = multipart): Ask =>
@@ -109,14 +53,14 @@ const add = (bench: Bench, one: string, ...parts: readonly Part[]) =>
   send(bench, `${all}/${one}/photos`, form(...parts));
 const replace = (bench: Bench, one: string, which: string, ...parts: readonly Part[]) =>
   send(bench, `${all}/${one}/photos/${which}/replace`, form(...parts));
-const text = (said: string): Part => ["listingPhotoAltText", said];
+export const text = (said: string): Part => ["listingPhotoAltText", said];
 const jpeg = ({ at }: Bench, one: string, which: string, caller: "stranger" | "owner" = seller): Ask =>
   at(`${all}/${one}/photos/${which}/jpeg`, caller);
 
 const isDrawn = (key: unknown) => String(key).includes("-trim-alpha-v3-");
-const madeBy = ({ pictures }: Bench, side: Side) => pictures.made().filter(({ by }) => by === side).length;
+export const madeBy = ({ pictures }: Bench, side: Side) => pictures.made().filter(({ by }) => by === side).length;
 /** Runs what the native host keeps this many files for. What it kept for nothing is gone again. */
-async function keeping<Result>(bench: Bench, name: string, count: number, run: () => Promise<Result>) {
+export async function keeping<Result>(bench: Bench, name: string, count: number, run: () => Promise<Result>) {
   const already = madeBy(bench, "native");
   const result = await run();
   const more = madeBy(bench, "native") - already;
@@ -135,12 +79,15 @@ type Event = Readonly<{ payload: Row }>;
 async function photosOf({ databases }: Bench, side: Side, one?: string): Promise<readonly Stored[]> {
   const { rows } = await databases.on(side, context).query<Event>(
     `SELECT payload FROM event_store_events
-      WHERE event_type IN ('marketplace.listing.photos-added', 'marketplace.listing.photo-replaced')
+      WHERE event_type IN (
+          'marketplace.listing.created', 'marketplace.listing.photos-added', 'marketplace.listing.photo-replaced')
         AND ($1::text IS NULL OR stream_id = $1)
       ORDER BY global_position`,
     [one === undefined ? null : `marketplace.listing-${one}`],
   );
-  return rows.flatMap(({ payload }) => (payload.evidence ?? [payload.photo]) as readonly Stored[]);
+  return rows.flatMap(
+    ({ payload }) => (payload.evidence ?? (payload.photo ? [payload.photo] : [])) as readonly Stored[],
+  );
 }
 /** The id each side gave the photo that was made this many photos before the last one. */
 async function newest(bench: Bench, one: string, before = 0): Promise<Readonly<Record<Side, string>>> {
@@ -519,7 +466,7 @@ export async function filesBroken(bench: Bench) {
 }
 
 /** Begins a request that says it brings this many bytes, and brings one part of them. */
-async function begun(bench: Bench, { method, path, headers }: Ask, bytes: number) {
+export async function begun(bench: Bench, { method, path, headers }: Ask, bytes: number) {
   const about = { host: "127.0.0.1", port: bench.native().port, agent: false, method, path };
   const request = httpRequest({ ...about, headers: { ...headers, host: publicHost, "content-length": bytes } });
   request.on("error", () => {});
@@ -579,8 +526,13 @@ export async function filesLeft(bench: Bench) {
 
 /** Everything stored on both sides, and every file a listing names. */
 export async function filesStored(bench: Bench) {
-  const { compare, pictures } = bench;
   await listingsStored(bench, null, `${all}/{id}/photos/{photoId}/replace`, false);
+  await filesKept(bench, 200);
+}
+
+/** Every file a listing names is there, and the same on both sides. There are more than so many. */
+export async function filesKept(bench: Bench, few: number) {
+  const { compare, pictures } = bench;
   const kept = new Map(pictures.made().map(({ key, about }) => [key, about]));
   const [left, right] = await Promise.all(
     sides.map(async (side) =>
@@ -590,7 +542,7 @@ export async function filesStored(bench: Bench) {
         .map(({ storageKey, byteSize }) => `${String(byteSize)}: ${kept.get(String(storageKey))}`),
     ),
   );
-  const isAll = left!.length > 200 && left!.length === right!.length;
+  const isAll = left!.length > few && left!.length === right!.length;
   compare.note("the files", isAll ? null : `${left!.length} are ${right!.length}`);
   for (const [n, about] of left!.entries()) {
     const isKept = about === right![n] && !about.includes("undefined");

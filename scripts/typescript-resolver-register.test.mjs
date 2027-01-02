@@ -105,7 +105,7 @@ console.log(JSON.stringify({ before, after }));
 
 describe("scripts that register the TypeScript resolver", () => {
   it("are found by what they contain", () => {
-    expect(registeringScripts).toContain("scripts/discovery-search-identity-terms-populate.mjs");
+    expect(registeringScripts).toContain("scripts/discovery-search-embedding-backfill.mjs");
   });
 
   it.each(registeringScripts)("%s registers the real resolver", (file) => {

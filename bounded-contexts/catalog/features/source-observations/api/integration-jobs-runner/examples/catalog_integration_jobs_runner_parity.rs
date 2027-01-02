@@ -11,6 +11,7 @@ use std::{
     io::{self, BufRead, Read, Write},
     sync::Arc,
     thread,
+    time::Duration,
 };
 use url::Url;
 
@@ -115,8 +116,12 @@ async fn probe(data: Value) -> Option<String> {
     };
     // Several as one worker makes them, which keeps its settings from one to the next.
     let count = data.get("passes").and_then(Value::as_u64).unwrap_or(1);
+    let rest = data.get("rest").and_then(Value::as_u64).unwrap_or(0);
     let mut receipts = Vec::new();
-    for _ in 0..count {
+    for turn in 0..count {
+        if turn > 0 {
+            thread::sleep(Duration::from_millis(rest));
+        }
         let settings = settings.clone();
         receipts.push(said(
             run_served(interval, target, control, owner, settings).await,

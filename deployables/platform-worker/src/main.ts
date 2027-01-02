@@ -21,6 +21,7 @@ import { Hono } from "hono";
 import {
   createChannelsWorkerExternalChannelSaleCanceller,
   createChannelsWorkerExternalChannelSaleRecorder,
+  createEbayCardOriginAuthority,
   isChannelsServices,
 } from "@chase-sets/channels/server";
 import { createBuyerOfferPricing, createOpeningPriceReader, createPricingHostPorts } from "@chase-sets/pricing/server";
@@ -38,11 +39,7 @@ import {
   type PrepaidRefundAuthority,
 } from "@chase-sets/payments/server";
 import { createPostageLabelProvider } from "./postage-provider-binding";
-import {
-  aliasSearchContributionEnabled,
-  createDiscoverySearchHostPorts,
-  isGoogleShoppingMarketplaceIndexingEnabled,
-} from "@chase-sets/discovery/server";
+import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
 import { createSupportEvidenceCleanupHostPort } from "@chase-sets/platform-operations/server";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import { module as settlementModule } from "@chase-sets/settlement";
@@ -100,6 +97,7 @@ import {
   type WorkerHostRuntime,
   type WorkerRunner,
   type WorkerRunnerLoop,
+  type LateAttestation,
 } from "@chase-sets/platform-runtime/worker";
 import { createWorkerObserver, observeProjectionPasses } from "@chase-sets/platform-runtime/worker-observer";
 import {
@@ -123,10 +121,7 @@ import {
   summarizeProjectionInterestIndex,
 } from "@chase-sets/platform-runtime/projection-interest-index";
 import { listProjectionInterestOverridesForPushMigration } from "@chase-sets/platform-runtime/projection-push-migration";
-import {
-  createEventStoreWakeNotificationConfigForSourceContext,
-  listSourceContextWakeRelayConfigs,
-} from "@chase-sets/platform-runtime/source-context-wake-registry";
+import { listSourceContextWakeRelayConfigs } from "@chase-sets/platform-runtime/source-context-wake-registry";
 import {
   createPostgresWorkSignalStore,
   type ProjectionWakeIntentWorkSignalPayload,
@@ -164,6 +159,7 @@ import {
 } from "@chase-sets/platform-runtime/runtime-lifecycle";
 import {
   getObservabilityRuntime,
+  recordProjectionEventToTurn,
   recordProjectionInterestIndexLookup,
   recordProjectionStatus,
   recordProjectionWakeIntentEnqueueOutcome,
@@ -171,6 +167,7 @@ import {
   recordProjectionWakeRelayCatchUp,
   recordProjectionWakeRelayFanOut,
   trackProjectionPasses,
+  trackScheduleWait,
   trackWaitingRefunds,
   type ProjectionWakeIntentOutcomeSignal,
 } from "@chase-sets/observability";
@@ -193,14 +190,13 @@ import { workerContextRegistry } from "./context-registry";
 import { createGoogleShoppingMerchantClient } from "@chase-sets/google-merchant";
 import { createPlatformWorkerJobComposition } from "./worker-job-composition";
 import { collectDurableWorkflowStatuses } from "./scheduled-runners";
-import { nativeCatalogPictures, nativePictures } from "./native-catalog-jobs";
-import { nativeGoogleMerchant, nativeGoogleShopping, nativeVoyageAccount } from "./native-discovery-jobs";
 import { readsFirst } from "./native-group-order";
+import { nativeHostParts } from "./native-host-parts";
 import { nativeHostTelemetry } from "./native-host-telemetry";
+import { NATIVE_SHARED_GROUPS, type NativeSharedGroupName } from "./native-shared-groups";
+import { nativeGroupStatus, standingGroups } from "./native-standing-groups";
 import {
   composedNativeJobs,
-  nativeEmail,
-  nativeEvidence,
   nativeJobRunsApart,
   nativeJobStandsAlone,
   nativeJobSchedules,
@@ -219,6 +215,10 @@ const workerKind = PLATFORM_WORKER_KIND;
 const platformWorkerGroupsEnabled = config.runtimeProfile !== "landing";
 const NATIVE_JOBS_RUNNER_GROUP = "native-jobs";
 const APART_NATIVE_JOBS_RUNNER_GROUP = "native-jobs-apart";
+// Within the two minutes the alert takes a failed pass for a try that goes on.
+const STANDING_GROUP_REPORT_INTERVAL_MS = 60_000;
+const nativeGroupKey = (name: NativeSharedGroupName, separator: "." | ":") =>
+  `${NATIVE_SHARED_GROUPS[name].targetContextName}${separator}${NATIVE_SHARED_GROUPS[name].projectionName}`;
 const pools = createPlatformWorkerPools(config);
 // The only direct work-signal connection: the wake push dispatcher's LISTEN.
 const workSignalListenerPool = createWorkSignalListenerPool(config);
@@ -463,6 +463,8 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       // serves N8. The variant is stated explicitly rather than omitted, so an
       // unsupplied nonoptional port can never masquerade as "mounted".
       inventoryCleanupAuthority: { kind: "not-mounted" },
+      // The job that lists unlisted stock publishes here, and answers to the same rule as the API.
+      ...(pools.channels ? { outsideListingAuthority: createEbayCardOriginAuthority(pools.channels) } : {}),
       marketplaceChannelInboundClamp,
       channelCredentialKeyring: config.channelCredentialKeyring,
       ebayOAuthConfiguration: config.ebayOAuthConfiguration,
@@ -561,16 +563,6 @@ const composeJobs = (runtime: WorkerHostRuntime) =>
 
 // The listed jobs this worker schedules at all, checked before anything waits on the host.
 const listedNativeJobs = nativeJobSchedules(config.nativeJobs, config);
-const nativeJobEmail = nativeEmail(config.notificationEmail, config.mobileMessaging);
-const nativeJobVoyage = nativeVoyageAccount(config.discoverySearchEmbeddings);
-const nativeJobGoogleShopping = nativeGoogleShopping(config);
-const nativeJobGoogleMerchant = nativeGoogleMerchant(config.googleMerchant, (secretName) => process.env[secretName]);
-const nativeJobCatalogPictures = nativeCatalogPictures(config.catalogAssetStorage, process.env);
-const nativeJobListingPictures = nativePictures(config.supportEvidenceStorage);
-const nativeJobEvidence = nativeEvidence(
-  supportEvidenceCleanupHostPort.supportEvidenceCleanup,
-  config.supportEvidenceStorage,
-);
 
 // This worker's direct startup sessions (its Settlement bootstrap pool, then a
 // native category host's first verification) wait for the fleet-wide host
@@ -636,20 +628,9 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // the worker's startup.
   startup: discoveryCategoryStartup,
   projectionGroups: runtime.projectionGroups,
-  urls: config.discoveryCategoryHostUrls,
   control: pools.control,
   pools,
   logger,
-  // A development stack runs the host it built, against its own TLS Postgres.
-  ...(config.discoveryLocalHost ? { local: config.discoveryLocalHost } : {}),
-  // When native, the same host also serves the search-item group on its own
-  // socket, with the alias setting this worker's TypeScript projection would
-  // apply. A search dispatcher that refuses at boot fails startup too.
-  ...(config.discoverySearchHost === "native" ? { search: { aliases: aliasSearchContributionEnabled() } } : {}),
-  // Default off. When native, the same host also serves the Saved List picker
-  // group on a third socket, binding Collections. A dispatcher that refuses at
-  // boot leaves the picker on TypeScript.
-  ...(config.discoveryPickerHost === "native" ? { picker: true } : {}),
   // Default none. Each registered shared group listed (see
   // native-shared-groups.ts) is served by the same host on its own socket,
   // binding the contexts it reads and writes. A dispatcher that refuses at boot
@@ -659,90 +640,15 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // served by the same host on its own socket, binding the context it works on.
   // A job that refuses at boot stays on TypeScript.
   ...(nativeJobs.length > 0 ? { jobs: nativeJobs } : {}),
-  // Default off. When native, the same host also reads every context its projections use
-  // once a second, through this worker's own query pools, and caught-up groups rest on it.
-  // A development stack has no pooler; there the host reads over its verified URLs. A check
-  // that refuses at boot leaves every group polled as without it.
-  ...(config.nativeIdleCheck === "native"
-    ? { idle: config.discoveryLocalHost ? config.discoveryCategoryHostUrls : config.contextDatabaseUrls }
-    : {}),
-  // Default off. When native, the same host also schedules its groups itself on what that check
-  // reads: this worker polls none of them, and asks the host only for wakes, operator requests
-  // and jobs. A schedule that refuses at boot leaves the polling here.
-  ...(config.nativeScheduler === "native"
-    ? {
-        schedule: {
-          ownerId: config.workerId,
-          controlUrl: config.discoveryLocalHost ? config.discoveryCategoryHostUrls.control : config.controlDatabaseUrl,
-          pollIntervalMs: config.pollIntervalMs,
-          turns: config.nativeTurns,
-        },
-      }
-    : {}),
+  // What this worker's settings give that host.
+  ...nativeHostParts(config, { ...supportEvidenceCleanupHostPort, ...taxQuoteHostPort }),
+  // How long the host's schedule leaves a group without a turn, for its alert.
+  trackWait: trackScheduleWait,
+  // And how long an event takes to its group's turn, with stored wakes or without.
+  onEventToTurn: recordProjectionEventToTurn,
   // Default off. When native, the host sends its own log lines to the collector this worker uses:
   // why it ended, and what a pass that did not finish ran into.
   ...(config.nativeTelemetry === "native" ? { telemetry: nativeHostTelemetry(process.env) } : {}),
-  // The marketplace indexing decision this worker's TypeScript market and feed
-  // row projections would apply; the host of each group that reads it is given
-  // it and attests it.
-  indexing: isGoogleShoppingMarketplaceIndexingEnabled(),
-  // Whether this worker's own event store for a context notifies the wake relay;
-  // the host of a reaction or a job appends to that context by the same rule.
-  commitWakes: (sourceContextName) =>
-    createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName }).enabled === true,
-  // The account this worker moves money and takes payments on; the host is given it only with
-  // a group or a job that asks Stripe. While either is a stand-in, such a one stays here.
-  ...(config.moneyMovement.kind === "stripe" && config.paymentProcessor.kind === "stripe"
-    ? { stripe: { secretKey: config.moneyMovement.secretKey, apiBaseUrl: config.moneyMovement.apiBaseUrl } }
-    : {}),
-  // The account this worker buys labels on, likewise only with a job that asks
-  // EasyPost. Without one such a job stays here, on the sandbox provider.
-  ...(config.postage.kind === "easypost"
-    ? {
-        easyPost: {
-          apiKey: config.postage.apiKey,
-          apiBaseUrl: config.postage.apiBaseUrl,
-          mode: config.postage.mode,
-        },
-      }
-    : {}),
-  // The account this worker embeds search texts with, likewise only with the job that
-  // asks Voyage. While this worker embeds none itself, no host does.
-  ...(nativeJobVoyage ? { voyage: nativeJobVoyage } : {}),
-  // What this worker's Google Shopping schedules queue, only with a job that queues it.
-  // While this worker schedules neither, no host does.
-  ...(nativeJobGoogleShopping ? { googleShopping: nativeJobGoogleShopping } : {}),
-  // The merchant account this worker syncs with and how far it may go, only with a lane that
-  // asks Google. A dry run is given nothing to send with.
-  ...(nativeJobGoogleMerchant ? { googleMerchant: nativeJobGoogleMerchant } : {}),
-  // How this worker sends email; the host is told only with a job that sends
-  // notifications. Without it such a job stays here.
-  ...(nativeJobEmail ? { email: nativeJobEmail } : {}),
-  // The bucket this worker keeps Catalog's pictures in; the host is told only with the lane that
-  // promotes the providers' records. Without it that lane stays here.
-  ...(nativeJobCatalogPictures ? { catalogPictures: nativeJobCatalogPictures } : {}),
-  // The binding this worker's own evidence cleanup runs under and the bucket it deletes from; the
-  // host is told only with the job that takes its place. Without them that job stays here.
-  ...(nativeJobEvidence ? { evidence: nativeJobEvidence } : {}),
-  // This worker's application at eBay and the keys of sellers' credentials, or that it has none;
-  // the host is told only with a job that works with sellers' eBay accounts.
-  ebay: { application: config.ebayOAuthConfiguration, keyring: config.channelCredentialKeyring },
-  // Whether this worker's own Settlement holds added funds as Prepaid Balance; the host is told
-  // only with the job that settles wallet fundings.
-  prepaidBalance: createSettlementPrepaidBalanceSwitch().acceptsFunding(),
-  // What sellers may do with the eBay listings they have, as this worker's own Channels is told;
-  // the host is told each only with the job that works by it.
-  ebayListings: {
-    labels: config.ebayListingLabelsEnabled,
-    stock: config.ebayListingStockEnabled,
-    photos: config.ebayListingPhotosEnabled,
-  },
-  // The bucket this worker keeps the photos of listings in; the host is told only with the job that
-  // brings those of eBay listings, while sellers may ask for them. Without it that job stays here.
-  ...(nativeJobListingPictures ? { listingPictures: nativeJobListingPictures } : {}),
-  // While this worker refuses the zero-tax quote, so must whoever turns accepted
-  // offers into orders: a group whose runner knows only that quote stays here.
-  zeroTaxOrders: taxQuoteHostPort.taxQuoteResolver === undefined,
 });
 // Wallet Funding facts kept while Prepaid Balance was off are applied when a worker starts with it
 // on; with it off this reads nothing. The worker does not wait for it: every step is safe to run
@@ -789,6 +695,14 @@ const nativeDispatches = [
   discoveryPickerDispatch,
   ...sharedGroupDispatches.map((shared) => shared.dispatch),
 ].filter((dispatch): dispatch is NonNullable<typeof dispatch> => dispatch !== undefined);
+// A group only the host can run stands still here where the host refused it at boot.
+// A landing worker, which has no host, runs none of them.
+const standingProjectionGroups = platformWorkerGroupsEnabled
+  ? standingGroups(runtime.projectionGroups, nativeDispatches)
+  : [];
+const standingProjectionKeys = standingProjectionGroups.map(
+  (group) => `${group.targetContextName}:${group.projectionName}`,
+);
 const projectionRunners = collectWorkerRunners(runtime, {
   dispatches: nativeDispatches,
   workSignalStore,
@@ -824,7 +738,11 @@ const { groups: jobRunners, native: nativeJobRunners } = placeNativeJobs(jobComp
 // scheduler's hosted groups and marked disabled in the relay interest index,
 // so the relay fans out no new wake intents for them and this worker never
 // wake-runs them. Fallback polling (`projections` runner group) is untouched.
-const projectionWakeDisabledProjectionKeys = new Set(config.projectionWakeDisabledProjections);
+// Nor does this worker wake-run a group that stands still; its relay still tells other workers of it.
+const projectionWakeDisabledProjectionKeys = new Set([
+  ...config.projectionWakeDisabledProjections,
+  ...standingProjectionKeys,
+]);
 const projectionWakeSchedulerProjectionGroups = runtime.projectionGroups.filter(
   (group) => !projectionWakeDisabledProjectionKeys.has(`${group.targetContextName}:${group.projectionName}`),
 );
@@ -833,7 +751,7 @@ const enabledProjectionWakeRunnerNames = new Set(
     ? projectionWakeSchedulerProjectionGroups.map(projectionWakeKey)
     : [],
 );
-if (projectionWakeDisabledProjectionKeys.size > 0) {
+if (config.projectionWakeDisabledProjections.length > 0) {
   const hostedProjectionKeys = new Set(
     runtime.projectionGroups.map((group) => `${group.targetContextName}:${group.projectionName}`),
   );
@@ -897,9 +815,10 @@ function nativeHostName(dispatch: ProjectionDispatch) {
 // The host's own recovery of its group. While a blocked stream holds its rebuild open no
 // pass publishes the group's status, so the recovery does, under the group's lease.
 const publishProjectionReceipt = createProjectionReceiptPublisher(pools.control);
-function nativeDispatchRecovery(dispatch: ProjectionDispatch) {
+function nativeDispatchRecovery(dispatch: ProjectionDispatch, onStep?: () => void) {
   return createNativeProjectionDispatchRecovery(dispatch, {
     workSignalStore,
+    ...(onStep ? { onStep } : {}),
     publishBlocked: async (status, signal) => {
       await tryRunWithRenewedLease(
         controlPlane,
@@ -939,15 +858,26 @@ function nativeDispatchRetry(dispatch: ProjectionDispatch) {
 }
 const nativeRecoveryHealth = createNativeProjectionRecoveryHealth();
 const recordProjectionPass = trackProjectionPasses(runtime.projectionGroups);
+// Counts as tried in vain, so the alert for a group without progress names it.
+const reportStandingGroups = () => {
+  for (const group of standingProjectionGroups) recordProjectionPass(createProjectionGroupRunnerName(group), "failed");
+};
+reportStandingGroups();
+const standingGroupsTimer = setInterval(reportStandingGroups, STANDING_GROUP_REPORT_INTERVAL_MS);
+standingGroupsTimer.unref();
+// The groups this worker's own host has served since the worker started, by runner name.
+const confirmedNativeGroups = new Set<string>();
 const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch>, host: string) => {
   const reason = recoveryFailureReason;
   const runnerName = createProjectionGroupRunnerName(dispatch.group);
+  const onServed = () => void confirmedNativeGroups.add(runnerName);
   return {
     onPass: (step: "completed" | "failed", positions?: Parameters<typeof recordProjectionPass>[2]) =>
       recordProjectionPass(runnerName, step, positions),
+    onServed,
     onStatus: recordProjectionStatus,
     idle: nativeIdleCheck,
-    recover: nativeDispatchRecovery(dispatch),
+    recover: nativeDispatchRecovery(dispatch, onServed),
     onRecovery: (outcome: NativeRecoveryOutcome, cause?: unknown) => {
       nativeRecoveryHealth.recordRecovery(host, outcome);
       const fields = { type: `${host}.recovery_${outcome}` };
@@ -968,8 +898,14 @@ const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch
 };
 // Replaces the polling runner for the dispatched group; the host owns its lease. With the host's
 // own schedule nothing polls here, and what the schedule tells of the group is reported alike.
-const startNativePump = (name: HostProjection, options: Parameters<typeof startProjectionDispatchPump>[0]) =>
-  nativeSchedule ? nativeSchedule.pump(name, options) : startProjectionDispatchPump(options);
+const startNativePump = (
+  name: HostProjection,
+  options: Parameters<typeof startProjectionDispatchPump>[0],
+  attest?: LateAttestation,
+) =>
+  nativeSchedule
+    ? nativeSchedule.pump(name, { ...options, ...(attest ? { attest } : {}) })
+    : startProjectionDispatchPump(options);
 const discoveryCategoryPump = discoveryCategoryDispatch
   ? startNativePump("category", {
       dispatch: discoveryCategoryDispatch,
@@ -1018,16 +954,20 @@ const discoveryPickerPump = discoveryPickerDispatch
 const sharedGroupPumps = sharedGroupDispatches.map(({ name, dispatch, host }) => ({
   name,
   host,
-  pump: startNativePump(name, {
-    dispatch,
-    pollIntervalMs: config.pollIntervalMs,
-    workSignalStore,
-    onFailure: (failure) => {
-      nativeRecoveryHealth.recordPassFailure(host);
-      logger.warn("Native group host pass was not confirmed.", { type: `${host}.pass_unconfirmed`, ...failure });
+  pump: startNativePump(
+    name,
+    {
+      dispatch,
+      pollIntervalMs: config.pollIntervalMs,
+      workSignalStore,
+      onFailure: (failure) => {
+        nativeRecoveryHealth.recordPassFailure(host);
+        logger.warn("Native group host pass was not confirmed.", { type: `${host}.pass_unconfirmed`, ...failure });
+      },
+      ...dispatchRecovery(dispatch, host),
     },
-    ...dispatchRecovery(dispatch, host),
-  }),
+    discoveryCategory.state === "native" ? discoveryCategory.unattested[name] : undefined,
+  ),
 }));
 nativeSchedule?.start();
 // Those that take turns with the projections. A host with a schedule gives them their turns, so
@@ -1297,6 +1237,7 @@ const projectionWakeRelaySupervisor = config.projectionWakeRelay.enabled
           leaseTtlMs: config.leaseTtlMs,
           leaseRenewIntervalMs: config.leaseRenewIntervalMs,
           catchUpBatchSize: config.projectionWakeRelay.catchUpBatchSize,
+          scheduledWakes: nativeSchedule?.wakes,
           signal,
           observer: projectionWakeRelayRuntimeObserver,
         }),
@@ -1477,20 +1418,29 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
     loops: loopStatuses,
     durableWorkflows,
     discoveryCategoryHost: discoveryCategoryHost
-      ? { mode: "native", ...discoveryCategoryHost.status() }
+      ? {
+          mode: "native",
+          confirmed: confirmedNativeGroups.has("discovery.discovery-category-projection"),
+          ...discoveryCategoryHost.status(),
+        }
       : { mode: config.discoveryCategoryHost },
-    discoverySearchHost: { mode: discoverySearchDispatch ? "native" : config.discoverySearchHost },
+    discoverySearchHost: discoverySearchDispatch
+      ? { mode: "native", confirmed: confirmedNativeGroups.has("discovery.discovery-search-item-projection") }
+      : { mode: config.discoverySearchHost },
     // Selected but not dispatched (its binding or dispatcher refused): TypeScript keeps the group.
     discoveryPickerHost: discoveryPickerDispatch
       ? { mode: "native" }
       : { mode: config.discoveryPickerHost, ...(config.discoveryPickerHost === "native" ? { fallback: true } : {}) },
-    // Each configured group: native, or on TypeScript as a fallback when its binding or dispatcher refused.
+    // Each configured group: native, on TypeScript as a fallback when its binding or dispatcher refused, or standing
+    // still then when only the host can run it.
     nativeProjectionGroups: Object.fromEntries(
       config.nativeProjectionGroups.map((name) => [
         name,
-        sharedGroupDispatches.some((shared) => shared.name === name)
-          ? { mode: "native" }
-          : { mode: "off", fallback: true },
+        nativeGroupStatus({
+          dispatched: sharedGroupDispatches.some((shared) => shared.name === name),
+          confirmed: confirmedNativeGroups.has(nativeGroupKey(name, ".")),
+          standing: standingProjectionKeys.includes(nativeGroupKey(name, ":")),
+        }),
       ]),
     ),
     // Each configured job: native, on TypeScript as a fallback when it refused and has a runner there, or off when this
@@ -1512,7 +1462,13 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
       : { mode: "off", ...(config.nativeIdleCheck === "native" ? { fallback: true } : {}) },
     // Likewise: this worker polls the host's groups itself.
     nativeScheduler: nativeSchedule
-      ? { mode: "native", turns: config.nativeTurns, jobs: nativeJobSchedule !== undefined }
+      ? {
+          mode: "native",
+          turns: config.nativeTurns,
+          turning: nativeSchedule.turning(),
+          jobs: nativeJobSchedule !== undefined,
+          wakes: config.nativeWake === "native" ? "told" : "stored",
+        }
       : { mode: "off", ...(config.nativeScheduler === "native" ? { fallback: true } : {}) },
     nativeProjectionRecovery: nativeRecoveryHealth.snapshot(),
     projectionWakeControls: {
@@ -1923,10 +1879,16 @@ function createProjectionWakeRelayLogObserver(): ProjectionWakeRelayRuntimeObser
         intentCount: 0,
         enqueuedCount: 0,
       });
-      logger.info("Projection wake relay fan-out found no interests.", {
-        type: "projection-wake-relay.fan_out.no_interests",
-        ...event,
-      });
+      if (event.reason === "scheduled")
+        logger.info("Projection wake relay left an event to the native schedule.", {
+          type: "projection-wake-relay.fan_out.scheduled",
+          ...event,
+        });
+      else
+        logger.info("Projection wake relay fan-out found no interests.", {
+          type: "projection-wake-relay.fan_out.no_interests",
+          ...event,
+        });
     },
     fanOutSucceeded: (event) => {
       recordProjectionWakeRelayFanOut({

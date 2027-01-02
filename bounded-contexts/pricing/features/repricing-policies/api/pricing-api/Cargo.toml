@@ -9,6 +9,7 @@ chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-conte
 chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
 chase-sets-owner-writes = { path = "../../../../../../infrastructure/event-core-postgres/native-owner-writes" }
 chase-sets-platform-runtime = { path = "../../../../../../infrastructure/platform-runtime/native" }
+chase-sets-policy-documents = { path = "../../../../../../infrastructure/platform-policy/native-policy-documents" }
 chase-sets-pricing-economics-override-runner = { path = "../../../economics/read-model/economics-override-runner" }
 chase-sets-pricing-economics-resolver = { path = "../../../economics/api/economics-resolver-native", features = ["native-postgres"] }
 chase-sets-pricing-js-math = { path = "../../../../support/runtime-support/native-js-math" }

@@ -86,13 +86,13 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     grep -aq "$build" /out/discovery-projections; \
     rm -rf target
 
-# Without its configuration the host exits 1 silently and binds nothing.
+# Without its configuration the host binds nothing, exits 1 and says only that.
 RUN --network=none set -eu; \
     status=0; \
     env -i /out/discovery-projections > /tmp/category-out 2> /tmp/category-err || status="$?"; \
     test "$status" -eq 1; \
     test ! -s /tmp/category-out; \
-    test ! -s /tmp/category-err
+    test "$(cat /tmp/category-err)" = '{"level":"error","type":"native-host.failed","text":"configuration","missed":0}'
 
 FROM rust-toolchain AS picture-maker
 
@@ -247,7 +247,6 @@ COPY --link --from=category-host /out/discovery-projections /usr/local/bin/chase
 COPY --link --from=category-host /out/discovery-projections.build /usr/local/share/chase-sets/discovery-projections.build
 COPY --link --from=picture-maker /out/chase-sets-catalog-picture-maker /usr/local/bin/chase-sets-catalog-picture-maker
 COPY --link --from=api-host /out/chase-sets-platform-api /usr/local/bin/chase-sets-platform-api
-COPY --chown=node:node scripts/discovery-search-identity-terms-populate.mjs ./scripts/discovery-search-identity-terms-populate.mjs
 
 RUN find contracts infrastructure packages bounded-contexts deployables \
     -type d \( -name __tests__ -o -name tests -o -name e2e -o -name coverage -o -name .turbo \) -prune -exec rm -rf {} + \
@@ -283,67 +282,36 @@ symlinkSync(fromSharp.resolve(`@img/sharp-libvips-linux-${process.arch}/binary`)
 
 const sharp = fromCatalog("sharp");
 const [width, height] = [66, 92];
-const pixels = Buffer.from(Array.from({ length: width * height * 3 }, (_, at) => (at * 7 + (at >> 5)) % 251));
-const picture = await sharp(pixels, { raw: { width, height, channels: 3 } }).png().toBuffer();
-const asked = JSON.stringify({ encoded: false, corner: null, held: [] });
-const made = spawnSync("/usr/local/bin/chase-sets-catalog-picture-maker", [library], {
-  env: {},
-  input: Buffer.concat([Buffer.from(`${asked}\n`), picture]),
-  maxBuffer: 1 << 24,
-});
-assert.equal(made.status, 0, made.stderr?.toString());
-const end = made.stdout.indexOf("\n");
-const told = JSON.parse(made.stdout.subarray(0, end));
+const drawn = (width, height) => {
+  const pixels = Buffer.alloc(width * height * 3);
+  for (let at = 0; at < pixels.length; at += 1) pixels[at] = (at * 7 + (at >> 5)) % 251;
+  return sharp(pixels, { raw: { width, height, channels: 3 } });
+};
+const make = (picture) => {
+  const asked = JSON.stringify({ encoded: false, corner: 0.05, held: [] });
+  const made = spawnSync("/usr/local/bin/chase-sets-catalog-picture-maker", [library], {
+    env: {},
+    input: Buffer.concat([Buffer.from(`${asked}\n`), picture]),
+    maxBuffer: 1 << 25,
+  });
+  assert.equal(made.status, 0, made.stderr?.toString());
+  const end = made.stdout.indexOf("\n");
+  return { made, end, told: JSON.parse(made.stdout.subarray(0, end)) };
+};
+const picture = await drawn(width, height).png().toBuffer();
+const { made, end, told } = make(picture);
 const kept = await sharp(picture).webp({ quality: 100 }).toBuffer();
 assert.equal(told.hash, createHash("sha256").update(kept).digest("hex"));
 assert.ok(made.stdout.subarray(end + 1, end + 1 + kept.length).equals(kept));
 assert.equal(told.sizes.length, 6);
+// The largest picture it may be given fits the memory it has, and a larger one is refused in words.
+const webp = (height) => drawn(2_000, height).webp({ lossless: true, effort: 0 }).toBuffer();
+assert.equal(make(await webp(4_000)).told.sizes?.length, 6);
+assert.deepEqual(make(await webp(4_001)).told, {
+  error: "The picture has more than 8 million pixels, the most Catalog makes.",
+});
 console.log("Picture maker image assertion passed");
 PICTURE_MAKER_ASSERT
-
-RUN --mount=type=bind,source=scripts/discovery-search-identity-terms-populate.mjs,target=/build-input/scripts/discovery-search-identity-terms-populate.mjs \
-    node --experimental-import-meta-resolve --input-type=module - /build-input <<'POPULATION_IMAGE_ASSERT'
-import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { register } from "node:module";
-import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
-
-const entrypoint = "scripts/discovery-search-identity-terms-populate.mjs";
-const shippedFiles = readdirSync("scripts", { recursive: true })
-  .filter((name) => statSync(resolve("scripts", name)).isFile())
-  .map((name) => `scripts/${name.replaceAll("\\", "/")}`);
-assert.deepEqual(shippedFiles, [entrypoint], "Only the population command may ship under scripts");
-const content = readFileSync(entrypoint);
-assert.ok(content.equals(readFileSync(resolve(process.argv[2], entrypoint))), `${entrypoint}: build input differs`);
-if (process.getuid) assert.equal(statSync(entrypoint).uid, process.getuid(), `${entrypoint}: must be owned by node`);
-console.log(`Population image asset ${entrypoint} sha256=${createHash("sha256").update(content).digest("hex")}`);
-
-const entrypointUrl = pathToFileURL(resolve(entrypoint));
-const command = await import(entrypointUrl);
-assert.equal(typeof command.parseIdentityTermsPopulationOptions, "function");
-assert.equal(typeof command.runIdentityTermsPopulation, "function");
-assert.equal(typeof command.createIdentityTermsPopulationPools, "function");
-const resolverUrl = new URL("../infrastructure/platform-runtime/typescript-resolver.mjs", entrypointUrl);
-const resolver = await import(resolverUrl);
-assert.equal(typeof resolver.resolve, "function");
-register(resolverUrl);
-// Importing the command loaded its static imports. The modules it loads later are read from its own source.
-const roots = new Set([...content.toString("utf8").matchAll(/\bimport\(\s*["']([^"']+)["']/g)].map(([, specifier]) => specifier));
-const modules = new Map();
-for (const specifier of roots) {
-  modules.set(specifier, await import(import.meta.resolve(specifier, entrypointUrl.href)));
-}
-for (const [specifier, name] of [
-  ["../infrastructure/event-core-postgres/pool.ts", "createPgPool"],
-  ["../infrastructure/platform-runtime/worker-lease.ts", "createPostgresWorkerLeasePort"],
-  ["../bounded-contexts/discovery/support/runtime-support/search-identity-terms-population.ts", "populateDiscoverySearchIdentityTerms"],
-]) {
-  assert.equal(typeof modules.get(specifier)?.[name], "function", `${specifier}: missing ${name}`);
-}
-console.log(`Population image native import assertion passed (${roots.size} modules it loads later; no main or connections)`);
-POPULATION_IMAGE_ASSERT
 
 EXPOSE 8080
 

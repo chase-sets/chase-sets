@@ -34,6 +34,10 @@ const classify = ({ at }: Bench, one: string, which: string, body?: unknown): As
   at(`${all}/${one}/photos/${which}/classify`, seller, { method: "POST", ...(body === undefined ? {} : { body }) });
 const remove = ({ at }: Bench, one: string, which: string): Ask =>
   at(`${all}/${one}/photos/${which}`, seller, { method: "DELETE" });
+const view = ({ at }: Bench, one: string, body?: unknown): Ask =>
+  at(`${all}/${one}/photos/views`, seller, { method: "POST", ...(body === undefined ? {} : { body }) });
+const shows = (photo: unknown, slotId: unknown, viewKind: unknown = slotId) => ({ photoId: photo, slotId, viewKind });
+const both = { views: [shows(first, "back"), shows(second, "front")] };
 const order = (...orderedPhotoIds: unknown[]) => ({ orderedPhotoIds });
 const said = { slotId: "back", viewKind: "back", altText: "The back", capturedAt: "2026-12-01T10:00:00.000Z" };
 
@@ -43,6 +47,7 @@ export async function photoCallers(bench: Bench) {
   await everyCaller(bench, "listings.manage", [
     ["POST", `${all}/${one}/photos/reorder`, 404],
     ["POST", `${all}/${one}/photos/${gone}/classify`, 404],
+    ["POST", `${all}/${one}/photos/views`, 400],
     ["DELETE", `${all}/${one}/photos/${gone}`, 404],
   ]);
 }
@@ -116,16 +121,78 @@ export async function photoRefusals(bench: Bench) {
         no,
         classify(bench, one, first, { ...said, capturedAt }),
       );
-    const both = { ...said, altText: "a\u0007", capturedAt: "some day" };
+    const neither = { ...said, altText: "a\u0007", capturedAt: "some day" };
     await refused(
       bench,
       "a text and a time that are none",
       "text_control_character",
-      classify(bench, one, first, both),
+      classify(bench, one, first, neither),
     );
   });
+  await viewRefusals(bench, one, ended, foreign);
   await align(bench);
   await bench.sync();
+}
+
+/** What several photos show holds together, or nothing of it is stored. */
+async function viewRefusals(bench: Bench, one: string, ended: string, foreign: string) {
+  const { compare } = bench;
+  const picture = photo(1, 1).assetSet;
+  const twice = await shown(bench, [], {
+    evidence: [
+      photo(1, 1),
+      photo(1, 2, { assetSet: picture }),
+      photo(1, 3),
+      photo(1, 4, { assetSet: picture, slotId: null }),
+    ],
+  });
+  await storing(bench, "what several cannot show", 0, async () => {
+    for (const body of [undefined, "", "{", "[]", "7", "null", '{"views":[{"photoId"'] as const)
+      await refused(bench, `views of ${body}`, whyNot(body, no), view(bench, one, body));
+    const some = { views: [shows(gone, "B")] };
+    await refused(bench, "views for no address", "listing_request_id_invalid", view(bench, "lst%20x", {}));
+    for (const id of [foreign, listing(999)])
+      await refused(bench, `views for ${id}`, "listing_not_found", view(bench, id, some), { status: 404 });
+    await refused(bench, "views for nothing", no, view(bench, ended, some));
+    for (const [n, views] of [
+      null,
+      {},
+      "views",
+      [],
+      [null],
+      [7, shows(first, "back")],
+      [[first, "back"]],
+      [shows(first, " ")],
+      [shows(7, "back")],
+      [shows(first, ["back"])],
+      [shows(first, "back"), shows(` ${first} `, "front")],
+      [shows(first, "Back")],
+      [shows(first, "back", "b")],
+      [shows(first, "back"), shows(second, "fr ont")],
+      Array.from({ length: 201 }, () => shows(gone, "back")),
+    ].entries())
+      await refused(bench, `views that are none, ${n}`, no, view(bench, one, { views }));
+    for (const [name, id, views, which, code, status] of [
+      ["a removed photo", one, [shows(gone, "B"), shows(first, "B")], gone, "gone", 409],
+      ["a photo of no listing", one, [shows(first, "back"), shows(photoId(9), "front")], photoId(9), "gone", 409],
+      [
+        "one of very many",
+        one,
+        Array.from({ length: 200 }, (_, n) => shows(photoId(n + 1), `v-${n}`)),
+        gone,
+        "gone",
+        409,
+      ],
+      ["a place for two", one, [shows(first, "back"), shows(second, "back")], second, "taken", 400],
+      ["a picture for two", twice, [shows(first, "front"), shows(photoId(2), "back")], first, "same_picture", 400],
+      ["a picture of another's", twice, [shows(first, "back")], first, "same_picture", 400],
+    ] as const) {
+      const { native } = await compare.same(name, status, view(bench, id, { views }));
+      const { error } = native.json<{ error: Readonly<{ code: string; photoId: string }> }>();
+      const isTold = error.code === `listing_photo_view_${code}` && error.photoId === which;
+      compare.note(name, isTold ? null : `is told ${native.text}`);
+    }
+  });
 }
 
 /** What is said at one host, and read and said again at the other. */
@@ -161,6 +228,23 @@ export async function photosSaid(bench: Bench) {
       await made("an order", "photos-reordered", reorder(bench, one, order(` ${second} `, "", first)));
       const older = { orderedPhotoIds: null, ordered_photo_ids: [[first], second] };
       await made("another order", "photos-reordered", reorder(bench, one, older), there);
+      const several = async (what: string, count: number, body: unknown, door = here) => {
+        const title = `${what} of one ${name}, ${door}`;
+        version += count;
+        says(
+          bench,
+          title,
+          await storing(bench, title, count, () => compare.same(title, 200, view(bench, one, body), { door })),
+          done(one, version, "photos-classified"),
+        );
+      };
+      await several("what both show", 2, both);
+      await several("what both show, again", 0, both, there);
+      const turned = { views: [shows(second, " back ", " "), { ...shows(first, "front"), altText: 7 }], more: words };
+      await several("the other way round", 2, turned, there);
+      await several("one and the same", 1, { views: [shows(second, "back", 7), shows(first, "front", "side-2")] });
+      // The other keeps the place, and both show it then.
+      await several("a place somebody has", 1, { views: [shows(second, "front")] }, there);
       await made("an end", "photo-removed", remove(bench, one, first));
       await refused(bench, `another end of one ${name}`, no, remove(bench, one, first), { door: there });
       await refused(bench, `an old order of one ${name}`, no, reorder(bench, one, order(first, second)));
@@ -191,6 +275,7 @@ export async function photosDamaged(bench: Bench) {
       ["an order", reorder(bench, one, order(first, second))],
       ["a word", classify(bench, one, first, said)],
       ["an end", remove(bench, one, first)],
+      ["views", view(bench, one, both)],
     ] as const)
       await compare.same(`${name} after an event nobody writes`, 500, ask);
   });
@@ -214,6 +299,19 @@ export async function photosHeldUp(bench: Bench) {
     );
     await behind(bench, `${name} that waits for a moment`, locking(other), 200, 1, make(other));
   }
+  // What several show is decided again after somebody else was first.
+  const late = await shown(bench, [onSale]);
+  await behind(
+    bench,
+    "views behind somebody else",
+    appending(bench, late, 2, refreshed),
+    200,
+    3,
+    view(bench, late, both),
+  );
+  const last = { views: [shows(first, "back"), shows(second, "side")] };
+  const removed: Told = ["photo-removed", { photoId: second }];
+  await behind(bench, "views of one just removed", appending(bench, late, 5, removed), 409, 1, view(bench, late, last));
   await bench.sync();
 }
 
@@ -234,6 +332,13 @@ export async function photosBroken(bench: Bench) {
       await storing(bench, name, isMade ? 1 : 0, () => compare.same(name, isMade ? 200 : 400, ask));
       await align(bench);
     }
+  for (const [n, death] of strikes.deaths("marketplace.listing.photo-classified").entries()) {
+    const ask = view(bench, await shown(bench, [onSale]), both);
+    await strikes.dies(bench, death, ask, 500, of);
+    const name = `views after a death at ${death[0]}`;
+    await storing(bench, name, n === 0 ? 2 : 0, () => compare.same(name, 200, ask));
+    await align(bench);
+  }
   const [[, inserted]] = strikes.deaths("marketplace.listing.photo-removed");
   const left = remove(bench, await shown(bench, [onSale]), second);
   await strikes.leaves(bench, inserted, left, 1, of);
@@ -259,6 +364,8 @@ export async function photoRaces(bench: Bench) {
     const one = await shown(bench, [onSale]);
     await crowd("many words", [200, 409], classify(bench, one, first, said), (count) => count);
     await crowd("many orders", [200, 409], reorder(bench, one, order(second, first)), (count) => count);
+    const other = await shown(bench, [onSale]);
+    await crowd("many views", [200, 409], view(bench, other, both), () => 2);
     await crowd("many ends", [200, 400, 409], remove(bench, one, first), () => 1);
   }
   await strikes.gaps(bench, 1);

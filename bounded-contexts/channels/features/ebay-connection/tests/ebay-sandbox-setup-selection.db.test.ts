@@ -1,7 +1,12 @@
+import { Hono } from "hono";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { attachWriteConsistencyMiddleware } from "@chase-sets/bounded-context-runtime";
 import { closeMultiContextTestPools } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPgPool } from "@chase-sets/event-core-postgres";
+import { CHASE_SETS_COMMIT_RECEIPT_HEADER, decodeCommitReceipt } from "@chase-sets/http/responses";
+import type { ChannelsApiEnv } from "../../../api";
 import { fixture, context, owner } from "./db-support";
+import { createEbayConnectionRoutes } from "../api/route";
 import { createEbaySellerSetupRuntime } from "../api/setup-runtime";
 import { ebaySellerSetupSchemaSql } from "../read-model/schema";
 import { choice, location, policy, setupRead } from "./setup-fixtures";
@@ -39,7 +44,11 @@ async function setup() {
     })),
     shipFrom: vi.fn(async () => ({ name: "Main shelf", postalCode: "78701", country: "US" })),
   };
-  const runtime = (read: SetupRead = setupRead, write?: SetupWrite) =>
+  const runtime = (
+    read: SetupRead = setupRead,
+    write?: SetupWrite,
+    health?: Parameters<typeof createEbaySellerSetupRuntime>[0]["health"],
+  ) =>
     createEbaySellerSetupRuntime({
       db: f.db(),
       eventStore: r.eventStore,
@@ -47,6 +56,7 @@ async function setup() {
       storageLocationAuthority: authority,
       read,
       write,
+      health,
       now: () => new Date("2026-11-16T00:00:00Z"),
     });
   const snapshot = async () => ({
@@ -156,6 +166,46 @@ describe("ebay-sandbox-setup-selection", () => {
       deadline.mockRestore();
     }
     expect(await s.snapshot()).toEqual(before);
+  });
+  it("names the activation in its answer only once the save is committed", async () => {
+    const s = await setup();
+    const save = (setupRuntime: ReturnType<typeof s.runtime>) => {
+      const app = new Hono<ChannelsApiEnv>();
+      attachWriteConsistencyMiddleware(app, [{ mountPath: "/api/channels" }]);
+      app.use("*", async (c, next) => {
+        c.set("actor", { accountId: owner } as ChannelsApiEnv["Variables"]["actor"]);
+        c.set("context", context());
+        await next();
+      });
+      app.route("/api/channels/ebay", createEbayConnectionRoutes(s.r.service, setupRuntime));
+      return app.request(`/api/channels/ebay/connections/${s.target.connectionId}/setup`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(choice()),
+      });
+    };
+    const before = await s.snapshot();
+    // It is asked after the connection was activated in the same transaction.
+    const readConnectionHealth = vi.fn(async () => {
+      throw new Error("synthetic-failure");
+    });
+    const failed = await save(s.runtime(setupRead, undefined, { readConnectionHealth, submitObservation: vi.fn() }));
+    expect([failed.status, await failed.json()]).toEqual([409, { error: { code: "unavailable" } }]);
+    expect(readConnectionHealth).toHaveBeenCalledOnce();
+    expect(await s.snapshot()).toEqual(before);
+    expect([...failed.headers.keys()].filter((name) => name.startsWith("chase-sets-"))).toEqual([]);
+
+    const saved = await save(s.runtime());
+    expect([saved.status, await saved.json()]).toMatchObject([200, { status: "active" }]);
+    const { rows } = await f.db().query(
+      `SELECT event_id::text AS id, global_position::text AS position FROM event_store_events
+         WHERE stream_id=$1 AND event_type='channels.connection.activated'`,
+      [`channels.connection-${s.target.connectionId}`],
+    );
+    expect(rows).toHaveLength(1);
+    expect(decodeCommitReceipt(saved.headers.get(CHASE_SETS_COMMIT_RECEIPT_HEADER))).toEqual([
+      { sourceContextName: "channels", maxGlobalPosition: rows[0]!.position, eventIds: [rows[0]!.id] },
+    ]);
   });
   it("rolls selection and selected event back if the shipped activation guard refuses", async () => {
     const s = await setup();

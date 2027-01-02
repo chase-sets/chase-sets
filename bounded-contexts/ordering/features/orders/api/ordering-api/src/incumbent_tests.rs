@@ -14,6 +14,7 @@ const ORDER_AGENTS: &str = include_str!("../../mcp.ts");
 const POSTAGE_AGENTS: &str = include_str!("../../../../postage-policies/api/mcp.ts");
 const CALLED: &str = include_str!("../../../../../../../infrastructure/platform-runtime/mcp.ts");
 const QUERIES: &str = include_str!("../../../read-model/queries.ts");
+const SHIPPING_RATES: &str = include_str!("../../../domain/shipping-rates.ts");
 const CLEANUP: &str = include_str!("../../cleanup-authority.ts");
 const GIVEN_BACK: &str =
     include_str!("../../../../../../inventory/features/holds/api/cleanup-authority.ts");
@@ -93,6 +94,12 @@ fn hash(text: &str) -> u64 {
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
         (
+            SHIPPING_RATES,
+            "export const defaultShippingRates",
+            "",
+            0x3c3b_9b87_d477_bb51,
+        ),
+        (
             CALLED,
             "export function readMcpStringArgument(",
             "\nfunction toMcpActor(",
@@ -115,6 +122,18 @@ fn the_typescript_is_the_one_this_follows() {
             "function requiredNumber(",
             "\nfunction policyCommand(",
             0xf04e_dd86_4170_7a80,
+        ),
+        (
+            POSTAGE_AGENTS,
+            "function policyCommand(",
+            "\nexport function createOrderingPostagePolicyMcpHandlers(",
+            0x4cde_80bf_d032_f971,
+        ),
+        (
+            POSTAGE_AGENTS,
+            "  const createPolicy: McpToolHandler",
+            "\n  return {",
+            0xaafc_bd60_b044_b163,
         ),
         (
             POSTAGE_AGENTS,
@@ -252,7 +271,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "function cancellationRefusedResponse(",
             "\n}\n",
-            0x3141_3661_0548_78b9,
+            0x9541_e344_d60a_bd46,
         ),
         (
             ROUTES,
@@ -372,13 +391,13 @@ fn the_typescript_is_the_one_this_follows() {
             POSTAGE_ROUTES,
             "app.post(\"/\", ",
             "\n  return app;",
-            0x01f4_3e96_6166_f31b,
+            0x7c19_1a67_c209_8d78,
         ),
         (
             POSTAGE_RUNTIME,
             "function inForce(",
             "\nexport function createPostagePolicyRuntime(",
-            0xca8e_f4fc_0fe9_c508,
+            0x097d_8698_04ad_7bfc,
         ),
         (
             POSTAGE_QUERIES,
@@ -390,7 +409,7 @@ fn the_typescript_is_the_one_this_follows() {
             POSTAGE_RUNTIME,
             "export function createPostagePolicyRuntime(",
             "\n    listPolicies: (params)",
-            0x9a44_8976_853c_114c,
+            0x8c0c_7131_7ba4_7e6a,
         ),
         (
             POSTAGE,

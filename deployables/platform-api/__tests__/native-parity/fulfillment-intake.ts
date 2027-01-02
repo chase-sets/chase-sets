@@ -6,7 +6,7 @@ import { holding, trap, until } from "./collections-failures";
 import { send, type Ask } from "./compare";
 import type { Side } from "./databases";
 import type { Stored } from "./fulfillment-histories";
-import { facilityWork, keepPictures, record, take } from "./fulfillment-evidence";
+import { custodyOf, facilityWork, keepPictures, record, take } from "./fulfillment-evidence";
 import {
   base,
   expected,
@@ -272,8 +272,17 @@ export async function facilityHeldUp(bench: Bench) {
   const ended: Stored = ["fulfillment.return-shipment.expired.v1", { reason: "x", expiredAt: ago(hour) }];
   const known: Stored = [
     kinds.recorded,
-    { unidentifiedPackageId: id("urp", 50), facilityId: facilities.fresh, custodyIdentifier: "custody-1" },
+    { unidentifiedPackageId: id("urp", 50), facilityId: facilities.fresh, custodyIdentifier: custodyOf(50) },
   ];
+  /** Another parcel is about to be stored with this one's custody identifier, or is not after all. */
+  const custody = (n: number, other?: number) => async (client: PgPoolClient, side: Side) => {
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('return_custody_identifier:' || $1::text, 0))", [
+      custodyOf(n),
+    ]);
+    if (other === undefined) return;
+    const payload = { ...known[1], unidentifiedPackageId: id("urp", other), custodyIdentifier: custodyOf(n) };
+    await beside(unnamedStream(other), 0, [kinds.recorded, payload])(client, side);
+  };
   const late = take(bench, fresh.ended, { disposition: "quarantine" });
   const first: Stored = [
     kinds.reconciled,
@@ -303,6 +312,8 @@ export async function facilityHeldUp(bench: Bench) {
     ],
     ["a return that expires meanwhile", beside(streamOf(fresh.ended), 1, ended), late, 409],
     ["a parcel that is recorded meanwhile", beside(unnamedStream(50), 0, known), record(bench, 50), 201],
+    ["a custody identifier that waits", custody(54), record(bench, 54), 201],
+    ["a custody identifier another parcel gets meanwhile", custody(55, 56), record(bench, 55), 400],
   ] as const) {
     await held.blocking(
       bench,
@@ -312,13 +323,15 @@ export async function facilityHeldUp(bench: Bench) {
         await held.waiting(bench, context);
         await release();
         const { native } = await answer;
-        const isTold = status !== 409 || native.text.includes('"stale_intake"');
+        const words = status === 409 ? '"stale_intake"' : status === 400 ? `Package ${id("urp", 56)} already has` : "";
+        const isTold = native.text.includes(words);
         compare.note(name, isTold ? null : native.text);
       },
       context,
     );
     await align(bench);
-    await compare.same(`${name}, again`, status === 201 ? 201 : 200, ask);
+    await compare.same(`${name}, again`, status === 409 ? 200 : status, ask);
+    await align(bench);
   }
 }
 
@@ -412,4 +425,21 @@ export async function facilityAtOnce(bench: Bench) {
   must("one return many times", rows.length, 1);
   await crowd("one stray many times", record(bench, 53), 201);
   must("one stray many times", await lengthOf(unnamedStream(53)), 1);
+  const shared = "one custody identifier many times";
+  const strays = Array.from({ length: crowded }, (_, n) =>
+    record(bench, 60 + n, { custodyIdentifier: custodyOf(shared) }),
+  );
+  const answers = await atOnce(bench, shared, [201, 400], strays);
+  must(shared, answers.filter(({ status }) => status === 201).length, 1);
+  const first = answers.findIndex(({ status }) => status === 201);
+  const isNamed = ({ status, text }: (typeof answers)[number]) =>
+    status === 201 || text.includes(`Package ${id("urp", 60 + first)} already has`);
+  compare.note(shared, answers.every(isNamed) ? null : "names another parcel");
+  const { rows: holders } = await databases
+    .on("native", context)
+    .query("SELECT FROM event_store_events WHERE event_type = $1 AND payload->>'custodyIdentifier' = $2", [
+      kinds.recorded,
+      custodyOf(shared),
+    ]);
+  must(shared, holders.length, 1);
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createEventStoreError, type EventStore } from "@chase-sets/event-core/event-store";
 import type { AppendToStreamInput, EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import type { PgQueryable, PgQueryFunction } from "@chase-sets/event-core-postgres";
+import { storeThatLosesAnswers } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import { applyEconomicsOverrideToFact } from "../domain/overrides";
 import type { EconomicsFact } from "../domain/contracts";
 import {
@@ -345,5 +346,23 @@ describe("Economics override runtime", () => {
     expect(runtime.projectors.map((projector) => projector.projectionName)).toEqual([
       "pricing-economics-overrides-projection",
     ]);
+  });
+
+  it("does not report another version when its own change may be stored", async () => {
+    const store = storeThatLosesAnswers(memoryEventStore());
+    const runtime = createEconomicsOverrideRuntime({ eventStore: store.eventStore, db: {} as PgQueryable });
+    const request = parseAuthenticatedSetEconomicsOverrideRequest(
+      {
+        scope: { kind: "native-marketplace" },
+        currency: "usd",
+        factName: "turnaroundDays",
+        value: 11,
+        expectedVersion: 0,
+        setAt: "2026-09-07T06:01:00Z",
+      },
+      key.accountId,
+    );
+    store.loseNextAnswer("under way");
+    await expect(runtime.execute({ ...request, context })).rejects.toThrow("Retryable Postgres conflict.");
   });
 });

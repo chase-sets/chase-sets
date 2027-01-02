@@ -172,7 +172,7 @@ CREATE TABLE IF NOT EXISTS fulfillment_unidentified_return_package_pages (
   seal_condition text NOT NULL,
   measured_weight_ounces numeric NULL,
   evidence jsonb NOT NULL DEFAULT '[]'::jsonb,
-  custody_identifier text NOT NULL UNIQUE,
+  custody_identifier text NOT NULL,
   notes text NULL,
   owner text NOT NULL,
   next_action text NOT NULL,
@@ -217,6 +217,29 @@ CREATE INDEX IF NOT EXISTS fulfillment_support_return_label_work_due_idx
 `;
 
 export const fulfillmentReturnShipmentSchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20270101_fulfillment_unidentified_package_custody_identifier",
+    description: "List every recorded unidentified package. The command refuses a custody identifier that is taken.",
+    statements: [
+      `SET lock_timeout = '5s'`,
+      // PostgreSQL shortened the constraint's generated name.
+      `DO $$
+DECLARE
+  taken text;
+BEGIN
+  FOR taken IN
+    SELECT conname FROM pg_constraint
+    WHERE conrelid = 'fulfillment_unidentified_return_package_pages'::regclass AND contype = 'u'
+      AND conkey = ARRAY(
+        SELECT attnum FROM pg_attribute
+        WHERE attrelid = conrelid AND attname = 'custody_identifier'
+      )
+  LOOP
+    EXECUTE format('ALTER TABLE fulfillment_unidentified_return_package_pages DROP CONSTRAINT %I', taken);
+  END LOOP;
+END $$;`,
+    ],
+  },
   {
     migrationId: "20261225_fulfillment_unused_return_label_void",
     description: "Let the return label ledger hold the void of a label its return never used.",

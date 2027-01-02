@@ -3,7 +3,7 @@
 //! `deployables/platform-api/src/native-schema-look.ts` runs it and goes on whatever it says. The log can be public,
 //! so a line names databases, migrations and SQLSTATEs, and never an address.
 
-use crate::config::{PLATFORM_CONTROL, database_setting};
+use crate::config::{PLATFORM_CONTROL, database_address};
 use chase_sets_schema_bootstrap::{Failure, Found, Schema, look};
 use std::{
     fs,
@@ -49,7 +49,7 @@ impl Moment {
     }
 }
 
-fn names(all: &[String]) -> String {
+pub(crate) fn names(all: &[String]) -> String {
     let first = all[..all.len().min(NAMES)].join(", ");
     match all.len().saturating_sub(NAMES) {
         0 => first,
@@ -92,6 +92,29 @@ fn told(moment: Moment, answer: Result<Found, Failure>) -> Vec<(bool, String)> {
     lines
 }
 
+/// The schema that was exported with this release, or a sentence that says why there is none.
+pub(crate) fn schema_in(file: &str) -> Result<Schema, String> {
+    let text = fs::read_to_string(file)
+        .map_err(|error| format!("the schema file cannot be read: {}.", error.kind()))?;
+    Schema::read(&text).map_err(|error| format!("{error}."))
+}
+
+/// A database of the file, by the name the settings have for it.
+pub(crate) fn known_as(database: &str) -> &str {
+    match database {
+        CONTROL_IN_FILE => PLATFORM_CONTROL,
+        context => context,
+    }
+}
+
+/// The address of a database by the name the file has for it.
+pub(crate) fn address_of(
+    setting: &impl Fn(&str) -> Option<String>,
+    database: &str,
+) -> Option<String> {
+    database_address(setting, known_as(database))
+}
+
 /// Whether every database could be read and had nothing to complain of. `arguments` are those after [`COMMAND`].
 pub async fn run(
     arguments: &[String],
@@ -112,20 +135,10 @@ pub async fn run(
     };
     let when = moment.name();
     let problem = |line: &str| say(format!("{MARK} {when} {PROBLEM} {line}"));
-    let schema = match fs::read_to_string(file) {
-        Ok(text) => Schema::read(&text),
-        Err(error) => {
-            problem(&format!(
-                "the schema file cannot be read: {}.",
-                error.kind()
-            ));
-            return false;
-        }
-    };
-    let schema = match schema {
+    let schema = match schema_in(file) {
         Ok(schema) => schema,
-        Err(error) => {
-            problem(&format!("{error}."));
+        Err(why) => {
+            problem(&why);
             return false;
         }
     };
@@ -135,13 +148,7 @@ pub async fn run(
     let mut asked = 0;
     let mut lacking = 0;
     let mut problems = 0;
-    let url_of = |name: &str| {
-        let name = match name {
-            CONTROL_IN_FILE => PLATFORM_CONTROL,
-            context => context,
-        };
-        setting(&database_setting(name)).filter(|url| !url.trim().is_empty())
-    };
+    let url_of = |name: &str| address_of(&setting, name);
     let looked = look(&schema, url_of, PATIENCE, |answer| {
         asked += 1;
         lacking += usize::from(answer.as_ref().is_ok_and(|found| !found.missing.is_empty()));

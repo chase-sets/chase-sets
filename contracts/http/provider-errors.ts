@@ -140,7 +140,8 @@ export type ProviderWebhookTelemetryEvent = Readonly<{
   signatureRefusal?: ProviderSignatureRefusal | null;
 }>;
 
-export type ProviderKeyAuthorityOutcome = "not-attempted" | "succeeded" | "refused" | "unavailable";
+/** `limited`: the provider was not asked now, because it was asked about several keys a moment ago. */
+export type ProviderKeyAuthorityOutcome = "not-attempted" | "succeeded" | "refused" | "unavailable" | "limited";
 
 /** Why a signed provider notice was refused, safe to log: it never carries a value from the notice. */
 export type ProviderSignatureRefusal =

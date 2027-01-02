@@ -657,7 +657,7 @@ export async function unread(bench: Bench) {
   const whole = JSON.stringify(await told(bench, name));
   for (const [of, from, changes] of [
     ["catalog", "catalog_items", true],
-    ["catalog", "catalog_resolved_product_measures", false],
+    ["catalog", "catalog_item_product_measures", false],
     ["inventory", "inventory_channel_sku_links", true],
     ["inventory", "inventory_storage_locations", true],
     ["channels", "channel_connector_inbound_payloads", true],

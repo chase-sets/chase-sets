@@ -4,6 +4,7 @@ import type { JsonObject } from "@chase-sets/primitives/json";
 import type { Bench } from "./bench";
 import { accounts, id } from "./callers";
 import { bothAtOnce, changing, whileHeld } from "./catalog-changes";
+import { told } from "./catalog-decisions";
 import { blueprint, contentType, dimension, hashed, heldLine, inclusionPolicy, item, option } from "./catalog-fixtures";
 import { readable, type Answer, type Door } from "./compare";
 import { sides } from "./databases";
@@ -95,7 +96,8 @@ const asked = [
   ["two answers", `${asQuery([])}&containerSelectedOptions=%5B`],
 ] as const;
 
-export async function reads({ compare, at }: Bench) {
+export async function reads(bench: Bench) {
+  const { compare, at } = bench;
   const read = (name: string, status: number, path: string) =>
     compare.same(name, status, at(`/product-contents${path}`, "platform admin"));
   await read("content types", 200, "/content-types");
@@ -113,6 +115,14 @@ export async function reads({ compare, at }: Bench) {
         200,
         `/containers/${item[which]}/authoring${query}`,
       );
+  // Kept together, the events of this one are more than a request may hold. A page of them is not.
+  const filler: JsonObject = { note: "x".repeat(6_000) };
+  await told(
+    bench,
+    "catalog.product-contents-cat_long",
+    Array.from({ length: 600 }, () => ["catalog.product-contents.replaced", filler] as const),
+  );
+  await read("a container with a long history", 200, "/containers/cat_long/authoring");
   await read("with blanks around the id", 200, `/containers/%20${item.held}%20/authoring`);
   await read("with a blank id", 400, "/containers/%20/authoring");
   await read(

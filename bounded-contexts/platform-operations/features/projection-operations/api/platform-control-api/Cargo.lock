@@ -247,6 +247,7 @@ name = "chase-sets-catalog-api"
 version = "0.1.0"
 dependencies = [
  "catalog-observation-bulk-review-status",
+ "catalog-scope-sync-count-quote",
  "catalog-source-observation-list",
  "catalog-source-observation-run-status",
  "chase-sets-api-mounts",
@@ -310,17 +311,22 @@ name = "chase-sets-catalog-integration-jobs-runner"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "catalog-control-plane-readiness",
+ "catalog-scope-sync-count-quote",
  "chase-sets-catalog-admin-item-runner",
  "chase-sets-catalog-api",
  "chase-sets-catalog-bulk-review-jobs-runner",
  "chase-sets-catalog-provider-scope-refresh-runner",
+ "chase-sets-catalog-scrydex",
  "chase-sets-catalog-source-observation-runner",
  "chase-sets-catalog-sync-scope-planner",
  "chase-sets-projection-runner",
+ "regex",
  "serde_json",
  "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
+ "url",
 ]
 
 [[package]]
@@ -365,6 +371,7 @@ dependencies = [
  "chase-sets-catalog-api",
  "chase-sets-catalog-bulk-review-jobs-runner",
  "chase-sets-catalog-integration-jobs-runner",
+ "chase-sets-catalog-scope-sync-batch-runner",
  "chase-sets-event-store",
  "chase-sets-projection-runner",
  "http",
@@ -372,6 +379,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
  "tokio-postgres",
 ]
 
@@ -411,10 +419,12 @@ dependencies = [
  "chrono",
  "http",
  "reqwest",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tokio",
  "tokio-postgres",
+ "tracing",
  "url",
 ]
 
@@ -448,6 +458,20 @@ dependencies = [
  "regex",
  "serde_json",
  "tokio-postgres",
+]
+
+[[package]]
+name = "chase-sets-catalog-scrydex"
+version = "0.1.0"
+dependencies = [
+ "catalog-control-plane-readiness",
+ "catalog-scope-sync-count-quote",
+ "chase-sets-catalog-sync-scope-planner",
+ "chase-sets-projection-runner",
+ "chrono",
+ "reqwest",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -560,6 +584,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-picture-maker"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "chase-sets-platform-control-api"
 version = "0.1.0"
 dependencies = [
@@ -584,17 +616,22 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
+ "chase-sets-object-storage",
  "chase-sets-platform-public-rate-limit-window",
  "chase-sets-platform-support-deadline-window",
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "chase-sets-reported-content-facts",
  "chase-sets-settlement-payout-review-hold",
+ "chase-sets-support-cleanup-locator-runner",
+ "chase-sets-support-evidence-pictures",
  "chase-sets-support-hold-collision-runner",
  "chase-sets-support-request-page-runner",
+ "getrandom 0.4.4",
  "http",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
 ]
 
 [[package]]
@@ -667,6 +704,26 @@ dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
  "tracing",
+]
+
+[[package]]
+name = "chase-sets-support-cleanup-locator-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
+name = "chase-sets-support-evidence-pictures"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-object-storage",
+ "chase-sets-picture-maker",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
 ]
 
 [[package]]

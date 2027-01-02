@@ -274,7 +274,7 @@ impl Routes {
             SITEMAP_PAGE => market::sitemap_page(db, given("kind"), given("page")).await,
             CATEGORIES => categories::all(db, query).await,
             CATEGORY => categories::single(db, given("slug")).await,
-            SET => search::set(db, given("slug")).await,
+            SET => search::set(db, given("slug"), query).await,
             ITEMS => {
                 let who = (call.caller.as_ref(), acting.as_ref());
                 self.searching.items(db, query, who, call.trace).await

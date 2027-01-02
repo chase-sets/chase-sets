@@ -858,6 +858,7 @@ export function createEasyPostPostageLabelProvider(
       if (refund) return refund;
       throw unclearRefund(httpStatus);
     },
+    readUspsShipmentRefund: (request) => readRefund(request.providerShipmentId),
     async readLabelDocument(request) {
       const refused = (message: string) =>
         new PostageLabelProviderError({ kind: "provider", message, providerName: "easypost", providerMode });

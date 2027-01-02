@@ -242,7 +242,7 @@ fn a_name_someone_else_writes_too_ends_the_try() {
     let entry = Entry {
         kind: "catalog.alias.rejected".into(),
         payload: json!({ "reviewStatus": "rejected" }),
-        corrects: None,
+        by: None,
         at: None,
     };
     world.others = vec![Some((format!("{STREAM}{hash}"), entry))];

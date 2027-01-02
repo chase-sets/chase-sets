@@ -66,6 +66,18 @@ fn the_typescript_is_the_one_this_follows() {
     let signal = |name: &str| part(SIGNALS, &format!("\n    async {name}() {{"), "\n    },\n");
     let pins = [
         (
+            function(STORE, "reapStaleProjectionOperations"),
+            0x8be2_8b19_b521_79f5,
+        ),
+        (
+            function(STORE, "appendProjectionOperationEvent"),
+            0x9c4f_a2a0_30a5_97f7,
+        ),
+        (
+            function(STORE, "recordWorkerQuiesce"),
+            0xb61a_a506_a7ef_679a,
+        ),
+        (
             part(ROUTES, "app.get(\"/wake-status\"", "\n  });\n"),
             0x4601_4a48_2ab3_5c3c,
         ),
@@ -116,7 +128,7 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             function(ROUTES, "readWakeStoreStatus"),
-            0xc5ad_b0f3_e59e_2cad,
+            0xc84e_53a8_8a89_7cc1,
         ),
         (
             function(ROUTES, "readWakeRelayStatus"),
@@ -138,7 +150,11 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             function(ROUTES, "classifyWorkerHeartbeats"),
-            0xb1dd_c94e_0448_90dc,
+            0x33ad_a1d6_b01f_0200,
+        ),
+        (
+            function(ROUTES, "withoutConsumedEventTypes"),
+            0xd617_0c06_3124_1c1b,
         ),
         (function(ROUTES, "readJsonBody"), 0xf95e_0f9b_b0b8_d95f),
         (function(ROUTES, "readLimit"), 0xccd7_5619_9c52_d37e),
@@ -191,7 +207,7 @@ fn the_typescript_is_the_one_this_follows() {
             signal("summarizeProjectionWakeIntentBreakdown"),
             0x0f7d_d4fa_f5a5_38a4,
         ),
-        (signal("summarizeCheckpointSignals"), 0xee47_da14_6ca9_17bb),
+        (signal("summarizeCheckpointSignals"), 0x3747_e529_aa0a_7ff5),
         (
             part(NOTICES, "function createWorkSignalEnvelope<", "\n}\n"),
             0xa1e4_efb2_c092_f31b,
@@ -210,7 +226,7 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             function(ATTENTION, "buildWakeAttentionItems"),
-            0x622e_e0aa_c82a_5fe2,
+            0x05c7_c519_ffcb_47e3,
         ),
         (
             part(ROUTES, "app.get(\"/\",", "\n  });\n"),

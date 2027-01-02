@@ -4,24 +4,24 @@
 use corten::http::HeaderMap;
 use serde_json::{Value, json};
 
-const FIRST: &str = "2025-06-18";
+pub const FIRST: &str = "2025-06-18";
 /// Without a session: every request says who asks and what they can do.
-const STATELESS: &str = "2026-07-28";
+pub const STATELESS: &str = "2026-07-28";
 const SUPPORTED: [&str; 3] = [FIRST, "2025-11-25", STATELESS];
 
-const VERSION: &str = "MCP-Protocol-Version";
-const METHOD: &str = "Mcp-Method";
-const NAME: &str = "Mcp-Name";
+pub const VERSION: &str = "MCP-Protocol-Version";
+pub const METHOD: &str = "Mcp-Method";
+pub const NAME: &str = "Mcp-Name";
 const CLIENT_NAME: &str = "Mcp-Client-Name";
 const CLIENT_VERSION: &str = "Mcp-Client-Version";
 const CLIENT_CAN: &str = "Mcp-Client-Capabilities";
 
-const META_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
+pub const META_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 const META_CLIENT: &str = "io.modelcontextprotocol/clientInfo";
-const META_CAN: &str = "io.modelcontextprotocol/clientCapabilities";
+pub const META_CAN: &str = "io.modelcontextprotocol/clientCapabilities";
 
-const UNSUPPORTED: i32 = -32004;
-const INVALID_PARAMS: i32 = -32602;
+pub const UNSUPPORTED: i32 = -32004;
+pub const INVALID_PARAMS: i32 = -32602;
 const INVALID_HEADER: i32 = -32001;
 
 #[derive(Debug, Eq, PartialEq)]
@@ -45,7 +45,7 @@ fn unsupported<T>(version: &str) -> Result<T, Refused> {
 }
 
 /// `String.prototype.trim`, and None for what it leaves nothing of.
-fn some(text: &str) -> Option<&str> {
+pub fn some(text: &str) -> Option<&str> {
     let is_space = |c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}';
     Some(text.trim_matches(is_space)).filter(|text| !text.is_empty())
 }

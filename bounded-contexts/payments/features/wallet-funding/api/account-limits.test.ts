@@ -13,6 +13,7 @@ import { decodeWalletFundingAccountLimits, defaultWalletFundingAccountLimits } f
 import type { PrepaidHolding } from "./prepaid-holdings";
 import { createWalletFundingRuntime, type WalletFundingRuntimeDeps } from "./runtime";
 import { createFundingSpendWait } from "./spend-wait";
+import { walletFundingStartTimes } from "../read-model/queries";
 
 const accountId = "acc_synthetic" as const;
 const context: EventStoreContext = {
@@ -489,7 +490,8 @@ describe("what an account is told it can add", () => {
       maximumBalanceAmount: "2000.00",
       balanceRemainingAmount: "40.00",
       newAccount: null,
-      spendWaitHours: { card: 0 },
+      allowedMethods: ["card"],
+      spendWaitHours: { card: 0, "bank-account": 0 },
     });
     expect((await h.start("40.00")).outcome).toBe("created");
   });
@@ -519,7 +521,8 @@ describe("what an account is told it can add", () => {
       maximumBalanceAmount: "2000.00",
       balanceRemainingAmount: "4.99",
       newAccount: null,
-      spendWaitHours: { card: 0 },
+      allowedMethods: ["card"],
+      spendWaitHours: { card: 0, "bank-account": 0 },
     });
     expect(
       await harness({ createdAt: before(day), reservations: [reserved("wfp_a", "200.00")] }).runtime.availability(
@@ -535,12 +538,90 @@ describe("what an account is told it can add", () => {
 });
 
 describe("how long added money waits", () => {
+  it("treats a start row without a method as a card", async () => {
+    const query: PgQueryFunction = async <Row>() => ({ rows: [{ funding_id: "wfp_old", created_at: at }] as Row[] });
+    expect((await walletFundingStartTimes({ query }, ["wfp_old"])).get("wfp_old")).toEqual({
+      startedAt: at,
+      method: "card",
+    });
+  });
+
+  it("does not ask Identity about a card with no wait or a bank debit whose longest wait ended", async () => {
+    const accountCreatedAt = vi.fn().mockRejectedValue(new Error("Identity unavailable"));
+    const spend = createFundingSpendWait({
+      resolveAccountLimits: async () =>
+        decodeWalletFundingAccountLimits({
+          spendWaitHours: { card: { newAccount: 0, established: 0 } },
+        }),
+      accountCreatedAt,
+      fundingsStartedAt: async () =>
+        new Map([
+          ["wfp_card", { startedAt: before(hour), method: "card" as const }],
+          ["wfp_bank", { startedAt: before(4 * day), method: "bank-account" as const }],
+        ]),
+    });
+    const fundings = [
+      { fundingId: "wfp_card", capturedAt: at },
+      { fundingId: "wfp_bank", capturedAt: before(3 * day) },
+    ];
+    expect((await spend.spendableAt({ accountId, at, fundings })).get("wfp_card")).toBe(at);
+    expect(accountCreatedAt).not.toHaveBeenCalled();
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      accountCreatedAt.mockRejectedValueOnce(Object.assign(new TypeError("private details"), { code: "internal" }));
+      const mixed = await spend.spendableAt({
+        accountId,
+        at,
+        fundings: [fundings[0]!, { fundingId: "wfp_bank", capturedAt: at }],
+      });
+      expect(accountCreatedAt).toHaveBeenCalledOnce();
+      expect(mixed.get("wfp_card")).toBe(at);
+      expect(mixed.has("wfp_bank")).toBe(false);
+      expect(warned.mock.calls).toEqual([
+        [
+          "[payments] account age could not be read, so payments that need it must wait",
+          { accountId, error: "TypeError" },
+        ],
+      ]);
+    } finally {
+      warned.mockRestore();
+    }
+  });
+
+  it("uses the method at start, the age at start, and the time of capture", async () => {
+    const policy = decodeWalletFundingAccountLimits({
+      spendWaitHours: { card: { newAccount: 1 }, "bank-account": { newAccount: 72, established: 5 } },
+    });
+    const spend = createFundingSpendWait({
+      resolveAccountLimits: async () => policy,
+      accountCreatedAt: async () => before(31 * day),
+      fundingsStartedAt: async () =>
+        new Map([
+          ["wfp_card", { startedAt: before(2 * day), method: "card" as const }],
+          ["wfp_bank", { startedAt: before(2 * day), method: "bank-account" as const }],
+          ["wfp_later", { startedAt: before(1000), method: "bank-account" as const }],
+        ]),
+    });
+    const times = await spend.spendableAt({
+      accountId,
+      at,
+      fundings: ["wfp_card", "wfp_bank", "wfp_later", "wfp_missing"].map((fundingId) => ({
+        fundingId,
+        capturedAt: at,
+      })),
+    });
+    expect([...times.values()]).toEqual([1, 72, 5, 72].map((n) => before(-n * hour)));
+  });
   /** Every funding was started at `startedAt`, or a second before it was captured. */
   const wait = (createdAt: string | null, startedAt?: string | null) => {
     const accountCreatedAt = vi.fn(async () => createdAt);
     const fundingsStartedAt = vi.fn(async (fundingIds: readonly string[]) => {
       const start = startedAt === undefined ? before(hour + 1000) : startedAt;
-      return new Map(start === null ? [] : fundingIds.map((fundingId) => [fundingId, start]));
+      return new Map(
+        start === null
+          ? []
+          : fundingIds.map((fundingId) => [fundingId, { startedAt: start, method: "card" as const }] as const),
+      );
     });
     return {
       accountCreatedAt,
@@ -609,6 +690,7 @@ describe("the account limits policy", () => {
     });
     expect(decodeWalletFundingAccountLimits({ spendWaitHours: { card: { established: 24 } } }).spendWaitHours).toEqual({
       card: { newAccount: 72, established: 24 },
+      "bank-account": { newAccount: 72, established: 0 },
     });
     for (const value of [
       null,
@@ -621,7 +703,8 @@ describe("the account limits policy", () => {
       { newAccountDays: 1.5 },
       { newAccountDays: 366 },
       { newAccountMaximumAmount: "200.01" },
-      { spendWaitHours: { "bank-account": { newAccount: 1, established: 1 } } },
+      { spendWaitHours: { unknown: { newAccount: 1, established: 1 } } },
+      { spendWaitHours: { "bank-account": { newAccount: 721 } } },
       { spendWaitHours: { card: { newAccount: 721 } } },
       { spendWaitHours: { card: { newAccount: 1, bypass: true } } },
     ])

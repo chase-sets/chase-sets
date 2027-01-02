@@ -444,8 +444,8 @@ describe("authoritative seed resume", () => {
 
     // Mutant three: delete the exact policy row and insert an unrelated active
     // one. A global active-row count cannot see this; the exact-row assertion
-    // must, and the re-invoked seed then authors a duplicate policy document on
-    // a stream the `public-presence.` prefix invariant never counts.
+    // must. The re-invoked seed decides from the events, so it adds no second
+    // policy document, on a stream the `public-presence.` prefix invariant never counts.
     const activePolicyCountBefore = await publicPresenceActivePolicyCount();
     const policyStreamsBefore = await publicPresencePolicyDocumentStreams();
     await pools["public-presence"].query("DELETE FROM platform_policy_documents WHERE policy_key = $1", [
@@ -483,9 +483,9 @@ describe("authoritative seed resume", () => {
         `appended=${JSON.stringify(addedPolicyStreams)}`,
     );
     expect(
-      addedPolicyStreams.length,
-      "the re-invoked seed re-authors a policy document the public-presence. prefix invariant cannot see",
-    ).toBeGreaterThan(0);
+      addedPolicyStreams,
+      "a re-invoked seed must not author a second policy document while the read model lacks the first",
+    ).toEqual([]);
 
     console.log(
       `[#6490 timing] phase-one boot=${receipt.bootOneSeconds.toFixed(1)}s ` +

@@ -72,6 +72,14 @@ const RECOMMENDATION: &str = include_str!("../../../../recommendations/domain/do
 const ROLLUP_ROUTES: &str = include_str!("../../../../market-rollups/api/route.ts");
 const ROLLUP_RUNTIME: &str = include_str!("../../../../market-rollups/api/runtime.ts");
 const ROLLUP_QUERIES: &str = include_str!("../../../../market-rollups/read-model/queries.ts");
+const ECONOMICS_POLICY: &str = include_str!("../../../../economics/domain/policy.ts");
+const CURVE_POLICY: &str =
+    include_str!("../../../../market-estimates/domain/demand-curve-policy.ts");
+const ESTIMATE_POLICY: &str =
+    include_str!("../../../../market-estimates/domain/estimate-policy.ts");
+const SIGNAL_POLICY: &str = include_str!("../../../../price-signals/domain/price-signal-policy.ts");
+const OBSERVATION_POLICY: &str =
+    include_str!("../../../../price-signals/domain/provider-observation-policy.ts");
 const DISPLAY: &str = include_str!("../../../../market-rollups/domain/display-policy.ts");
 const HYGIENE: &str = include_str!("../../../../market-trades/domain/stat-hygiene-policy.ts");
 const MARKET_PAGE_RUNTIME: &str = include_str!("../../../../public-market-pages/api/runtime.ts");
@@ -123,6 +131,54 @@ fn hash(text: &str) -> u64 {
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
         (
+            ECONOMICS_POLICY,
+            "export const ECONOMICS_LAUNCH_POLICY_VALUE",
+            "\nexport type ResolvedEconomicsPolicy",
+            0x9769_df02_c665_3eb8,
+        ),
+        (
+            ECONOMICS_POLICY,
+            "function assertExactKeys(",
+            "",
+            0xa889_a9a2_b6b8_eefe,
+        ),
+        (
+            CURVE_POLICY,
+            "export const DEMAND_CURVE_LAUNCH_POLICY_VALUE",
+            "",
+            0x96f6_e297_e339_ea66,
+        ),
+        (
+            ESTIMATE_POLICY,
+            "export const MARKET_ESTIMATE_LAUNCH_POLICY_VALUE",
+            "",
+            0xc3c8_7626_0eae_fead,
+        ),
+        (
+            SIGNAL_POLICY,
+            "export function decodePriceSignalPolicyValue(",
+            "\nexport type PriceSignalPolicyRevision",
+            0x0475_2746_e38c_cf83,
+        ),
+        (
+            SIGNAL_POLICY,
+            "export function boundedPassSize(",
+            "\nexport function requiredInstant(",
+            0x86f9_db69_e549_dd8e,
+        ),
+        (
+            OBSERVATION_POLICY,
+            "const ROOT_KEYS =",
+            "\nexport type ProviderObservationPolicyRevision",
+            0x35d7_4766_67cf_f13d,
+        ),
+        (
+            OBSERVATION_POLICY,
+            "function requiredCurrency(",
+            "",
+            0x77ec_253e_aeb4_d126,
+        ),
+        (
             CALLED,
             "export function ensureMcpActorAccount(",
             "\n}\n",
@@ -131,8 +187,8 @@ fn the_typescript_is_the_one_this_follows() {
         (
             RECOMMENDATION_AGENTS,
             "function readRequiredString(",
-            "  const explainSignals: McpToolHandler",
-            0xe804_0e79_e197_b58f,
+            "  const readRecommendationResource: McpResourceHandler",
+            0x8cac_6157_666d_e5b8,
         ),
         (
             RECOMMENDATION_AGENTS,
@@ -145,6 +201,12 @@ fn the_typescript_is_the_one_this_follows() {
             "export async function recommendAccountPrice(",
             "\n}\n",
             0xd0ec_96fa_eb39_befc,
+        ),
+        (
+            RECOMMENDATION_QUERIES,
+            "export async function explainAccountPricingSignals(",
+            "\n}\n",
+            0x7718_e400_58b3_1bbc,
         ),
         (
             POLICY_ROUTES,
@@ -915,7 +977,7 @@ fn the_typescript_is_the_one_this_follows() {
             OVERRIDE_RUNTIME,
             "    execute: async ({ key, command, context }) => {",
             "\n    loadAt: ",
-            0x74da_1016_b42b_47cb,
+            0x29ef_e564_e541_4840,
         ),
         (
             OVERRIDE_RUNTIME,
@@ -1198,7 +1260,7 @@ fn the_typescript_is_the_one_this_follows() {
             BULK_CSV,
             "function validateRow(",
             "\nfunction csvCell(",
-            0x027d_6364_e6a3_68a4,
+            0x4305_0d82_8393_f050,
         ),
         (
             BULK_CSV,

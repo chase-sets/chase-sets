@@ -248,7 +248,9 @@ export function buildWalletProjectionHandlers(db: PgQueryable): ProjectorHandler
         ledgerEntryId: string;
         amount: string;
         availableAt: string;
+        direction?: "debit";
       };
+      const signedAmount = data.direction === "debit" ? `-${data.amount}` : data.amount;
 
       const releasedEntry = await projectionDb.query(
         `UPDATE settlement_ledger_entry_pages
@@ -270,7 +272,7 @@ export function buildWalletProjectionHandlers(db: PgQueryable): ProjectorHandler
              available_balance_amount = available_balance_amount + $2::numeric,
              updated_at = $3
          WHERE account_id = $1`,
-        [data.accountId, data.amount, data.availableAt],
+        [data.accountId, signedAmount, data.availableAt],
       );
     },
     "settlement.wallet.negative-balance-entered": async (event, context) => {

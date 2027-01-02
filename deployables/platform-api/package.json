@@ -8,8 +8,6 @@
   },
   "scripts": {
     "build": "node ../../scripts/bundle-node-service.mjs platform-api",
-    "admin-qa-actor-fixtures": "tsx --env-file=.env.example --env-file-if-exists=.env.local src/admin-qa-actor-fixtures.ts",
-    "admin-qa-actor-fixtures:production": "node --enable-source-maps dist/admin-qa-actor-fixtures.js",
     "bootstrap": "tsx --env-file=.env.example --env-file-if-exists=.env.local src/bootstrap.ts",
     "bootstrap:production": "node --enable-source-maps dist/bootstrap.js",
     "dev": "tsx watch --env-file=.env.example --env-file-if-exists=.env.local src/main.ts",
@@ -61,6 +59,7 @@
     "@chase-sets/postage-labels": "workspace:*",
     "@chase-sets/pricing": "workspace:*",
     "@chase-sets/primitives": "workspace:*",
+    "@chase-sets/public-docs": "workspace:*",
     "@chase-sets/public-presence": "workspace:*",
     "@chase-sets/ses-email": "workspace:*",
     "@chase-sets/settlement": "workspace:*",

@@ -725,6 +725,30 @@ it.skipIf(!config)(
         }
         console.info("s: the first of two approvals, and ones that come too late");
 
+        // A refund that waits with its sale comes off what is pending, and off what is
+        // available once both cleared. Only a fact that says so is of a debit, and one that
+        // comes again moves nothing.
+        await wallet("acc_4", "opened", { openedAt: at(), ...usd });
+        const waiting = { fundsStatus: "pending", orderId: "ord_4", paymentId: "pay_4" };
+        await entry("acc_4", "led_4_sale", { ...waiting, amount: "10.04" });
+        const refunded = { ...waiting, kind: "refund", direction: "debit" };
+        await entry("acc_4", "led_4_refund", { ...refunded, amount: "3.00" });
+        note("p", await probe());
+        await ts();
+        await parity();
+        note("p-pending", await balances("acc_4"));
+        const cleared = (ledgerEntryId: string, amount: string, more: JsonObject = {}) =>
+          wallet("acc_4", "ledger-entry-available-recorded", { ledgerEntryId, amount, availableAt: at(), ...more });
+        await cleared("led_4_sale", "10.04");
+        for (let i = 0; i < 2; i++) await cleared("led_4_refund", "3.00", { direction: "debit" });
+        note("p-cleared", (await probe()) + " " + (await balances("acc_4")));
+        await entry("acc_4", "led_4_unsaid", { ...refunded, amount: "1.00" });
+        await cleared("led_4_unsaid", "1.00");
+        note("p-unsaid", (await probe()) + " " + (await balances("acc_4")));
+        await ts();
+        await parity();
+        console.info("p: a pending refund that clears with its sale");
+
         // Hand the leased checkpoint to the incumbent on the native target and back.
         await entry("acc_2", "led_b1", { amount: "5.00" });
         const before = await token(control);
@@ -928,34 +952,39 @@ const RECEIPTS = [
   's-asked=applied 69 1 ["requested",null,null,false,[],false,false,null,null,null,null]',
   's-rejected=applied 70 1 ["rejected",null,null,false,[],false,false,null,null,null,null]',
   's-after=applied 71 1 ["rejected",null,null,false,[],false,false,null,null,null,null]',
+  "p=applied 74 3",
+  // 10.04 - 3.00 pending, then available. The last one counts as a credit: -1.00 - 1.00, and 7.04 + 1.00.
+  'p-pending=["7.04","0.00","10.04","3.00","0.00","in-good-standing"]',
+  'p-cleared=applied 77 3 ["0.00","7.04","10.04","3.00","0.00","in-good-standing"]',
+  'p-unsaid=applied 79 2 ["-2.00","8.04","10.04","4.00","0.00","in-good-standing"]',
   "b-incumbent=1",
-  "b-native=applied 73 1",
+  "b-native=applied 81 1",
   "f-steps=reset,completed",
   "f-incumbent=completed",
   'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
   "f-current=current",
-  "f-after=applied 73 0",
+  "f-after=applied 81 0",
   "g-steps=reset,completed",
-  "g-after=applied 73 0",
+  "g-after=applied 81 0",
   // Eleven streams stop and one keeps moving.
-  "d=applied 91 18",
+  "d=applied 99 18",
   'd-blocked=[["settlement.wallet-adjustment-wad_01JZ8Q4VAAAAAAAAAA7R8S9T0A",0],["settlement.wallet-adjustment-wad q10",0],["settlement.wallet-adjustment-wad_q8",0],["settlement.wallet-adjustment-wad_q9",0],["settlement.wallet-q1",1],["settlement.wallet-q2",0],["settlement.wallet-q3",0],["settlement.wallet-q4",0],["settlement.wallet-q5",0],["settlement.wallet-q6",0],["settlement.wallet-q7",0]]',
   'd-status=["wad q10 approved","wad_q8 requested","wad_q9 approved"]',
   "d-retry=still blocked",
   "d-retry-none=already resolved",
   "d-retry-incumbent=still-blocked",
-  "o-before=applied 93 2",
+  "o-before=applied 101 2",
   // Each stall is a refused page on the native side.
   "o-native=page refused",
   "o-incumbent=1",
-  "o-resume=applied 94 0",
+  "o-resume=applied 102 0",
   "c-native=page refused",
   "c-incumbent=1",
-  "c-resume=applied 95 0",
+  "c-resume=applied 103 0",
   'c-notice=["You received a €1,250.00 wallet credit","Support case resolution. Your resulting wallet balance is €1,247.00. Reference: wad_o2."]',
   "e-steps=reset,recovery database error",
   "e-incumbent=Projection group 'settlement.settlement-wallet-projection' cannot complete rebuild with blocked streams.",
   'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
   // The native replay stops at the first stalled fact again.
-  'e-ledger=[91,92,"settlement.wallet-o1","transient"]',
+  'e-ledger=[99,100,"settlement.wallet-o1","transient"]',
 ];

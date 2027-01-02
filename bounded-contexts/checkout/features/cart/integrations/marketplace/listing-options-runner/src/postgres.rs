@@ -146,6 +146,17 @@ async fn count(handler: &Handler<'_>, planned: &Planned) -> Result<u64, Error> {
     handler.execute(&stmt, &refs).await
 }
 
+/// Runs one planned write whose answer nothing here reads.
+async fn write(handler: &Handler<'_>, planned: &Planned) -> Result<(), Error> {
+    let stmt = handler.prepare(planned.sql).await?;
+    if stmt.params().len() != planned.values.len() {
+        return Err(Error::State);
+    }
+    let binds = binds(planned);
+    let refs: Vec<&(dyn ToSql + Sync)> = binds.iter().map(|b| b as &(dyn ToSql + Sync)).collect();
+    handler.write(&stmt, &refs).await
+}
+
 fn stopped(stop: Stop) -> Error {
     match stop {
         // A throw in the incumbent quarantines the stream on both sides.
@@ -258,7 +269,10 @@ impl Projection for Measures {
             }
             None => return Err(Error::State),
         };
-        run(handler, &replace).await.map(drop)
+        write(handler, &replace).await
+    }
+    fn leaves(&self, event: &Fact, next: &Fact) -> bool {
+        measures::leaves(event, next)
     }
 }
 

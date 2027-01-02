@@ -153,6 +153,42 @@ pub async fn denies_operator(
     })
 }
 
+/// `forGrantCreator`: whether this person operates the platform still, by the streams of the membership, of
+/// its account and of the person. All three have to be active.
+pub async fn operates_still(db: &Pool, user_id: &str, membership_id: &str) -> Result<bool, Failed> {
+    let told = membership(db, membership_id).await?;
+    let is_operator = told.id.is_some()
+        && told.user_id.as_deref() == Some(user_id)
+        && told.is_active
+        && told.role_key.as_deref() == Some(PLATFORM_ADMIN);
+    let Some(account) = told.account_id.filter(|_| is_operator) else {
+        return Ok(false);
+    };
+    // Both are read before either says no, since one that cannot be read says neither.
+    let account = events(db, &format!("identity.account-{account}")).await?;
+    let user = events(db, &format!("identity.user-{user_id}")).await?;
+    let (account, user) = (is_active_account(&account)?, is_active_user(&user)?);
+    Ok(account && user)
+}
+
+fn is_active_account(events: &[Stored]) -> Result<bool, Failed> {
+    let history = events.iter().map(|it| (it.kind.as_str(), &it.payload));
+    let account = fold(history).map_err(|_| unknown())?;
+    Ok(some(account.id).is_some() && account.status == Status::Active)
+}
+
+fn is_active_user(events: &[Stored]) -> Result<bool, Failed> {
+    let mut is_active = true;
+    for Stored { kind, .. } in events {
+        match kind.as_str() {
+            "identity.user.created" | "identity.user.reactivated" => is_active = true,
+            "identity.user.suspended" => is_active = false,
+            _ => {}
+        }
+    }
+    Ok(user_of(events)?.is_some() && is_active)
+}
+
 fn membership_of(events: &[Stored]) -> Result<Membership, Failed> {
     let mut membership = Membership::default();
     for Stored { kind, payload, .. } in events {
@@ -315,6 +351,32 @@ mod tests {
             told(&[created(Value::Null), ("renamed", json!({}))]),
             Err(unknown())
         );
+    }
+
+    #[test]
+    fn nobody_operates_from_an_account_or_as_a_person_that_is_not_active() {
+        let user = json!({ "userId": "usr_1", "displayName": "A", "primaryEmail": null });
+        let told = |events: &[(&str, Value)]| is_active_user(&stream("user", events));
+        assert_eq!(told(&[]), Ok(false));
+        let mut events = vec![("created", user)];
+        assert_eq!(told(&events), Ok(true));
+        events.push(("suspended", json!({})));
+        events.push(("profile-updated", json!({ "displayName": "B" })));
+        assert_eq!(told(&events), Ok(false));
+        events.push(("reactivated", json!({})));
+        assert_eq!(told(&events), Ok(true));
+        events.push(("renamed", json!({})));
+        assert_eq!(told(&events), Err(unknown()));
+
+        let account = json!({ "accountId": "acc_1", "name": "Shop", "accountType": "personal", "displayName": "Shop" });
+        let told = |events: &[(&str, Value)]| is_active_account(&stream("account", events));
+        assert_eq!(told(&[]), Ok(false));
+        let mut events = vec![("created", account)];
+        assert_eq!(told(&events), Ok(true));
+        events.push(("suspended", json!({})));
+        assert_eq!(told(&events), Ok(false));
+        events.push(("renamed", json!({})));
+        assert_eq!(told(&events), Err(unknown()));
     }
 
     #[test]

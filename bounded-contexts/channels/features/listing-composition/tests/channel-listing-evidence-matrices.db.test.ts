@@ -348,7 +348,7 @@ describeDb("channel-listing-exhaustive-db-evidence", () => {
     await expectComposition("inventory-facts-unavailable");
     await seedInventoryItem();
 
-    for (const status of ["pending-setup", "paused", "disconnected"] as const) {
+    for (const status of ["pending-setup", "disconnected"] as const) {
       await pools.channels.query(`UPDATE channels_connection_facts SET status=$1`, [status]);
       await expectComposition("connection-not-active");
     }

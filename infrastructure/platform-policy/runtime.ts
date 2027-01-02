@@ -44,9 +44,11 @@ import {
 import { buildPolicyDocumentProjectionHandlers } from "./projection";
 import { getPolicyDocument, listPolicyDocumentHistory, listPolicyRegistry } from "./queries";
 import {
+  createFirstPolicyDocument,
   createPolicyDocumentOutOfForce,
   replacePolicyDocument,
   revisePolicyDocumentInForce,
+  type FirstPolicyDocumentParams,
   type ReplacePolicyDocumentParams,
 } from "./replacement";
 import { createPolicyResolver, type ResolvedPolicy } from "./resolver";
@@ -205,6 +207,12 @@ export type PolicyRuntime = Readonly<{
     params: Omit<CreatePolicyDocumentParams<Value>, "documentId">,
     context: EventStoreContext,
   ) => Promise<{ documentId: string; version: number }>;
+  /** For bootstrap only. Does nothing once the policy has had a document. See `createFirstPolicyDocument` in `replacement.ts`. */
+  createFirstPolicyDocument: <Value>(
+    definition: PolicyDefinition<Value>,
+    params: FirstPolicyDocumentParams<Value>,
+    context: EventStoreContext,
+  ) => Promise<void>;
   /**
    * Stores a new document and ends the one it replaces in one append, after
    * every check. See `replacePolicyDocument` in `replacement.ts`.
@@ -450,6 +458,8 @@ export function createPolicyRuntime(deps: PolicyRuntimeDeps): PolicyRuntime {
       }
       return createPolicyDocumentOutOfForce(deps, definition, params, context);
     },
+    createFirstPolicyDocument: (definition, params, context) =>
+      createFirstPolicyDocument(deps, definition, params, context),
     async createPolicyDocumentWithId(definition, documentId, params, context) {
       if (documentId.trim() !== documentId) {
         // The domain trims the id it records; reject rather than let the

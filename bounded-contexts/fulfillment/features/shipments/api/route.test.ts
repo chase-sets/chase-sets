@@ -76,6 +76,7 @@ function createServices(): FulfillmentShipmentServices {
       failed: 0,
       problems: [],
     })),
+    settleUndecidedLabelRefunds: vi.fn(async () => ({ checked: 0, settled: 0, waiting: 0, failed: 0, problems: [] })),
     cancelShipmentForCancelledOrder: vi.fn(async () => ({ shipmentIds: ["shp_1" as never] })),
     startPackingShipment: vi.fn(async () => ({ shipmentId: "shp_1", version: 2 })),
     confirmPackingLine: vi.fn(async () => ({ shipmentId: "shp_1", version: 3 })),

@@ -95,6 +95,11 @@ impl<'a> Form<'a> {
         self.0.iter().map(|part| part.name.as_str())
     }
 
+    /// How many parts are files, whatever their names.
+    pub fn files(&self) -> usize {
+        self.0.iter().filter(|part| part.file.is_some()).count()
+    }
+
     /// `String(form.get(name) ?? "")`
     pub fn text(&self, name: &str) -> Cow<'_, str> {
         match self.get(name) {
@@ -430,6 +435,7 @@ mod tests {
         assert_eq!(file.text(), "sellerSku\r\nA,1");
         assert_eq!(form.get("note"), Some(Entry::Field("\u{feff} hi".into())));
         assert_eq!(form.names().collect::<Vec<_>>(), ["file", "note", "note"]);
+        assert_eq!(form.files(), 1);
         assert_eq!(form.get("other"), None);
         assert_eq!(form.text("file"), "[object File]");
         assert_eq!(form.text("other"), "");

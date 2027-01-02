@@ -5,8 +5,8 @@
 use crate::{
     CONTEXT, acceptance, agents, aliases, attention, attention_queue, batches, blueprints,
     categories, components, coverage, dimensions, fields, impact, import_changes, imports, items,
-    jobs, mappings, observations, profiles, publishing, references, scopes, table::iso_utc,
-    templates, uses,
+    jobs, mappings, observations, profiles, publishing, references, scope_promotion, scopes,
+    table::iso_utc, templates, uses,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -199,6 +199,21 @@ const QUEUE_DRAFTS: &str =
     include_str!("../../../../features/attention-queue/read-model/missing-field-queries.ts");
 const QUEUE_ASIDE: &str =
     include_str!("../../../../features/attention-queue/read-model/dismissal-queries.ts");
+const DIMENSION_SEED: &str = include_str!("../../../../features/dimensions/api/seed.ts");
+const FIELD_SEED: &str = include_str!("../../../../features/fields/api/seed.ts");
+const REFERENCE_SEED: &str = include_str!("../../../../features/reference-data/api/seed.ts");
+const COMPONENT_SEED: &str = include_str!("../../../../features/components/api/seed.ts");
+const BLUEPRINT_SEED: &str = include_str!("../../../../features/blueprints/api/seed.ts");
+const CATEGORY_SEED: &str = include_str!("../../../../features/categories/api/seed.ts");
+const SEEDS: &str = include_str!("../../../../support/authoring-support/seed.ts");
+const SEED_STATE: &str = include_str!("../../../../support/seed-support/aggregate-state.ts");
+const TEMPLATE_SEED: &str = include_str!("../../../../features/display-templates/api/seed.ts");
+const CONTENT_COMMANDS: &str = include_str!("../../../../features/product-contents/api/runtime.ts");
+const NAMES_AGAIN: &str =
+    include_str!("../../../../features/catalog-items/read-model/display-identity-recompute.ts");
+const SHARED_SEED_STATE: &str = include_str!(
+    "../../../../../../infrastructure/bounded-context-runtime/seed-aggregate-state.ts"
+);
 const SEED_IDS: &str = include_str!("../../../../../../contracts/catalog-seed/ids.ts");
 const OBSERVATION_ROUTES: &str =
     include_str!("../../../../features/source-observations/api/route.ts");
@@ -240,6 +255,8 @@ const EVIDENCE_SHEET: &str = include_str!(
 const OBSERVATION_JOBS: &str = include_str!(
     "../../../../features/source-observations/api/source-observation-bulk-review-job-runtime.ts"
 );
+const SET_IMPORTS: &str =
+    include_str!("../../../../features/source-observations/api/source-observation-set-imports.ts");
 const CANDIDATE_JOBS: &str = include_str!(
     "../../../../features/source-observations/api/source-observation-merge-candidate-bulk-job-runtime.ts"
 );
@@ -261,6 +278,9 @@ const EXTENSION_JOBS: &str = include_str!(
 const IMPORT_JOBS: &str = include_str!(
     "../../../../features/source-observations/api/source-observation-integration-job-runtime.ts"
 );
+const SCOPE_PROMOTION: &str = include_str!(
+    "../../../../features/source-observations/api/source-observation-scope-promotion.ts"
+);
 const PROFILE_BLOCKING: &str = include_str!(
     "../../../../features/source-observations/read-model/profile-lifecycle-blocking-jobs.ts"
 );
@@ -277,8 +297,13 @@ const EXTENSION_ANSWERS: &str = include_str!(
 );
 const BATCH_ROUTES: &str = include_str!("../../../../features/scope-sync-batches/api/route.ts");
 const BATCH_RUNTIME: &str = include_str!("../../../../features/scope-sync-batches/api/runtime.ts");
+const BATCH_TURNS: &str =
+    include_str!("../../../../features/scope-sync-batches/api/count-runtime.ts");
+const BATCH_RULES: &str = include_str!("../../../../features/scope-sync-batches/domain/batch.ts");
 const BATCH_CREDITS: &str =
     include_str!("../../../../features/scope-sync-batches/domain/import-credits.ts");
+const BATCH_IMPORTS: &str =
+    include_str!("../../../../features/scope-sync-batches/read-model/import-credits.ts");
 const BATCHES: &str = include_str!("../../../../features/scope-sync-batches/read-model/store.ts");
 const HELD_FILE: &str =
     include_str!("../../../../features/scope-sync-batches/domain/held-set-export.ts");
@@ -1161,19 +1186,19 @@ fn the_typescript_is_the_one_this_follows() {
             MAPPING_ROUTES,
             "const REVIEW_INTENTS =",
             "\nexport function providerScopeMappingRoutes(",
-            0xf785_45d9_9f21_112d,
+            0x2d82_c55e_2e4e_6f50,
         ),
         (
             MAPPING_ROUTES,
             "  app.post(\"/commands\", ",
             "\nexport function unmappedScopeInboxParams(",
-            0xb150_d7bc_3702_b3ec,
+            0x786e_dc33_b6bb_7e52,
         ),
         (
             MAPPING_ROUTES,
             "function reviewCommand(",
             "",
-            0x8fdb_6b23_fb31_78c9,
+            0x22dc_8203_1a3c_5701,
         ),
         (
             MAPPINGS,
@@ -1185,7 +1210,7 @@ fn the_typescript_is_the_one_this_follows() {
             MAPPINGS,
             "export const decideProviderScopeMapping:",
             "\nexport { ",
-            0x949f_6912_0cc9_3513,
+            0x68f5_fbee_148b_ed33,
         ),
         (
             MAPPING,
@@ -1306,7 +1331,7 @@ fn the_typescript_is_the_one_this_follows() {
             MAPPING_REVIEW,
             "export const scopeCoverageStates =",
             "\nfunction readLanguageCoordinates(",
-            0x2f86_c1ad_982a_bd96,
+            0x04a9_c88f_d6d2_ab60,
         ),
         (
             MAPPING_QUERIES,
@@ -1321,10 +1346,16 @@ fn the_typescript_is_the_one_this_follows() {
             0xbb04_867a_f7cc_177e,
         ),
         (
+            MAPPING_ROWS,
+            "export async function countScopeItemsWithProviderReference(",
+            "",
+            0xd0a5_6b2d_6da0_6b91,
+        ),
+        (
             MAPPING_RUNTIME,
             "    getScopeCoverageMatrix: async (scopeRecordId) => {",
             "\n    projectors: [",
-            0x326a_56ef_023e_daf1,
+            0x4c14_9939_02fe_7ba0,
         ),
         (
             MAPPING_RUNTIME,
@@ -1519,6 +1550,48 @@ fn the_typescript_is_the_one_this_follows() {
             0x03f8_7306_4575_1e4d,
         ),
         (
+            CREATIONS,
+            "export const MAX_SCOPES_PER_CREATION =",
+            "\n/** Why a mapping of a created",
+            0x3e61_599b_69ec_67e2,
+        ),
+        (
+            CREATIONS,
+            "export async function createScopesFromProposals(",
+            "",
+            0xf5af_62e0_1255_b23e,
+        ),
+        (
+            DISCOVERY_ROUTES,
+            "  app.post(\"/canonical-scope-record-proposals/create\"",
+            "\n  return app;",
+            0xcf64_21b7_7cdd_8c7f,
+        ),
+        (
+            DISCOVERY_ROUTES,
+            "/** The answer for each set, in the order asked",
+            "\n/**\n * Exactly one mode",
+            0x9354_1a7a_c00b_2539,
+        ),
+        (
+            DISCOVERY_RUNTIME,
+            "    createScopesFromProposals: (input) =>",
+            "\n  };\n",
+            0xc67c_13b0_d0cd_b77b,
+        ),
+        (
+            PROPOSAL_QUERIES,
+            "export async function listScopeRecordProposalsById(",
+            "\nexport type ScopeRecordProposalPageInput =",
+            0xe411_5bfc_31c9_43e6,
+        ),
+        (
+            MAPPING_ROWS,
+            "export async function listOtherScopesMappedToProviderSet(",
+            "\nexport async function getProviderScopeMapping(",
+            0x3e82_609d_876b_e0f4,
+        ),
+        (
             DISCOVERY_RUNTIME,
             "    acceptCanonicalScopeRecordProposal: (input) =>",
             "\n    createScopesFromProposals:",
@@ -1691,6 +1764,24 @@ fn the_typescript_is_the_one_this_follows() {
             "  app.get(\"/merge-candidate-bulk-jobs/failed\"",
             "  app.get(\"/bulk-jobs/:jobId/events\"",
             0xdcae_8ee4_721a_2b2a,
+        ),
+        (
+            SCOPE_PROMOTION_ROUTES,
+            "  app.get(\"/scopes/:scopeRecordId/promotion\"",
+            "\n  return app;",
+            0x652e_0e82_1e6f_4d52,
+        ),
+        (
+            SCOPE_PROMOTION,
+            "const promotionKinds =",
+            "\n/**",
+            0x719e_50ce_1268_f8e6,
+        ),
+        (
+            SCOPE_PROMOTION,
+            "    [\n      input.scopeRecordId,",
+            "",
+            0x4bf4_1794_0dbb_da63,
         ),
         (
             BULK_JOB_ROUTES,
@@ -1876,7 +1967,25 @@ fn the_typescript_is_the_one_this_follows() {
             BATCH_RUNTIME,
             "  async function cancel(input: {",
             "\n  return {\n",
-            0xec0d_17b9_9c43_2ce3,
+            0x61f1_83cc_fac7_a609,
+        ),
+        (
+            BATCH_IMPORTS,
+            "const activePaidImportsSql = ",
+            "/** Whether a paid import belongs",
+            0x27b7_3bbd_c916_8e03,
+        ),
+        (
+            BATCH_TURNS,
+            "  async function refuseOverlap(",
+            "  const owner = ",
+            0x176d_c811_e808_88a9,
+        ),
+        (
+            BATCH_TURNS,
+            "    cancelBatch: (",
+            "    reserveBatch: (",
+            0x6b8a_abd0_97f0_67af,
         ),
         (
             BATCHES,
@@ -1888,7 +1997,7 @@ fn the_typescript_is_the_one_this_follows() {
             BATCHES,
             "  async function findCompletedByFingerprint(",
             "  async function listUnits(",
-            0x3778_cdd5_937e_9fa3,
+            0x47cd_c5ac_df58_b085,
         ),
         (
             BATCHES,
@@ -1906,7 +2015,7 @@ fn the_typescript_is_the_one_this_follows() {
             BATCHES,
             "  async function cancel(batchId: string",
             "  async function markBatchRunning(",
-            0xdd95_3141_f6b9_5506,
+            0xc1a4_a9d1_55ca_b971,
         ),
         (
             BATCHES,
@@ -1918,7 +2027,7 @@ fn the_typescript_is_the_one_this_follows() {
             BATCH_CREDITS,
             "const costUnknown =",
             "",
-            0x097f_fae0_8c4c_7d9e,
+            0x079b_5552_1353_ccd5,
         ),
         (
             BATCH_ROUTES,
@@ -2068,7 +2177,7 @@ fn the_typescript_is_the_one_this_follows() {
             BULK_JOB_ROUTES,
             "  app.post(\"/bulk-reject\"",
             "  app.get(\"/merge-candidate-bulk-jobs/failed\"",
-            0x67d3_b2b2_1a03_72ce,
+            0x0841_e400_edb2_8031,
         ),
         (
             BULK_JOB_ROUTES,
@@ -2098,13 +2207,19 @@ fn the_typescript_is_the_one_this_follows() {
             OBSERVATION_JOBS,
             "  async function enqueueBulkReviewJobIn(",
             "  async function snapshotSelectedReapplyProfiles(",
-            0xea57_2b3d_d9ae_6cad,
+            0x5f3e_0d81_9c6c_e12c,
         ),
         (
             OBSERVATION_JOBS,
             "  async function listSourceObservationIdsForBulkAction(",
             "  async function bulkReviewParentUpdateAfterWorkUnit(",
             0x198f_5f52_e29d_17d5,
+        ),
+        (
+            SET_IMPORTS,
+            "import type { PgQueryable } from",
+            "",
+            0x5889_50eb_b6e2_9964,
         ),
         (
             CANDIDATE_JOBS,
@@ -2116,7 +2231,7 @@ fn the_typescript_is_the_one_this_follows() {
             CANDIDATE_JOBS,
             "  async function enqueueCatalogMergeCandidateBulkJob(",
             "  async function processNextCatalogMergeCandidateBulkJob(",
-            0x93e1_a303_d8b0_cc53,
+            0x3947_a7b4_5df3_a4e4,
         ),
         (
             CANDIDATE_JOBS,
@@ -2285,6 +2400,30 @@ fn the_typescript_is_the_one_this_follows() {
             "function toProfileVersionReview(",
             "function blockedDryRun(",
             0x413d_72dd_d0bd_fa7c,
+        ),
+        (
+            PROFILE_STORE,
+            "function isAdminAuthoredProfileVersion(",
+            "async function upsertProfileVersion(",
+            0x838a_6f33_8e6d_9f6c,
+        ),
+        (
+            PROFILE_STORE,
+            "async function assertSeededActiveProfileVersions(",
+            "// Several profiles of one provider",
+            0x2564_46f9_4a72_c3e9,
+        ),
+        (
+            PROFILE_STORE,
+            "async function getActiveProfileVersion(",
+            "export async function lockActive",
+            0x4029_65d1_ea7a_017f,
+        ),
+        (
+            PROFILE_RULES,
+            "export function selectActiveCatalogProviderProfileVersion(",
+            "\n}\n",
+            0x6fe0_ae2e_4ef5_25e1,
         ),
         (
             PROFILE_STORE,
@@ -2525,7 +2664,7 @@ fn the_typescript_is_the_one_this_follows() {
             IMPORT_ROUTES,
             "function integrationJobLifecycleCommandErrorResponse(",
             "",
-            0xd998_669b_2c73_afb8,
+            0x3c6c_6272_6c9a_57ee,
         ),
         (
             BULK_JOB_ROUTES,
@@ -2549,7 +2688,7 @@ fn the_typescript_is_the_one_this_follows() {
             IMPORT_JOBS,
             "  async function retryIntegrationJob(",
             "\n  // Every turn is a claim",
-            0x245a_ee8d_556c_7770,
+            0xd59a_3961_4143_c7d1,
         ),
         (
             IMPORT_JOBS,
@@ -2603,7 +2742,7 @@ fn the_typescript_is_the_one_this_follows() {
             SYNC_RUNS,
             "  async function toCatalogSyncRun(",
             "\n  const services: ",
-            0xdf2c_383b_e2b8_9afd,
+            0x6b2f_5fcc_0cf5_160d,
         ),
         (
             SCOPE_STATES,
@@ -2665,6 +2804,12 @@ fn the_typescript_is_the_one_this_follows() {
             "const streamPrefix = ",
             "\n    seedProfiles: (profiles, context) =>",
             0x6df3_3dd9_fdce_08ce,
+        ),
+        (
+            MEASURE_COMMANDS,
+            "    seedProfiles: (profiles, context) =>",
+            "\nfunction profileCommands(",
+            0x9e2a_16d0_4a05_32ea,
         ),
         (
             MEASURE_COMMANDS,
@@ -3043,6 +3188,36 @@ fn the_jobs_a_change_of_a_version_would_race_are_counted_as_the_typescript_count
     assert_eq!(sql.replace("${ownJobLimit}", "10"), profiles::RACING);
 }
 
+/// The same for the promotion of a set, with the jobs it looks at.
+#[test]
+fn how_far_the_promotion_of_a_set_is_is_asked_as_the_typescript_asks_it() {
+    let (latest, newer) = SCOPE_PROMOTION
+        .split_once("export async function countNewerPromotedCards")
+        .unwrap();
+    for (source, part, asked) in [
+        (latest, 3, scope_promotion::LATEST),
+        (newer, 1, scope_promotion::NEWER),
+    ] {
+        let sql = source.split('`').nth(part).unwrap();
+        let sql = sql.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(sql, asked);
+    }
+    let [promotes, defers, applies] = scope_promotion::LATER;
+    assert_eq!(scope_promotion::PROMOTING, [promotes, applies]);
+    for (source, line) in [
+        (
+            JOB_CONTRACTS,
+            format!("catalogMergeCandidateBulkJobKinds = [\"{promotes}\", \"{defers}\"] as const;"),
+        ),
+        (
+            CANDIDATE_JOBS,
+            format!("catalogMergeCandidatePromotionApplicationJobKind = \"{applies}\";"),
+        ),
+    ] {
+        assert!(source.contains(&line), "{line}");
+    }
+}
+
 const BASE: &str = "/api/catalog";
 
 /// The features whose routes are here: where they are mounted, the function that registers them, and
@@ -3107,10 +3282,9 @@ const OBSERVATION_PARTS: [(&str, &str); 9] = [
     ),
 ];
 
-/// The reads of source observations that are left: how far the promotion of a set is, what asks a
+/// The reads of source observations that are left: what asks a
 /// provider or a setting of the API, and the pages made of all of it.
-const OBSERVATION_READS_LEFT: [&str; 8] = [
-    "/scopes/{scopeRecordId}/promotion",
+const OBSERVATION_READS_LEFT: [&str; 7] = [
     "/integration-options",
     "/integration-control-plane/readiness",
     "/workbench-surfaces/daily/import-preview",
@@ -3133,7 +3307,8 @@ const OBSERVATION_CHANGES_LEFT: [(&str, &str); 6] = [
     ("POST", "/reapply"),
 ];
 
-/// What this crate leaves of these features. `catalog-promotions-api` answers the second.
+/// What this crate leaves of these features. `catalog-promotions-api` answers the second, and
+/// `catalog-providers-api` the last.
 const LEFT: [(&str, &str); 4] = [
     ("GET", "/api/catalog/attention-queue"),
     (
@@ -3210,6 +3385,129 @@ fn registered(mount: &str, function: &str, source: &str) -> Vec<(String, String)
             (method.to_uppercase(), path)
         })
         .collect()
+}
+
+/// What the records themselves say is compared in support/seed-support/native-first-records.test.ts.
+#[test]
+fn the_first_records_are_made_as_the_bootstrap_makes_them() {
+    for (source, from, to, expected) in [
+        (
+            TEMPLATE_SEED,
+            "export async function seedDisplayTemplates(",
+            "type ExistingSeedDisplayTemplateRow ",
+            0x17a2_8f22_f20e_c6d4,
+        ),
+        (
+            TEMPLATE_SEED,
+            "function seedDefinitionMatches(",
+            "function seedProjectionMatches(",
+            0x7170_021e_1494_2d8b,
+        ),
+        (
+            CONTENT_COMMANDS,
+            "async function upsertContentType(",
+            "async function replaceProductContents(",
+            0xfd00_3aab_1edd_dc93,
+        ),
+        (
+            NAMES_AGAIN,
+            "export async function enqueueAllCatalogItemDisplayIdentityRecomputeWork(",
+            "\n}\n",
+            0x70f0_039e_760b_92d2,
+        ),
+        (
+            NAMES_AGAIN,
+            "export async function enqueueDisplayTemplateTargetRecomputeWork(",
+            "\n}\n",
+            0x9db6_1cff_c9a0_1509,
+        ),
+        (
+            DIMENSION_SEED,
+            "export async function seedDimensions(",
+            "",
+            0x83c1_6709_02f3_b808,
+        ),
+        (
+            FIELD_SEED,
+            "export async function seedFields(",
+            "\nfunction l10n(",
+            0xec55_94f0_3f15_89a0,
+        ),
+        (
+            REFERENCE_SEED,
+            "export async function seedReferenceData(",
+            "\n}\n",
+            0x784b_4b95_8577_b27b,
+        ),
+        (
+            REFERENCE_SEED,
+            "async function createReferenceType(",
+            "\nfunction staticReferenceIds(",
+            0x5c81_0690_4789_9b5a,
+        ),
+        (
+            REFERENCE_SEED,
+            "async function reconcileReferenceType(",
+            "/** A seeded Pokemon expansion",
+            0x9ba5_a24a_06df_231f,
+        ),
+        (
+            REFERENCE_SEED,
+            "async function seedOnePieceReferenceAliases(",
+            "",
+            0x1d2f_156c_2c5d_4401,
+        ),
+        (
+            COMPONENT_SEED,
+            "export async function seedComponents(",
+            "\nexport async function seedMagicComponents(",
+            0x7950_4843_be31_f1e5,
+        ),
+        (
+            COMPONENT_SEED,
+            "async function componentExists(",
+            "",
+            0xd387_8839_c1aa_3a72,
+        ),
+        (
+            BLUEPRINT_SEED,
+            "export async function seedBlueprints(",
+            "\nexport async function seedMagicBlueprints(",
+            0x114a_ac06_c258_7adc,
+        ),
+        (
+            BLUEPRINT_SEED,
+            "async function blueprintExists(",
+            "",
+            0x3689_fec9_c99a_6065,
+        ),
+        (
+            CATEGORY_SEED,
+            "async function seedCategoryDefinitions(",
+            "",
+            0x9ac1_99a8_f597_1d44,
+        ),
+        (
+            SEEDS,
+            "export async function seedTcgdexCatalogIntegrationProfile(",
+            "\n}\n",
+            0x17ac_8c39_01c0_3cd1,
+        ),
+        (
+            SEED_STATE,
+            "export async function loadSeedAggregateState<",
+            "",
+            0x6fc2_0844_7d40_d319,
+        ),
+        (
+            SHARED_SEED_STATE,
+            "export async function loadSeedAggregateState<",
+            "export async function countSeedStreamEvents(",
+            0xb35d_cc65_866d_a211,
+        ),
+    ] {
+        assert_eq!(hash(&part(source, from, to)), expected, "{from}");
+    }
 }
 
 /// A route the TypeScript gains must be moved here, or be left to it on purpose.
@@ -3486,6 +3784,8 @@ fn a_caller_reads_the_same_words() {
         let line = format!("\"catalog.features.attentionQueue.api.route.{one}\": \"{told}\",");
         said(&words, &line);
     }
+    let told = batches::still_importing("${batchId}");
+    said(BATCH_RULES, &format!("`{told}`"));
     said(
         BATCH_WORDS,
         &format!(
@@ -3509,6 +3809,10 @@ fn a_caller_reads_the_same_words() {
         (
             "integration.job.lifecycle.unsupported",
             import_changes::UNSUPPORTED,
+        ),
+        (
+            "import.again.credit.limit.required",
+            import_changes::NO_LIMIT,
         ),
         ("bulk.job.invalid.filter", observations::FILTER),
         ("bulk.job.invalid.cursor", observations::CURSOR),
@@ -3590,6 +3894,9 @@ fn a_caller_reads_the_same_words() {
     for (code, told) in acceptance::tests::reasons() {
         said(DISCOVERY_WORDS, told);
         assert!(ACCEPTANCE.contains(&format!("\"{code}\"")), "{code}");
+    }
+    for told in crate::creating::tests::words() {
+        said(DISCOVERY_WORDS, &told);
     }
     let words = part(ALIAS_WORDS, "export const ", "");
     let labels: Vec<&str> = words

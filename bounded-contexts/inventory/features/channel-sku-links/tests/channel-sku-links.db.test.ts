@@ -444,6 +444,112 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     await expect(note("0", "Eevee ex")).rejects.toThrow();
   });
 
+  describe("which SKU is read first", () => {
+    const stock = (quantities: Readonly<Record<string, number>>, accountId = "acc_seller", productName = "Eevee ex") =>
+      links().noteListedSkus({
+        accountId,
+        connectionId: "conn_1",
+        listings: Object.entries(quantities).map(([skuId, quantity]) => ({
+          skuId,
+          listing: listing(productName),
+          inStock: quantity > 0,
+        })),
+      });
+    /** One read after another, as a connector asks for them: each SKU is a product of its own. */
+    const readInTurn = async (accountId = "acc_seller") => {
+      const read: string[] = [];
+      for (;;) {
+        const [work] = await links().claimProductReadWork({ accountId, limit: 1, leaseSeconds: 600 });
+        if (!work) return read;
+        read.push(work.skuId);
+      }
+    };
+    const stored = async () =>
+      (await pools.inventory.query("SELECT * FROM inventory_channel_sku_links ORDER BY account_id, sku_id")).rows;
+    const skuIds = ["7001001", "7001002", "7001003", "7001004", "7001005"];
+    beforeEach(async () => {
+      for (const skuId of skuIds) await referenceSku(skuId);
+    });
+
+    it("takes the SKUs in stock before every sold-out one, also those of an earlier export", async () => {
+      await stock({ "7001001": 0, "7001002": 2 });
+      clock += 60_000;
+      await stock({ "7001001": 0, "7001002": 2, "7001003": 0, "7001004": 1 });
+      expect(await readInTurn()).toEqual(["7001002", "7001004", "7001001", "7001003"]);
+    });
+
+    it("moves a waiting SKU ahead once it comes into stock, and only it", async () => {
+      await stock({ "7001001": 0, "7001002": 0, "7001003": 0 });
+      await stock({ "7001003": 0 }, "acc_other");
+      const before = await stored();
+      clock += 60_000;
+      expect(await stock({ "7001001": 0, "7001002": 0, "7001003": 4 })).toEqual({ opened: 0 });
+      const after = await stored();
+      // Its turn is all that changed: its evidence, revision and claim are the same.
+      const isMoved = (row: (typeof before)[number]) => row.account_id === "acc_seller" && row.sku_id === "7001003";
+      const turn = after.find(isMoved)!.next_attempt_at;
+      expect(turn).not.toEqual(before.find(isMoved)!.next_attempt_at);
+      expect(after).toEqual(before.map((row) => (isMoved(row) ? { ...row, next_attempt_at: turn } : row)));
+      const [first, ...rest] = await readInTurn();
+      expect(first).toBe("7001003");
+      // The two sold-out ones are due at the same moment, so either may be next.
+      expect(rest.sort()).toEqual(["7001001", "7001002"]);
+    });
+
+    it("changes nothing when the next export says the same", async () => {
+      await stock({ "7001001": 0, "7001002": 2 });
+      clock += 60_000;
+      await stock({ "7001001": 3, "7001002": 2 });
+      const before = await stored();
+      clock += 60_000;
+      expect(await stock({ "7001001": 3, "7001002": 2 })).toEqual({ opened: 0 });
+      expect(await stock({ "7001001": 1, "7001002": 9 })).toEqual({ opened: 0 });
+      expect(await stored()).toEqual(before);
+    });
+
+    it("leaves a lease, a retry that is not due, an answer and an ignored SKU as they are", async () => {
+      await stock(Object.fromEntries(skuIds.map((skuId) => [skuId, 0])));
+      const [leased] = await links().claimProductReadWork({ accountId: "acc_seller", limit: 1, leaseSeconds: 600 });
+      const set = (skuId: string, change: string) =>
+        pools.inventory.query(`UPDATE inventory_channel_sku_links SET ${change} WHERE sku_id = $1`, [skuId]);
+      const [retry, answered, known, ignored] = skuIds.filter((skuId) => skuId !== leased!.skuId) as [
+        string,
+        string,
+        string,
+        string,
+      ];
+      await set(retry, "attempts = 3, next_attempt_at = '2026-12-14T12:08:00Z'");
+      await set(answered, "state = 'matched', catalog_item_id = 'cat_eevee', product_id = 'prd_eevee'");
+      await set(known, "facts = '{}'::jsonb");
+      await set(ignored, "ignored = true");
+      const before = await stored();
+      clock += 60_000;
+      await stock(Object.fromEntries(skuIds.map((skuId) => [skuId, 1])));
+      expect(await stored()).toEqual(before);
+      // Once the retry is due, the next export moves it ahead too, without forgetting its attempts.
+      clock = Date.parse("2026-12-14T12:09:00.000Z");
+      await stock({ [retry]: 1 });
+      const due = (await stored()).find((row) => row.sku_id === retry)!;
+      expect(due).toMatchObject({ attempts: 3, revision: "1" });
+      expect(due.next_attempt_at).toEqual(new Date("1926-12-14T12:08:00.000Z"));
+      expect((await readInTurn())[0]).toBe(retry);
+    });
+
+    it("lets a sold-out SKU have its turn before one in stock that was tried too often", async () => {
+      await stock({ "7001001": 0, "7001002": 1, "7001003": 1 });
+      const tried = (skuId: string, attempts: number) =>
+        pools.inventory.query(
+          "UPDATE inventory_channel_sku_links SET attempts = $2, next_attempt_at = '2026-12-14T12:08:00Z' WHERE sku_id = $1",
+          [skuId, attempts],
+        );
+      await tried("7001002", channelSkuTriesBeforeHeld);
+      await tried("7001003", channelSkuTriesBeforeHeld - 1);
+      clock = Date.parse("2026-12-14T12:09:00.000Z");
+      await stock({ "7001001": 0, "7001002": 1, "7001003": 1 });
+      expect(await readInTurn()).toEqual(["7001003", "7001001", "7001002"]);
+    });
+  });
+
   it("enriches each listed SKU once and again only when its row evidence changes", async () => {
     const service = links();
     const listed = [
@@ -2495,6 +2601,120 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     await list();
     expect(await service.rematchKnownFacts()).toBe(1);
     expect(await state()).toEqual([placed[0], placed[1], ["7006003", "matched", "cat_raichu_reverse"]]);
+  });
+
+  it("takes back a printing question once the card itself settles it, and nothing else", async () => {
+    const conditionOnly = {
+      canonicalDimensionOrder: [schema.canonicalDimensionOrder[0]!],
+      dimensions: [schema.dimensions[0]!],
+    };
+    const { yugiohCardPrint, pokemonCardSingle } = catalogSeedIds.blueprints;
+    // SKU, product, printed number, the SKU's edition, blueprint.
+    const cards = [
+      ["7007001", "MP18-EN131", "1st Edition", yugiohCardPrint], // a tin
+      ["7007002", "SDWA-EN041", "1st Edition", yugiohCardPrint], // a structure deck
+      ["7007003", "CRMS-EN023", "1st Edition", yugiohCardPrint], // printed in both editions
+      ["7007004", "SRL-100", "Unlimited", yugiohCardPrint], // not listed
+      ["7007005", "MP18-EN132", "Unlimited", yugiohCardPrint], // another edition than its only one
+      ["7007006", "MP18-EN133", "1st Edition", pokemonCardSingle],
+      ["7007007", "MP18-EN134", "Unlimited", yugiohCardPrint], // the seller confirms it
+      ["7007008", "MP18-EN135", "1st Edition", yugiohCardPrint], // the seller ignores it
+      ["7007009", "MP18-EN136", "1st Edition", yugiohCardPrint], // the seller answered something before
+      ["7007010", "DB2-EN227", "Unlimited", yugiohCardPrint],
+    ] as const;
+    // The cards' numbers are not known yet, so every printing is asked about.
+    for (const [skuId, , , blueprintId] of cards) {
+      await pools.inventory.query(
+        `INSERT INTO inventory_catalog_items (catalog_item_id, language_code, title, status, product_schema, blueprint_id)
+         VALUES ($1, 'en', 'A card', 'active', $2::jsonb, $3)`,
+        [`cat_${skuId}`, JSON.stringify(conditionOnly), blueprintId],
+      );
+      await pools.inventory.query(
+        `INSERT INTO inventory_catalog_external_catalog_item_references (provider_key, external_key, catalog_item_id)
+         VALUES ('tcgplayer', $1, $2)`,
+        [`product:${skuId}`, `cat_${skuId}`],
+      );
+    }
+    const service = links();
+    const list = () =>
+      service.noteListedSkus({
+        accountId: "acc_seller",
+        connectionId: "conn_1",
+        listings: cards.map(([skuId, number]) => ({ skuId, listing: { ...listing("A card"), number } })),
+      });
+    const rows = async () =>
+      (
+        await pools.inventory.query<{ sku_id: string; state: string; reason: string | null; revision: string }>(
+          "SELECT sku_id, state, reason, revision FROM inventory_channel_sku_links ORDER BY sku_id",
+        )
+      ).rows.map((row) => [row.sku_id, row.state, row.reason, Number(row.revision)] as const);
+    await list();
+    await service.recordEnrichment({
+      accountId: "acc_seller",
+      results: (await claimAll()).map((work) => ({
+        skuId: work.skuId,
+        evidenceDigest: work.evidenceDigest,
+        claim: work.claim,
+        outcome: {
+          kind: "observed",
+          facts: facts(work.skuId, {
+            productId: work.skuId,
+            printing: cards.find(([skuId]) => skuId === work.skuId)![2],
+          }),
+        },
+      })),
+    });
+    expect(new Set((await rows()).map(([, state, reason]) => `${state} ${reason}`))).toEqual(
+      new Set(["needs-you choose-printing"]),
+    );
+    const revisionOf = async (skuId: string) => (await rows()).find(([id]) => id === skuId)![3];
+    await service.answer({
+      accountId: "acc_seller",
+      skuId: "7007007",
+      revision: await revisionOf("7007007"),
+      optionId: channelSkuPrintingConfirmationOptionId("Unlimited"),
+    });
+    await service.setIgnored({
+      accountId: "acc_seller",
+      skuId: "7007008",
+      revision: await revisionOf("7007008"),
+      ignored: true,
+    });
+    await pools.inventory.query(
+      `UPDATE inventory_channel_sku_links SET seller_selection = '[{"dimensionId":"dim_form","optionId":"opt_raw"}]'::jsonb
+       WHERE sku_id = '7007009'`,
+    );
+    const before = await rows();
+    await list();
+    expect(await rows()).toEqual(before);
+
+    for (const [skuId, number] of cards) {
+      await pools.inventory.query("UPDATE inventory_catalog_items SET card_number = $2 WHERE catalog_item_id = $1", [
+        `cat_${skuId}`,
+        number,
+      ]);
+    }
+    await list();
+    const settled = ["7007001", "7007002", "7007010"];
+    expect(await rows()).toEqual(
+      before.map((row) => (settled.includes(row[0]) ? [row[0], "matching", null, row[3] + 1] : row)),
+    );
+    // From the facts already read: no TCGplayer read is asked for.
+    expect(await claimAll()).toEqual([]);
+    expect(await service.rematchKnownFacts()).toBe(3);
+    const after = await rows();
+    expect(after).toEqual(
+      before.map((row) => (settled.includes(row[0]) ? [row[0], "matched", null, expect.any(Number)] : row)),
+    );
+    expect(
+      (await service.readMatchedProducts({ accountId: "acc_seller", skuIds: settled }))
+        .map(({ skuId }) => skuId)
+        .sort(),
+    ).toEqual(settled);
+
+    // The next export finds nothing more to take back.
+    await list();
+    expect(await rows()).toEqual(after);
   });
 
   it("keeps a foil SKU the seller ignored out of stock when its foil Item appears", async () => {

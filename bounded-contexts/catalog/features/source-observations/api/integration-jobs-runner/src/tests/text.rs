@@ -17,6 +17,16 @@ const CHUNKS: &str = include_str!("../../../../domain/source-observation-payload
 const DOMAIN: &str = include_str!("../../../../domain/domain.ts");
 const SCRYFALL: &str = include_str!("../../../providers/scryfall/adapter.ts");
 const TCGDEX: &str = include_str!("../../../providers/tcgdex/adapter.ts");
+const LORCAST: &str = include_str!("../../../providers/lorcast/adapter.ts");
+const LORCANAJSON: &str = include_str!("../../../providers/lorcanajson/adapter.ts");
+const SCRYDEX: &str = include_str!("../../../providers/scrydex/adapter.ts");
+const SCRYDEX_PRINTINGS: &str = include_str!("../../../providers/scrydex/one-piece-printings.ts");
+const SEALED_FORM: &str = include_str!("../../../providers/sealed-product-form.ts");
+const MTGJSON: &str = include_str!("../../../providers/mtgjson/adapter.ts");
+const YGOJSON: &str = include_str!("../../../providers/ygojson/adapter.ts");
+const YGOPRODECK: &str = include_str!("../../../providers/ygoprodeck/adapter.ts");
+const MTGJSON_SET: &str = include_str!("../../../../domain/mtgjson-set-summary.ts");
+const FINISHES: &str = include_str!("../../../providers/magic-finishes.ts");
 const OPTIONS: &str = include_str!("../../../providers/provider-option-query-resolver.ts");
 const QUERIES: &str = include_str!("../../../providers/provider-option-queries.ts");
 const TCGDEX_CLIENT: &str = include_str!("../../../providers/tcgdex-client.ts");
@@ -39,6 +49,8 @@ const SEALED: &str = include_str!("../../../providers/tcgplayer/sealed-request-c
 const RELEASED: &str = include_str!("../../../providers/release-date-source.ts");
 const OBSERVED: &str = include_str!("../../../../read-model/queries.ts");
 const PRODUCT_LINES: &str = include_str!("../../../../read-model/integration-scope-summary.ts");
+const PAID_IMPORTS: &str =
+    include_str!("../../../../../scope-sync-batches/read-model/import-credits.ts");
 const MAPPINGS: &str = include_str!("../../../../../provider-scope-mapping/read-model/queries.ts");
 const SETTLED: &str = include_str!("../../../source-observation-settled-sync-units.ts");
 const PLANNED: &str = include_str!("../../../providers/catalog-sync-scope-planner.ts");
@@ -70,7 +82,7 @@ fn the_rules_are_the_incumbent_text() {
             JOBS,
             "  async function processNextIntegrationJob(",
             "\n  }\n",
-            0x9c6d_7740_cd0f_241d,
+            0x4fa1_89ce_d8b2_a5f3,
         ),
         (
             JOBS,
@@ -82,7 +94,7 @@ fn the_rules_are_the_incumbent_text() {
             JOBS,
             "  async function processProviderAdapterIntegrationImportJobTurn(",
             "\n  }\n",
-            0x7356_935b_36f0_a4e7,
+            0xbf2d_9121_fc74_5dbe,
         ),
         (
             IMPORTS,
@@ -106,7 +118,7 @@ fn the_rules_are_the_incumbent_text() {
             IMPORTS,
             "  async function importProviderAdapterIntegrationTarget(",
             "\n  }\n",
-            0xebfe_612e_e6e1_b4d3,
+            0xef96_ccc6_7f49_d166,
         ),
         (
             IMPORTS,
@@ -192,7 +204,7 @@ fn the_rules_are_the_incumbent_text() {
             SEALED,
             "",
             "the sets of sealed products",
-            0xccc8_52ba_28bd_7932,
+            0x1cda_3b1f_c8fc_83ec,
         ),
         (
             RELEASED,
@@ -387,13 +399,286 @@ fn the_rules_are_the_incumbent_text() {
             SCRYFALL,
             "function diagnosticTransportCode(",
             "\nfunction cardOptionItem(",
-            0x0025_7923_a148_714d,
+            0x86ec_8e83_13dc_0712,
         ),
         (
             SCRYFALL,
             "function scryfallEnvelope(",
             "\nfunction optionalMetadata(",
             0x7e15_9f15_b21a_d893,
+        ),
+        (
+            MTGJSON,
+            "    async planImport(scope) {",
+            "\n    async getCredentialReadiness(",
+            0x7785_4f49_2483_698e,
+        ),
+        (
+            MTGJSON,
+            "async function fetchMtgjsonSet(",
+            "\nfunction findMtgjsonCard(",
+            0x85a3_dc13_7806_83a6,
+        ),
+        (
+            MTGJSON_SET,
+            "export const MTGJSON_SET_SUMMARY_FIELDS",
+            "\nfunction isRecord(",
+            0x80c7_5079_2ee3_eb7d,
+        ),
+        (FINISHES, "", "magic-finishes.ts", 0x5177_f1f4_51a9_cdee),
+        (
+            SCRYDEX,
+            "const scrydexOnePieceBaseUrl =",
+            "\nconst scrydexUsageLagDiagnostic",
+            0x6266_55c9_92de_80fe,
+        ),
+        (
+            SCRYDEX,
+            "    async *fetchPayloads(plan, fetchOptions) {",
+            "\n    async getCredentialReadiness(",
+            0xcafd_cf9c_3123_c2bc,
+        ),
+        (
+            SCRYDEX,
+            "function planScrydexSetImport(",
+            "\nfunction scrydexBulkFirstUsageEstimate(",
+            0x29f4_056a_6022_9dd5,
+        ),
+        (
+            SCRYDEX,
+            "async function fetchScrydexExpansions(",
+            "\nfunction validateScrydexPaginationPage(",
+            0xfda9_13bf_2e9a_bc84,
+        ),
+        (
+            SCRYDEX,
+            "function validateScrydexPaginationPage(",
+            "\nexport function scrydexCountQuery(",
+            0x4f4f_a84e_3ab3_0d3c,
+        ),
+        (
+            SCRYDEX,
+            "async function scrydexTransportError(",
+            "\nfunction expansionOptionItem(",
+            0xf7e6_1061_3026_34e1,
+        ),
+        (
+            SCRYDEX,
+            "function mapScrydexImportCard(",
+            "\nfunction scrydexAccountUrl(",
+            0x9f6f_e3bf_14a4_5391,
+        ),
+        (
+            SCRYDEX,
+            "function scrydexBaseUrl(",
+            "\nfunction requireScrydexCredentials(",
+            0xaeb3_9af1_2544_2c28,
+        ),
+        (
+            SCRYDEX,
+            "function scrydexProductDomainForUnit(",
+            "\nfunction scrydexOnePieceOnlyUnitKeys(",
+            0x655c_c796_d350_d22e,
+        ),
+        (
+            JOBS,
+            "      beforeProviderRequest: async () => {",
+            "\n      runImportSideEffect: createSourceObservationSideEffectRunner(jobContext),",
+            0x9adf_8131_f4e0_b8d9,
+        ),
+        (
+            SCRYDEX,
+            "async function scrydexOptionCacheIdentity(",
+            "\nasync function readScrydexCardEstimate(",
+            0x1ef1_c83d_3f3f_801c,
+        ),
+        (
+            SCRYDEX,
+            "async function cacheScrydexCardObservation(",
+            "\nfunction planScrydexSetImport(",
+            0x7bef_d8e4_d977_2f33,
+        ),
+        (
+            SCRYDEX,
+            "function scrydexBulkFirstUsageEstimate(",
+            "\nfunction selectedFieldList(",
+            0x4a9a_09fb_9eaf_7f82,
+        ),
+        (
+            SCRYDEX,
+            "async function getScrydexUsageReadiness(",
+            "\nfunction secondsSince(",
+            0x4529_a4e2_7e50_8095,
+        ),
+        (
+            SCRYDEX,
+            "async function fetchScrydexJson(",
+            "\nasync function scrydexTransportError(",
+            0xa912_343d_dc2d_40c6,
+        ),
+        (
+            SCRYDEX,
+            "function cardOptionItem(",
+            "\nfunction mapScrydexImportCard(",
+            0xffc9_9187_5c65_5712,
+        ),
+        (
+            SCRYDEX,
+            "function requireString(",
+            "\nfunction sanitizeScrydexUsage(",
+            0x8867_e3e9_724b_476f,
+        ),
+        (
+            PAID_IMPORTS,
+            "export const activePaidImportsSql = ",
+            "
+/**
+ * A worker that stalled",
+            0xb7f4_382a_8d56_9ebf,
+        ),
+        (
+            SCRYDEX_PRINTINGS,
+            "",
+            "one-piece-printings.ts",
+            0x9936_dd15_9564_a347,
+        ),
+        (
+            SEALED_FORM,
+            "",
+            "sealed-product-form.ts",
+            0xa1d2_78f9_2228_cabe,
+        ),
+        (
+            LORCAST,
+            "// Listed codes are a number",
+            "\nexport function createLorcastProviderAdapter(",
+            0x9f10_6f21_4595_7764,
+        ),
+        (
+            LORCAST,
+            "    async planImport(scope) {",
+            "\n    async getCredentialReadiness(",
+            0x5723_7341_3f8e_1a2b,
+        ),
+        (
+            LORCAST,
+            "async function fetchLorcastSet(",
+            "\nfunction setOptionFromLorcastSet(",
+            0x90e0_0598_0368_cb36,
+        ),
+        (
+            LORCAST,
+            "function compactSetSourcePayload(",
+            "\nfunction findLorcastCard(",
+            0x71fd_d167_e173_3263,
+        ),
+        (
+            LORCAST,
+            "function lorcastSetUrl(",
+            "\nfunction assertLorcastUnit(",
+            0x4d76_2b44_3977_8bd5,
+        ),
+        (
+            LORCAST,
+            "// Lorcast lists sets by code,",
+            "\nfunction requireString(",
+            0x058e_7c79_8252_d902,
+        ),
+        (
+            LORCAST,
+            "function lorcastUsageEstimate(",
+            "\n}\n",
+            0xe961_e7d7_e3aa_1520,
+        ),
+        (
+            SERIALIZED,
+            "export function providerUsageEvidenceFromImportPlan(",
+            "\n}\n",
+            0x4bbe_d9da_4238_8561,
+        ),
+        (
+            LORCANAJSON,
+            "const DEFAULT_LORCANAJSON_FETCH_TIMEOUT_MS",
+            "\nconst LORCANAJSON_PROMO_GROUPING_ESTIMATE_REASON",
+            0xbbf9_446d_cd55_d91a,
+        ),
+        (
+            LORCANAJSON,
+            "const LORCANAJSON_PROMO_GROUPING_ESTIMATE_REASON =",
+            "\n\nexport function createLorcanajsonProviderAdapter(",
+            0x1f48_c834_4040_7c45,
+        ),
+        (
+            LORCANAJSON,
+            "    async planImport(scope) {",
+            "\n    async getCredentialReadiness(",
+            0x0e46_a529_afbc_39ea,
+        ),
+        (
+            LORCANAJSON,
+            "async function fetchLorcanajsonAllCards(",
+            "\nfunction setOptionFromAllCardsEntry(",
+            0x33c7_f866_b824_9ae7,
+        ),
+        (
+            LORCANAJSON,
+            "function assertLorcanajsonPromoGroupingCode(",
+            "\nfunction findLorcanajsonCard(",
+            0x5038_24d6_18ae_463f,
+        ),
+        (
+            LORCANAJSON,
+            "function lorcanajsonSetUrl(",
+            "\nfunction assertLorcanajsonUnit(",
+            0x219a_0b06_58ca_ad9f,
+        ),
+        (
+            YGOJSON,
+            "const YGOJSON_ID =",
+            "\ntype YgojsonLocalizedText",
+            0xbca7_f9fd_83b2_01ba,
+        ),
+        (
+            YGOJSON,
+            "    async planImport(scope) {",
+            "\n    async getCredentialReadiness(",
+            0x6f89_9a16_9d38_7ef5,
+        ),
+        (
+            YGOJSON,
+            "async function fetchJson<T>(",
+            "\nfunction ygojsonName(",
+            0x0434_ada5_50ba_cfa4,
+        ),
+        (
+            YGOJSON,
+            "// YGOJSON lists sets by id,",
+            "\nfunction requireString(",
+            0x5a4b_f3db_1c74_eda6,
+        ),
+        (
+            YGOPRODECK,
+            "    async planImport(scope) {",
+            "\n    async getCredentialReadiness(",
+            0x9a03_99c4_e988_13a7,
+        ),
+        (
+            YGOPRODECK,
+            "async function fetchYgoprodeckCardSets(",
+            "\nfunction cardOptionItem(",
+            0x4507_e4aa_dcf3_ba5b,
+        ),
+        (
+            YGOPRODECK,
+            "function sanitizeYgoprodeckCard(",
+            "\nfunction assertYgoprodeckUnit(",
+            0xacf3_ef44_62cb_c51b,
+        ),
+        (
+            YGOPRODECK,
+            "function requireSetIdentity(",
+            "\nfunction optionalMetadata(",
+            0x30eb_ae61_9eee_3c6a,
         ),
         (
             TCGDEX,
@@ -411,32 +696,32 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CLIENT,
             "async function toObservations(",
             "\nexport async function normalizeTcgdexImageAsset(",
-            0x50b0_09db_b45b_bcbe,
+            0xd6a0_d520_3efb_1d5a,
         ),
         (
             TCGDEX_CLIENT,
             "function sanitizeTcgdexCardPayload(",
             "\nfunction toJsonValue(",
-            0xec53_db0a_8467_3617,
+            0xade7_a8b9_2e91_adad,
         ),
         (
             TCGDEX_CLIENT,
             "async function fetchJson<",
             "\nfunction requireTcgdexConnector(",
-            0x1adb_1fde_cc78_8355,
+            0xbef7_6152_2928_6641,
         ),
-        (PATIENT, "", "patient-provider-read", 0xd8d7_df76_5bdc_ae88),
+        (PATIENT, "", "patient-provider-read", 0x5898_a54f_2cbe_b9b2),
         (
             TCGDEX_CLIENT,
             "/** An id+name pair",
             "\nfunction toExpansionOption(",
-            0xb846_0a4d_aa1e_63c7,
+            0x9cdf_a602_8e0d_86be,
         ),
         (
             TCGDEX_CLIENT,
             "export async function fetchTcgdexExpansionOptions(",
             "\nasync function toObservations(",
-            0xcdb7_3b80_09a0_4ea5,
+            0x385c_9fff_e58e_fc41,
         ),
         (
             TCGDEX,
@@ -502,9 +787,9 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CORRECTED,
             "",
             "the corrections",
-            0x7772_4b9f_548d_2196,
+            0x3496_f8ce_4bbf_001d,
         ),
-        (TCGDEX_VARIANTS, "", "the variants", 0x6111_9d3f_abee_b6ad),
+        (TCGDEX_VARIANTS, "", "the variants", 0xd1af_7159_1ec5_e9ba),
         (REFERENCES, "", "the references", 0xc47c_6c98_68fe_23ad),
         (
             NAMES_TAKEN,
@@ -552,7 +837,7 @@ fn the_rules_are_the_incumbent_text() {
             JOBS,
             "  async function processIntegrationReapplyWorkUnit(",
             "\n  }\n",
-            0x45a8_813f_2925_8b87,
+            0x7461_4a50_e01b_91a0,
         ),
         (
             JOBS,

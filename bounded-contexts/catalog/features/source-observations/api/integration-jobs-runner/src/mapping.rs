@@ -471,6 +471,13 @@ pub fn plain(value: &Value) -> Option<String> {
     }
 }
 
+/// `stringValue`: the same without the space around it, if anything is left.
+pub fn said(value: Option<&Value>) -> Option<String> {
+    let text = plain(value?)?;
+    let text = js::trim(&text);
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
 fn slug(text: &str) -> String {
     let text = js::trim(text).to_lowercase();
     let is_kept = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();

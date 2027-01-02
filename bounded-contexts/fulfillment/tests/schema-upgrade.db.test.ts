@@ -158,6 +158,26 @@ describeDb("fulfillment schema upgrades", () => {
     expect(migration.rows).toEqual([{ migration_id: "20260718_fulfillment_return_shipment_label_columns" }]);
   });
 
+  it("frees a retained package page from the constraint on its custody identifier", async () => {
+    const pool = pools.fulfillment;
+    const migrationId = "20270101_fulfillment_unidentified_package_custody_identifier";
+    const constraints = async () =>
+      (
+        await pool.query<{ contype: string }>(
+          `SELECT contype FROM pg_constraint
+           WHERE conrelid = 'fulfillment_unidentified_return_package_pages'::regclass AND contype IN ('p', 'u')
+           ORDER BY contype`,
+        )
+      ).rows.map(({ contype }) => contype);
+    await bootstrapContextDatabase(fulfillmentModule, pool);
+    expect(await constraints()).toEqual(["p"]);
+
+    await pool.query("ALTER TABLE fulfillment_unidentified_return_package_pages ADD UNIQUE (custody_identifier)");
+    await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [migrationId]);
+    await bootstrapContextDatabase(fulfillmentModule, pool);
+    expect(await constraints()).toEqual(["p"]);
+  });
+
   it("lets a retained return label ledger hold the void of an unused label", async () => {
     const pool = pools.fulfillment;
     const migrationId = "20261225_fulfillment_unused_return_label_void";

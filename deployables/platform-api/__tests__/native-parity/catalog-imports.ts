@@ -178,6 +178,16 @@ const seen: readonly (readonly [status: number, row: Row])[] = [
   [200, extension("names_wait", 18, waits)],
   [200, extension("sealed", 19, { ...lost, job_kind: "extension-sealed-products" }, sealed)],
   [200, job("told_to_the_extension", 20, { ...lost, progress: progress("waiting-for-extension") })],
+  [200, job("of_unit", 23, { ...done, result: whole }, { scope: { ...scope, ingestionUnitKey: " cards " } })],
+  [
+    404,
+    job(
+      "of_unit_of_user",
+      24,
+      { ...done, event_context: others[0][1] },
+      { scope: { ...scope, ingestionUnitKey: "cards" } },
+    ),
+  ],
   [404, job("other_kind", 21, { job_kind: "promote" })],
   [404, sync("sync", 22, null)],
   ...others.map(([whose, event_context], n) => [404, job(`of_${whose}`, 30 + n, { event_context })] as const),
@@ -212,6 +222,28 @@ const runs: readonly (readonly [status: number, row: Row])[] = [
       link("cards", "job_gone", attached),
       link("more", named("of_account"), attached),
       link("else", named("lost"), attached),
+    ]),
+  ],
+  [
+    200,
+    sync("run_of_one_job", 51, [
+      link("cards", named("of_unit"), attached),
+      link("more", named("of_unit"), attached, { errorMessage: words }),
+    ]),
+  ],
+  [200, sync("run_of_other_units", 52, [link("more", named("of_unit"), attached)])],
+  [
+    200,
+    sync("run_of_one_settled", 53, [
+      link("cards", named("of_unit"), "reused-settled-child-job"),
+      link("more", named("of_unit"), "reused-settled-child-job"),
+    ]),
+  ],
+  [
+    200,
+    sync("run_of_another_user", 54, [
+      link("cards", named("of_unit"), attached),
+      link("more", named("of_unit_of_user"), "reused-settled-child-job"),
     ]),
   ],
   [200, sync("run_text", 50, null, { result: twice({ childJobs: links }), event_context: twice(own) })],
@@ -316,6 +348,7 @@ const request = (name: string, generation: number, more: Row = {}): Row => ({
 });
 const closed = { closed_at: after(9), deadline: after(8) };
 
+const paid = { scope: { provider: " Scrydex ", setId: "sv1" }, profileSnapshot: { providerKey: "scrydex" } };
 const [cancel, retry, resume] = ["cancel", "retry", "resume"] as const;
 type Step = readonly [command: string, status: number];
 /** Each import with what is asked for it, one after the other. */
@@ -347,6 +380,18 @@ const changed: readonly (readonly [row: Row, ...steps: Step[]])[] = [
     [retry, 409],
   ],
   [sync("sync_of", 16, links), [cancel, 409], [retry, 409], [resume, 409]],
+  // One whose requests are paid for is not left to the workers again.
+  [job("p_waits", 40, waits, paid), [retry, 202], [resume, 202], [cancel, 202], [retry, 409], [resume, 409]],
+  [job("p_live", 41, live, paid), [retry, 202], [resume, 202]],
+  [job("p_lost", 42, { ...lost, result: mixed }, paid), [retry, 409], [resume, 409], [cancel, 202]],
+  [job("p_failed", 43, { ...failed, result: null }, paid), [retry, 409], [resume, 409], [cancel, 409]],
+  [job("p_partial", 44, { ...done, result: mixed }, { ...paid, syncRunId: named("sync_of") }), [retry, 409]],
+  [job("p_done", 45, { ...done, result: whole }, paid), [retry, 409], [resume, 409]],
+  [
+    job("p_by_profile", 46, failed, { scope: { setId: "sv1" }, profileSnapshot: { providerKey: "Scrydex" } }),
+    [retry, 409],
+  ],
+  [job("p_reapplied", 47, { ...lost, job_kind: "reapply" }, { ...paid, action: "reapply" }), [retry, 409]],
   // What the browser extension is asked for.
   [extension("e_waits", 20, waits), [resume, 202], [retry, 202], [cancel, 202], [cancel, 202], [resume, 409]],
   [

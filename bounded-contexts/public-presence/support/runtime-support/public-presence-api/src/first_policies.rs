@@ -1,4 +1,4 @@
-//! The policy the waitlist begins with, which each bootstrap makes sure of: `seedBetaWavePolicyIfMissing` of
+//! The policy the waitlist begins with, which each bootstrap makes sure of: `seedFirstBetaWavePolicy` of
 //! `waitlist/api/seed.ts`. No route leads here.
 
 use crate::{NAME, waves};

@@ -31,15 +31,15 @@ import { guest } from "./ordering-fixtures";
 
 type Row = Readonly<Record<string, unknown>>;
 
-const later = "2099-01-01T00:00:00.000Z";
+export const later = "2099-01-01T00:00:00.000Z";
 const lapsedAt = "2026-12-20T10:15:00.000Z";
-const streamOf = (n: number) => `checkout.session-${sessionId(n)}`;
-const holdStream = (n: number, nth = 1) => `inventory.hold-${holdOf(n, nth)}`;
-const released = "inventory.hold.released";
-const over = "checkout.session.cancelled";
+export const streamOf = (n: number) => `checkout.session-${sessionId(n)}`;
+export const holdStream = (n: number, nth = 1) => `inventory.hold-${holdOf(n, nth)}`;
+export const released = "inventory.hold.released";
+export const over = "checkout.session.cancelled";
 
 /** Stores a session on both sides, and what else happened to it. */
-async function stored({ databases }: Bench, n: number, change: Row = {}, more: readonly Fact[] = []) {
+export async function stored({ databases }: Bench, n: number, change: Row = {}, more: readonly Fact[] = []) {
   for (const side of sides)
     await append(databases.on(side, "checkout"), streamOf(n), [
       started(n, { buyerAccountId: accounts.stranger, ...change }),
@@ -49,7 +49,7 @@ async function stored({ databases }: Bench, n: number, change: Row = {}, more: r
 }
 const paid = fact("payment-started", { paymentId: id("pay", 601), recordedAt: later });
 const submitted = fact("offer-submitted", { offerId: id("ofr", 601), recordedAt: later });
-const lineOf = (ware: Ware, quantity = 1): Row => ({
+export const lineOf = (ware: Ware, quantity = 1): Row => ({
   listingId: listing(wares[ware]),
   cartLineId: null,
   catalogItemId: card(ware),
@@ -119,15 +119,15 @@ export async function previews(bench: Bench) {
 }
 
 type Hold = Readonly<{ until?: string; isOver?: boolean; quantity?: number }>;
-type Held = Readonly<{ isSeen?: boolean; caller?: string; more?: readonly Fact[] }>;
+type Held = Readonly<{ isSeen?: boolean; caller?: string; change?: Row; more?: readonly Fact[] }>;
 const ended = (n: number, nth = 1) => event("inventory.hold.expired", { holdId: holdOf(n, nth), expiredAt: lapsedAt });
 
 /** A session with holds, each of which Inventory has as it is told. */
-async function held(
+export async function held(
   bench: Bench,
   n: number,
   holds: readonly Hold[],
-  { isSeen = true, caller = accounts.stranger, more = [] }: Held = {},
+  { isSeen = true, caller = accounts.stranger, change: own = {}, more = [] }: Held = {},
 ) {
   const { databases, sync } = bench;
   const wanted = holds.map(({ quantity = 1 }, index) => ({
@@ -141,6 +141,7 @@ async function held(
     buyerAccountId: caller,
     fulfillmentPreviewRevision: "first",
     fulfillmentPreviewSnapshot: { revision: "first", sellerGroups: [{ lines: wanted }] },
+    ...own,
   };
   await stored(bench, n, change, [fact("reservations-recorded", { reservations, recordedAt: later }), ...more]);
   for (const side of sides) {
@@ -159,13 +160,13 @@ async function held(
 const cancel = (bench: Bench, n: number, caller: CallerName = "stranger", body: unknown = {}) =>
   post(bench, `${session(n)}/cancel`, body, caller);
 
-async function events({ databases }: Bench, side: Side, stream: string, kind: string) {
+export async function events({ databases }: Bench, side: Side, stream: string, kind: string) {
   const db = databases.on(side, stream.startsWith("inventory") ? "inventory" : "checkout");
   const sql = "SELECT count(*)::int AS count FROM event_store_events WHERE stream_id = $1 AND event_type = $2";
   return (await db.query<{ count: number }>(sql, [stream, kind])).rows[0]!.count;
 }
 /** How often a hold was let go, and how often its checkout was cancelled. */
-async function ends(bench: Bench, name: string, n: number, releases: number, cancels: number) {
+export async function ends(bench: Bench, name: string, n: number, releases: number, cancels: number) {
   for (const side of sides) {
     expected(bench, `${name}, the releases on ${side}`, await events(bench, side, holdStream(n), released), releases);
     expected(bench, `${name}, the cancels on ${side}`, await events(bench, side, streamOf(n), over), cancels);
@@ -332,7 +333,7 @@ export async function closed(bench: Bench) {
   await fill(bench, accounts.stranger, mixed(accounts.stranger));
   const source = await judge(bench, "stranger");
   const n = await held(bench, 651, [{}]);
-  const api = await startTypeScriptApi(databases.urls.typescript, false, false, undefined, false, true);
+  const api = await startTypeScriptApi(databases.urls.typescript, false, false, undefined, true);
   try {
     await bench.restart({ CHASE_SETS_CHECKOUT_CLOSED: "true" });
     const { port } = bench.native();

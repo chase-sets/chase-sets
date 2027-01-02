@@ -67,6 +67,11 @@ impl Evidence {
         self.items.get(id).filter(|item| item.id().is_some())
     }
 
+    /// What the key with this identity is bound to, if it is.
+    pub fn bound(&self, identity: &str) -> Option<&Binding> {
+        self.bindings.get(identity)?.as_ref()
+    }
+
     /// Whether an Item has a key that identifies the target.
     pub fn owns(&self, item: &Item) -> Result<bool, Refusal> {
         for key in item.keys() {

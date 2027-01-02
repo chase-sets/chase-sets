@@ -149,7 +149,7 @@ export default {
       checks: ["standard-fee", "account-fee", "no-terms-changed"],
       oracle: {
         "standard-fee":
-          "Compare against the commercial-terms seed schedule (seedMarketplaceSalesFeeScheduleIfMissing: 299 bps, no fixed amount, $25.00 cap, effective 2026-07-03) and the schedules read model.",
+          "Compare against the commercial-terms seed schedule (MARKETPLACE_SALES_FEE_SCHEDULE_LAUNCH_POLICY_VALUE: 299 bps, no fixed amount, $25.00 cap, effective 2026-07-03) and the schedules read model.",
         "account-fee":
           "Compare against the commercial-terms seed agreement cag_seed_seller_override (700 bps plus $0.05, effective 2026-01-01) and the agreements read model.",
         "no-terms-changed": "Schedule and agreement read models show no new revision during the run window.",

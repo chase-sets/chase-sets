@@ -32,8 +32,11 @@ const LANCZOS3: c_int = 5;
 const SEQUENTIAL: c_int = 1;
 /// `VIPS_FAIL_ON_WARNING`
 const ON_WARNING: c_int = 3;
-/// `VIPS_FOREIGN_SUBSAMPLE_ON`
+// `VipsForeignSubsample`
 const SUBSAMPLED: c_int = 1;
+const WHOLE: c_int = 2;
+/// `VIPS_FOREIGN_PNG_FILTER_NONE`
+const UNFILTERED: c_int = 8;
 /// `VIPS_INTENT_PERCEPTUAL`
 const PERCEPTUAL: c_int = 0;
 const NO: c_int = 0;
@@ -48,6 +51,8 @@ const ACROSS: c_int = 0;
 /// `limitInputPixels` and `limitInputChannels`, as sharp has them.
 pub const MOST_PIXELS: i64 = 0x3FFF * 0x3FFF;
 const MOST_BANDS: i32 = 5;
+/// What sharp says of a picture with more pixels than that.
+pub const TOO_LARGE: &str = "Input image exceeds pixel limit";
 /// The longest side of a WebP picture.
 const LONGEST: i32 = 16_383;
 /// `TRIM_THRESHOLD`
@@ -125,6 +130,7 @@ api! {
     vips_area_unref: fn(*mut c_void);
     vips_webpsave_buffer: fn(Object, *mut *mut c_void, *mut usize, ...) -> c_int;
     vips_jpegsave_buffer: fn(Object, *mut *mut c_void, *mut usize, ...) -> c_int;
+    vips_pngsave_buffer: fn(Object, *mut *mut c_void, *mut usize, ...) -> c_int;
     vips_image_write_to_memory: fn(Object, *mut usize) -> *mut c_void;
     g_object_unref: fn(*mut c_void);
     g_free: fn(*mut c_void);
@@ -155,7 +161,10 @@ pub enum Output {
     },
     Jpeg {
         quality: i32,
+        /// Keeps the colors of every pixel, which takes more room.
+        whole: bool,
     },
+    Png,
 }
 
 /// One pipeline of sharp.
@@ -168,6 +177,8 @@ pub struct Asked {
     /// Puts it on a ground of this color where it lets something through. For eight bits to a band.
     pub flatten: Option<[f64; 3]>,
     pub ensure_alpha: bool,
+    /// Ends in the colors of the sRGB profile, also where it was worked on in wider ones.
+    pub profiled: bool,
     /// No wider and no higher than this, and never made larger.
     pub width: Option<i32>,
     pub height: Option<i32>,
@@ -186,9 +197,10 @@ impl Drop for Image<'_> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
     Jpeg,
+    Png,
     Webp,
     Svg,
     Tiff,
@@ -203,6 +215,7 @@ impl Kind {
         let names = [
             ("Jpeg", Self::Jpeg),
             ("Uhdr", Self::Jpeg),
+            ("Png", Self::Png),
             ("Webp", Self::Webp),
             ("Svg", Self::Svg),
             ("Tiff", Self::Tiff),
@@ -272,6 +285,12 @@ impl Api {
         Ok((image.width(), image.height()))
     }
 
+    /// The same, and what its bytes are.
+    pub fn header(&self, body: &[u8]) -> Result<(Kind, i32, i32), String> {
+        let (image, kind) = self.input(Input::Encoded(body))?;
+        Ok((kind, image.width(), image.height()))
+    }
+
     pub fn run(&self, input: Input<'_>, asked: &Asked, output: Output) -> Result<Pixels, String> {
         let made = self.piped(input, asked, output);
         unsafe { (self.vips_error_clear)() };
@@ -313,7 +332,7 @@ impl Api {
             }
         };
         if i64::from(image.width()) * i64::from(image.height()) > self.most_pixels {
-            return Err("Input image exceeds pixel limit".into());
+            return Err(TOO_LARGE.into());
         }
         if image.bands() > MOST_BANDS {
             return Err("Input image exceeds channel limit".into());
@@ -490,6 +509,7 @@ impl Api {
             }
         }
         let shrink = image.shrink(height, bounds);
+        let worked_in = image.working_space();
         image = image.in_working_space()?;
         if let Some(ground) = asked.flatten
             && image.has_alpha()
@@ -513,6 +533,9 @@ impl Api {
             image = image.then(|of, out| unsafe {
                 (self.vips_colourspace)(of, out, SRGB, from, space, END)
             })?;
+        }
+        if asked.profiled {
+            image = image.in_profile_of(worked_in);
         }
         image = image.copy()?;
         unsafe { (self.vips_image_set_int)(image.at, c"loop".as_ptr(), 1) };
@@ -623,11 +646,42 @@ impl<'a> Image<'a> {
         (by.min(across), by.min(down))
     }
 
+    /// The profile a picture is worked on in, which for sixteen bits to a band is a wider one.
+    fn working_space(&self) -> &'static CStr {
+        if self.space() == RGB16 {
+            c"p3"
+        } else {
+            c"srgb"
+        }
+    }
+
+    /// From the profile it was worked on in to sRGB. One that cannot be used is as none.
+    fn in_profile_of(self, worked_in: &CStr) -> Self {
+        let transform = self.api.vips_icc_transform;
+        let made = self.then(|of, out| unsafe {
+            transform(
+                of,
+                out,
+                c"srgb".as_ptr(),
+                c"input_profile".as_ptr(),
+                worked_in.as_ptr(),
+                c"embedded".as_ptr(),
+                YES,
+                c"depth".as_ptr(),
+                8 as c_int,
+                c"intent".as_ptr(),
+                PERCEPTUAL,
+                END,
+            )
+        });
+        made.unwrap_or(self)
+    }
+
     /// The colors its own profile gives it, or those of ink in the colors of a screen.
     fn in_working_space(self) -> Result<Self, String> {
         let space = self.space();
         let is_deep = space == RGB16;
-        let to = if is_deep { c"p3" } else { c"srgb" }.as_ptr();
+        let to = self.working_space().as_ptr();
         let intent = c"intent".as_ptr();
         let transform = self.api.vips_icc_transform;
         if self.has(c"icc-profile-data") && ![LABS, GREY16].contains(&space) {
@@ -847,7 +901,7 @@ impl<'a> Image<'a> {
                     data,
                 }
             }
-            Output::Jpeg { quality } => {
+            Output::Jpeg { quality, whole } => {
                 let mut data = null_mut();
                 let code = unsafe {
                     (self.api.vips_jpegsave_buffer)(
@@ -861,7 +915,7 @@ impl<'a> Image<'a> {
                         c"interlace".as_ptr(),
                         NO,
                         c"subsample_mode".as_ptr(),
-                        SUBSAMPLED,
+                        if whole { WHOLE } else { SUBSAMPLED },
                         c"trellis_quant".as_ptr(),
                         NO,
                         c"quant_table".as_ptr(),
@@ -872,6 +926,42 @@ impl<'a> Image<'a> {
                         NO,
                         c"optimize_coding".as_ptr(),
                         YES,
+                        END,
+                    )
+                };
+                if code != 0 {
+                    return Err(self.api.error());
+                }
+                Made {
+                    api: self.api,
+                    data,
+                }
+            }
+            Output::Png => {
+                let mut data = null_mut();
+                let code = unsafe {
+                    (self.api.vips_pngsave_buffer)(
+                        self.at,
+                        &raw mut data,
+                        &raw mut len,
+                        c"keep".as_ptr(),
+                        NO,
+                        c"interlace".as_ptr(),
+                        NO,
+                        c"compression".as_ptr(),
+                        9 as c_int,
+                        c"filter".as_ptr(),
+                        UNFILTERED,
+                        c"palette".as_ptr(),
+                        NO,
+                        c"Q".as_ptr(),
+                        100 as c_int,
+                        c"effort".as_ptr(),
+                        7 as c_int,
+                        c"bitdepth".as_ptr(),
+                        8 as c_int,
+                        c"dither".as_ptr(),
+                        1.0_f64,
                         END,
                     )
                 };

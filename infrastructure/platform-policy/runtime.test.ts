@@ -11,10 +11,11 @@ import type {
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { getEventCommitMetadata, runWithEventCommitMetadata } from "@chase-sets/event-core/consistency";
+import { createEventStoreError } from "@chase-sets/event-core/event-store";
+import { carryPgCommitOutcome, isPgCommitOutcomeUnknown, withPgTransaction } from "@chase-sets/event-core-postgres";
 import { createPolicyCache } from "./cache";
 import { gracePeriodPolicy } from "./examples/grace-period-policy";
 import { buildPolicyDocumentProjectionHandlers } from "./projection";
-import { createPolicyDocumentUnlessStored } from "./replacement";
 import { createPolicyRuntime } from "./runtime";
 import { definePolicy } from "./define-policy";
 
@@ -528,6 +529,75 @@ const activeWindow = {
 
 const createParams = { value: { graceDays: 5 }, ...activeWindow, actorUserId: "usr_admin" };
 
+/** Stores every append and loses its answer, as when the connection ends at COMMIT. The store calls that a conflict. */
+function losingAnswers(eventStore: EventStore) {
+  const appendToStreams = vi.fn<NonNullable<EventStore["appendToStreams"]>>(async (inputs) => {
+    await eventStore.appendToStreams!(inputs);
+    const lost = await withPgTransaction(
+      {
+        connect: async () => ({
+          query: async (sql: string) => {
+            if (sql === "COMMIT") throw new Error("Connection terminated unexpectedly");
+            return { rows: [] };
+          },
+          release: () => {},
+        }),
+      },
+      async () => null,
+    ).catch((error: unknown) => error);
+    throw carryPgCommitOutcome(lost, createEventStoreError("concurrency_conflict", "Retryable Postgres conflict."));
+  });
+  return { eventStore: { ...eventStore, appendToStreams } satisfies EventStore as EventStore, appendToStreams };
+}
+
+describe("a policy change whose COMMIT got no answer", () => {
+  it.each(["inactive", "active"] as const)("is sent once and stays unknown for a new %s document", async (status) => {
+    const { eventStore, allEvents } = createInMemoryEventStore();
+    const losing = losingAnswers(eventStore);
+    const runtime = createPolicyRuntime({ eventStore: losing.eventStore, db: createFakePolicyDb().db });
+
+    await expect(
+      runtime.createPolicyDocument(gracePeriodPolicy, { ...createParams, status }, context),
+    ).rejects.toSatisfy(isPgCommitOutcomeUnknown);
+
+    expect(losing.appendToStreams).toHaveBeenCalledTimes(1);
+    expect(allEvents).toHaveLength(1);
+  });
+
+  it("stays unknown for a revision in force", async () => {
+    const { eventStore } = createInMemoryEventStore();
+    const { db } = createFakePolicyDb();
+    const { documentId } = await createPolicyRuntime({ eventStore, db }).createPolicyDocument(
+      gracePeriodPolicy,
+      createParams,
+      context,
+    );
+    await projectAll(eventStore, db);
+    const runtime = createPolicyRuntime({ eventStore: losingAnswers(eventStore).eventStore, db });
+
+    await expect(
+      runtime.revisePolicyDocument(
+        gracePeriodPolicy,
+        documentId,
+        { ...createParams, value: { graceDays: 6 } },
+        context,
+      ),
+    ).rejects.toSatisfy(isPgCommitOutcomeUnknown);
+  });
+
+  it("is settled by the stored events for a policy's first document", async () => {
+    const { eventStore, allEvents } = createInMemoryEventStore();
+    const runtime = createPolicyRuntime({
+      eventStore: losingAnswers(eventStore).eventStore,
+      db: createFakePolicyDb().db,
+    });
+    const { status: _status, ...first } = createParams;
+
+    await expect(runtime.createFirstPolicyDocument(gracePeriodPolicy, first, context)).resolves.toBeUndefined();
+    expect(allEvents).toHaveLength(1);
+  });
+});
+
 function revisedEvent(documentId: string, graceDays: number) {
   return {
     eventType: "platform-policy.document.revised",
@@ -927,19 +997,106 @@ describe("caller-chosen policy document creation", () => {
   });
 });
 
-describe("seeding a policy", () => {
-  it("leaves alone a policy another pass has just stored, and reports any other refusal", async () => {
+describe("the first policy document", () => {
+  const firstParams = {
+    value: { graceDays: 1 },
+    effectiveFrom: "2026-01-01T00:00:00.000Z",
+    effectiveUntil: null,
+    actorUserId: "usr_bootstrap",
+  };
+  const storeAnotherPolicy = (eventStore: EventStore, documentId: string) =>
+    createPolicyRuntime({ eventStore, db: createFakePolicyDb().db }).createPolicyDocumentWithId(
+      syntheticConsentPolicy,
+      documentId,
+      { ...createParams, value: { version: "v1" } },
+      context,
+    );
+  const stored = (events: readonly StoredEvent[]) =>
+    events.map(({ eventType, payload }) => [eventType.split(".").at(-1), payload]);
+
+  it("goes in force when the policy never had one, and only once", async () => {
+    const { eventStore, allEvents } = createInMemoryEventStore();
+    const { db, queryLog } = createFakePolicyDb();
+    await storeAnotherPolicy(eventStore, "pol_another_policy");
+    const runtime = createPolicyRuntime({ eventStore, db });
+
+    await runtime.createFirstPolicyDocument(gracePeriodPolicy, firstParams, context);
+    await runtime.createFirstPolicyDocument(gracePeriodPolicy, firstParams, context);
+
+    expect(stored(allEvents.slice(1))).toEqual([
+      [
+        "created",
+        expect.objectContaining({ policyKey: gracePeriodPolicy.policyKey, ...firstParams, status: "active" }),
+      ],
+    ]);
+    expect(queryLog).toHaveLength(0);
+  });
+
+  it.each(["active", "inactive"] as const)(
+    "is left out when the events hold an %s one that the read model does not show",
+    async (status) => {
+      const { eventStore, allEvents } = createInMemoryEventStore();
+      const runtime = createPolicyRuntime({ eventStore, db: createFakePolicyDb().db });
+      // Stored under a random id, as an earlier release did, behind a page of other policies.
+      for (let other = 0; other < 500; other += 1) {
+        await storeAnotherPolicy(eventStore, `pol_other_${other}`);
+      }
+      await runtime.createPolicyDocumentWithId(gracePeriodPolicy, "pol_random", { ...createParams, status }, context);
+
+      await runtime.createFirstPolicyDocument(gracePeriodPolicy, firstParams, context);
+
+      expect(allEvents).toHaveLength(501);
+    },
+  );
+
+  it.each([
+    ["active", false],
+    ["active", true],
+    ["inactive", false],
+    ["inactive", true],
+  ] as const)("gives way to an %s one stored after the events were read (shown: %s)", async (status, shown) => {
     const { eventStore, allEvents } = createInMemoryEventStore();
     const { db } = createFakePolicyDb();
-    const seed = (runtime: ReturnType<typeof createPolicyRuntime>, params = createParams) =>
-      createPolicyDocumentUnlessStored(runtime, gracePeriodPolicy, params, context);
+    let raced = false;
+    const racingStore: EventStore = {
+      ...eventStore,
+      readAll: async (input) => {
+        const events = await eventStore.readAll(input);
+        if (raced) return events;
+        raced = true;
+        await createPolicyRuntime({ eventStore, db }).createPolicyDocument(
+          gracePeriodPolicy,
+          { ...createParams, status },
+          context,
+        );
+        if (shown) await projectAll(eventStore, db);
+        return events;
+      },
+    };
 
-    await seed(createPolicyRuntime({ eventStore, db }));
-    await seed(createPolicyRuntime({ eventStore, db }));
-    expect(allEvents).toHaveLength(1);
+    await createPolicyRuntime({ eventStore: racingStore, db }).createFirstPolicyDocument(
+      gracePeriodPolicy,
+      firstParams,
+      context,
+    );
 
-    const covered = createFakePolicyDb({ overlappingDocumentId: "pol_existing" });
-    await expect(seed(createPolicyRuntime({ eventStore, db: covered.db }))).rejects.toThrow("already covers policy");
+    expect(stored(allEvents)).toEqual([["created", expect.objectContaining({ status, value: { graceDays: 5 } })]]);
+  });
+
+  it("reports a conflict that left the policy without a document", async () => {
+    const { eventStore, allEvents } = createInMemoryEventStore();
+    // What the store answers for a lock timeout or a cancelled statement too.
+    const conflict = Object.assign(new Error("lock timeout"), { code: "concurrency_conflict" });
+    const refusingStore: EventStore = { ...eventStore, appendToStreams: () => Promise.reject(conflict) };
+
+    await expect(
+      createPolicyRuntime({ eventStore: refusingStore, db: createFakePolicyDb().db }).createFirstPolicyDocument(
+        gracePeriodPolicy,
+        firstParams,
+        context,
+      ),
+    ).rejects.toBe(conflict);
+    expect(allEvents).toHaveLength(0);
   });
 });
 

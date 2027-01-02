@@ -1,7 +1,7 @@
 //! The Catalog Item of a promotion: what its stream adds up to, and the commands of a plan.
 //! `features/catalog-items/domain/domain.ts`, by way of the native Catalog API's decisions.
 use super::{
-    Entry, Refusal,
+    By, Entry, Refusal,
     keys::{Key, Pair},
     list, text,
 };
@@ -15,7 +15,8 @@ use serde_json::{Value, json};
 use std::borrow::Cow;
 
 pub const STREAM: &str = "catalog.item-";
-const CREATED: &str = "catalog.catalog-item.created";
+pub const CREATED: &str = "catalog.catalog-item.created";
+pub const REVISED: &str = "catalog.catalog-item.metadata-revised";
 pub const FIELD_SET: &str = "catalog.catalog-item.field-value-set";
 pub const FALLBACK_SET: &str = "catalog.catalog-item.image-fallback-set";
 pub const IMAGES_SET: &str = "catalog.catalog-item.image-urls-set";
@@ -37,9 +38,26 @@ pub struct Written {
     /// Owned only where it was read of a stored plan, which is compared and never written.
     pub kind: Cow<'static, str>,
     pub payload: Value,
+    pub by: Option<By>,
 }
 
 impl Written {
+    pub fn new(kind: impl Into<Cow<'static, str>>, payload: Value) -> Self {
+        Self {
+            kind: kind.into(),
+            payload,
+            by: None,
+        }
+    }
+
+    /// The same, as someone wrote it.
+    pub fn by(self, by: By) -> Self {
+        Self {
+            by: Some(by),
+            ..self
+        }
+    }
+
     pub fn is(&self, stored: &Entry) -> bool {
         self.kind == stored.kind && super::alike(&self.payload, &stored.payload)
     }
@@ -49,7 +67,7 @@ impl Written {
         Entry {
             kind: self.kind.into_owned(),
             payload: self.payload,
-            corrects: None,
+            by: self.by,
             at: None,
         }
     }
@@ -142,10 +160,7 @@ impl Item {
     pub fn decide(&self, command: &Value) -> Result<Option<Written>, Refusal> {
         let written = decide(self.now.as_ref(), command);
         let written = written.map_err(|Refused(words)| Refusal::plain(words))?;
-        Ok(written.map(|(kind, payload)| Written {
-            kind: kind.into(),
-            payload,
-        }))
+        Ok(written.map(|(kind, payload)| Written::new(kind, payload)))
     }
 
     /// `RecordCatalogItemDisplayIdentity`: what readers are shown it as from now on.
@@ -155,23 +170,21 @@ impl Item {
             Some((key, kind, target)) => (trimmed(key), trimmed(kind), target.as_deref()),
             None => (None, None, None),
         };
-        Written {
-            kind: DISPLAY_RESOLVED.into(),
-            payload: json!({
-                "catalogItemId": self.id(),
-                "languageCode": identity.language,
-                "title": js::trim(&identity.title),
-                "subtitle": identity.subtitle,
-                "displayTemplateKey": key,
-                "displayTemplateTargetKind": kind,
-                "displayTemplateTargetId": target.and_then(trimmed),
-                "displayIdentityHash": identity.hash,
-                "resolverVersion": RESOLVER_VERSION,
-                "resolvedAt": at,
-                "resolutionStatus": identity.status,
-                "missingTokens": identity.missing,
-            }),
-        }
+        let payload = json!({
+            "catalogItemId": self.id(),
+            "languageCode": identity.language,
+            "title": js::trim(&identity.title),
+            "subtitle": identity.subtitle,
+            "displayTemplateKey": key,
+            "displayTemplateTargetKind": kind,
+            "displayTemplateTargetId": target.and_then(trimmed),
+            "displayIdentityHash": identity.hash,
+            "resolverVersion": RESOLVER_VERSION,
+            "resolvedAt": at,
+            "resolutionStatus": identity.status,
+            "missingTokens": identity.missing,
+        });
+        Written::new(DISPLAY_RESOLVED, payload)
     }
 
     /// What each of these commands writes when they follow one another.
@@ -183,10 +196,16 @@ impl Item {
     /// What this command writes, which the item then holds.
     pub fn take(&mut self, command: &Value) -> Result<Option<Written>, Refusal> {
         let written = self.decide(command)?;
-        if let Some(Written { kind, payload }) = &written {
-            *self = Self::of(Some(after(self.now.take(), kind, payload)?));
+        if let Some(written) = &written {
+            self.follow(written)?;
         }
         Ok(written)
+    }
+
+    /// The item once this is written.
+    pub fn follow(&mut self, Written { kind, payload, .. }: &Written) -> Result<(), Refusal> {
+        *self = Self::of(Some(after(self.now.take(), kind, payload)?));
+        Ok(())
     }
 }
 
@@ -358,7 +377,7 @@ pub mod tests {
         ended.push(Entry {
             kind: "catalog.catalog-item.draft-removed".into(),
             payload: json!({}),
-            corrects: None,
+            by: None,
             at: None,
         });
         let removed = Item::target("cat_1", &ended).unwrap();

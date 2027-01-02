@@ -13,7 +13,7 @@ fn entry(kind: &str, payload: Value) -> Entry {
     Entry {
         kind: kind.into(),
         payload,
-        corrects: None,
+        by: None,
         at: None,
     }
 }
@@ -48,10 +48,7 @@ fn evidence(history: &[Entry], planned: &[Entry], baseline: usize) -> Evidence {
         revisions: vec![revision(Some(named)), revision(None)],
         versions: vec![1, 2],
     };
-    let written = |entry: &Entry| Written {
-        kind: entry.kind.clone().into(),
-        payload: entry.payload.clone(),
-    };
+    let written = |entry: &Entry| Written::new(entry.kind.clone(), entry.payload.clone());
     let binding = Binding {
         key: Key::Product(Pair {
             provider: "p".into(),

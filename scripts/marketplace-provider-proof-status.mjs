@@ -209,6 +209,8 @@ async function queryFulfillmentStatus(databaseUrl, ClientCtor) {
                  COUNT(*)::int AS count,
                  MAX(received_at) AS latest_received_at
           FROM fulfillment_postage_provider_events
+          -- A decision the reconciliation read itself is no callback.
+          WHERE provider_event_id NOT LIKE 'refund-check:%'
           GROUP BY provider_name, provider_mode, event_kind
           ORDER BY provider_name, provider_mode, event_kind
         `),

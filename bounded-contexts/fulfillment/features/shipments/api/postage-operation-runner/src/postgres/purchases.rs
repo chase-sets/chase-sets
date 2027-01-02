@@ -10,7 +10,7 @@ use crate::{
 };
 use chase_sets_easypost::{EasyPost, Mode, RefundStatus, Sold};
 use chase_sets_projection_runner::{
-    js,
+    js, notes,
     postgres::{
         Audit, Endpoint, Error, Handler,
         append::{Context, Decided, now},
@@ -719,7 +719,7 @@ async fn pay(
                             handler,
                             is_from_payments: false,
                         };
-                        let warn = |line: &str| eprintln!("{line}");
+                        let warn = |line: &str| notes::warn(line);
                         let rule = Rule::asked(&mut asking, funds.seller, &at, &asked, warn);
                         funds.settle(&wallet, label, &at, &rule.await)
                     }

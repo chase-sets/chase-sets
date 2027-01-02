@@ -9,6 +9,19 @@ import { fileURLToPath } from "node:url";
 
 const FLOWS = ["guest", "account"];
 
+function noBuyableItem(env) {
+  const search = env.GUEST_BUY_NOW_PROBE_SEARCH_QUERY
+    ? `the search "${env.GUEST_BUY_NOW_PROBE_SEARCH_QUERY}"`
+    : "the probe's search";
+  return (
+    `Nothing can be bought on staging for ${search}. This points to the test data and is not by itself a sign of a ` +
+    "broken release. If a matching listing is sold out, its seller has to set a new quantity. " +
+    "platform-staging-representative-commerce-state.yml makes listings for recently changed items that have none; " +
+    "it does not put a sold-out listing back on sale. Then dispatch Platform Deploy for main or wait for the next " +
+    "merge. If staging does have a matching listing for sale, look at the projections of Discovery and of Ordering's supply."
+  );
+}
+
 function runProbe(args, { cwd }) {
   const result = spawnSync("pnpm", ["run", "guest-buy-now:freshness-probe", "--", ...args], { cwd, stdio: "inherit" });
   return result.error?.code ?? result.status ?? result.signal;
@@ -75,6 +88,7 @@ export function runStagingBuyNowProbes(env, { root, probe = runProbe, now = () =
   });
 
   const failed = results.some(({ exit, decision }) => exit !== 0 || decision === "abort");
+  const soldOut = results.some(({ failureReason }) => failureReason === "no-buyable-item") ? noBuyableItem(env) : null;
   const warned = !failed && results.some(({ decision }) => decision === "warn");
   const outputs = {
     started_at: startedAt,
@@ -102,6 +116,7 @@ export function runStagingBuyNowProbes(env, { root, probe = runProbe, now = () =
       ),
       "",
       "How to read this: docs/runbooks/guest-buy-now-freshness-probe.md.",
+      ...(soldOut ? ["", `**${soldOut}**`] : []),
       ...(warned
         ? [
             "",
@@ -115,6 +130,7 @@ export function runStagingBuyNowProbes(env, { root, probe = runProbe, now = () =
   if (failed) {
     const exits = results.map(({ flow, exit }) => `${flow} exit ${exit}`).join(", ");
     io.stderr.write(`Staging Buy Now freshness probes stopped the release (${exits}).\n`);
+    if (soldOut) io.stderr.write(`${soldOut}\n`);
     return 1;
   }
   return 0;

@@ -33,6 +33,7 @@ import { resolvePlatformInternalAuthSecret } from "@chase-sets/platform-runtime/
 import { createRuntimeLifecycleRegistry } from "@chase-sets/platform-runtime/runtime-lifecycle";
 import { createPostgresWorkSignalStore } from "@chase-sets/platform-runtime/work-signal-store";
 import {
+  createUcpProfileKeyResolver,
   createUcpProfileResolver,
   publicUcpBusinessSigningKeys,
   type UcpBusinessSigningKeySet,
@@ -46,12 +47,14 @@ import { createStripeConnectMoneyMovementGateway, type StripeConnectAccountsApi 
 import { createStripePaymentProcessorGateway } from "@chase-sets/stripe-payments";
 import { buildPlatformApiApp, createOfferLifecycleAdmission, createPlatformApiHost } from "../../src/app";
 import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, type PlatformApiContextName } from "../../src/config";
+import { openPlatformSupportEvidenceCanonicalizer } from "../../src/bootstrap-storage";
 import { closePlatformApiPools, createPlatformApiRuntimePools } from "../../src/database-pools";
 import type { CallsKept } from "./agent-call-logs";
 import { askACompany, companies, isOfACompany, startCompanies } from "./companies";
 import type { ParityConfig } from "./config";
-import type { ContextUrls, Databases } from "./databases";
-import { pictureSettings, pictureStorage } from "./pictures";
+import type { ContextUrls, Databases, Side } from "./databases";
+import type { EbayPorts } from "./ebay-notices";
+import { evidenceStorage, pictureSettings, pictureStorage } from "./pictures";
 import { keys } from "./stripe";
 import { embeddingWaitMs, voyageKey, type Voyage } from "./voyage";
 import { emailWebhooks, startSns, twilioToken } from "./webhook-providers";
@@ -76,6 +79,8 @@ Object.assign(process.env, consentSettings);
 
 /** What a proxy says the public site is called. */
 export const proxiedHost = "shop.example.test";
+/** What a proxy says that agents called. */
+export const agentsHost = "shop.example";
 /** Where the TypeScript API that answers a request listens. */
 const answering = new AsyncLocalStorage<number>();
 const beyond = globalThis.fetch;
@@ -97,7 +102,7 @@ globalThis.fetch = async (input, init) => {
     });
     return new Response(body, { status });
   }
-  const isOurs = url.host === publicHost || url.host === proxiedHost;
+  const isOurs = [publicHost, proxiedHost, agentsHost].includes(url.host);
   if (port === undefined || !isOurs || input instanceof Request) return beyond(input, init);
   // A page over TLS has the API ask itself over TLS too.
   url.protocol = "http:";
@@ -147,6 +152,13 @@ type CarrierPorts = Readonly<{
 /** Whose logins are taken besides Google's, and the workspaces whose people the admin site is for. */
 export type Logins = Readonly<{ facebook?: true; workspaces?: readonly string[] }>;
 
+let drawing: ReturnType<typeof openPlatformSupportEvidenceCanonicalizer> | undefined;
+/** Draws evidence as in production. It is opened once somebody sends a picture, which takes a while. */
+const canonicalizer = {
+  canonicalize: async (input: Parameters<Awaited<NonNullable<typeof drawing>>["canonicalize"]>[0]) =>
+    (await (drawing ??= openPlatformSupportEvidenceCanonicalizer(true))).canonicalize(input),
+};
+
 /**
  * The TypeScript API as `main.ts` composes it, on these databases, without its background work. `control`
  * is the context in whose database the control tables are, for a test that has them. `stripe` is where a
@@ -162,6 +174,11 @@ export function composeTypeScriptApi(
   registrationAdmission?: Admission,
   logins: Logins = {},
   carrier?: CarrierPorts,
+  ebay?: EbayPorts,
+  /** Whose pictures of support cases it keeps. */
+  evidence: Side = "typescript",
+  /** What it is told of the secret of the connector's drill, which only staging's is. */
+  drill?: string,
 ) {
   const runtimePools = createPlatformApiRuntimePools({
     runtimeProfile: "public",
@@ -225,6 +242,9 @@ export function composeTypeScriptApi(
       listingPhotoDelivery: delivery,
       listingPhotoStorage: { ...pictureStorage(photos), publicDelivery: delivery },
       returnIntakeEvidenceStorage: pictureStorage(),
+      returnIntakeEvidenceCanonicalizer: canonicalizer,
+      supportEvidenceAttachmentStorage: evidenceStorage(evidence),
+      supportEvidenceCanonicalizer: canonicalizer,
       ...createDiscoverySearchHostPorts({ apiKey: embeddingKey, queryTimeoutMs: embeddingWaitMs }),
       socialLoginProviders: [
         createGoogleSocialLoginProvider(companies.google),
@@ -232,6 +252,7 @@ export function composeTypeScriptApi(
       ],
       ...(logins.workspaces ? { adminGoogleWorkspaceSso: { allowedHostedDomains: logins.workspaces } } : {}),
       registrationAdmission,
+      stagingPersonaMagicLinkVerifierSha256: drill,
       pendingRegistrationLocks: pendingRegistrationLocks ?? undefined,
       emailWebhookGateway: emailWebhooks,
       mobileMessageWebhookGateway: createTwilioMessagingWebhookGateway({ authToken: twilioToken }),
@@ -240,6 +261,7 @@ export function composeTypeScriptApi(
         ...(urls.control ? { db: pools.control } : {}),
       }),
       ...(carrier ? { ...carrier, addressVerificationProvider: carrier.postageLabelProvider } : {}),
+      ...ebay,
     },
   });
   // As the worker does, a tail without an event for the group is saved at once. What only the native
@@ -267,7 +289,6 @@ export async function startTypeScriptApi(
   hasMarketplace: boolean,
   /** The context in whose database the control tables are, for a test that has them. */
   control?: PlatformApiContextName,
-  projectionInlineApplyEnabled = false,
   checkoutClosed = false,
   realtimeStreamLimiter?: RealtimeStreamLimiter,
   embeddingKey?: string,
@@ -278,6 +299,10 @@ export async function startTypeScriptApi(
   /** Where it keeps what agents called. */
   callsKept?: CallsKept,
   carrier?: CarrierPorts,
+  /** What it has of eBay, whose notices it then takes. */
+  ebay?: EbayPorts,
+  evidence?: Side,
+  drill?: string,
 ) {
   const { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
     urls,
@@ -288,18 +313,32 @@ export async function startTypeScriptApi(
     registrationAdmission,
     logins,
     carrier,
+    ebay,
+    evidence,
+    drill,
   );
   // As `main.ts` does before it takes requests.
   if (hasMarketplace) await runtime.initializeListingAuthority();
+  const profileResolver = urls.control ? createUcpProfileResolver({ db: pools.control }) : undefined;
+  const agentGrantRateLimiter = createAgentGrantRateLimiter();
+  const toolCallLimiter =
+    callsKept && realtimeStreamLimiter ? createMcpToolCallLimiterFromRealtime(realtimeStreamLimiter) : undefined;
   const app = buildPlatformApiApp(runtime, {
     controlPlane,
-    projectionInlineApplyEnabled,
     realtimeStreamLimiter,
     // Without one a stream does not wait between two of its reads.
     realtimeObserver: { wakeWaitEnded: () => undefined },
     ucp: {
       businessSigningKeys: signingKeys,
-      ...(urls.control ? { profileResolver: createUcpProfileResolver({ db: pools.control }) } : {}),
+      ...(profileResolver ? { profileResolver } : {}),
+      ...(callsKept && profileResolver
+        ? {
+            idempotencyStore: callsKept.checkoutsKept,
+            signatureVerification: { keyResolver: createUcpProfileKeyResolver(profileResolver) },
+            agentGrantRateLimiter,
+            mcpToolCallLimiter: toolCallLimiter,
+          }
+        : {}),
     },
     // As `main.ts` reads them from the files.
     widgetResources: (uri) => widgets.find((one) => one.uri === uri && one.html.trim())?.html,
@@ -315,12 +354,12 @@ export async function startTypeScriptApi(
           ],
         }
       : {}),
-    ...(callsKept && realtimeStreamLimiter
+    ...(callsKept && toolCallLimiter
       ? {
           mcp: {
             ...callsKept,
-            toolCallLimiter: createMcpToolCallLimiterFromRealtime(realtimeStreamLimiter),
-            agentGrantRateLimiter: createAgentGrantRateLimiter(),
+            toolCallLimiter,
+            agentGrantRateLimiter,
           },
         }
       : {}),
@@ -489,7 +528,12 @@ export async function nativeHosts(
     child.stdout.on("data", record);
     child.stderr.on("data", record);
     const ended = new Promise<void>((resolve) => {
-      child.once("exit", () => resolve());
+      child.once("exit", (code, signal) => {
+        // Nobody stopped it, so what it said last is the only trace of why.
+        if (running.has(host))
+          console.error(`the native host ended by itself (${signal ?? code}): ${host.log().slice(-3_000)}`);
+        resolve();
+      });
       child.once("error", (error) => {
         record(Buffer.from(String(error)));
         resolve();

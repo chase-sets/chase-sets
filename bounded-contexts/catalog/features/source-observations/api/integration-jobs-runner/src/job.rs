@@ -61,6 +61,56 @@ impl Scope {
     }
 }
 
+/// What an import is planned to ask of a provider that says so: `ProviderUsageEstimate`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Estimate {
+    pub strategy: &'static str,
+    /// None where nobody has counted it yet.
+    pub requests: Option<u64>,
+    pub reason: Option<String>,
+    pub page_size: Option<u64>,
+    pub fields: Vec<&'static str>,
+    /// Why records are asked for one by one.
+    pub fallback: Option<&'static str>,
+    /// What is known of the account: whether it was checked, its credits, and what to mind of them.
+    pub check: String,
+    pub credits: Option<String>,
+    pub degraded: Option<String>,
+}
+
+/// The strategy that asks for all of a set together.
+pub const BULK: &str = "bulk-first";
+
+impl Estimate {
+    /// `providerUsageEvidenceFromImportPlan`, for an import whose records came from so many
+    /// addresses.
+    pub fn evidence(&self, unit: &str, addresses: usize) -> Value {
+        let actual = (addresses > 0).then_some(addresses);
+        let is_bulk = self.strategy == BULK;
+        json!({
+            "unitKey": unit,
+            "requestStrategy": self.strategy,
+            "estimateState": match self.requests {
+                Some(_) => "estimated",
+                None => "estimate-unavailable",
+            },
+            "estimatedRequestCount": self.requests,
+            "estimateReason": self.reason,
+            "actualRequestCount": actual,
+            "pageCount": actual.filter(|_| is_bulk),
+            "cacheHitCount": null,
+            "cacheMissCount": null,
+            "usageCheckState": self.check,
+            "creditDiagnostic": self.credits,
+            "degradedDiagnostic": self.degraded,
+            "bulkFirstConfirmed": actual.map(|_| is_bulk && self.fallback.is_none()),
+            "perRecordFallbackReason": self.fallback,
+            "selectedFields": self.fields,
+            "pageSize": self.page_size,
+        })
+    }
+}
+
 /// How one set of a job ended: `SourceObservationIntegrationJobOutcome`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Outcome {
@@ -78,7 +128,8 @@ impl Outcome {
         }
     }
 
-    pub fn value(&self, provider: &str, language: &str, target: &str) -> Value {
+    /// `evidence` is what its provider was asked, if that one says what a question costs.
+    pub fn value(&self, [provider, language, target]: [&str; 3], evidence: Option<Value>) -> Value {
         json!({
             "providerKey": provider,
             "languageCode": language,
@@ -87,8 +138,7 @@ impl Outcome {
             "observed": self.observed,
             "reapplied": 0,
             "reason": self.reason,
-            // Of a provider that says what a question costs.
-            "providerUsageEvidence": null,
+            "providerUsageEvidence": evidence,
         })
     }
 }

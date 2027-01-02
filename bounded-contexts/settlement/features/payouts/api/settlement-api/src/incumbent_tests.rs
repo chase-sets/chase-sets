@@ -18,6 +18,12 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 const API: &str = include_str!("../../../../../api.ts");
+const WALLET_AGENTS: &str = include_str!("../../../../wallets/api/mcp.ts");
+const PAYOUT_AGENTS: &str = include_str!("../../mcp.ts");
+const SETUP_AGENTS: &str = include_str!("../../../../payout-readiness/api/mcp.ts");
+const COMMAND_KEY: &str = include_str!("../../../../../../../contracts/primitives/command-key.ts");
+const HOLD_AGENTS: &str =
+    include_str!("../../../../wallets/api/support-hold-operator-release-mcp.ts");
 const WALLET_ROUTES: &str = include_str!("../../../../wallets/api/route.ts");
 const WALLET_RUNTIME: &str = include_str!("../../../../wallets/api/runtime.ts");
 const SPEND_WAIT: &str = include_str!("../../../../wallets/api/prepaid-spend-wait.ts");
@@ -104,6 +110,8 @@ const PAYOUT_POLICY: &str = include_str!("../../../domain/payout-policy.ts");
 const CLEARANCE_POLICY: &str = include_str!("../../../../wallets/domain/clearance-policy.ts");
 const PROOF: &str = include_str!("../../../../wallets/domain/staging-proof-credit.ts");
 const PROOF_GUARD: &str = include_str!("../../../../wallets/api/staging-proof-policy.ts");
+const LABELS: &str =
+    include_str!("../../../../wallets/integrations/fulfillment-source/label-postage-policy.ts");
 const SEED: &str = include_str!("../../../../../support/runtime-support/seed.ts");
 const SERVICES: &str = include_str!("../../../../../support/runtime-support/services.ts");
 const DURABLE_JOBS: &str =
@@ -148,6 +156,84 @@ fn the_typescript_is_the_one_this_follows() {
             0xda25_715b_bc45_86dc,
         ),
         (
+            WALLET_AGENTS,
+            "function readRequiredString(",
+            "",
+            0xf189_691f_1b08_a3c0,
+        ),
+        (
+            PAYOUT_AGENTS,
+            "function readRequiredString(",
+            "\nfunction payoutResourceUri(",
+            0x7adf_8408_4f60_681e,
+        ),
+        (
+            PAYOUT_AGENTS,
+            "  const listPayouts: McpToolHandler",
+            "\n  const requestPayout: McpToolHandler",
+            0x6cf8_a79d_ae84_c7c3,
+        ),
+        (
+            PAYOUT_AGENTS,
+            "  const readPayoutResource: McpResourceHandler",
+            "",
+            0x5fdf_7669_fdc1_23b2,
+        ),
+        (
+            PAYOUT_AGENTS,
+            "function rejectDryRun(",
+            "\n}\n",
+            0xa2a9_2b4e_5670_e45a,
+        ),
+        (
+            PAYOUT_AGENTS,
+            "function payoutResourceUri(",
+            "\nexport function createSettlementPayoutMcpHandlers(",
+            0x7dc3_8f58_5301_789a,
+        ),
+        (
+            PAYOUT_AGENTS,
+            "  const requestPayout: McpToolHandler",
+            "\n  const readPayoutResource: McpResourceHandler",
+            0x8007_3222_cd94_d670,
+        ),
+        (
+            SETUP_AGENTS,
+            "function rejectDryRun(",
+            "",
+            0x2f4e_6e01_a0a3_e3a9,
+        ),
+        (
+            COMMAND_KEY,
+            "export const COMMAND_KEY_MAX_LENGTH",
+            "",
+            0x5f95_0a37_38a3_e36e,
+        ),
+        (
+            READINESS_RUNTIME,
+            "function hostedSetupKey(",
+            "\n}\n",
+            0x21fc_17ce_e961_28c7,
+        ),
+        (
+            READINESS_RUNTIME,
+            "    async createHostedPayoutSetupLink(",
+            "\n    async createPayoutAccountManagementSession(",
+            0x5d6a_134c_df7c_9e0a,
+        ),
+        (
+            STRIPE,
+            "    async createPayoutSetupLink(",
+            "\n    },\n",
+            0x3af1_25bf_9b38_3301,
+        ),
+        (
+            HOLD_AGENTS,
+            "function readRequiredString(",
+            "",
+            0x9c44_3f06_7dca_37a1,
+        ),
+        (
             SEED,
             "function createSeedContext(): EventStoreContext {",
             "\n}\n",
@@ -157,19 +243,13 @@ fn the_typescript_is_the_one_this_follows() {
             SEED,
             "async function reconcileCriticalSettlementPolicies(",
             "\n}\n",
-            0xd7e9_c592_f7c2_5862,
+            0x5695_cb46_c5e3_f543,
         ),
         (
             SEED,
-            "async function seedSettlementPolicyDocumentIfMissing<Value>(",
+            "async function seedFirstSettlementPolicyDocument<Value>(",
             "\n}\n",
-            0xa040_09dc_8e28_eff4,
-        ),
-        (
-            SEED,
-            "async function policyDocumentExists(",
-            "\n}\n",
-            0x952a_9996_e377_5ec6,
+            0xca11_0f78_8122_dc87,
         ),
         (
             PAYOUT_POLICY,
@@ -434,13 +514,13 @@ fn the_typescript_is_the_one_this_follows() {
             CLEARANCE_ROUTES,
             "app.post(\"/\", async (c) => {",
             "\n  });\n",
-            0xd365_955f_cc0e_2248,
+            0xfb11_c2c1_cd27_4861,
         ),
         (
             CLEARANCE_ROUTES,
             "app.put(\"/:id\", async (c) => {",
             "\n  });\n",
-            0x3f88_afce_515b_89d7,
+            0xb255_1d20_804e_fc0e,
         ),
         (
             BOUNDS_ROUTES,
@@ -476,13 +556,13 @@ fn the_typescript_is_the_one_this_follows() {
             BOUNDS_ROUTES,
             "app.post(\"/\", async (c) => {",
             "\n  });\n",
-            0xac66_b149_a76e_01fb,
+            0x8419_b3f9_5afc_3802,
         ),
         (
             BOUNDS_ROUTES,
             "app.put(\"/:id\", async (c) => {",
             "\n  });\n",
-            0x87a2_cddf_3fab_8d74,
+            0xc5f9_9148_af66_0bad,
         ),
         (
             CLEARANCE_POLICY,
@@ -691,7 +771,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             PAYOUT_LIFECYCLE,
             "    async previewPayoutRequest(",
-            "\n    async requestPayout(",
+            "\n    async markPayoutInTransit(",
             0x7df8_d42b_0785_940e,
         ),
         (
@@ -704,31 +784,31 @@ fn the_typescript_is_the_one_this_follows() {
             PAYOUT_LIFECYCLE,
             "const MAX_PAYOUT_IDEMPOTENCY_KEY_LENGTH ",
             "\nfunction payoutReadinessIsStale(",
-            0xb121_6e1c_448c_1336,
+            0xd708_3706_8cbf_9271,
         ),
         (
             PAYOUT_LIFECYCLE,
-            "  async function replayReservedPayout(",
+            "  async function loadStoredPayout(",
             "\n  }\n",
-            0x9dff_2128_24c3_a8f1,
+            0x1a81_b102_62e2_2ef3,
         ),
         (
             PAYOUT_LIFECYCLE,
             "  async function commitPayoutRequest(",
             "\n  }\n",
-            0xde66_ad2a_a5b0_542e,
+            0x1e82_7824_ecf3_737a,
         ),
         (
             PAYOUT_LIFECYCLE,
-            "    async requestPayout(",
-            "\n    async markPayoutInTransit(",
-            0xb3e1_43c3_3439_e8ce,
+            "  async function makePayout(",
+            "\n  }\n",
+            0x74f2_e870_661f_b8bf,
         ),
         (
             PAYOUT_LIFECYCLE,
             "  const requestPayout: PayoutServices[",
             "\n  };\n",
-            0xf49a_1c33_edc6_23a5,
+            0x4cfb_83e9_bad7_bf28,
         ),
         (
             PAYOUT_COMMIT,
@@ -746,7 +826,7 @@ fn the_typescript_is_the_one_this_follows() {
             PAYOUT_LIFECYCLE,
             "  async function settleUnansweredAppend(",
             "\n  }\n",
-            0x102d_d402_762e_11c6,
+            0x6fbb_a289_46e5_2cc3,
         ),
         (
             PAYOUT_ROUTES,
@@ -800,7 +880,7 @@ fn the_typescript_is_the_one_this_follows() {
             WALLET_RUNTIME,
             "    async postEntry(params, context) {",
             "\n    },\n",
-            0xb460_678e_a20c_37e0,
+            0x0ab3_68c4_8916_b0e9,
         ),
         (
             PAYOUT_PRIMITIVES,
@@ -1552,7 +1632,7 @@ fn the_typescript_is_the_one_this_follows() {
             HOLD_ROUTES,
             "function refusal(",
             "\n}\n",
-            0x58af_3bd7_09ec_f7f8,
+            0x3ec7_8390_c2bc_e6f3,
         ),
         (
             SUPPORT_HOLD_ROUTES,
@@ -1631,6 +1711,12 @@ fn the_typescript_is_the_one_this_follows() {
             "    enqueue: async (input) => {",
             "\n    },\n",
             0x98e5_1529_830d_8456,
+        ),
+        (
+            LABELS,
+            "export async function activateMarketplaceLabelPostage(",
+            "\n}\n",
+            0x15bc_fae3_2ea0_b01b,
         ),
     ];
     let changed: Vec<String> = pins

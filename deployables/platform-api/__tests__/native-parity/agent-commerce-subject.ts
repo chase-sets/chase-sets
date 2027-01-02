@@ -58,13 +58,14 @@ const kept: readonly (readonly [address: string, profile: unknown, expires: stri
   [profiles.misshapen, { ucp: { version: UCP_VERSION } }, ago(-day)],
 ];
 
-const profileGrants = ["SELECT, INSERT, UPDATE, DELETE ON platform_ucp_agent_profiles"];
+export const profileGrants = ["SELECT, INSERT, UPDATE, DELETE ON platform_ucp_agent_profiles"];
 
-async function seedProfiles(control: PgQueryable) {
+/** `keys` is what those say they sign with that agents and people come from. */
+export async function seedProfiles(control: PgQueryable, keys?: Readonly<Record<string, readonly unknown[]>>) {
   for (const [profile_url, profile, expires_at] of kept)
     await insert(control, "platform_ucp_agent_profiles", {
       profile_url,
-      profile,
+      profile: { ...(profile as object), ...(keys?.[profile_url] && { keys: keys[profile_url] }) },
       fetched_at: ago(2 * day),
       expires_at,
       updated_at: ago(2 * day),
@@ -126,13 +127,26 @@ export async function seedPages(db: PgQueryable) {
     });
 }
 
+/** The mount has the address of each of these, and may read nothing where a subject does not say so. */
+const addresses = {
+  discovery: [],
+  ordering: [],
+  checkout: [],
+  "commercial-terms": [],
+  inventory: [],
+  marketplace: [],
+  pricing: [],
+  fulfillment: [],
+  settlement: [],
+  channels: [],
+};
+
 /** What agents read of the catalog is Discovery's, and what their platforms said is the platform's own. */
 export const agentCommerce: Subject = {
   ...discovery,
   mount: "agent-commerce",
-  others: [...discovery.others, "commercial-terms"],
-  // The mount has the address of every database, and may read nothing in those that say nothing of the catalog.
-  grants: { ordering: [], checkout: [], "commercial-terms": [], ...discovery.grants, control: profileGrants },
+  others: [...discovery.others, "commercial-terms", "pricing", "fulfillment", "settlement", "channels"],
+  grants: { ...addresses, ...discovery.grants, control: profileGrants },
   hasStreams: false,
   seed: async (urls) => {
     const fixture = await seedDiscovery(urls);
@@ -147,6 +161,9 @@ export const agentCommerce: Subject = {
   },
 };
 
+/** The same as tools, whose calls are counted in the platform's own database. */
+export const agentShopTools: Subject = { ...agentCommerce, hasStreams: true, keepsCalls: true };
+
 const orderGrant = `SELECT ON ordering_order_pages, ordering_order_line_pages, ordering_account_pages,
         ordering_payment_deadline_inputs, ordering_fulfillment_cancellation_inputs, ordering_order_payment_disputes`;
 
@@ -154,13 +171,10 @@ const orderGrant = `SELECT ON ordering_order_pages, ordering_order_line_pages, o
 export const agentOrders: Subject = {
   ...ordering,
   mount: "agent-commerce",
-  others: [...ordering.others, "discovery"],
+  others: [...ordering.others, "discovery", "pricing", "channels"],
   grants: {
+    ...addresses,
     ordering: [orderGrant],
-    discovery: [],
-    checkout: [],
-    "commercial-terms": [],
-
     control: profileGrants,
   },
   seed: async (urls) => {
@@ -189,8 +203,9 @@ export const bought = {
 export const agentCheckouts: Subject = {
   ...ordering,
   mount: "agent-commerce",
-  others: [...ordering.others, "discovery"],
+  others: [...ordering.others, "discovery", "pricing", "channels"],
   grants: {
+    ...addresses,
     ordering: [
       orderGrant,
       `SELECT ON ordering_market_listing_inputs, ordering_inventory_item_inputs, ordering_inventory_hold_inputs,
@@ -200,7 +215,6 @@ export const agentCheckouts: Subject = {
         ordering_listing_quantity_claims, ordering_listing_quantity_start, ordering_postage_policy_pages,
         ordering_postage_policy_history, platform_policy_documents`,
     ],
-    discovery: [],
     checkout: ["SELECT ON checkout_session_pages, checkout_payment_summary_pages, event_store_events"],
     "commercial-terms": ["SELECT ON platform_policy_documents"],
     control: profileGrants,

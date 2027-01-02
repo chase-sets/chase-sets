@@ -1,5 +1,6 @@
-//! What a seller says of a listing's photos without sending one: what a photo shows, the order they come in,
-//! and that one is shown no longer. The three routes of `route.ts`, and the commands of `domain.ts` behind them.
+//! What a seller says of a listing's photos without sending one: what a photo shows, or several at once, the
+//! order they come in, and that one is shown no longer. The four routes of `route.ts`, and the commands of
+//! `domain.ts` behind them.
 
 use crate::{
     NAME,
@@ -17,12 +18,18 @@ use chase_sets_marketplace_offer_policy_runner::schema::datetime;
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+
+/// `decidedAgainOnConflict`
+const PASSES: usize = 5;
+/// The most photos a request says something of.
+const MOST: usize = 200;
 
 /// What a route does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {
     Classify,
+    View,
     Reorder,
     Remove,
 }
@@ -31,6 +38,7 @@ pub enum Step {
 #[derive(Debug, PartialEq)]
 enum Asked<'a> {
     Classify { photo: &'a str, said: Said },
+    View(Vec<View>),
     Reorder(Vec<String>),
     Remove { photo: &'a str },
 }
@@ -42,6 +50,62 @@ struct Said {
     view: Option<String>,
     alt: Option<String>,
     captured: Option<String>,
+}
+
+/// `ListingPhotoView`: the view a photo is chosen for.
+#[derive(Debug, PartialEq)]
+struct View {
+    photo: String,
+    slot: String,
+    kind: Option<String>,
+}
+
+/// `ListingPhotoViewProblem`: why a photo cannot show what was said of it.
+#[derive(Clone, Copy, Debug)]
+enum Unfit {
+    Gone,
+    Taken,
+    SamePicture,
+}
+
+impl Unfit {
+    fn of(self, photo: &str) -> Stop {
+        let (status, code, words) = match self {
+            Self::Gone => (
+                StatusCode::CONFLICT,
+                "listing_photo_view_gone",
+                "One of these photos isn't on the listing any more, so nothing was saved. Look at the photos again.",
+            ),
+            Self::Taken => (
+                StatusCode::BAD_REQUEST,
+                "listing_photo_view_taken",
+                "Another photo is chosen for the same view, so nothing was saved. Choose one photo for each view.",
+            ),
+            Self::SamePicture => (
+                StatusCode::BAD_REQUEST,
+                "listing_photo_view_same_picture",
+                "This is the same picture as another photo, and one picture can't show two views. Nothing was saved. \
+                 Add another photo.",
+            ),
+        };
+        let mut answer = Answer::error(status, code, words);
+        answer.body["error"]["photoId"] = photo.into();
+        Stop::Told(answer)
+    }
+}
+
+/// What is refused here and nowhere else, by its name in the TypeScript.
+#[cfg(test)]
+pub fn refusals() -> [(&'static str, Answer); 3] {
+    [
+        ("photo-view-gone", Unfit::Gone),
+        ("photo-view-taken", Unfit::Taken),
+        ("photo-view-same-picture", Unfit::SamePicture),
+    ]
+    .map(|(name, unfit)| match unfit.of("pho_1") {
+        Stop::Told(answer) => (name, answer),
+        stop => panic!("{stop:?}"),
+    })
 }
 
 /// One of the changes, of the listing `id` of the session's account. `photo` is the one the address names.
@@ -75,6 +139,20 @@ async fn made(
         return Err(Refused::Address.into());
     }
     let asked = Asked::read(step, photo, body)?;
+    let mut passes = match step {
+        Step::View => PASSES,
+        _ => 1,
+    };
+    loop {
+        passes -= 1;
+        match once(db, maker, &asked, id).await {
+            Err(stop) if passes > 0 && stop.is_passing() => {}
+            done => return done,
+        }
+    }
+}
+
+async fn once(db: &Pool, maker: &Maker, asked: &Asked<'_>, id: &str) -> Result<Answer, Stop> {
     let stream = format!("{STREAM}{id}");
     let facts = streams::whole(db, &stream, None).await?.facts;
     let (listing, shown) = (listing::folded(&facts, id)?, photos::folded(&facts)?);
@@ -83,9 +161,12 @@ async fn made(
     if listing.status == Status::Withdrawn {
         return Err(Refused::Rejected.into());
     }
-    let (kind, payload) = asked.decide(&shown)?;
-    let stored = {
-        let events = [event(kind, payload)];
+    let events = asked.decide(&shown)?;
+    let stored = if events.is_empty() {
+        Vec::new()
+    } else {
+        let events = events.into_iter();
+        let events: Vec<_> = events.map(|(kind, payload)| event(kind, payload)).collect();
         let appending = Append {
             stream: &stream,
             expected: Expected::Version(facts.len() as i64),
@@ -120,6 +201,7 @@ impl<'a> Asked<'a> {
                 };
                 Self::Classify { photo, said }
             }
+            Step::View => Self::View(views(body)?),
             Step::Reorder => {
                 let given = either(body, "orderedPhotoIds", "ordered_photo_ids");
                 Self::Reorder(ordered(given)?)
@@ -132,16 +214,19 @@ impl<'a> Asked<'a> {
     fn status(&self) -> &'static str {
         match self {
             Self::Classify { .. } => "photo-classified",
+            Self::View(_) => "photos-classified",
             Self::Reorder(_) => "photos-reordered",
             Self::Remove { .. } => "photo-removed",
         }
     }
 
-    /// The event of it, over every photo the listing was ever given.
-    fn decide(&self, photos: &[Value]) -> Result<Event, Stop> {
+    /// The events of it, over every photo the listing was ever given. Only a request about several may have
+    /// none, where each shows that already.
+    fn decide(&self, photos: &[Value]) -> Result<Vec<Event>, Stop> {
         let rejected = || Stop::from(Refused::Rejected);
         let mut shown = photos.iter().filter(|photo| photo["status"] == "active");
-        Ok(match self {
+        let event = match self {
+            Self::View(views) => return viewed(views, &shown.collect::<Vec<_>>()),
             Self::Classify { photo, said } => {
                 let shown = shown.find(|shown| shown["photoId"] == **photo);
                 let shown = shown.ok_or_else(rejected)?;
@@ -167,7 +252,7 @@ impl<'a> Asked<'a> {
                     "altText": said.alt,
                     "capturedAt": said.captured,
                 });
-                ("marketplace.listing.photo-classified", payload)
+                (CLASSIFIED, payload)
             }
             Self::Reorder(order) => {
                 let named: HashSet<_> = order.iter().map(String::as_str).collect();
@@ -190,8 +275,80 @@ impl<'a> Asked<'a> {
                 let payload = json!({ "photoId": photo });
                 ("marketplace.listing.photo-removed", payload)
             }
-        })
+        };
+        Ok(vec![event])
     }
+}
+
+const CLASSIFIED: &str = "marketplace.listing.photo-classified";
+
+/// `photoViews`: each entry says which photo and which view.
+fn views(body: &Value) -> Result<Vec<View>, Stop> {
+    let given = body.get("views").and_then(Value::as_array);
+    let given = given.filter(|given| (1..=MOST).contains(&given.len()));
+    let given = given.ok_or(Refused::Rejected)?.iter();
+    let views = given.map(|entry| {
+        // `parseOptionalString`
+        let said = |name| {
+            let said = text_of(entry, name).map(js::trim);
+            said.filter(|said| !said.is_empty()).map(str::to_owned)
+        };
+        Some(View {
+            photo: said("photoId")?,
+            slot: said("slotId")?,
+            kind: said("viewKind"),
+        })
+    });
+    let views: Option<Vec<_>> = views.collect();
+    Ok(views.ok_or(Refused::Rejected)?)
+}
+
+/// `changedPhotoViews`, and the events of what it leaves. The whole request holds, or nothing of it is stored.
+fn viewed(views: &[View], shown: &[&Value]) -> Result<Vec<Event>, Stop> {
+    let chosen = views.iter().map(|view| (&*view.photo, &*view.slot));
+    let chosen: HashMap<_, _> = chosen.collect();
+    if chosen.len() != views.len() {
+        return Err(Refused::Rejected.into());
+    }
+    let mut taken = HashSet::new();
+    let mut changed = Vec::new();
+    for view in views {
+        let photo = shown.iter().find(|photo| photo["photoId"] == *view.photo);
+        let photo = photo.ok_or_else(|| Unfit::Gone.of(&view.photo))?;
+        if !taken.insert(&view.slot) {
+            return Err(Unfit::Taken.of(&view.photo));
+        }
+        let is_elsewhere = |other: &&Value| {
+            let chosen = other["photoId"].as_str().and_then(|id| chosen.get(id));
+            let slot = chosen.copied().or_else(|| other["slotId"].as_str());
+            slot.is_some_and(|slot| slot != view.slot)
+                && other["assetSet"]["sourceHash"] == photo["assetSet"]["sourceHash"]
+        };
+        if shown.iter().any(is_elsewhere) {
+            return Err(Unfit::SamePicture.of(&view.photo));
+        }
+        if photo["slotId"] != *view.slot || photo["viewKind"].as_str() != view.kind.as_deref() {
+            changed.push((view, photo));
+        }
+    }
+    let events = changed.into_iter().map(|(view, photo)| {
+        if ![Some(&view.slot), view.kind.as_ref()]
+            .into_iter()
+            .flatten()
+            .all(|token| is_token(token))
+        {
+            return Err(Refused::Rejected.into());
+        }
+        let payload = json!({
+            "photoId": view.photo,
+            "slotId": view.slot,
+            "viewKind": view.kind,
+            "altText": photo["altText"],
+            "capturedAt": photo["capturedAt"],
+        });
+        Ok((CLASSIFIED, payload))
+    });
+    events.collect()
 }
 
 /// `orderedPhotoIds`: what is no list has no photos.
@@ -220,7 +377,8 @@ pub fn is_token(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::photos::{hydrated, tests::photo};
+    use crate::photos::tests::photo;
+    use chase_sets_marketplace_listing_photos::photos::hydrated;
 
     /// Two that are shown, and one that was removed.
     fn given() -> Vec<Value> {
@@ -232,7 +390,7 @@ mod tests {
 
     fn decided(step: Step, photo: &str, body: Value) -> Result<Value, Stop> {
         let asked = Asked::read(step, photo, &body)?;
-        let (kind, payload) = asked.decide(&given())?;
+        let [(kind, payload)] = <[Event; 1]>::try_from(asked.decide(&given())?).unwrap();
         let kind = kind.strip_prefix("marketplace.listing.").unwrap();
         assert_eq!(kind, asked.status());
         Ok(payload)
@@ -344,6 +502,99 @@ mod tests {
             decided(Step::Reorder, "", silent),
             Err(Stop::Failed(_))
         ));
+    }
+
+    /// What is stored of several, by photo and view.
+    fn seen(views: Value) -> Result<Vec<Value>, Stop> {
+        let asked = Asked::read(Step::View, "", &json!({ "views": views }))?;
+        assert_eq!(asked.status(), "photos-classified");
+        let mut photos = given();
+        photos[1]["assetSet"]["sourceHash"] = "another".into();
+        photos[1]["slotId"] = Value::Null;
+        photos[1]["capturedAt"] = "2026-12-01T10:00:00Z".into();
+        let events = asked.decide(&photos)?.into_iter();
+        let events = events.map(|(kind, payload)| {
+            assert_eq!(kind, CLASSIFIED);
+            payload
+        });
+        Ok(events.collect())
+    }
+
+    #[test]
+    fn several_photos_say_what_changes() {
+        let both = json!([
+            { "photoId": " pho_1 ", "slotId": "back", "viewKind": " " },
+            { "photoId": "pho_2", "slotId": " front ", "viewKind": "front-2", "altText": "not read" },
+        ]);
+        // What a photo says already stays as it is, and isn't judged again.
+        let first = json!({ "photoId": "pho_1", "slotId": "back", "viewKind": null, "altText": "\u{202e}Front", "capturedAt": null });
+        let second = json!({ "photoId": "pho_2", "slotId": "front", "viewKind": "front-2", "altText": null, "capturedAt": "2026-12-01T10:00:00Z" });
+        assert_eq!(seen(both), Ok(vec![first, second.clone()]));
+        // One that shows that already is passed over.
+        let one = json!([{ "photoId": "pho_2", "slotId": "front", "viewKind": "front-2" }]);
+        assert_eq!(seen(one), Ok(vec![second]));
+        let same =
+            json!([{ "photoId": "pho_1", "slotId": "front", "viewKind": given()[0]["viewKind"] }]);
+        assert_eq!(seen(same), Ok(vec![]));
+    }
+
+    #[test]
+    fn several_photos_hold_together_or_not_at_all() {
+        let of = |photo: &str, slot: &str| json!({ "photoId": photo, "slotId": slot });
+        for views in [
+            Value::Null,
+            json!({}),
+            json!([]),
+            json!([of("pho_1", "back"), null]),
+            json!([of("pho_1", " ")]),
+            json!([{ "photoId": 1, "slotId": "back" }]),
+            json!([of("pho_1", "back"), of("pho_1", "front")]),
+            json!([of("pho_1", "Back")]),
+            json!([{ "photoId": "pho_1", "slotId": "back", "viewKind": "b" }]),
+            vec![of("pho_1", "back"); MOST + 1].into(),
+        ] {
+            assert_eq!(
+                seen(views.clone()),
+                Err(Refused::Rejected.into()),
+                "{views}"
+            );
+        }
+        let told = |views: Value| match seen(views) {
+            Err(Stop::Told(answer)) => {
+                let error = &answer.body["error"];
+                let text = |name: &str| error[name].as_str().unwrap().to_owned();
+                (answer.status.as_u16(), text("code"), text("photoId"))
+            }
+            other => panic!("{other:?}"),
+        };
+        let is = |status, code: &str, photo: &str| {
+            (
+                status,
+                format!("listing_photo_view_{code}"),
+                photo.to_owned(),
+            )
+        };
+        // A removed photo is none, and what is wrong with the first is told.
+        let gone = json!([of("pho_3", "B"), of("pho_1", "B")]);
+        assert_eq!(told(gone), is(409, "gone", "pho_3"));
+        let taken = json!([of("pho_1", "back"), of("pho_2", "back")]);
+        assert_eq!(told(taken), is(400, "taken", "pho_2"));
+    }
+
+    #[test]
+    fn one_picture_shows_one_view() {
+        let decided = |views: Value| {
+            let asked = Asked::read(Step::View, "", &json!({ "views": views })).unwrap();
+            // The first two are the same picture.
+            asked.decide(&given())
+        };
+        let apart = json!([{ "photoId": "pho_1", "slotId": "back" }]);
+        let Err(Stop::Told(answer)) = decided(apart) else {
+            panic!("the other shows the front with the same picture")
+        };
+        let error = &answer.body["error"];
+        assert_eq!(error["code"], "listing_photo_view_same_picture");
+        assert_eq!(error["photoId"], "pho_1");
     }
 
     #[test]

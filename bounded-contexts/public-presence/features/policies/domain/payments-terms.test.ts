@@ -267,7 +267,7 @@ describe("payments terms artifact", () => {
       ]),
     );
     const questions = reviewManifest.openQuestions.join(" ");
-    expect(questions).toContain("Adding money takes cards only today");
+    expect(questions).toContain("Adding money takes cards by default; US bank debits need a policy change");
     expect(questions).toContain("is not predicted");
     expect(questions).toMatch(/fee.*adequately disclosed/);
   });

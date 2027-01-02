@@ -847,15 +847,16 @@ it.skipIf(!config)(
         );
         console.info("d: each dependents lookup alone restores the page it names, with aliases");
 
-        // A template change queues every item and rewrites no page; the next
-        // refresh shows it.
+        // A template change queues its Blueprint's items and rewrites no page;
+        // the next refresh shows it.
         await template("tpl_card", "revised", {
           target: { kind: "blueprint", id: "bp_a" },
           titleTemplate: "{field.card-name}",
         });
         await sources();
         await both("t");
-        expect((await rows(native)).work.every((r) => r.reason === "display-template-changed")).toBe(true);
+        const renamed = (await rows(native)).work.filter((r) => r.reason === "display-template-changed");
+        expect(renamed.map((r) => r.catalog_item_id)).toEqual(["i_a", "i_g"]);
         expect(await stored("list", "i_a")).toMatchObject({ title: "Charizard 4/102" });
         await blueprint("bp_a", "archived");
         await sources();
@@ -1161,6 +1162,8 @@ it.skipIf(!config)(
         await change("r_b", "tags-set", { tags: ["two"] });
         await change("r_a", "tags-set", { tags: ["three"] });
         await setField("r_a", "fld_num", 8);
+        // An identity has the time of its fact, to the millisecond, and the two are compared below.
+        await new Promise((resolve) => setTimeout(resolve, 5));
         await change("r_a", "metadata-revised", { title: "Umbenannt", languageCode: "de" });
         await change("r_a", "tags-set", { tags: ["four"] });
         expect(await refreshes("r-language")).toEqual({ incumbents: 6, natives: 4 });
@@ -1229,6 +1232,64 @@ it.skipIf(!config)(
         await both("s-resume");
         await retry("s-retry", "s-head");
         console.info("s: a patch's refused statement quarantines its stream, and a passing failure is tried again");
+
+        // A template's fact queues the items it is for: those of its Blueprint, or every item.
+        for (const [db] of targets)
+          await db.query(`INSERT INTO catalog_items (catalog_item_id,title,blueprint_id,updated_at) VALUES
+            ('v_none','V',NULL,'2026-12-01T00:00:00Z'),('v_one','V','bp_one','2026-12-01T00:00:00Z'),
+            ('v_three','V','bp_three','2026-12-01T00:00:00Z'),('v_two','V','bp_two','2026-12-01T00:00:00Z')`);
+        const unqueue = async () => {
+          for (const [db] of targets) await db.query("DELETE FROM catalog_item_display_identity_recompute_work");
+        };
+        const noteQueued = async (label: string) => {
+          const queued = (await rows(native)).work.map((r) => String(r.catalog_item_id));
+          const own = queued.filter((id) => id.startsWith("v_"));
+          note(label + "-queued", own.join(" ") + (queued.length > own.length ? " and others" : ""));
+        };
+        const only = (id: string) => ({ target: { kind: "blueprint", id } });
+        const ends = (id: string, type: string) =>
+          appendTo("catalog.display-template-" + id, "display-template." + type, {});
+        for (const [label, append] of [
+          ["created", () => template("tpl_v", "created", only("bp_one"))],
+          ["published", () => ends("tpl_v", "published")],
+          ["moved", () => template("tpl_v", "revised", only("bp_two"))],
+          ["again", () => template("tpl_v", "revised", only("bp_two"))],
+          ["wider", () => template("tpl_v", "revised", { target: { kind: "category", id: "cat_a" } })],
+          ["back", () => template("tpl_v", "revised", only("bp_one"))],
+          ["deprecated", () => ends("tpl_v", "deprecated")],
+          ["archived", () => ends("tpl_v", "archived")],
+          ["of-nobody", () => template("tpl_nobody", "created", only("bp_nobody"))],
+          ["without-id", () => template("tpl_blank", "created", { target: { kind: "blueprint" } })],
+          ["empty-id", () => template("tpl_empty", "created", only(""))],
+          ["without-creation", () => ends("tpl_unmade", "published")],
+        ] as const) {
+          await unqueue();
+          await append();
+          await sources();
+          await both("v-" + label);
+          await noteQueued("v-" + label);
+        }
+        // Each fact of a run goes by what the template was for then, not by what it is for now.
+        await unqueue();
+        await template("tpl_w", "created", only("bp_one"));
+        await template("tpl_w", "revised", only("bp_two"));
+        await template("tpl_w", "revised", only("bp_three"));
+        await ends("tpl_w", "deprecated");
+        await sources();
+        await both("v-at-once");
+        await noteQueued("v-at-once");
+        // One fact by the incumbent on the native target, and the next one by the runner again.
+        await unqueue();
+        await template("tpl_w", "revised", only("bp_one"));
+        await sources();
+        note("v-incumbent", String((await ts(native, control)).processed));
+        await ts();
+        await noteQueued("v-incumbent");
+        await ends("tpl_w", "archived");
+        await sources();
+        await both("v-native");
+        await noteQueued("v-native");
+        console.info("v: a template queues the items it is for");
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused pass is a stall.
@@ -1329,4 +1390,48 @@ const RECEIPTS: string[] = [
   "s-resume-incumbent=processed 1",
   "s-retry=resolved",
   "s-retry-incumbent=resolved",
+  "v-created=applied 151 1",
+  "v-created-incumbent=processed 1",
+  "v-created-queued=v_one",
+  "v-published=applied 152 1",
+  "v-published-incumbent=processed 1",
+  "v-published-queued=v_one",
+  "v-moved=applied 153 1",
+  "v-moved-incumbent=processed 1",
+  "v-moved-queued=v_one v_two",
+  "v-again=applied 154 1",
+  "v-again-incumbent=processed 1",
+  "v-again-queued=v_two",
+  "v-wider=applied 155 1",
+  "v-wider-incumbent=processed 1",
+  "v-wider-queued=v_none v_one v_three v_two and others",
+  "v-back=applied 156 1",
+  "v-back-incumbent=processed 1",
+  "v-back-queued=v_none v_one v_three v_two and others",
+  "v-deprecated=applied 157 1",
+  "v-deprecated-incumbent=processed 1",
+  "v-deprecated-queued=v_one",
+  "v-archived=applied 158 1",
+  "v-archived-incumbent=processed 1",
+  "v-archived-queued=v_one",
+  "v-of-nobody=applied 159 1",
+  "v-of-nobody-incumbent=processed 1",
+  "v-of-nobody-queued=",
+  "v-without-id=applied 160 1",
+  "v-without-id-incumbent=processed 1",
+  "v-without-id-queued=v_none v_one v_three v_two and others",
+  "v-empty-id=applied 161 1",
+  "v-empty-id-incumbent=processed 1",
+  "v-empty-id-queued=v_none v_one v_three v_two and others",
+  "v-without-creation=applied 162 1",
+  "v-without-creation-incumbent=processed 1",
+  "v-without-creation-queued=v_none v_one v_three v_two and others",
+  "v-at-once=applied 166 4",
+  "v-at-once-incumbent=processed 4",
+  "v-at-once-queued=v_one v_three v_two",
+  "v-incumbent=1",
+  "v-incumbent-queued=v_one v_three",
+  "v-native=applied 168 1",
+  "v-native-incumbent=processed 1",
+  "v-native-queued=v_one v_three",
 ];

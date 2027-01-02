@@ -539,10 +539,8 @@ impl<'a, R: Records> Hierarchy<'a, R> {
             events.push(create().map_err(|Refused(words)| Refusal::plain(words))?);
         }
         events.push((published, json!({})));
-        let events = events.into_iter().map(|(kind, payload)| Written {
-            kind: kind.into(),
-            payload,
-        });
+        let events = events.into_iter();
+        let events = events.map(|(kind, payload)| Written::new(kind, payload));
         let write = Write {
             stream,
             expected: state.version,

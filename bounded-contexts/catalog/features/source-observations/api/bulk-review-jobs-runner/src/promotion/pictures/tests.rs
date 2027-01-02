@@ -30,7 +30,7 @@ fn item(sets: Value) -> Item {
     history.push(Entry {
         kind: crate::promotion::item::ASSETS_SET.into(),
         payload: json!({ "productAssetSets": sets }),
-        corrects: None,
+        by: None,
         at: None,
     });
     Item::read(&history).unwrap()
@@ -65,6 +65,46 @@ fn a_picture_comes_only_from_where_its_provider_keeps_them() {
 }
 
 #[test]
+fn a_host_that_only_others_lead_to_is_not_asked_first() {
+    let kept = "https://img.yugipedia.com/a/a.png";
+    for provider in ["ygojson", "ygoprodeck"] {
+        assert!(is_known(provider, "https://ms.yugipedia.com/a/a.png"));
+        assert!(!is_known(provider, kept));
+        assert!(is_followed(provider, "https://ms.yugipedia.com/a/a.png"));
+        assert!(is_followed(provider, kept));
+        for other in [
+            "http://img.yugipedia.com/a.png",
+            "https://img.yugipedia.com:8443/a.png",
+            "https://img.yugipedia.com/a.png?size=1",
+            "https://yugipedia.com/a.png",
+        ] {
+            assert!(!is_followed(provider, other), "{other}");
+        }
+    }
+    assert!(!is_followed("scryfall", kept));
+}
+
+#[test]
+fn the_operator_reads_the_incumbent_words() {
+    let incumbent = include_str!("../../../../promotion/catalog-merge-candidate-application.ts");
+    for why in [
+        Why::Absent,
+        Why::NoPicture,
+        Why::TooLarge,
+        Why::Late,
+        Why::Redirected,
+        Why::Unreached,
+        Why::Unmade,
+    ] {
+        assert!(incumbent.contains(&format!("\"{why}\"")), "{why}");
+    }
+    let answered = "its host answered with HTTP ${request.httpStatus} instead of a picture";
+    assert!(incumbent.contains(answered));
+    let status = answered.replace("${request.httpStatus}", "403");
+    assert_eq!(Why::Answered(403).to_string(), status);
+}
+
+#[test]
 fn a_lorcana_picture_is_one_of_its_own_provider() {
     let own = "https://cards.lorcast.io/2.avif?1700";
     let facts = json!({
@@ -86,11 +126,13 @@ fn a_pokemon_picture_counts_only_at_its_known_host() {
         let facts = json!({ "kind": "pokemon-card", "imageBaseUrl": base, "imageUrls": [] });
         by("tcgdex", facts)
     };
-    let own = "https://assets.tcgdex.net/en/base/1";
-    assert_eq!(
-        evidence_of(&card(own)),
-        Some(json!({ "imageBaseUrl": own }))
-    );
+    for own in [
+        "https://assets.tcgdex.net/en/base/1",
+        "https://images.pokemontcg.io/smp/SM170_hires.png",
+    ] {
+        let told = Some(json!({ "imageBaseUrl": own }));
+        assert_eq!(evidence_of(&card(own)), told);
+    }
     for other in ["https://a.test/1", "http://assets.tcgdex.net/1", "x", ""] {
         assert_eq!(evidence_of(&card(other)), None, "{other}");
     }
@@ -176,6 +218,7 @@ fn only_a_picture_of_a_kept_kind_may_be_missing() {
         at: "2026-01-01T00:00:00.000Z".into(),
         held: vec![json!({ "sourceHash": "old" })],
         is_owned,
+        is_worked_out: false,
     };
     let failed = Err("not-found".into());
     let told = planned(&order(true), &failed).unwrap().unwrap();
@@ -212,13 +255,73 @@ fn a_card_goes_without_a_picture_that_tcgdex_does_not_have() {
     let order = order(&author, "cat_1", &Item::default()).unwrap().unwrap();
     let ended = |cause| {
         let words = "Words.".to_owned();
-        planned(&order, &Err(Unmade { words, cause }))
+        let why = Why::default();
+        planned(&order, &Err(Unmade { words, cause, why }))
     };
     assert_eq!(ended(Some(Cause::NotFound)), Ok(Some(without())));
-    for cause in [None, Some(Cause::Passing)] {
+    for cause in [None, Some(Cause::Passing), Some(Cause::Invalid)] {
         let told = ended(cause).unwrap_err();
         assert_eq!(told.words, "asset-processing-failed: Words.");
     }
+}
+
+#[test]
+fn a_card_goes_without_a_picture_that_pokemon_tcg_data_does_not_send() {
+    let address = "https://images.pokemontcg.io/smp/SM170_hires.png";
+    let facts = json!({ "kind": "pokemon-card", "imageBaseUrl": address });
+    let mut author = by("tcgdex", facts);
+    let mut profile = (*author.version.profile).clone();
+    profile["connector"] = json!({ "kind": "tcgdex-json", "highQualityAssetVariant": "high.webp" });
+    author.version.profile = std::sync::Arc::new(profile);
+    author.revision.payload = json!({ "localId": "SM170" });
+    assert!(is_worked_out(&author.revision));
+    let order = order(&author, "cat_1", &Item::default()).unwrap().unwrap();
+    let Order::Fetch {
+        way, address: at, ..
+    } = &order
+    else {
+        panic!("a picture is asked for")
+    };
+    // It is the file itself, in no other size.
+    assert_eq!((*way, at.as_str()), (Way::PokemonTcgData, address));
+    let unmade = Unmade {
+        words: "Words.".into(),
+        cause: Some(Cause::Invalid),
+        why: Why::default(),
+    };
+    assert_eq!(planned(&order, &Err(unmade)), Ok(Some(without())));
+}
+
+#[test]
+fn an_address_is_worked_out_only_where_the_record_names_no_picture() {
+    let of = |kind: &str, folder: &str, payload: Value| {
+        let base = format!("https://assets.tcgdex.net/en/{folder}/1");
+        let mut author = by("tcgdex", json!({ "kind": kind, "imageBaseUrl": base }));
+        author.revision.payload = payload;
+        let revision = author.revision;
+        (may_be_worked_out(&revision), is_worked_out(&revision))
+    };
+    let unnamed = || json!({ "localId": "1" });
+    for (_, folder) in UNNAMED {
+        assert_eq!(of("pokemon-card", folder, unnamed()), (true, true));
+    }
+    for image in [json!(null), json!("")] {
+        let payload = json!({ "localId": null, "image": image });
+        assert_eq!(of("pokemon-card", "me/mep", payload), (true, true));
+    }
+    let named = json!({ "localId": "1", "image": "https://assets.tcgdex.net/en/me/mep/1" });
+    for payload in [named, json!({ "id": "mep-1" }), json!([1]), Value::Null] {
+        assert_eq!(of("pokemon-card", "me/mep", payload), (true, false));
+    }
+    for folder in ["me/mep2", "sv/sv1", "swsh/swsh12.55"] {
+        assert_eq!(of("pokemon-card", folder, unnamed()), (false, false));
+    }
+    let other = of("one-piece-card-print", "me/mep", unnamed());
+    assert_eq!(other, (false, false));
+    assert_eq!(folder_of_set("svp"), Some("sv/svp"));
+    assert_eq!(folder_of_set("SM12a"), Some("SM/SM12a"));
+    assert_eq!(folder_of_set("E1"), None);
+    assert_eq!(folder_of_set("sv1"), None);
 }
 
 #[test]

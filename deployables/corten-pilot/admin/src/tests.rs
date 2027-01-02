@@ -497,7 +497,7 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         return policy_console(&method, rest, &body);
     }
     if let Some(rest) = uri.path().strip_prefix("/api/marketplace/listing-evidence-policy") {
-        return listing_evidence_policy(&method, rest, &body);
+        return listing_evidence_policy(&method, rest, uri.query().unwrap_or_default(), &body);
     }
     if uri.path() == "/api/platform/public-doc-reviews" {
         return Json(json!({ "items": [{ "locale": "en", "articleSlug": "fees", "articleTitle": "Seller fees",
@@ -660,7 +660,23 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         }))
         .into_response();
     }
+    // The records of the form's own type, one of them past the first 500 of all.
+    if uri.path() == "/api/catalog/reference-records" && uri.query() == Some("limit=500&typeKey=product-line") {
+        return Json(json!({
+            "items": [
+                { "reference_record_id": "ref_seed", "type_key": "product-line", "key": "pokemon", "name": "Pokemon TCG" },
+                { "reference_record_id": "ref_far", "type_key": "product-line", "key": "yugioh", "name": "Yu-Gi-Oh!" },
+            ],
+            "total": 2,
+        }))
+        .into_response();
+    }
     if let Some(rest) = uri.path().strip_prefix(CATALOG) {
+        if method == Method::GET
+            && let Some(answer) = uri.query().and_then(|query| picks(rest, query))
+        {
+            return answer;
+        }
         return catalog_api(method, rest, &headers, &body);
     }
     let Some(rest) = uri.path().strip_prefix(POLICIES) else {
@@ -684,6 +700,27 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         (Method::POST, "/opp_seed/activate") => written(StatusCode::OK, "opp_seed"),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// What a form picks from, 500 records at most: of one status where the query names one. There are
+/// more fields and active dimensions than that, but most of the fields are archived. The draft field
+/// comes before the active one.
+fn picks(rest: &str, query: &str) -> Option<Response> {
+    let status = query.strip_prefix("limit=500")?;
+    let status = if status.is_empty() { None } else { Some(status.strip_prefix("&status=")?) };
+    let mut active_field = catalog_field("fld_seed");
+    active_field["status"] = json!("active");
+    let (items, others) = match rest {
+        "/dimensions" => (json!([dimension("dim_seed", "active")]), if status == Some("draft") { 0 } else { 600 }),
+        "/fields" => (json!([catalog_field("fld_draft"), active_field]), if status.is_none() { 600 } else { 0 }),
+        "/categories" => (json!([catalog_category("ctg_seed")]), 0),
+        "/components" => (json!([catalog_component("cmp_seed")]), 0),
+        "/blueprints" => (catalog_blueprints()["items"].clone(), 0),
+        _ => return None,
+    };
+    let kept = |item: &&Value| status.is_none_or(|status| item["status"] == status);
+    let items: Vec<&Value> = items.as_array().unwrap().iter().filter(kept).collect();
+    Some(Json(json!({ "items": items, "total": items.len() + others })).into_response())
 }
 
 /// What Fulfillment counts an account still has to ship: `acc_1` has orders on both channels and
@@ -2724,7 +2761,10 @@ fn reference_type(id: &str) -> Value {
 fn reference_record(id: &str) -> Value {
     json!({
         "reference_record_id": id, "type_key": "product-line", "key": "pokemon", "name": "Pokemon TCG",
-        "description": null, "attributes": { "short-name": "PTCG", "sets": 12 },
+        "name_i18n": { "defaultLocale": "en", "values": { "en": "Pokemon TCG", "ja": "ポケモンカードゲーム" } },
+        "description": "",
+        "description_i18n": { "defaultLocale": "en", "values": { "ja": "カードゲーム" } },
+        "attributes": { "short-name": "PTCG", "sets": 12 },
         "relationships": [{ "relationshipType": "published-by", "referenceId": "ref_tpci" }],
         "status": "draft", "updated_at": "2026-01-01T00:00:00.000Z",
     })
@@ -3108,6 +3148,8 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
         (
             Method::GET,
             path @ ("/scope-records/scp_done/journey"
+            | "/scope-records/scp_importing/journey"
+            | "/scope-records/scp_newer_importing/journey"
             | "/scope-records/scp_newer/journey"
             | "/scope-records/scp_newer_running/journey"
             | "/scope-records/scp_empty/journey"),
@@ -3126,6 +3168,7 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
             | "/scope-records/scp_next/journey"
             | "/scope-records/scp_promoting/journey"
             | "/scope-records/scp_failures/journey"
+            | "/scope-records/scp_ready_importing/journey"
             | "/scope-records/scp_cancelled/journey"
             | "/scope-records/scp_stopped/journey"),
         ) => {
@@ -3232,6 +3275,28 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
             ],
         }))
         .into_response(),
+        (Method::GET, "/provider-scope-mappings/coverage/scp_units") => {
+            let mapping = |id: &str, form: &str, status: &str| {
+                let unit = format!("tcgplayer:pokemon:{form}:source-observation-import");
+                json!({ "mappingId": id, "confidence": "exact", "unitKey": unit, "reviewStatus": status })
+            };
+            let sealed = mapping("map_sealed", "sealed-product", "accepted");
+            Json(json!({
+                "scopeRecordId": "scp_units",
+                "scopeName": "Delta Species",
+                "lifecycleStatus": "active",
+                "providers": [
+                    { "providerKey": "scrydex", "unitKey": "scrydex:cards", "state": "mapped",
+                      "mapping": { "mappingId": "map_sc", "confidence": "exact" },
+                      "mappings": [{ "mappingId": "map_sc", "confidence": "exact", "unitKey": "scrydex:cards", "reviewStatus": "accepted" }],
+                      "unitsWithoutMapping": ["scrydex:sealed"] },
+                    { "providerKey": "tcgplayer", "unitKey": sealed["unitKey"], "state": "synced", "mapping": sealed,
+                      "mappings": [mapping("map_cards", "single-card", "proposed"), sealed, mapping("map_old", "supplies", "rejected")],
+                      "syncedObservations": 4, "promotedObservations": 0 },
+                ],
+            }))
+            .into_response()
+        }
         (Method::GET, "/provider-scope-mappings/coverage/scp_gone") => {
             refusal(StatusCode::NOT_FOUND, "not_found", "Scope record not found.")
         }
@@ -3273,9 +3338,32 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
         (Method::POST, "/provider-scope-mappings/commands" | "/provider-scope-mappings/propose") if body.contains("refuse") => {
             refusal(StatusCode::UNPROCESSABLE_ENTITY, "validation_failed", "The mapping moved meanwhile.")
         }
-        (Method::POST, "/provider-scope-mappings/commands" | "/provider-scope-mappings/propose") => {
-            written(StatusCode::OK, "map_1")
+        (Method::POST, "/provider-scope-mappings/propose") if body.contains("OP01") || body.contains("same") => {
+            let replaced = body.contains("OP01");
+            let kept = if body.contains("none kept") { 0 } else { 125 };
+            let mut answer = written(StatusCode::CREATED, "map_1");
+            *answer.body_mut() = Json(json!({ "mappingId": "map_1", "reviewStatus": "accepted", "version": 4,
+                "changed": replaced, "replaced": replaced, "itemsWithProductId": if replaced { kept } else { 0 } }))
+            .into_response()
+            .into_body();
+            answer.headers_mut().remove(header::CONTENT_LENGTH);
+            answer
         }
+        (Method::POST, "/provider-scope-mappings/commands") => {
+            let sent: Value = serde_json::from_str(body).unwrap();
+            // "map_moved" was rejected since the page was drawn.
+            let reviewed = |id: &Value| {
+                let status = if id == "map_moved" { "rejected" } else { "accepted" };
+                json!({ "mappingId": id, "reviewStatus": status, "version": 2 })
+            };
+            let applied: Vec<Value> = sent["mappingIds"].as_array().unwrap().iter().map(reviewed).collect();
+            let mut answer = written(StatusCode::OK, "map_1");
+            *answer.body_mut() =
+                Json(json!({ "intent": sent["intent"], "applied": applied, "count": applied.len() })).into_response().into_body();
+            answer.headers_mut().remove(header::CONTENT_LENGTH);
+            answer
+        }
+        (Method::POST, "/provider-scope-mappings/propose") => written(StatusCode::OK, "map_1"),
         (Method::POST, "/reference-records/scp_paf/publish") => written(StatusCode::OK, "scp_paf"),
         (Method::POST, "/source-observations/merge-candidate-bulk-jobs/job_run/cancel") => written(StatusCode::OK, "job_run"),
         (Method::POST, "/source-observations/merge-candidate-bulk-jobs/job_done/cancel") => {
@@ -3299,12 +3387,15 @@ fn scope_promotion(id: &str) -> Response {
         "scp_done" => ("completed", 227, 3, 0, Value::Null),
         "scp_newer" => ("completed", 227, 0, 0, Value::Null),
         "scp_newer_running" => ("running", 9, 0, 0, Value::Null),
+        "scp_importing" | "scp_newer_importing" => ("completed", 227, 0, 0, Value::Null),
+        "scp_ready_importing" => ("completed", 227, 3, 0, Value::Null),
         "scp_empty" => return Json(json!({ "promotion": null })).into_response(),
         _ => return refusal(StatusCode::NOT_FOUND, "not_found", "Not found."),
     };
     Json(json!({ "promotion": { "status": status, "completed": completed, "total": 227, "failed": failed, "ahead": ahead,
                                 "ownJobId": own },
-                 "newerCards": if id.starts_with("scp_newer") { 94 } else { 0 } }))
+                 "newerCards": if id.starts_with("scp_newer") { 94 } else { 0 },
+                 "importing": id.ends_with("importing") }))
     .into_response()
 }
 
@@ -4625,8 +4716,9 @@ async fn components_are_created_and_their_rules_added_and_removed() {
     assert!(html.contains(r#"action="/catalog/components/cmp_seed/field-rules/fld_seed/remove""#), "{html}");
     assert!(html.contains(r#"name="action" value="activate">Activate</button>"#), "{html}");
 
-    // A rule's dialog is drawn when it is opened: its field is picked by name. The dimensions are
-    // more than one read gives, so one is typed rather than some being out of reach.
+    // A rule's dialog is drawn when it is opened: its field is picked by name, however many are
+    // archived. The active dimensions are more than one read gives, so one is typed rather than some
+    // being out of reach.
     for (kind, dialog, offered, typed) in [
         ("field-rules", "Add Field Rule", r#"<option value="fld_seed""#, "Field ID"),
         ("dimension-rules", "Add Dimension Rule", r#">Dimension ID</span>"#, r#"<option value="dim_seed""#),
@@ -4637,6 +4729,9 @@ async fn components_are_created_and_their_rules_added_and_removed() {
             let (status, headers, html) = pilot.send(request).await;
             assert_eq!((status, headers.contains_key("corten-patch")), (StatusCode::OK, patch), "{at}");
             assert!(html.contains(dialog) && html.contains(offered) && !html.contains(typed), "{at}: {html}");
+            // The active records come before the drafts.
+            let draft = html.find(r#"<option value="fld_draft""#);
+            assert!(kind != "field-rules" || html.find(offered) < draft, "{at}: {html}");
         }
     }
 
@@ -5109,6 +5204,17 @@ async fn reference_records_are_created_and_revised_with_attributes_and_relations
     assert_eq!((&sent[1].method, sent[1].path.as_str()), (&Method::PUT, "/api/catalog/reference-records/ref_seed"));
     assert_eq!(body(1)["attributes"], json!({ "sets": 13 }), "a JSON object is taken as it is");
     assert!(body(1).get("referenceRecordId").is_none());
+    assert_eq!(body(0)["name"], json!({ "defaultLocale": "en", "values": { "en": "WotC" } }));
+    assert_eq!(
+        body(1)["name"],
+        json!({ "defaultLocale": "en", "values": { "en": "Pokemon TCG", "ja": "ポケモンカードゲーム" } }),
+        "the other languages are kept"
+    );
+    assert_eq!(
+        body(1)["description"],
+        json!({ "defaultLocale": "en", "values": { "ja": "カードゲーム" } }),
+        "without English too"
+    );
 
     // The page shows the attributes and relationships; Edit is drawn on a GET, filled from the
     // record, its relationship picked and the record itself not offered.
@@ -5120,6 +5226,8 @@ async fn reference_records_are_created_and_revised_with_attributes_and_relations
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains(r#"<option value="ref_tpci" selected>TPCi (publisher: tpci)</option>"#), "{html}");
     assert!(!html.contains(r#"<option value="ref_seed""#), "{html}");
+    let far = r#"<option value="ref_far">Yu-Gi-Oh! (product-line: yugioh)</option>"#;
+    assert_eq!(html.matches(far).count(), 1, "a record of the same type, past the first 500: {html}");
     assert!(html.contains("&quot;sets&quot;: 12"), "{html}");
 
     let (status, _, _) =
@@ -7143,6 +7251,33 @@ async fn a_scopes_page_says_that_its_promotion_waits_or_runs_and_does_not_offer_
 }
 
 #[tokio::test]
+async fn a_scopes_page_does_not_offer_to_promote_it_while_it_is_imported() {
+    let pilot = Pilot::new().await;
+    let promote = r#"data-catalog-merge-candidate-bulk-promote="true""#;
+    let importing = "An import of this scope is queued or running.";
+
+    let (journey, actions) = promotion_parts(&pilot, "scp_importing").await;
+    assert!(actions.contains(importing) && !actions.contains(promote), "{actions}");
+    assert!(journey.contains(importing) && !journey.contains("This scope is complete"), "{journey}");
+    assert!(actions.contains(r#"data-catalog-merge-candidate-bulk-defer="true""#), "{actions}");
+    let (journey, actions) = promotion_parts(&pilot, "scp_done").await;
+    assert!(!actions.contains(importing) && actions.contains(promote), "{actions}");
+    assert!(!journey.contains(importing), "{journey}");
+
+    // Nor does the journey send anyone to the button that is not there; its counts stay.
+    for (id, count) in
+        [("scp_newer_importing", "To promote again: 94"), ("scp_ready_importing", "Candidates ready to promote: 227")]
+    {
+        let (journey, actions) = promotion_parts(&pilot, id).await;
+        assert!(journey.contains(importing) && journey.contains("Importing") && journey.contains(count), "{id}: {journey}");
+        for words in ["Use Promote all ready", "Promote again", "This scope is ready to promote"] {
+            assert!(!journey.contains(words), "{id} {words}: {journey}");
+        }
+        assert!(!actions.contains(promote), "{id}: {actions}");
+    }
+}
+
+#[tokio::test]
 async fn a_scopes_page_says_how_its_last_promotion_ended() {
     let pilot = Pilot::new().await;
     let promote = r#"data-catalog-merge-candidate-bulk-promote="true""#;
@@ -7464,7 +7599,10 @@ async fn a_scopes_coverage_writes_send_the_commands_and_redirect_with_the_toast(
     assert_eq!(
         sent,
         [
-            ("/api/catalog/provider-scope-mappings/commands".to_owned(), json!({ "intent": "accept", "mappingIds": ["map_1"] })),
+            (
+                "/api/catalog/provider-scope-mappings/commands".to_owned(),
+                json!({ "intent": "accept", "mappingIds": ["map_1"], "waitingOnly": true })
+            ),
             (
                 "/api/catalog/provider-scope-mappings/commands".to_owned(),
                 json!({ "intent": "revoke", "mappingIds": ["map_2"], "reason": "Wrong set" })
@@ -7479,6 +7617,39 @@ async fn a_scopes_coverage_writes_send_the_commands_and_redirect_with_the_toast(
     );
     let (_, _, html) = pilot.send(get(&to, Some("staff"))).await;
     assert!(html.contains("1 mappings accepted."), "the toast says how many: {html}");
+}
+
+#[tokio::test]
+async fn a_scopes_mapping_says_whether_it_was_replaced_or_nothing_changed() {
+    let pilot = Pilot::new().await;
+    for path in ["/catalog/scopes/scp_paf", "/catalog/scope-coverage/scp_paf"] {
+        let via = if path.starts_with("/catalog/scopes/") { "" } else { "?via=coverage" };
+        let propose = async |set_name: &str| {
+            let form = format!("provider_key=tcgplayer&unit_key=sv&set_name={set_name}&accept=1");
+            let uri = format!("/catalog/scopes/scp_paf/coverage/propose{via}");
+            let (status, headers, _) = pilot.send(post(&uri, &form, false)).await;
+            assert_eq!(status, StatusCode::SEE_OTHER);
+            let to = headers[header::LOCATION].to_str().unwrap().to_owned();
+            assert!(to.starts_with(path), "{to}");
+            let (_, _, html) = pilot.send(get(&to, Some("staff"))).await;
+            (to, html)
+        };
+        let banner = r#"data-mapping-replaced="ids-kept""#;
+
+        let (to, html) = propose("OP01").await;
+        assert!(to.ends_with("&done=mapping_replaced&count=125"), "{to}");
+        assert!(
+            html.contains(banner) && html.contains("from this provider: 125.") && html.contains("choose Unlink and release"),
+            "{html}"
+        );
+
+        let (to, html) = propose("OP01+none+kept").await;
+        assert!(to.contains("&done=mapping_replaced") && html.contains("Mapping replaced.") && !html.contains(banner), "{to}");
+
+        let (to, html) = propose("same").await;
+        assert!(to.ends_with("&done=mapping_unchanged"), "{to}");
+        assert!(html.contains("Nothing was changed.") && !html.contains("Mapping proposed and accepted."), "{html}");
+    }
 }
 
 #[tokio::test]
@@ -7508,6 +7679,50 @@ async fn a_scope_can_propose_and_accept_a_no_equivalent_mapping_without_set_coor
             "dispositionReason": "OCG-only set",
         })
     );
+}
+
+/// A set's sealed products and its cards are two units of one provider: each has a row with its name and
+/// its own decision, and Accept all takes every one that waits.
+#[tokio::test]
+async fn a_scopes_coverage_decides_each_unit_of_a_provider_apart() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/catalog/scope-coverage/scp_units", Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let html = main_of(&html);
+    let rows: Vec<&str> = html.split("<tr").filter(|row| row.contains("tcgplayer")).collect();
+    let [all, cards, sealed, old] = rows[..] else { panic!("the provider and its three units: {rows:?}") };
+    assert!(old.contains(">rejected<") && !old.contains("map_old"), "a decided unit says so and offers no accept: {old}");
+    assert!(all.contains("synced") && all.contains(">4") && !all.contains("<form"), "{all}");
+    let has = |row: &str, unit: &str, intent: &str, mapping: &str| {
+        let decides = format!(r#"name="intent" value="{intent}"><input type="hidden" name="mapping_ids" value="{mapping}""#);
+        row.contains(unit) && row.contains(&decides)
+    };
+    assert!(has(cards, "tcgplayer:pokemon:single-card:source-observation-import", "accept", "map_cards"), "{cards}");
+    assert!(has(sealed, "tcgplayer:pokemon:sealed-product:source-observation-import", "revoke", "map_sealed"), "{sealed}");
+    assert!(!cards.contains("map_sealed") && !sealed.contains("map_cards"), "{cards} {sealed}");
+    assert!(
+        html.contains(r#"name="mapping_ids" value="map_cards"><input type="hidden" name="all" value="1">"#),
+        "Accept all reaches the unit beside an accepted one: {html}"
+    );
+    let missing = html.split("<tr").find(|row| row.contains("scrydex:sealed"));
+    let missing = missing.unwrap_or_else(|| panic!("a needed unit without a mapping has its row: {html}"));
+    assert!(missing.contains("not-offered") && missing.contains(r#"name="unit_key" value="scrydex:sealed""#), "{missing}");
+}
+
+/// A page drawn before somebody rejected a mapping: accepting leaves it rejected, and the page counts what it accepted.
+#[tokio::test]
+async fn a_late_accept_on_a_scope_says_what_it_accepted() {
+    let pilot = Pilot::new().await;
+    for (form, done) in [
+        ("intent=accept&mapping_ids=map_1,map_moved&all=1", "&done=available_accepted&count=1"),
+        ("intent=accept&mapping_ids=map_moved&all=1", "&done=mapping_decided"),
+        ("intent=accept&mapping_ids=map_moved", "&done=mapping_decided"),
+    ] {
+        let (status, headers, _) = pilot.send(post("/catalog/scopes/scp_paf/coverage", form, false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        let to = headers[header::LOCATION].to_str().unwrap();
+        assert!(to.ends_with(done), "{form}: {to}");
+    }
 }
 
 #[tokio::test]
@@ -16303,9 +16518,9 @@ async fn a_policy_revision_is_sent_in_the_operators_zone_and_a_refusal_keeps_wha
 }
 
 /// Marketplace's Listing Evidence Policy: the compiled fallback in effect, an active, a draft and a
-/// validated version, a category and an option to select, a draft that does not validate, and a
-/// draft name the API refuses.
-fn listing_evidence_policy(method: &Method, rest: &str, body: &str) -> Response {
+/// validated version, a category, an option and, by the search, cards to select, a draft that does
+/// not validate, and a draft name the API refuses.
+fn listing_evidence_policy(method: &Method, rest: &str, query: &str, body: &str) -> Response {
     let version = |id: &str, version: u64, lifecycle: &str| json!({ "policyId": id, "version": version, "lifecycle": lifecycle, "hash": format!("sha256:{id}") });
     match (method.clone(), rest) {
         (Method::GET, "") => Json(json!({
@@ -16316,6 +16531,15 @@ fn listing_evidence_policy(method: &Method, rest: &str, body: &str) -> Response 
         }))
         .into_response(),
         (Method::GET, "/selectors") => Json(json!({
+            "catalogItems": match query.split('&').find_map(|pair| pair.strip_prefix("search=")) {
+                None => json!([{ "id": "itm_1", "label": "Abra, Base Set #43" }]),
+                Some("Jungle") if query.contains("catalogItemId=itm_1") => json!([
+                    { "id": "itm_2", "label": "Electrode, Jungle #2" }, { "id": "itm_1", "label": "Abra, Base Set #43" },
+                ]),
+                Some("Jungle") => json!([{ "id": "itm_2", "label": "Electrode, Jungle #2" }]),
+                Some(_) => json!([]),
+            },
+            "hasMoreCatalogItems": !query.contains("search="),
             "categories": [{ "id": "cat_1", "label": "Trading cards" }],
             "options": [{ "id": "opt_mint", "label": "Mint", "parentId": "dim_condition" }],
         }))
@@ -16425,6 +16649,49 @@ async fn a_guided_draft_is_drawn_again_without_writing_and_sent_as_admin_web_wri
     let (status, _, html) = pilot.send(post_as("evidence-manager", page, &format!("intent=create-draft&{refused}"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "the API's 400 is the form again: {html}");
     assert!(html.contains("The policy name is taken.") && html.contains(r#"value="refuse""#), "the draft as typed: {html}");
+}
+
+#[tokio::test]
+async fn a_rules_card_is_found_by_a_search_that_writes_nothing() {
+    let pilot = Pilot::new().await;
+    let page = "/platform/listing-evidence-policy";
+    let search = r#"type="search" name="search""#;
+    let (_, _, html) = pilot.send(get(page, Some("evidence-manager"))).await;
+    assert!(!html.contains(search), "no rule is of a card: {html}");
+
+    let rule = |card: &str| {
+        let rule = EVIDENCE_RULE.replace("selectorKind=category", "selectorKind=catalog-item");
+        format!("policyName=Slabs&{}", rule.replace("selectorValue=cat_1", &format!("selectorValue={card}")))
+    };
+    let send = |body: String| pilot.send(post_as("evidence-manager", page, &body, false));
+    let (status, _, html) = send(format!("{}&rerow=refresh", rule(""))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(search) && html.contains(r#"<option value="itm_1">Abra, Base Set #43</option>"#), "{html}");
+    assert!(html.contains("These are the first 50."), "there are more: {html}");
+
+    // Enter in the field presses the form's first button.
+    let form = html.split("Guided policy draft").nth(1).expect("the draft's form");
+    let first = form.split("<button").nth(1).unwrap().split('>').next().unwrap();
+    assert!(first.contains(r#"name="rerow" value="refresh""#), "the one that searches: {first}");
+
+    let (status, _, html) = send(format!("intent=create-draft&rerow=refresh&search=Jungle&{}", rule("itm_1"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"<option value="itm_2">Electrode, Jungle #2</option>"#), "what was found: {html}");
+    assert!(html.contains(r#"<option value="itm_1" selected>"#), "and the card the rule names: {html}");
+    assert!(html.contains(r#"name="search" value="Jungle""#) && !html.contains("These are the first 50."), "{html}");
+
+    let (_, _, html) = send(format!("rerow=refresh&search=nobody&{}", rule(""))).await;
+    assert!(html.contains("Nothing matches.") && html.contains(r#"<select name="selectorValue">"#), "never typed: {html}");
+    let (status, _, html) = send(format!("intent=create-draft&search=Jungle&{}", rule("itm_9"))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "a rule of no card would be one of every listing: {html}");
+    assert!(html.contains("Choose a value for every rule that needs one.") && html.contains(r#"value="Slabs""#), "{html}");
+    assert!(pilot.calls_to_path("/api/marketplace/listing-evidence-policy/drafts").is_empty(), "nothing written");
+
+    let (status, _, _) = send(format!("intent=create-draft&search=Jungle&{}", rule("itm_1"))).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let sent = pilot.calls_to_path("/api/marketplace/listing-evidence-policy/drafts");
+    let body: Value = serde_json::from_str(&sent[0].body).unwrap();
+    assert_eq!(body["rules"][0]["selector"]["catalogItemIds"], json!(["itm_1"]), "a card the search doesn't find");
 }
 
 #[tokio::test]

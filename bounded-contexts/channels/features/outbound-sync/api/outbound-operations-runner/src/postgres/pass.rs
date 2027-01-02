@@ -12,17 +12,21 @@ use crate::budget::{self, POLICY_KEY, Policy};
 use crate::claim::Claimed;
 use crate::live_export::Scan;
 use crate::offer::{self, CHANGE, Change, Offer, Price, Refusal};
+use crate::refusal::{self, Asking, Called};
 use crate::settle::Answer;
 use crate::stock::to_show;
-use crate::{LANES, claim_owner, safe_integer};
+use crate::{LANE, claim_owner, safe_integer};
 use chase_sets_channels_desired_state_runner::postgres::publishable;
 use chase_sets_channels_ebay::{Call, Custody, Ebay, postgres::grant};
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
-use chase_sets_projection_runner::postgres::{
-    Handler,
-    job::Schedule,
-    steps::{Completion, Fault, Steps, run_steps_fenced},
-    sweeps::Failed,
+use chase_sets_projection_runner::{
+    notes,
+    postgres::{
+        Handler,
+        job::Schedule,
+        steps::{Completion, Fault, Steps, run_steps_fenced},
+        sweeps::Failed,
+    },
 };
 use futures_util::future::join_all;
 use serde_json::{Value, json};
@@ -57,7 +61,7 @@ pub struct OutboundOperations;
 
 impl OutboundOperations {
     pub const SCHEDULE: Schedule = Schedule {
-        name: LANES[0],
+        name: LANE,
         target: CHANNELS,
         statement_seconds: NonZeroU32::new(5).unwrap(),
         idle_transaction_seconds: NonZeroU32::new(8).unwrap(),
@@ -65,7 +69,7 @@ impl OutboundOperations {
     };
 }
 
-/// One leased pass of the first lane. The host names the eBay application and keyring
+/// One leased pass of the lane. The host names the eBay application and keyring
 /// (`chase_sets_channels_ebay::keep`) before the first, and Inventory's database. Without
 /// an application the lane still runs, and ends eBay's operations as the incumbent does.
 ///
@@ -78,7 +82,7 @@ pub async fn run_outbound_operations(
     owner: &str,
 ) -> Result<Done, Error> {
     let custody = chase_sets_channels_ebay::kept().ok_or(Error::Session)?;
-    let claimant = claim_owner(owner, LANES[0]).ok_or(Error::Identity)?;
+    let claimant = claim_owner(owner, LANE).ok_or(Error::Identity)?;
     let work = async |steps: &mut Steps<'_>| {
         let mut done = Counted::default();
         if let Err(error) = recover(steps, &mut done).await {
@@ -365,6 +369,11 @@ impl Attempts<'_, '_> {
             ebay,
             token,
             listing: &listing,
+            asking: Asking {
+                operation: &operation.operation_id,
+                connection,
+                listing: channel_listing,
+            },
             lease,
         };
         match asked {
@@ -446,6 +455,7 @@ struct Selling<'a, 'p, 's> {
     ebay: &'a Ebay,
     token: Zeroizing<String>,
     listing: &'a Managed,
+    asking: Asking<'a>,
     /// When the attempt has taken longer than its budget lets one take.
     lease: Instant,
 }
@@ -455,8 +465,14 @@ impl Selling<'_, '_, '_> {
     async fn ask(&self, call: Call, path: &str) -> Result<Value, Stop> {
         let until = self.lease.min(self.pass.asked);
         let answered = if Instant::now() < until && self.pass.ended.get().is_none() {
-            let send = self.ebay.send(call, path, &self.token);
-            timeout_at(until, send).await.ok().flatten()
+            let called = Called::of(&call, path);
+            let ask = self.ebay.ask(call, path, &self.token);
+            let answered = timeout_at(until, ask).await.unwrap_or(Err(None));
+            let told = answered.as_ref().map_err(|status| *status);
+            if let Some(line) = refusal::line(self.asking, &called, told) {
+                notes::warn(line);
+            }
+            answered.ok()
         } else {
             None
         };

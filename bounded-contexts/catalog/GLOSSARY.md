@@ -106,9 +106,6 @@ It keeps no error text.
   not confirmed for popup paste, which is not proof of non-receipt. The grant
   is never recorded.
 
-- `Provider-send quota` is an installed, durable maximum of admitted application HTTP attempts for a supervised staging window. Retries, redirects and uncertain sends retain their debits; unused quota is not transferable or refillable.
-- `Enforced admission maximum` is a policy reservation enforced before sending, not a measured provider inventory or page-count estimate. Ordinal 18 may use its installed 256-attempt maximum while its estimate remains unavailable.
-
 The catalog is composed of four primary concepts:
 
 - `Catalog Item` — the canonical parent definition of a thing
@@ -198,6 +195,8 @@ Use a `Reference Record` when a field value needs its own durable identity, attr
 
 Reference Record relationships may form a hierarchy. For example, an Expansion can point to a Series, the Series can point to a TCG/Product Line, and the TCG/Product Line can point to a Manufacturer. Catalog Items should select the most specific applicable Reference Record and inherit broader reusable facts through that hierarchy.
 
+An Expansion that was printed as part of another one, such as Crown Zenith Galarian Gallery in Crown Zenith, keeps its own record, numbers and provider mapping. Beside `part-of` its Series it gets a `section-of` relationship that points at the release's record. Its items are then found under the release as well as under their own record. An operator adds the relationship on the Reference Record in admin; no provider sends it and no import sets it.
+
 Reference Records enrich Catalog Item information. They do not create Product variation and do not affect Product identity unless a Blueprint separately models variation through Dimensions and Options.
 
 ## Scope Registry Model
@@ -236,7 +235,7 @@ Every scope or provider unit excluded from required coverage carries one stable 
 
 ## Provider Scope Observation
 
-A `Provider Scope Observation` records the provider, ingestion unit, scope kind, external id, label, parent coordinates, language, provider metadata, and deterministic hash returned by an option sync. Observations are provider evidence, not canonical Scope Records. The matcher may auto-accept a unique exact canonical match, propose ambiguous mappings, or create one reviewable canonical Scope Record proposal for unmatched evidence. Accepted, rejected, and revoked mapping dispositions survive later observation refreshes.
+A `Provider Scope Observation` records the provider, ingestion unit, scope kind, external id, label, parent coordinates, language, provider metadata, and deterministic hash returned by an option sync. Observations are provider evidence, not canonical Scope Records. The matcher may auto-accept a unique exact canonical match, propose ambiguous mappings (among them a set code that several of the provider's sets share, or whose set lacks a word of our name), or create one reviewable canonical Scope Record proposal for unmatched evidence. Accepted, rejected, and revoked mapping dispositions survive later observation refreshes; only an operator's own mapping replaces them.
 
 ## Usage Snapshot
 

@@ -10,22 +10,32 @@ use chase_sets_catalog_integration_jobs_runner::{
     run,
 };
 use chase_sets_catalog_sync_scope_planner::{
-    game, mapping::Mapping, plan, profile::Profile, scope::ReferenceKind, scrydex::Counts,
+    game, mapping::Mapping, plan, plan_for_page, profile::Profile, scope::ReferenceKind,
+    scrydex::Counts,
 };
 use chase_sets_projection_runner::{js, postgres::Error};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use tokio_postgres::{Row, types::Type};
 
-/// `listAcceptedProviderScopeMappingsByScopeRecord`
-const MAPPINGS: &str =
-    "SELECT provider_key, unit_key, product_line_id, series_id, set_id, set_name,
-            language_coordinates, mapping_id,
-            to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
-            disposition, disposition_reason
-     FROM catalog_provider_scope_mappings
-     WHERE scope_record_id = $1 AND review_status IN ('accepted', 'auto-accepted')
-     ORDER BY provider_key ASC, unit_key ASC, set_name ASC NULLS LAST, set_id ASC NULLS LAST";
+/// `listAcceptedProviderScopeMappingsByScopeRecord`, and what the transaction does with the rows.
+macro_rules! mappings {
+    ($then:literal) => {
+        concat!(
+            "SELECT provider_key, unit_key, product_line_id, series_id, set_id, set_name,
+                    language_coordinates, mapping_id,
+                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
+                    disposition, disposition_reason, review_status
+             FROM catalog_provider_scope_mappings
+             WHERE scope_record_id = $1 AND review_status IN ('accepted', 'auto-accepted')
+             ORDER BY provider_key ASC, unit_key ASC, set_name ASC NULLS LAST,
+                 set_id ASC NULLS LAST",
+            $then
+        )
+    };
+}
+const MAPPINGS: &str = mappings!("");
+const HELD_MAPPINGS: &str = mappings!(" FOR SHARE");
 
 /// The same of many scopes: `resolveAcceptedMappings` of `scope-sync-batches/api/planner.ts`.
 const ALL_MAPPINGS: &str =
@@ -94,8 +104,8 @@ pub async fn counted(
     paid::counted(db, environment, plan, profiles).await
 }
 
-/// Takes the ledger of what is paid for until this transaction ends, and says whether a batch of these plans
-/// may be stored: `reserveBatch` of `scope-sync-batches/api/count-runtime.ts`.
+/// Whether a batch of these plans may be stored, for who has the ledger of what is paid for until this
+/// transaction ends: `reserveBatch` of `scope-sync-batches/api/count-runtime.ts`.
 pub async fn may_reserve(
     db: &impl Reads,
     environment: &str,
@@ -177,6 +187,28 @@ pub async fn planned(
     stored: &[Stored],
     scope: &Value,
 ) -> Result<Result<Value, &'static str>, Error> {
+    planned_by(plan, db, environment, stored, scope).await
+}
+
+/// The same as a set's own page asks for it.
+pub async fn planned_for_page(
+    db: &impl Reads,
+    environment: &str,
+    stored: &[Stored],
+    scope: &Value,
+) -> Result<Result<Value, &'static str>, Error> {
+    planned_by(plan_for_page, db, environment, stored, scope).await
+}
+
+type Plan = fn(&Value, &[Mapping], &[Profile], &Counts) -> Result<Value, &'static str>;
+
+async fn planned_by(
+    plan: Plan,
+    db: &impl Reads,
+    environment: &str,
+    stored: &[Stored],
+    scope: &Value,
+) -> Result<Result<Value, &'static str>, Error> {
     let mappings = mappings(db, scope).await?;
     let profiles: Vec<_> = stored.iter().map(run::planned).collect();
     let by = |counts: &Counts| plan(scope, &mappings, &profiles, counts);
@@ -212,14 +244,30 @@ async fn mappings(db: &impl Reads, scope: &Value) -> Result<Vec<Mapping>, Error>
     let reference = |member: &str| scope["reference"][member].as_str().unwrap_or_default();
     let record = js::trim(reference("scopeRecordId"));
     let is_set = ["set", "expansion"].contains(&reference("kind"));
-    let mut mappings = Vec::new();
-    for row in db.read(MAPPINGS, &[(&record, Type::TEXT)]).await? {
-        mappings.push(mapping(&row, record)?);
-    }
+    let own = of_scope(db, record, false).await?;
+    let mut mappings: Vec<Mapping> = own.into_iter().map(|of| of.mapping).collect();
     if is_set {
         place(db, &mut mappings.iter_mut().collect::<Vec<_>>()).await?;
     }
     Ok(mappings)
+}
+
+/// The accepted mappings of a scope. Those that are `held` stay as they are until the transaction ends.
+pub(super) async fn of_scope(
+    db: &impl Reads,
+    record: &str,
+    held: bool,
+) -> Result<Vec<Accepted>, Error> {
+    let sql = if held { HELD_MAPPINGS } else { MAPPINGS };
+    let rows = db.read(sql, &[(&record, Type::TEXT)]).await?;
+    let read = |row: &Row| {
+        Ok(Accepted {
+            mapping: mapping(row, record)?,
+            unit: at(row, 1)?,
+            review: at(row, 11)?,
+        })
+    };
+    rows.iter().map(read).collect()
 }
 
 /// The first columns of either statement.

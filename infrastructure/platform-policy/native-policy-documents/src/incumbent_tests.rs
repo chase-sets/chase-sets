@@ -1,7 +1,11 @@
 //! The TypeScript this crate follows. When one of the pinned parts changes, carry the change over, or see that
 //! nothing here depends on it, and then take the hash the failure names.
 
-use crate::{CHANGED, consent};
+use crate::{
+    CHANGED,
+    agreements::{self, TEXTS},
+    consent,
+};
 
 const COMMANDS: &str = include_str!("../../commands.ts");
 const CONSENT: &str = include_str!("../../consent-activation-authority.ts");
@@ -12,6 +16,25 @@ const REPLACEMENT: &str = include_str!("../../replacement.ts");
 const RESOLVER: &str = include_str!("../../resolver.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const STREAMS: &str = include_str!("../../policy-document-stream.ts");
+const BUNDLES: &str = include_str!(
+    "../../../../bounded-contexts/identity/features/consents/domain/consent-bundle.ts"
+);
+const ACTIVE: &str = include_str!(
+    "../../../../bounded-contexts/identity/features/consents/domain/terms-of-service-policy.ts"
+);
+const ACCEPTANCE: &str = include_str!(
+    "../../../../bounded-contexts/identity/features/consents/read-model/consent-bundle-acceptance.ts"
+);
+const CONSENTS: &str =
+    include_str!("../../../../bounded-contexts/identity/features/consents/read-model/queries.ts");
+const TERMS: &str =
+    include_str!("../../../../contracts/public-docs/generated/terms-of-service-publication.ts");
+const PRIVACY: &str =
+    include_str!("../../../../contracts/public-docs/generated/privacy-policy-publication.ts");
+const SELLING: &str =
+    include_str!("../../../../contracts/public-docs/generated/seller-agreement-publication.ts");
+const PAYMENTS: &str =
+    include_str!("../../../../contracts/public-docs/generated/payments-terms-publication.ts");
 const INSTANTS: &str = include_str!("../../../../contracts/primitives/iso-utc-timestamp.ts");
 
 /// From the one place where a source says `from` to where it next says `to`, or to its end.
@@ -214,6 +237,18 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             REPLACEMENT,
+            "export async function createFirstPolicyDocument<Value>(",
+            FUNCTION,
+            0x26ae_20d6_53b9_3839,
+        ),
+        (
+            REPLACEMENT,
+            "async function hasStoredPolicyDocument(",
+            FUNCTION,
+            0xbdb2_ac48_cf72_f117,
+        ),
+        (
+            REPLACEMENT,
             "export async function createPolicyDocumentOutOfForce<Value>(",
             FUNCTION,
             0xa705_bbba_0c3a_89c7,
@@ -255,6 +290,48 @@ fn the_typescript_is_the_one_this_follows() {
             0x8f3f_bb6b_8ad5_114c,
         ),
         (STREAMS, "export const", "", 0x8223_a18e_543b_f669),
+        (
+            BUNDLES,
+            "export const consentBundleDeclarations = Object.freeze({",
+            "\n} as const",
+            0x6fa1_c5c9_a473_b7ce,
+        ),
+        (
+            BUNDLES,
+            "export function deriveActivatedConsentMemberOutcome(",
+            FUNCTION,
+            0x09e1_1c36_09eb_040b,
+        ),
+        (
+            BUNDLES,
+            "async function resolveMember(",
+            FUNCTION,
+            0x5eac_80c4_9636_7ecc,
+        ),
+        (
+            BUNDLES,
+            "export async function resolveConsentBundleAgainstCorpus(",
+            FUNCTION,
+            0xae67_bd38_9bb2_a795,
+        ),
+        (
+            ACCEPTANCE,
+            "export function evaluateConsentPolicyAcceptance(",
+            FUNCTION,
+            0xe0c9_0b36_94e4_b126,
+        ),
+        (
+            ACCEPTANCE,
+            "export async function resolveConsentPolicyAcceptanceStatusAgainstPublication(",
+            FUNCTION,
+            0x76e5_e116_f794_a9f1,
+        ),
+        (
+            CONSENTS,
+            "export async function findCurrentConsent(",
+            FUNCTION,
+            0xee47_0b61_b3eb_1102,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -273,6 +350,40 @@ fn a_consent_is_kept_in_the_same_stream() {
         consent::STREAMS
     );
     assert_eq!(CONSENT.matches(&line).count(), 1);
+}
+
+/// A text that is published anew has another version or other words, and both are in `agreements.rs` too. Nobody is
+/// asked for one that is not the one in force.
+#[test]
+fn the_texts_are_the_published_ones() {
+    for (text, published) in TEXTS.into_iter().zip([TERMS, PRIVACY, SELLING, PAYMENTS]) {
+        let record = part(published, "PublicationRecord = {\n", "} as const");
+        let from = text
+            .from
+            .map_or("null".into(), |from| format!("\"{from}\""));
+        for line in [
+            format!("  policyKey: \"{}\",\n", text.key),
+            format!("  version: \"{}\",\n", text.version),
+            format!("  href: \"{}\",\n", text.href),
+            format!("  effectiveAt: {from},\n"),
+            format!("  contentFingerprint: \"{}\",\n", text.fingerprint),
+            format!("  consentActivatable: {},\n", text.is_open),
+        ] {
+            assert_eq!(record.matches(&line).count(), 1, "{}: {line}", text.key);
+        }
+        let corpus = format!("\"{0}\": publicPolicyPublicationRecords[\"{0}\"]", text.key);
+        assert_eq!(BUNDLES.matches(&corpus).count(), 1, "{corpus}");
+        assert!(ACTIVE.contains(&format!("policyKey: \"{}\"", text.policy)));
+        let definition = text.definition();
+        assert_eq!(definition.context, "identity");
+        let schema = format!("CONSENT_POLICY_SCHEMA_SUMMARY = \"{}\";", definition.schema);
+        assert_eq!(ACTIVE.matches(&schema).count(), 1);
+    }
+    for bundle in [agreements::REGISTRATION, agreements::ONBOARDING] {
+        let members = bundle.map(|text| format!("\"{}\"", text.key)).join(", ");
+        let members = format!("members: Object.freeze([{members}] as const)");
+        assert_eq!(BUNDLES.matches(&members).count(), 1);
+    }
 }
 
 #[test]

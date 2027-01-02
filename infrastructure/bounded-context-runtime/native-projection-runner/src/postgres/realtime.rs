@@ -4,7 +4,12 @@
 //! lock, and the same wake hint. The payload text is `JSON.stringify` of the
 //! same value; object key order may differ, which neither its length nor a
 //! reader that parses it can observe.
-use super::{Error, Handler, handler::rejection, row::iso_millis};
+use super::{
+    Error, Handler,
+    handler::{Sent, rejection},
+    lease::together,
+    row::iso_millis,
+};
 use crate::js;
 use bytes::BytesMut;
 use chrono::{DateTime, Duration, Utc};
@@ -116,6 +121,17 @@ pub async fn record_with(
     input: &Patch<'_>,
     policy: TopicPolicy,
 ) -> Result<(), Error> {
+    record_behind(handler, &[], input, policy).await
+}
+
+/// `record_with`, sent together with the handler's last writes and behind them: a round
+/// trip less than waiting for those first. A write that fails is the failure.
+pub async fn record_behind(
+    handler: &Handler<'_>,
+    writes: &[Sent<'_>],
+    input: &Patch<'_>,
+    policy: TopicPolicy,
+) -> Result<(), Error> {
     let topics = normalize(input.topics.iter().map(String::as_str));
     if topics.len() > MAX_TOPICS || !topics.iter().all(|t| valid_topic(t, policy)) {
         return Err(Error::Handler);
@@ -142,8 +158,9 @@ pub async fn record_with(
     // the row is written only after the lock is held, by a statement that sees everything
     // stored before. After one that fails, PostgreSQL refuses the rest.
     let client = handler.sending().await?;
-    let (locked, rows) = tokio::join!(
+    let (written, locked, rows) = tokio::join!(
         biased;
+        together(writes.iter().map(|(stmt, params)| client.query(*stmt, params))),
         async { client.execute(&lock, &[&APPEND_LOCK]).await },
         async { client.query(
             &upsert,
@@ -161,6 +178,9 @@ pub async fn record_with(
             ],
         ).await },
     );
+    for done in written {
+        done.map_err(rejection)?;
+    }
     locked.map_err(rejection)?;
     let rows = rows.map_err(rejection)?;
     let [row] = rows.as_slice() else {

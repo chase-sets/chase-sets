@@ -26,6 +26,7 @@ import {
 } from "./source-context-wake-registry";
 import { listWorkSignalOriginDispositions } from "./work-signal-composite";
 import type { PostgresWorkSignalStore } from "./work-signal-store";
+import { WORKER_CONSUMED_EVENT_TYPES_METADATA_KEY } from "./worker-event-capability";
 
 const PROJECTION_OPERATIONS_VIEW_PERMISSION = "projection-operations.view";
 const PROJECTION_OPERATIONS_OPERATE_PERMISSION = "projection-operations.operate";
@@ -476,12 +477,6 @@ async function readWakeStoreStatus(workSignalStore: ProjectionWakeStatusWorkSign
       expiredReadinessCount: checkpointSignals.expiredReadinessCount,
       latestReadyRecordedAt: toIsoTimestamp(checkpointSignals.latestReadyRecordedAt),
       latestReadyAgeMs: toAgeMs(checkpointSignals.latestReadyRecordedAt, now),
-      pendingWaiterCount: checkpointSignals.pendingWaiterCount,
-      expiredPendingWaiterCount: checkpointSignals.expiredPendingWaiterCount,
-      satisfiedWaiterCount: checkpointSignals.satisfiedWaiterCount,
-      oldestPendingWaiterAt: toIsoTimestamp(checkpointSignals.oldestPendingWaiterAt),
-      oldestPendingWaiterAgeMs: toAgeMs(checkpointSignals.oldestPendingWaiterAt, now),
-      pendingWaiterOrigins: checkpointSignals.pendingWaiterOrigins,
     },
   } as const;
 }
@@ -707,10 +702,22 @@ function classifyWorkerHeartbeats(
 
     return {
       ...worker,
+      metadata: withoutConsumedEventTypes(worker.metadata),
       worker_state: workerState,
       heartbeat_age_ms: heartbeatAgeMs,
     };
   });
+}
+
+/**
+ * What a worker says of itself without the hundreds of event types it reads. They are most of a heartbeat, a hundred
+ * heartbeats are told, and only the admission of an event asks for them, from the database.
+ */
+function withoutConsumedEventTypes(metadata: unknown): unknown {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return metadata;
+  return Object.fromEntries(
+    Object.entries(metadata).filter(([key]) => key !== WORKER_CONSUMED_EVENT_TYPES_METADATA_KEY),
+  );
 }
 
 function emptyWorkerHeartbeatHistorySnapshot(): WorkerHeartbeatHistorySnapshot {

@@ -268,6 +268,11 @@ async fn operations(db: &mut Session, payout: &str) -> Result<Vec<Operation>, Db
     made.collect()
 }
 
+/// Whether it is the transfer or the payout itself (`PAYOUT_SENDING_OPERATIONS`).
+fn sends(operation: &Operation) -> bool {
+    matches!(&*operation.kind, TRANSFER | PAYOUT)
+}
+
 /// `payoutRecordsDiffer`: why what was asked of Stripe for a payout does not fit it.
 fn differ(made: &[Operation], found: &Found) -> Option<Refused> {
     if Named::by(made).differ() {
@@ -280,7 +285,7 @@ fn differ(made: &[Operation], found: &Found) -> Option<Refused> {
         ("amount", net.as_deref()),
         ("currencyCode", Some(&*found.currency)),
     ];
-    let sent = |operation: &&Operation| matches!(&*operation.kind, TRANSFER | PAYOUT);
+    let sent = |operation: &&Operation| sends(operation);
     let is_other = made.iter().filter(sent).any(|operation| {
         own.iter().any(|(field, own)| {
             let asked = operation.request[field].as_str();
@@ -638,6 +643,12 @@ impl Books<'_> {
     pub async fn own(&self, id: &str) -> Result<Own, Trouble> {
         let own = own(&mut self.db.session().await?, id).await?;
         own.ok_or_else(|| MISSING.into())
+    }
+
+    /// Whether somebody put on record that Stripe is asked to send a payout, whatever became of it.
+    pub async fn has_asked(&self, payout: &str) -> Result<bool, DbError> {
+        let made = operations(&mut self.db.session().await?, payout).await?;
+        Ok(made.iter().any(sends))
     }
 
     /// Takes, keeps or ends the hold `attempt` on what is asked of Stripe for a payout. Whether it was there to be.

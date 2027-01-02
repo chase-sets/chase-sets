@@ -170,12 +170,13 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-marketplace-inventory-supply-runner",
  "chase-sets-marketplace-listing-runner",
+ "chase-sets-marketplace-public-gallery",
  "chase-sets-object-storage",
+ "chase-sets-picture-maker",
  "chase-sets-projection-runner",
  "futures-util",
  "serde_json",
  "sha2",
- "tokio",
 ]
 
 [[package]]
@@ -204,6 +205,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-marketplace-public-gallery"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-object-storage"
 version = "0.1.0"
 dependencies = [
@@ -213,6 +223,14 @@ dependencies = [
  "md-5",
  "reqwest",
  "sha2",
+ "tokio",
+]
+
+[[package]]
+name = "chase-sets-picture-maker"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
  "tokio",
 ]
 

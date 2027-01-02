@@ -1,5 +1,4 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -22,8 +21,7 @@ import { assertRegistryWritable } from "./digitalocean-registry-gc-gate.mjs";
 import { CORTEN_HEALTH_URLS } from "./live-hosts.mjs";
 
 const read = (file) => readFileSync(file, "utf8").replaceAll("\r\n", "\n");
-const workflowText = read(".github/workflows/platform-production.yml");
-const workflow = parse(workflowText);
+const workflow = parse(read(".github/workflows/platform-production.yml"));
 const digest = "sha256:" + "a".repeat(64);
 const image = `registry.digitalocean.com/chase-sets/chase-sets-corten-admin@${digest}`;
 const options = {
@@ -38,62 +36,36 @@ const options = {
 };
 
 describe("Corten admin staging deployment", () => {
-  it("preserves every production job byte-for-byte at the deployment baseline", () => {
-    const expected = {
-      // These production branches exclude staging-only recovery without changing Deploy Production.
-      // The marker and deploy notifier also reject recovery digests outside staging-only mode.
-      // Then for retiring the decommission plan input.
-      "reconcile-production-marker": "8e77e7650f542de8565476121cfed4e58ce765d3ccc8a5779e29d4fc4a403525",
-      // Moved for giving Terraform's provider credentials only to steps that plan or apply.
-      "reconcile-managed-postgres-ca-production": "2a6e054d9e30cf1f2986c7bac9dc56ec7de1034d2c9caa6b70b52b65d4696990",
-      // Moved for the production admin and public switches (PRODUCTION_ADMIN_APP, PRODUCTION_PUBLIC_APP), the staged Corten
-      // images and best-effort PROXIES, then for retiring marketplace-web: no PRODUCTION_MARKETPLACE_APP, and the
-      // marketplace signed-in smoke runs whenever production serves a marketplace.
-      // Then for retiring admin-web: no PRODUCTION_ADMIN_APP, and admin-corten is always readied and smoked.
-      // Then for retiring public-web: no PRODUCTION_PUBLIC_APP, and public-corten is always deployed.
-      // Then for refusing managed PostgreSQL major changes before applying the saved plan.
-      // Then for pooled production query URLs outside the landing profile (#12534).
-      // Promotion verifies registry manifests without starting a builder.
-      // Then for giving the worker production's tax-provider requirement (#13447).
-      // Then for resolving the release record's metadata in one script shared with staging.
-      // Then for checking its configuration through one tested script shared with preview and staging.
-      // Then for keying the restore point to the Helm revision, which moves the Kubernetes context before it, running its
-      // script from the workflow's commit and renewing the registry login on retries.
-      // Then for reporting a rollback that stopped before it wrote a result as a failed rollback (job outputs only).
-      // Then for keeping Terraform recovery state in private storage.
-      // Then for dropping the account-cart canary results from its release record (env only).
-      // Then for reading the restore point's cluster from the saved plan only.
-      // Then for giving Terraform's provider credentials only to steps that plan or apply.
-      // Then for naming how the release ended through one tested script.
-      // Then for reading eBay's application keys under the names GitHub holds them by (#8618).
-      // Then for checking its rollback target before the restore point, through the same tested script as the capture.
-      // Then for collecting its deploy's runtime values with the tested script staging uses.
-      // Then for reporting its automated rollback through one tested script.
-      // Then for smoking the served marketplace through one tested script.
-      // Then for its Smoke check using the tested live host script staging uses.
-      // Then for applying its runtime Secret through one tested script shared with staging.
-      // Then for reading the eBay consent address real seller accounts connect through (#9305).
-      // Then for naming the production branch in full when it reads the restore point's marker.
-      // Then for reading the topic that email delivery notices come from.
-      "deploy-production": "acc8cb596bed0f7c1d60fe7b468ec3854961660638a5172a0ef4cfb9353b8b54",
-      // Moved for naming the failed step in an incident with no known root cause.
-      // Then for filing through one tested script shared with the rollback and advisory incidents.
-      // Then for skipping superseded releases instead of closing incidents nothing opens.
-      "notify-production-deploy-incident": "bdc8a8449d1ef807fd9b05bafc78bbaee70a8cfabff646c8289829dc23ba0310",
-      // Moved for filing through one tested script, which needs the repository checked out.
-      "notify-production-rollback-incident": "4759e60fa9e67fbf075b3f2549f8776bfcb45163aec23ede9030be8ea6de4850",
-    };
-    const headings = [...workflowText.matchAll(/^  ([a-z][a-z0-9-]*):\n/gm)];
+  it("gives the production Environment only to the jobs that release to production", () => {
+    // A job reaches production's secrets only through this Environment. Any value that is not a plain staging
+    // name counts, so a job that picks its Environment from an input or a matrix is listed too.
     expect(
-      Object.keys(workflow.jobs)
-        .filter((name) => name.includes("production"))
+      Object.entries(workflow.jobs)
+        .filter(([, job]) => job.environment !== undefined && job.environment !== "staging")
+        .map(([name]) => name)
         .sort(),
-    ).toEqual(Object.keys(expected).sort());
-    for (const [index, heading] of headings.entries()) {
-      if (!(heading[1] in expected)) continue;
-      const bytes = workflowText.slice(heading.index, headings[index + 1]?.index);
-      expect(createHash("sha256").update(bytes).digest("hex"), heading[1]).toBe(expected[heading[1]]);
-    }
+    ).toEqual([
+      "deploy-production",
+      "deployment-contract-preflight",
+      "reconcile-managed-postgres-ca-production",
+      "reconcile-production-marker",
+    ]);
+  });
+
+  it("lets a failed step pass only where the deploy jobs name it", () => {
+    // Every other step of a deploy job stops the release when it fails.
+    const tolerated = (jobName) =>
+      workflow.jobs[jobName].steps.filter((step) => step["continue-on-error"] !== undefined).map((step) => step.name);
+    expect(tolerated("deploy-production")).toEqual([
+      "Renew registry login for retry marker reconcile",
+      "Mint retry marker push token",
+      "Export production readiness database URLs",
+      "Mint production marker push token",
+    ]);
+    expect(tolerated("deploy-staging")).toEqual([
+      "Dispatch advisory staging evidence",
+      "Say which API host answered the staging seller changes",
+    ]);
   });
 
   it("names no staging host in the base and production values", () => {
@@ -462,12 +434,12 @@ describe("Corten admin staging deployment", () => {
       '  echo "$REGISTRY"; fi; }',
       "docker() {",
       '  echo "docker $*" >> "$CALLS"',
-      '  if [ "$2" = "build" ]; then [ "$BUILD_EXIT" = 0 ] && touch "$PUSHED"; return "$BUILD_EXIT"; fi',
+      '  if [ "$2" = "build" ]; then [ "$BUILD_EXIT" = 0 ] && touch "$PUSHED"; echo "$BUILD_LOG" >&2; return "$BUILD_EXIT"; fi',
       '  if [ -n "$EARLIER_IMAGE" ] && [ "$4" = "$EARLIER_IMAGE" ]; then return 0; fi',
       '  if [ "$REGISTRY_HAS_IMAGE" != true ] && [ ! -e "$PUSHED" ]; then return 1; fi',
       '  case "$*" in *--format*) echo "$DIGEST_VALUE" ;; esac',
       "}",
-      'git() { echo "git $*" >> "$CALLS"; printf "%s\\n" "$EARLIER_COMMITS"; }',
+      'git() { echo "git $*" >> "$CALLS"; if [ "$1" = diff ]; then return "$INPUTS_CHANGED"; fi; printf "%s\\n" "$EARLIER_COMMITS"; }',
       "node() {",
       '  echo "node $*" >> "$CALLS"',
       '  case "$1 $2" in',
@@ -512,7 +484,7 @@ describe("Corten admin staging deployment", () => {
           .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
       );
       expect(result.error).toBeUndefined();
-      return { status: result.status, stderr: result.stderr, outputs };
+      return { status: result.status, stderr: result.stderr, stdout: result.stdout, outputs };
     };
     // The workflow's step conditions, read from the steps themselves rather than restated.
     const runsAfter = (id, outcomes, conclusion) => {
@@ -531,10 +503,14 @@ describe("Corten admin staging deployment", () => {
       digest,
       imageRef,
       earlierImage = "",
+      buildLog = "",
+      logWritable = true,
+      inputsChanged = false,
     }) => {
       const scratch = mkdtempSync(join(tmpdir(), "corten-pilot-image-"));
       try {
         writeFileSync(join(scratch, legacy ? `Dockerfile.corten-${pilot}` : "Dockerfile.corten-app"), "");
+        if (!logWritable) mkdirSync(join(scratch, `corten-${pilot}-build.log`));
         if (staleRecord) {
           mkdirSync(join(scratch, "artifacts/release-health"), { recursive: true });
           writeFileSync(
@@ -551,6 +527,8 @@ describe("Corten admin staging deployment", () => {
           GATE_EXIT: String(gateExit),
           GATE_RECORD: gateRecord === undefined ? "" : JSON.stringify(gateRecord),
           BUILD_EXIT: String(buildExit),
+          BUILD_LOG: buildLog,
+          INPUTS_CHANGED: inputsChanged ? "1" : "0",
           DIGEST_VALUE: digest ?? digestValue,
           EARLIER_COMMITS: earlierCommits.join("\n"),
           EARLIER_IMAGE: earlierImage,
@@ -572,8 +550,10 @@ describe("Corten admin staging deployment", () => {
         };
         const gate = run("corten_pilot_gate");
         let published = {};
+        let pushLog = "";
         if (runsAfter("corten_pilot_push", outcomes, conclusion)) {
           const push = run("corten_pilot_push", { IMAGE: gate.outputs.image, IMAGE_EXISTS: gate.outputs.exists });
+          pushLog = push.stdout;
           if (runsAfter("corten_pilot_image", outcomes, conclusion)) {
             published = run("corten_pilot_image", {
               IMAGE: gate.outputs.image,
@@ -603,7 +583,8 @@ describe("Corten admin staging deployment", () => {
                 scratch,
               )
             : undefined;
-        return { conclusion, outcomes, published, refusal, gate, calls: readFile(base.CALLS) };
+        const summary = readFile(base.GITHUB_STEP_SUMMARY);
+        return { conclusion, outcomes, published, refusal, gate, pushLog, summary, calls: readFile(base.CALLS) };
       } finally {
         rmSync(scratch, { recursive: true, force: true });
       }
@@ -650,6 +631,55 @@ describe("Corten admin staging deployment", () => {
       // The search stops at the first image it finds.
       expect(calls).toContain(image("marketplace", earlierCommits[0]));
       expect(calls).not.toContain(image("marketplace", earlierCommits[2]));
+    });
+
+    it("says whether the app was reused, and warns when it compiled from unchanged inputs", () => {
+      const earlierImage = image("public", earlierCommits[1]);
+      const buildLog = "#21 61.42    Compiling corten-pilot-public v0.1.0 (/app/deployables/corten-pilot/public)";
+      const leg = (options) => {
+        const { conclusion, pushLog, summary, calls } = runLeg({ pilot: "public", earlierImage, ...options });
+        expect(conclusion).toBe("success");
+        return { summary: summary.trim(), warned: pushLog.includes("::warning::"), calls };
+      };
+      const reused = "Corten public pages: reused from an earlier release.";
+      const compiled = "Corten public pages: compiled.";
+      // Another crate's line, such as a dependency's, does not count as the app.
+      expect(leg({ buildLog: buildLog.replace("-public", "-platform") })).toMatchObject({
+        summary: reused,
+        warned: false,
+      });
+      expect(leg({ buildLog, inputsChanged: true })).toMatchObject({ summary: compiled, warned: false });
+      expect(leg({ buildLog, earlierImage: "" })).toMatchObject({ summary: compiled, warned: false });
+      expect(leg({ buildLog })).toMatchObject({ summary: compiled, warned: true });
+      const unknown = "Corten public pages: not known whether they were reused, the build log is missing.";
+      expect(leg({ buildLog, logWritable: false })).toMatchObject({ summary: unknown, warned: false });
+      expect(leg({ buildLog: "" })).toMatchObject({ summary: unknown, warned: false });
+    });
+
+    it.each(["admin", "marketplace", "public"])("compares only what the %s compile reads", (pilot) => {
+      const { calls } = runLeg({
+        pilot,
+        earlierImage: image(pilot, earlierCommits[1]),
+        buildLog: `   Compiling corten-pilot-${pilot} v0.1.0`,
+      });
+      const compared = /^git diff --quiet [b-d]{40} HEAD -- (.*)$/m.exec(calls)[1].split(" ");
+      const copied = /^COPY --parents \\\n([\s\S]*?)^ +\/app\/$/m
+        .exec(read("Dockerfile.corten-app"))[1]
+        .split("\n")
+        .map((line) => line.replace(/\/? *\\$/, "").trim())
+        .filter(Boolean);
+      expect(copied.length).toBeGreaterThan(5);
+      // An app whose own inputs did not change must warn when only another app did.
+      expect([...compared].sort()).toEqual(
+        [
+          ...copied,
+          "Dockerfile.corten-app*",
+          `deployables/corten-pilot/${pilot}`,
+          "deployables/corten-pilot/platform",
+          "deployables/corten-pilot/scripts/export.mjs",
+          "packages/design-system",
+        ].sort(),
+      );
     });
 
     it("builds from cold when no earlier release image exists", () => {

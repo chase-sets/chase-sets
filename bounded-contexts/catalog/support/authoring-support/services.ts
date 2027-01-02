@@ -1,7 +1,6 @@
 import { createPostgresEventStore, ownerPredicateKey } from "@chase-sets/event-core-postgres";
 import { createExtensionTcgplayerSealedProductRecorder } from "../../features/source-observations/api/extension-tcgplayer-sealed-products";
 import { createPostgresPromotionTargetExclusion } from "../../features/source-observations/api/promotion/promotion-target-exclusion";
-import { createCatalogProviderSendRuntime } from "../../features/source-observations/api/providers/provider-send-runtime";
 import { createEventStoreWakeNotificationConfigForSourceContext } from "@chase-sets/platform-runtime/source-context-wake-registry";
 import { createPostgresProjectionStore } from "@chase-sets/event-core-postgres";
 import type { PgTransactionalPool, PgQueryable } from "@chase-sets/event-core-postgres";
@@ -138,7 +137,6 @@ export function createCatalogServices(
   const countStore = createCountStore(pool, countAccountSlot(countEnvironment, countAccountRevision));
   const deps = {
     scopeSyncCountState: { store: countStore, environment: countEnvironment, accountRevision: countAccountRevision },
-    providerSendRuntime: createCatalogProviderSendRuntime(pool),
     eventStore,
     promotionTargetExclusion: createPostgresPromotionTargetExclusion({ pool, eventStore }),
     checkpointStore,
@@ -185,7 +183,6 @@ export function createCatalogServices(
       environment: countEnvironment,
       accountRevision: countAccountRevision,
       profiles: providerIntegrationProfiles,
-      providerSendRuntime: deps.providerSendRuntime,
       adapterOptions: {
         credentials: scrydexOnePieceCredentialsFromEnv(),
         profileVersions: providerIntegrationProfiles,
@@ -254,7 +251,6 @@ export function createCatalogServices(
       },
       {
         requestSource: ports.catalogMarketObservationRequests,
-        store: eventStore,
         databaseNow: async () => {
           const result = await pool.query<{ now: Date }>("SELECT clock_timestamp() AS now");
           return result.rows[0]!.now.toISOString();

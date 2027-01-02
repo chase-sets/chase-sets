@@ -341,6 +341,8 @@ export const settingsWithout = withScrydex(async (bench, scrydex) => {
     const { native } = await ask(name, location);
     const own = native.json<Told>().readModelFailures;
     compare.note(name, own.join() === failures.join() ? null : `names ${own.join()}`);
+    const isLeft = bench.native().log().includes("platform-api.native.no-room");
+    compare.note(name, isLeft ? "found no room at the native host" : null);
   };
   await without(scopes, () => failed("without the scopes", place, ["integration-scopes"]));
   await without(jobs, () => failed("without the jobs", place, ["control-plane-overview"]));

@@ -30,6 +30,7 @@ describe("return shipments whose shipping window lapsed", () => {
     );
     const services = createFulfillmentReturnShipmentRuntime({
       eventStore,
+      unidentifiedPackageEventStore: eventStore,
       db: {
         query: async (sql: string) => ({
           rows: sql.includes("ship_by_deadline_at <= $1")

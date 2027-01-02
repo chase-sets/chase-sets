@@ -397,6 +397,11 @@ describe("seller capture credit real event store", () => {
     `led_sale_${paymentId}_${orderId}`,
     `led_shipping_allowance_${paymentId}_${orderId}`,
   ];
+  /** The ids of the refund debits one payment left in the seller's wallet, in the order they were posted. */
+  const refundsOf = async (paymentId: string) =>
+    (await walletHistory())
+      .map(({ payload }) => (payload as { ledgerEntryId?: string }).ledgerEntryId ?? "")
+      .filter((id, index, ids) => id.startsWith(`led_refund_${paymentId}_`) && ids.indexOf(id) === index);
 
   /**
    * Sales, refunds and holds as Payments states them, and the wallets they leave behind.
@@ -788,6 +793,7 @@ describe("seller capture credit real event store", () => {
           .map((event) => (event.payload as { ledgerEntryId: string }).ledgerEntryId)
           .sort();
       },
+      post: (entry: Readonly<Record<string, unknown>>) => services.wallets.postEntry(entry as never, context),
       /** What earlier releases already took for an inquiry. */
       async debitDispute(sale: Sale, amount: string) {
         const { orderId, seller } = sale.orders[0]!;
@@ -959,14 +965,118 @@ describe("seller capture credit real event store", () => {
     expect(await funds.cleared()).toEqual([]);
     await funds.refund(saleA, "ord_a", "0.01", "55.00");
     await funds.release(soon);
-    expect(await funds.cleared()).toEqual(creditsOf("pay_a", "ord_a"));
+    expect(await funds.cleared()).toEqual(
+      [...creditsOf("pay_a", "ord_a"), ...(await refundsOf("pay_a")).slice(0, 2)].sort(),
+    );
     expect(await funds.balances()).toEqual({ pending: "0.00", available: "0.00" });
   });
 
+  it("clears a pending partial refund with its sale, on the page as in the wallet", async () => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.sell(saleB);
+    await funds.warnOfFraud(saleA);
+    await funds.refund(saleA, "ord_a", "19.80");
+    expect(await funds.balances()).toEqual({ pending: "112.00", available: "0.00" });
+
+    // Neither the refund nor delivery frees money that a case still withholds.
+    await funds.deliverOrder("ord_a");
+    expect(await funds.due(muchLater)).toEqual([]);
+    await pools.settlement.query("DELETE FROM settlement_support_holds");
+    expect(await funds.due(muchLater)).toEqual(creditsOf("pay_a", "ord_a"));
+    // Two credits are due. The first one clears the order, and the second finds nothing left to do.
+    await funds.release(muchLater, "worker-a");
+    const [refundId] = await refundsOf("pay_a");
+    expect(await funds.cleared()).toEqual([...creditsOf("pay_a", "ord_a"), refundId].sort());
+    expect(await funds.balances()).toEqual({ pending: "80.00", available: "32.00" });
+    expect((await walletHistory()).filter((event) => event.eventType.includes("negative-balance"))).toEqual([]);
+
+    const before = await walletHistory();
+    expect(await funds.release(muchLater, "worker-a")).toEqual({ released: 0, skipped: 0 });
+    expect(await walletHistory()).toEqual(before);
+  });
+
+  it("completes a refund whose first part is still pending", async () => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.refund(saleA, "ord_a", "22.00");
+    expect(await funds.balances()).toEqual({ pending: "30.00", available: "0.00" });
+    await funds.refund(saleA, "ord_a", "33.00", "55.00");
+    const [first] = await refundsOf("pay_a");
+    expect(await funds.cleared()).toEqual([...creditsOf("pay_a", "ord_a"), first].sort());
+    expect(await funds.balances()).toEqual({ pending: "0.00", available: "0.00" });
+  });
+
+  it("takes only the rest of a partial refund from available balance, and posts it once", async () => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.refundBefore(saleA, "50.00");
+    // 50.00 of this sale pays the debt at once, and 30.00 of it is pending.
+    await funds.sell(saleB);
+    expect(await funds.balances()).toEqual({ pending: "80.00", available: "0.00" });
+    await funds.refund(saleB, "ord_b", "44.00");
+    const history = (await walletHistory()).slice(-3).map(({ eventType, payload }) => {
+      const { ledgerEntryId = "", amount = "", fundsStatus = "" } = payload as Record<string, string>;
+      return [eventType.replace("settlement.wallet.", ""), ledgerEntryId, amount, fundsStatus];
+    });
+    const id = history[1]![1]!;
+    expect(history).toEqual([
+      ["ledger-entry-posted", `${id}_pending`, "30.00", "pending"],
+      ["ledger-entry-posted", id, "10.00", "available"],
+      ["negative-balance-entered", "", "", ""],
+    ]);
+    expect(await refundsOf("pay_b")).toEqual([`${id}_pending`, id]);
+    expect(await funds.balances()).toEqual({ pending: "50.00", available: "-10.00" });
+
+    const before = await walletHistory();
+    await expect(
+      funds.post({
+        accountId: "acc_seller",
+        ledgerEntryId: id,
+        kind: "refund",
+        direction: "debit",
+        amount: "40.00",
+        currencyCode: "usd",
+        orderId: "ord_b",
+        paymentId: "pay_b",
+        postedAt: refundedAt,
+        allowNegativeBalance: true,
+      }),
+    ).rejects.toThrow("Ledger entry has already been posted.");
+    expect(await walletHistory()).toEqual(before);
+  });
+
+  it("says what it posted under the refund's own id when it splits the refund", async () => {
+    const funds = sellerFunds();
+    const entry = {
+      accountId: "acc_seller",
+      currencyCode: "usd",
+      orderId: "ord_s",
+      paymentId: "pay_s",
+      postedAt: soldAt,
+    };
+    const post = (more: Readonly<Record<string, unknown>>) => funds.post({ ...entry, ...more });
+    await post({ ledgerEntryId: "led_s", kind: "sale", direction: "credit", amount: "9.00", fundsStatus: "available" });
+    await post({ ledgerEntryId: "led_r", kind: "rebate", direction: "credit", amount: "1.04", fundsStatus: "pending" });
+    const refund = await post({ ledgerEntryId: "led_f", kind: "refund", direction: "debit", amount: "3.00" });
+    expect(refund.entry).toMatchObject({ ledger_entry_id: "led_f", amount: "1.96", funds_status: "available" });
+  });
+
+  it.each(["before", "after"])("leaves the same money when the sale clears %s its partial refund", async (clears) => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.deliverOrder("ord_a");
+    if (clears === "before") await funds.release(muchLater, "worker-a");
+    await funds.refund(saleA, "ord_a", "19.80");
+    if (clears === "after") await funds.release(muchLater, "worker-a");
+    expect(await funds.balances()).toEqual({ pending: "0.00", available: "32.00" });
+    expect(await refundsOf("pay_a")).toHaveLength(1);
+  });
+
   it.each([
-    ["all of", "0.00", "55.00", "0.00"],
-    ["part of", "20.00", "35.00", "-20.00"],
-  ])("keeps proceeds pending when the platform paid %s the refund", async (_case, seller, platform, available) => {
+    ["all of", "0.00", "55.00", "50.00"],
+    ["part of", "20.00", "35.00", "30.00"],
+  ])("keeps proceeds pending when the platform paid %s the refund", async (_case, seller, platform, pending) => {
     const funds = sellerFunds();
     await funds.sell(saleA);
     await funds.authorize(saleA, "rfd_1", seller, platform);
@@ -975,7 +1085,7 @@ describe("seller capture credit real event store", () => {
       { status: "settled" },
     ]);
     expect(await funds.due(muchLater)).toEqual([]);
-    expect(await funds.balances()).toEqual({ pending: "50.00", available });
+    expect(await funds.balances()).toEqual({ pending, available: "0.00" });
     // It clears as any other sale does.
     await funds.deliverOrder("ord_a");
     expect(await funds.due(soon)).toEqual([]);
@@ -1016,7 +1126,7 @@ describe("seller capture credit real event store", () => {
     await funds.sell(shared);
     await funds.authorize(shared, "rfd_1", "20.00", "35.00");
     await funds.refund(shared, "ord_1", "55.00", "55.00", "rfd_1");
-    expect(await funds.balances()).toEqual({ pending: "50.00", available: "-20.00" });
+    expect(await funds.balances()).toEqual({ pending: "30.00", available: "0.00" });
     expect(await funds.balances("acc_other")).toEqual({ pending: "50.00", available: "0.00" });
   });
 

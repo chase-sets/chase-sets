@@ -93,14 +93,14 @@ pub fn names_photos(body: &Value) -> bool {
 
 /// What a party asks for, as the hash of it was made: `canonicalParticipantRequest`.
 #[derive(Debug, Eq, PartialEq)]
-struct Wish {
-    order: String,
-    flow: String,
-    lines: Option<Vec<String>>,
+pub(super) struct Wish {
+    pub(super) order: String,
+    pub(super) flow: String,
+    pub(super) lines: Option<Vec<String>>,
 }
 
 impl Wish {
-    fn of(body: &Value) -> Result<Self, Halt> {
+    pub(super) fn of(body: &Value) -> Result<Self, Halt> {
         let known = [
             "orderId",
             "flowType",
@@ -130,7 +130,7 @@ impl Wish {
         })
     }
 
-    fn canonical(&self) -> String {
+    pub(super) fn canonical(&self) -> String {
         let payload = json!({
             "orderId": self.order,
             "flowType": self.flow,
@@ -266,7 +266,7 @@ async fn delivery(db: &Pool, order: &str) -> Result<Value, Halt> {
 }
 
 /// `selectAffectedLineItems`: the lines of the order the case is about, which are all where none is named.
-fn chosen(order: &Row, asked: Option<&[String]>) -> Result<Vec<Value>, Halt> {
+pub(super) fn chosen(order: &Row, asked: Option<&[String]>) -> Result<Vec<Value>, Halt> {
     let all = list(order.get("affected_line_amounts")).map_err(|_| rows::unread())?;
     let Some(asked) = asked else {
         return Ok(all.to_vec());

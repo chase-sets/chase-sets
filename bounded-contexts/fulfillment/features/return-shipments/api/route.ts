@@ -1,5 +1,6 @@
 import { readCommandKey } from "@chase-sets/primitives/command-key";
 import { createId, parseStrictTypedUlid } from "@chase-sets/primitives/typed-ids";
+import { isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { Hono } from "hono";
 import type { FulfillmentApiEnv } from "../../../api";
@@ -38,13 +39,9 @@ function requiredFacilityId(value: unknown): string {
   return String(value ?? "").trim();
 }
 
-function isConcurrencyConflict(error: unknown): boolean {
-  return (error as { code?: string }).code === "concurrency_conflict";
-}
-
 /** Answers a refusal in its own words. Anything else is a failure, which the shared handler logs and answers. */
 function refusalResponse(error: unknown, code: string, status: 400 | 409 = 400) {
-  if (isConcurrencyConflict(error)) return jsonError("stale_intake", (error as Error).message, 409);
+  if (isStoreConflict(error)) return jsonError("stale_intake", (error as Error).message, 409);
   if (error instanceof ReturnIntakeEvidenceError) {
     return jsonError(code, error.message, error.code === "storage-unavailable" ? 503 : status);
   }
@@ -279,7 +276,7 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
         });
       // Two sends of one form can arrive together: the later one then finds the first's record.
       const result = await record().catch((error: unknown) => {
-        if (!isConcurrencyConflict(error)) throw error;
+        if (!isStoreConflict(error)) throw error;
         return record();
       });
       return c.json({ unidentifiedPackageId, version: result.version }, 201);

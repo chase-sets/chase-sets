@@ -1,21 +1,21 @@
 # Fulfillment API
 
 Sixteen reads of the shipments an account is sent and sends, of what it picks, of how it ships, of what
-comes back to a facility, and of what an operator asks about a seller, and forty changes: ten of a
+comes back to a facility, and of what an operator asks about a seller, and forty-one changes: ten of a
 shipment, two of the lists a seller picks from, nine of a seller's label batches, six of the labels that bring
 an order back, two of where a channel's order ships, three of the packages of a batch, three of how a seller ships,
-what an operator lets a seller do, and four of what a facility takes in, under `/api/marketplace`, and what
+what an operator lets a seller do, and five of what a facility takes in, under `/api/marketplace`, and what
 EasyPost reports of parcels and refunds, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `fulfillment`. Both read the same
 tables and write the same events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT`
-hands routes back: `fulfillment:writes` all forty-one changes, or a single one by its name, such as
+hands routes back: `fulfillment:writes` all forty-two changes, or a single one by its name, such as
 `POST /api/marketplace/account/sales/shipments/{id}/cancel`.
 
 Ten changes ask EasyPost: a shipment's label is bought or voided, and the labels of a batch and those of a return
 are priced, bought, checked and voided. A sheet of labels is made of the files EasyPost keeps, and nothing here
-keeps one. Where the TypeScript API writes while it reads, this leaves the request to it (points 9 and 15 of what
-it refuses).
+keeps one. The pictures a facility takes are kept in a bucket. Where the TypeScript API writes while it reads, this
+leaves the request to it (points 9 and 15 of what it refuses).
 
 | Route | Handler |
 | --- | --- |
@@ -83,6 +83,7 @@ The other changes are these.
 | `PUT /account/seller-shipping-setup` | Where the account ships from, and how it makes labels | `setup.rs` |
 | `PUT /guest/seller-shipping-setup` | The same for the list a guest sells from | `setup.rs` |
 | `POST /operations/seller-shipping-support` | Which labels an operator lets a seller make | `setup.rs`, `operator.rs` |
+| `POST /operations/return-intake/evidence` | A picture of what arrived is drawn anew and kept, for the change that will name it | `evidence_upload.rs`, `evidence.rs` |
 | `POST /operations/return-intake/{returnShipmentId}/complete` | A parcel arrived that somebody waited for | `taking.rs`, `evidence.rs` |
 | `POST /operations/return-intake/unidentified` | A parcel arrived that nobody could name | `taking.rs`, `evidence.rs` |
 | `POST /operations/return-intake/{returnShipmentId}/corrections` | What was written down wrong about a parcel that was taken in | `intake.rs` |
@@ -92,10 +93,7 @@ The other changes are these.
 reads it, and `carrier_events.rs` stores it and does what it says, by the rules of the
 [worker's job](../carrier-event-retry-runner/README.md) that tries it again.
 
-The host relays the rest: the other changes, and
-`POST /operations/return-intake/evidence`, which draws a picture anew before it is kept.
-
-A test names every route that is relayed, and fails when the TypeScript gains one that is in neither list.
+Every route of the TypeScript is here. A test fails when it gains another.
 
 `for_attention.rs` answers no route. It tells the [seller
 desk](../../../../../marketplace/features/seller-desk/api/seller-desk-api/README.md) of Marketplace which
@@ -122,6 +120,59 @@ answers one only while each route it tells of is native.
 The first 50 shipments of a list are told. A parcel is told as how far it has come, with the carrier's events; the
 address tells all that the side of it which asks may see. That no return is expected under an identifier, or more than
 one, is told as an `outcome` and not as a failure.
+
+## What agents change
+
+`agent_changes.rs` answers these tools at `/mcp`. Each ends in the change of the route beside it. The host looks at who
+asks, at what they agreed to and at the form of the key, and answers a tool only while its route is native.
+
+| Tool                                                      | Route under `/api/marketplace`                         |
+| --------------------------------------------------------- | ------------------------------------------------------ |
+| `fulfillment.update-channel-shipping-preferences`         | `PUT /account/sales/channel-shipping-preferences`      |
+| For operators: `fulfillment.complete-return-intake`       | `POST /operations/return-intake/{id}/complete`         |
+| `fulfillment.correct-return-intake`                       | `POST /operations/return-intake/{id}/corrections`      |
+| `fulfillment.record-unidentified-return-package`          | `POST /operations/return-intake/unidentified`          |
+| `fulfillment.reconcile-unidentified-return-package`       | `POST /operations/return-intake/unidentified/{id}/reconcile` |
+
+1. Preferences are saved whole, over the version they were read at. A refusal names the field it is about and says what
+   to do next, in one text.
+2. Nothing at a facility can be tried without doing it: `dryRun` is refused.
+3. The pictures of a parcel were uploaded before. Each is looked up in the private bucket and compared with what the
+   call says of it, before anything is stored. Without a bucket here, a parcel cannot be taken in or recorded.
+4. The times of pictures must be full times with their zone. At a route the TypeScript API answers any other; a tool
+   refuses it.
+5. A parcel that was taken in already is seen again, which changes nothing of how it was. One without a name that was
+   recorded already is left as it is. When two calls record it at once, the later is refused and can be
+   sent again.
+
+### The steps of a shipment
+
+`agent_shipments.rs` answers these for the seller, for a shipment of their own. Each also needs the read of what was sold
+(`GET /account/sales/shipments/{id}`).
+
+| Tool                                   | Route under `/api/marketplace/account/sales/shipments/{id}` |
+| -------------------------------------- | ----------------------------------------------------------- |
+| `fulfillment.advance-shipment`         | `POST /packing/start`, and each step that can be next       |
+| `fulfillment.purchase-label`           | `POST /label/purchase`                                      |
+| `fulfillment.void-label`               | `POST /label/void`                                          |
+| `fulfillment.cancel-shipment`          | `POST /cancel`                                              |
+| `fulfillment.dispatch-shipment`        | `POST /dispatch`                                            |
+| `fulfillment.raise-shipment-exception` | `POST /exception`                                           |
+
+1. The key of a call is the name of its attempt, and Fulfillment keeps it, as it does for the routes. The same key
+   sent again is told what it did, at the tool and at the route, whatever the shipment's page shows by then.
+2. `fulfillment.advance-shipment` takes the one step that is next: packing starts, the package is ready, a label is bought,
+   the parcel leaves; or the label is given back and the shipment cancelled, where its order was. The step is
+   chosen once and stored under the key (`next_step.rs`) before anything is done, so the same key never means a later
+   step, also when the step it chose was refused. The same key with another request is refused.
+3. What a shipment does not allow in its status is refused in the words of the seller's pages, before anything is stored
+   or asked of the carrier. While a payment is disputed, or after it was lost, nothing is packed, bought or sent.
+4. A label is bought and given back as at its route, with the same checks and the same record of what the carrier was asked.
+   Where this host has no account at the carrier that it can use, the TypeScript API answers the three tools that may need one.
+5. `fulfillment.advance-shipment` may end in the change of any route of a step, or tell what one did. It is left to the
+   TypeScript API while one of them is: `/packing/start`, `/pack`, `/label/purchase`, `/label/void`, `/dispatch`,
+   `/deliver`, `/return`, `/exception` or `/cancel`.
+6. `dryRun` is refused.
 
 ## Who may read what
 
@@ -501,20 +552,33 @@ stored it.
    first. The others are looked at once more, and whoever is overtaken again is 409 `stale_intake`.
 10. One that was cancelled or expired is taken in for quarantine or for a manual review only, and that it came
    nevertheless is stored in the same transaction.
-11. A parcel without a name is recorded once under the id its form gives it. The same form again is told the
+11. A picture is taken in before the parcel it is of, as a form with `facilityId` and the file `evidence`: a JPEG,
+   PNG or WebP of at most 10 MiB. The [picture maker](../../../../../platform-operations/features/support-requests/api/native-evidence-pictures/README.md)
+   draws it anew, which leaves out what a camera wrote into it, and only that copy is kept. The answer says under
+   which name, with the digest, type and length the next change must repeat. Nothing else is stored, and a picture
+   no change names is never told to anybody. The same file sent twice is two pictures.
+12. A parcel without a name is recorded once under the id its form gives it. The same form again is told the
    version there is, and one with another facility or another custody is refused. Without an id it gets a new one.
+   A new one is refused where another already has its custody identifier, at whichever facility, and is told the
+   id of the first that has it. Both hosts take the same lock for an identifier in the transaction that stores
+   the parcel, and ask the stored events, since the pages can be behind.
 
 ## Settings
 
 The pictures of a facility are in the bucket the TypeScript API is given for the photos of a listing, as private
 objects. This host uses it when `MARKETPLACE_LISTING_PHOTO_STORAGE_KIND` is `s3` and
 `MARKETPLACE_LISTING_PHOTO_S3_BUCKET`, `_REGION`, `_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY` are all set.
-`_ENDPOINT` and `_FORCE_PATH_STYLE` may be. It only reads: `s3:GetObject` on `return-intake/*` is enough.
+`_ENDPOINT` and `_FORCE_PATH_STYLE` may be. It needs `s3:GetObject` and `s3:PutObject` on `return-intake/*`.
 
-Without a bucket it can use, it leaves the three routes that need one to the TypeScript API. It does so too where
+A picture is drawn by a program of its own, which `NATIVE_LISTING_PICTURE_MAKER` and
+`NATIVE_LISTING_PICTURE_LIBRARY` name as they do for the photos of a listing. What it does and how much memory it
+may take is in the [README of evidence pictures](../../../../../platform-operations/features/support-requests/api/native-evidence-pictures/README.md).
+
+Without a bucket it can use, it leaves the four routes that need one to the TypeScript API, and without the program,
+or while that draws a sample otherwise than the TypeScript does, the one that takes a picture in. It does so too where
 that API keeps the pictures in a folder, or in the bucket of `CATALOG_ASSET_STORAGE_KIND`, which it falls back to
-in production: give this host that bucket under the names above. No environment gives it a bucket today, so all
-three are still relayed.
+in production: give this host that bucket under the names above. No environment gives it a bucket or the program
+today, so all four are still relayed.
 
 ## What Checkout asks
 
@@ -541,7 +605,7 @@ The host reads `DATABASE_URL_FULFILLMENT`, `DATABASE_URL_CATALOG`, `DATABASE_URL
    `channels_ebay_order_lines`. For where an order ships also `channel_connections`,
    `channel_fulfillment_observations` and `channel_connector_inbound_payloads`, which holds buyers' addresses.
 4. Inventory: `inventory_channel_sku_links` and `inventory_storage_locations`.
-5. Catalog: `catalog_items`, `catalog_resolved_product_measures`, `catalog_dimensions`,
+5. Catalog: `catalog_items`, `catalog_item_product_measures`, `catalog_dimensions`,
    `catalog_dimension_options`, `catalog_external_product_references`,
    `catalog_external_catalog_item_references`, `catalog_source_observations`, `catalog_reference_records` and
    `catalog_reference_record_aliases`.
@@ -744,7 +808,14 @@ Of the others:
 24. A page of a label's PDF whose sides do not begin at 0 is drawn from where they begin. A PNG that can go on
    the sheet as it is packed does, where the TypeScript writes three colors of eight bits for each of its points. What
    is printed is the same.
-25. A wallet that is not set up is a failure of this host's configuration, so a review never says that wallet payments
+25. A form with a picture that is larger than 11 MiB, that does not say how long it is, or that has more than 1
+    MiB beside its picture is left to the TypeScript API. So is a picture the program has not drawn within 40
+    seconds. Nothing was kept by then.
+26. A form without a facility or without a file, or that cannot be read, is 400 `validation_failed`. Of a file,
+    a type other than JPEG, PNG or WebP is 400 `invalid-content-type`, none or more than 10 MiB 400 `too-large`,
+    and one that is no such picture, or is several, 400 `invalid-content`. When eleven others are being drawn or
+    wait for it, it is 503 `storage-unavailable`. A bucket that fails is 500.
+27. A wallet that is not set up is a failure of this host's configuration, so a review never says that wallet payments
    are off. The TypeScript API does.
 
 A request with a body that finds no room for its rows and has stored nothing is left to the TypeScript API, as the

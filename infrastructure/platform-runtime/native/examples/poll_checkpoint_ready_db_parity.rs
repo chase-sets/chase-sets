@@ -145,13 +145,11 @@ impl CheckpointReadyTransaction for Fixture {
         statement: &'static str,
         bindings: &[CheckpointReadyBinding<'_>],
     ) -> Result<(), Self::Error> {
-        use CheckpointReadyBinding::{Position, Text};
-        let kind = match bindings {
-            [Text(_), Text(_), Position(_)] => "satisfy",
-            [Text(_), Text(_)] => "notify",
-            _ => return Err(FixtureError::Protocol),
+        use CheckpointReadyBinding::Text;
+        let [Text(_), Text(_)] = bindings else {
+            return Err(FixtureError::Protocol);
         };
-        expect_ok(operation(kind, statement, bindings))
+        expect_ok(operation("notify", statement, bindings))
     }
 
     async fn commit(&mut self) -> Result<(), Self::Error> {

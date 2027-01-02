@@ -1177,7 +1177,7 @@ describe("required-CI image guard", () => {
     for (const block of file.split(/^FROM /m).slice(1)) {
       const [from, ...lines] = block.split("\n");
       const [base, name] = from.split(" AS ");
-      expect(stages.has(base) || base === pinned.node, from).toBe(true);
+      expect(stages.has(base) || base === pinned.node || base === "scratch", from).toBe(true);
       expect(stages.has(name)).toBe(false);
       stages.set(name, { base, body: lines.join("\n").trim() });
     }
@@ -1249,7 +1249,11 @@ describe("required-CI image guard", () => {
       .map((entry) => /^name = "([^"]+)"/m.exec(entry)[1]);
     expect(locked).toContain("corten-pilot-platform");
     expect(Array.from(packages.values(), (member) => member.name).sort()).toEqual(locked.sort());
-    expect(stages.get("runtime")).toMatchObject({ base: pinned.node, body: expect.stringContaining("USER node") });
+    // The release rebuilds the stage named runtime each time, so the system files must come from it.
+    expect(stages.get("runtime")).toMatchObject({ base: pinned.node, body: expect.stringContaining("apt-get update") });
+    // Nothing else of the Node image is shipped.
+    expect(stages.get("minimal")).toMatchObject({ base: "scratch", body: expect.stringMatching(/^USER 1000:1000\n/) });
+    expect(stages.get("minimal").body).not.toMatch(/^(?:COPY|ADD|RUN) /m);
     for (const app of ["admin", "marketplace", "public"]) {
       const binary = `corten-pilot-${app}`;
       const build = stages.get(`build-${app}`);
@@ -1258,9 +1262,10 @@ describe("required-CI image guard", () => {
         expect(build.body).toContain(`COPY --from=exported /app/deployables/corten-pilot/${crate}/ ${crate}/`);
       }
       expect(build.body).toContain(`cargo build --release --locked -p ${binary}`);
+      // The app's layer comes first and is the only linked one; otherwise later releases stop finding it.
       expect(stages.get(app)).toEqual({
-        base: "runtime",
-        body: `COPY --link --from=build-${app} /app/deployables/corten-pilot/target/release/${binary} /usr/local/bin/${binary}\nCMD ["/usr/local/bin/${binary}"]`,
+        base: "minimal",
+        body: `COPY --link --from=build-${app} /app/deployables/corten-pilot/target/release/${binary} /usr/local/bin/${binary}\nCOPY --from=runtime /out/ /\nCMD ["/usr/local/bin/${binary}"]`,
       });
     }
     expect(readRepoFile(".dockerignore")).toContain("\ndeployables/corten-pilot\n");
@@ -1298,7 +1303,7 @@ describe("required-CI image guard", () => {
   it("passes the committed repository and reports scanned and total candidates", () => {
     const result = check();
     expect(result.violations).toEqual([]);
-    expect(result.summary).toMatchObject({ dockerfiles: 1, composeFiles: 2, refused: 0, canary: 1, excluded: 5 });
+    expect(result.summary).toMatchObject({ dockerfiles: 1, composeFiles: 3, refused: 0, canary: 1, excluded: 5 });
     expect(result.summary.requiredWorkflows).toBeGreaterThanOrEqual(2);
     expect(result.summary.pinned).toBeGreaterThanOrEqual(15);
     expect(result.summary.candidates).toBe(

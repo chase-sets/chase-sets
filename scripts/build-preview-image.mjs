@@ -4,7 +4,7 @@
 import { appendFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { EARLIER_RELEASES, imageCommands, required, runCommand } from "./build-release-image.mjs";
+import { EARLIER_RELEASES, hostContexts, imageCommands, required, runCommand } from "./build-release-image.mjs";
 
 export function buildPreviewImage(env, { root = ".", run = runCommand, log = console.log } = {}) {
   const tag = required(env, "PREVIEW_IMAGE_TAG", /^pr-[1-9]\d*-[0-9a-f]{40}$/);
@@ -12,6 +12,7 @@ export function buildPreviewImage(env, { root = ".", run = runCommand, log = con
   const repository = required(env, "PLATFORM_IMAGE_REPOSITORY");
   const fallback = required(env, "DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK");
   const scratch = required(env, "RUNNER_TEMP", /./);
+  const reused = hostContexts(env.NATIVE_HOST_CONTEXTS);
   const { execute, digestOf, openRegistry, assertWritable, cacheFrom } = imageCommands({ root, run, log });
 
   const registry = openRegistry(fallback);
@@ -20,11 +21,9 @@ export function buildPreviewImage(env, { root = ".", run = runCommand, log = con
 
   // The checkout is one commit deep. If the main commits before it cannot be fetched, the build only starts from cold.
   run("git", ["fetch", "--quiet", "--no-tags", `--depth=${EARLIER_RELEASES + 1}`, "origin", commit], { cwd: root });
-  // The workflow restores main's compiled native hosts here. A missing folder only costs their compilation.
-  const nativeHosts = ["--cache-from", `type=local,src=${join(scratch, "native-hosts")}`];
-  const cache = [...cacheFrom(tagged), ...nativeHosts];
+  const cache = cacheFrom(tagged);
   assertWritable(registry, join(scratch, "preview-registry-gc-gate.json"));
-  execute("docker", ["buildx", "build", "--pull", ...cache, "--push", "--tag", image, "."]);
+  execute("docker", ["buildx", "build", "--pull", ...cache, ...reused, "--push", "--tag", image, "."]);
 
   const digest = digestOf(image);
   if (!/^sha256:[0-9a-f]{64}$/.test(digest)) throw new Error(`The registry returned no digest for ${image}.`);

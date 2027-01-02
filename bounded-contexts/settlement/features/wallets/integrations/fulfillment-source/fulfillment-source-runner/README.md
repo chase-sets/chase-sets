@@ -36,15 +36,28 @@ the shipment and the provider's label id, so the wallet refuses a second posting
 even when the label's row is gone.
 
 One posting brings more: a refund debit that completes the refund of an order's sale first
-makes the pending credits of that sale available. The wallet's standing is then decided
-once, by the balance after the whole append.
+clears what is still pending of that sale, its credits and then the refunds against them. The
+wallet's standing is then decided once, by the balance after the whole append.
 
-Money a seller added by card is kept apart from what they earned, in a lot for each
+A refund debit can be pending with its sale. It is never made available by itself: when a
+pending sale or rebate credit becomes available, every pending sale and rebate credit of that
+order and payment does, and the pending refund debits with them, in one append. An
+availability fact says `"direction": "debit"` where it takes its amount from the available
+balance, and one that says nothing is of a credit. An amount with a sign of its own stops the
+wallet.
+
+A refund of a part is pending as far as the sale's own pending money covers it, less what is
+pending against that money already. Only the rest comes from the available balance, and only the
+rest can be refused or change the wallet's standing. Where there are both, they are two entries
+of one append: the pending one is named like the refund with `_pending` after it, and the rest
+keeps the refund's name.
+
+Money a seller added is kept apart from what they earned, in a lot for each
 funding. `src/wallet/prepaid.rs` has its rules for every native group and job that
 moves a wallet:
 
 - A label's debit takes it first, from the oldest lot on, and the rest from available
-  balance. It leaves what a hold or a refund to the card has set aside.
+  balance. It leaves what a hold or a refund of it has set aside.
 - Money that was just added can have to wait before it is spent
   ([the limits](../../../../../../payments/features/wallet-funding/domain/native-account-limits/README.md)).
   No new hold takes it. A debit for something already done takes what waits after the
@@ -60,7 +73,7 @@ moves a wallet:
   that finds nothing set aside in the lot takes the disputed amount back in its own
   append: from that lot, then from the open ones, then from available balance. The
   dispute's fee is a debit of available balance.
-- A refund to the card takes its money from its lot once it is paid. One that fails
+- A refund of added money takes it from its lot once it is paid. One that fails
   after that puts the money back.
 
 `src/wallet/refund.rs` has what Payments' wallet funding job asks of a wallet for such a refund:

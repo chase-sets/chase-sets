@@ -146,13 +146,12 @@ describe("in-pod seed command database selection", () => {
     }
   });
 
-  it("routes both exec entry points through direct pools before the shared schema lock", () => {
-    for (const command of ["representative-commerce-state", "admin-qa-actor-fixtures"]) {
-      const source = readFileSync(fileURLToPath(new URL(`../src/${command}.ts`, import.meta.url)), "utf8");
-      expect(source).toMatch(
-        /(?:const seedPools = options\.pools \? null : |const pools = )createSeedCommandPools\(config!?\)/,
-      );
-    }
+  it("routes the operator seed through direct pools before the shared schema lock", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("../src/representative-commerce-state.ts", import.meta.url)),
+      "utf8",
+    );
+    expect(source).toMatch(/const seedPools = options\.pools \? null : createSeedCommandPools\(config!?\)/);
   });
 
   it("uses direct bootstrap URLs for the lock context, every schema, and control", () => {

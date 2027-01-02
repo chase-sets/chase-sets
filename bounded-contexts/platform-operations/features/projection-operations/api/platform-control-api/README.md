@@ -7,7 +7,7 @@ Platform Operations' reads over several databases. The TypeScript of the first t
 and `subscriptions.ts` of `infrastructure/bounded-context-runtime` for the state of the groups.
 
 They belong to no bounded context. `PLATFORM_API_NATIVE_CONTEXTS` turns them on under the name
-`platform-control`, and no environment names it.
+`platform-control`. Staging and previews name it, and production does not.
 
 | Route | Permission | Answer |
 | --- | --- | --- |
@@ -68,7 +68,8 @@ only while that route is native.
    context's database, whoever runs it.
 7. **`GET /` reads no context's checkpoints.** Of a group it tells what a worker said in the last two minutes, or
    else what this process read at the last refresh, or else that nothing was read. Each process has its own
-   memory of that, as with several TypeScript APIs. What is stuck is read at once.
+   memory of that, as with several TypeScript APIs. What is stuck is read at once. Of each worker it tells all that
+   the worker said of itself but the event types it reads, which are most of it.
 8. **One reading at a time.** A refresh reads the databases one after the other on one connection each. Who asks
    while one is under way, or within a second of its end, is told the same, as with the TypeScript API. That
    one reads the end of a source once for each subscription; here every end is read once, after all checkpoints. Reading an end waits for the saves under way in that database, at most five seconds.
@@ -98,7 +99,9 @@ only while that route is native.
 
 `src/health.rs` answers `GET /api/health`, `/api/health/live` and `/api/health/ready` as a mount of its own,
 `platform-health`. No environment names it either, and none may while the native host has the TypeScript API behind
-it: these answers are about the process that gives them, and callers mean the one that does the work.
+it: these answers are about the process that gives them, and callers mean the one that does the work. The
+development stack names it where the host may hand nothing over (`PLATFORM_API_RELAYS=refused`), since the host does
+all the work then.
 
 - Anybody may ask. One look at the control database serves whoever asks within a second, and one reading of the
   projections whoever asks within ten.
@@ -124,9 +127,8 @@ The control database:
 - `SELECT, INSERT, UPDATE` on `platform_projection_operations`
 - `SELECT, INSERT` on `platform_projection_operation_events`
 - `SELECT` on `platform_control_leases`, `platform_projection_checkpoint_readiness`,
-  `platform_projection_checkpoint_waiters`, `platform_projection_wake_intents`,
-  `platform_projection_status_snapshots`, `platform_projection_wake_relay_cursors`, `platform_runner_statuses` and
-  `platform_worker_heartbeats`
+  `platform_projection_wake_intents`, `platform_projection_status_snapshots`,
+  `platform_projection_wake_relay_cursors`, `platform_runner_statuses` and `platform_worker_heartbeats`
 
 Every context's database:
 

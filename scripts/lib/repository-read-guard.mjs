@@ -34,6 +34,15 @@ function relativeToRepository(target) {
   return /(?:^|\/)(?:node_modules|\.git)(?:\/|$)/.test(relative) ? null : relative;
 }
 
+// The scripts Vitest has loaded for this test file, with those they import. This throws if Vitest stops keeping them. It
+// misses a script that the test starts as a process of its own or loads with createRequire, and one that a setup file
+// loaded before this guard.
+function loadedScripts() {
+  return [...globalThis.__vitest_worker__.evaluatedModules.idToModuleMap.keys()]
+    .map((id) => relativeToRepository(id.replace(/\?.*$/, "")))
+    .filter((file) => file?.startsWith("scripts/"));
+}
+
 const isRust = (file) => /(?:\.rs|(?:^|\/)Cargo\.(?:toml|lock))$/.test(file);
 
 function gitScan(command, args, options) {
@@ -107,6 +116,7 @@ if (
 ) {
   const workspace = `${testPath.split("/").slice(0, 2).join("/")}/`;
   const record = recordRepositoryReads();
+  const loadedBefore = new Set(loadedScripts());
   afterAll(() => {
     // Change Scope runs a workspace's tests for every file of its own except Rust. A listing of its own directories does
     // not count: most walk past Rust folders to TypeScript, and a test that wants the Rust also reads it.
@@ -116,8 +126,9 @@ if (
       files: [...record.files].filter((file) => !isOwn(file) || isRust(file)),
       directories: [...record.directories].filter((entry) => !isOwn(entry)),
       scans: record.scans,
+      imports: loadedScripts().filter((file) => !loadedBefore.has(file)),
     };
-    if (reads.files.length + reads.directories.length + reads.scans.length === 0) return;
+    if (reads.files.length + reads.directories.length + reads.scans.length + reads.imports.length === 0) return;
     // A process of its own, because the test may have replaced the modules this needs.
     const result = realSpawnSync(process.execPath, [scopeCommand], {
       input: JSON.stringify(reads),

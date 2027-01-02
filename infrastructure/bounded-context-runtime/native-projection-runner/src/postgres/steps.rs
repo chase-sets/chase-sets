@@ -275,6 +275,11 @@ impl Tally {
         }
     }
 
+    /// Adds items that were only found on the way, such as those of a second list.
+    pub fn found(&mut self, more: usize) {
+        self.due += more as u64;
+    }
+
     /// Counts what came of one item: whether settling it did anything, or why it was
     /// not settled. An error ends the pass.
     pub fn count(&mut self, item: &str, settled: Result<bool, Fault>) -> Result<(), Error> {

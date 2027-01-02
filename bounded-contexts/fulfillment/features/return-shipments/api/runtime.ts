@@ -6,6 +6,7 @@ import type { EventStoreContext, ExpectedStreamVersion } from "@chase-sets/event
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { PostageLabelProvider } from "@chase-sets/postage-labels";
+import { isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import { FulfillmentDomainError } from "../domain/common";
 import {
   decideReturnShipment,
@@ -68,6 +69,8 @@ export function unidentifiedReturnPackageStreamId(unidentifiedPackageId: string)
 
 type ReturnShipmentRuntimeDeps = Readonly<{
   eventStore: EventStore;
+  /** Refuses a custody identifier another unidentified package has. */
+  unidentifiedPackageEventStore: EventStore;
   db: PgQueryable;
   postageLabelProvider?: PostageLabelProvider;
   facilityDirectory?: ReturnFacilityDirectory;
@@ -175,7 +178,7 @@ export function createFulfillmentReturnShipmentRuntime(
     decide: decideReturnShipment,
   });
   const { commandHandler: unidentifiedPackageCommandHandler } = createAggregateCommandHandler({
-    eventStore: deps.eventStore,
+    eventStore: deps.unidentifiedPackageEventStore,
     codec: createPassthroughDomainEventCodec<UnidentifiedReturnPackageEvent>(),
     initialState: () => initialUnidentifiedReturnPackageState,
     evolve: evolveUnidentifiedReturnPackage,
@@ -263,7 +266,8 @@ export function createFulfillmentReturnShipmentRuntime(
           ...(input.expectedVersion === undefined ? {} : { expectedVersion: input.expectedVersion }),
         });
       } catch (error) {
-        if ((error as { code?: string }).code !== "concurrency_conflict") {
+        // An intake that may be stored is not sent again: it would be recorded as a second scan.
+        if (!isStoreConflict(error)) {
           throw error;
         }
         const current = await repository.load(returnShipmentStreamId(input.returnShipmentId));

@@ -364,6 +364,53 @@ async fn a_public_object_is_kept_as_the_incumbent_keeps_it() {
 }
 
 #[tokio::test]
+async fn a_private_object_is_kept_for_nobody_else_to_read() {
+    let object = Private {
+        key: "support-evidence/sup_1/sea_a/00ff.jpg",
+        bytes: b"picture",
+        content_type: "image/jpeg",
+    };
+    let (result, asked_for) = asked(&[reply("200 OK", "")], async |bucket| {
+        bucket.put_private(object).await
+    })
+    .await;
+    assert_eq!(result, Ok(()));
+    let (head, body) = &asked_for[0];
+    assert!(head.starts_with(&format!("PUT /fixture-bucket/{} HTTP/1.1\r\n", object.key)));
+    assert_eq!(body, "picture");
+    assert_eq!(line(head, "content-type").unwrap(), object.content_type);
+    assert_eq!(line(head, "cache-control").unwrap(), "private, no-store");
+    assert!(!head.to_lowercase().contains("x-amz-acl"));
+    let covered = "SignedHeaders=cache-control;content-type;host;x-amz-content-sha256;x-amz-date,";
+    assert!(line(head, "authorization").unwrap().contains(covered));
+    let store = include_str!("../../private-object-store.ts");
+    for line in [
+        "const PRIVATE_OBJECT_CACHE_CONTROL = \"private, no-store\";",
+        "if (status === 404 && errorName(raced.error) === \"NoSuchKey\") {",
+    ] {
+        assert!(store.contains(line), "{line}");
+    }
+    for (answer, found) in [
+        (reply("404 Not Found", &error("NoSuchKey")), Ok(None)),
+        (
+            reply("404 Not Found", &error("NoSuchBucket")),
+            Err(Fault::Provider),
+        ),
+        (reply("404 Not Found", ""), Err(Fault::Provider)),
+        (
+            reply("200 OK", "picture"),
+            Ok(Some(Object {
+                content_type: None,
+                bytes: Some(b"picture".to_vec()),
+            })),
+        ),
+    ] {
+        let read = async |bucket: Bucket| bucket.private_object(object.key, 7).await;
+        assert_eq!(asked(&[answer], read).await.0, found);
+    }
+}
+
+#[tokio::test]
 async fn an_object_is_read_whole_or_is_not_there() {
     let key = "catalog/items/cat_1/product-image/source-00ff.webp";
     let cut = "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\npict".to_owned();
@@ -497,7 +544,12 @@ async fn a_silent_bucket_is_given_up_on_in_time() {
     .unwrap();
     assert_eq!((bucket.limit, bucket.pause), (LIMIT, PAUSE));
     // A request without an answer leaves time for another.
-    assert!(REQUEST + PAUSE < LIMIT);
+    assert!(REQUEST + PAUSE < LIMIT && PATIENT_REQUEST + PAUSE < PATIENT_LIMIT);
+    bucket = bucket.patient();
+    assert_eq!(
+        (bucket.request, bucket.limit),
+        (PATIENT_REQUEST, PATIENT_LIMIT)
+    );
     bucket.limit = Duration::from_millis(200);
     let keys = keys();
     assert_eq!(bucket.delete(&keys).await, Err(Fault::Deadline));

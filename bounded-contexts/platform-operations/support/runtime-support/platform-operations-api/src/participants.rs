@@ -29,6 +29,7 @@ use sha2::{Digest, Sha256};
 use std::{borrow::Cow, collections::HashSet};
 
 mod found;
+pub mod intake;
 pub mod opening;
 pub use found::find;
 pub use opening::{names_photos, open};

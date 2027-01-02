@@ -1,0 +1,14 @@
+{{- range $name, $component := .Values.components }}
+{{- if and $component.enabled $component.priorityClass }}
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: {{ include "chase-sets-platform.componentName" (dict "root" $ "name" $name) }}
+  labels:
+{{ include "chase-sets-platform.labels" (dict "root" $ "name" $name) | nindent 4 }}
+value: {{ int $component.priorityClass.value }}
+preemptionPolicy: {{ $component.priorityClass.preemptionPolicy }}
+description: {{ $component.priorityClass.description | quote }}
+{{- end }}
+{{- end }}

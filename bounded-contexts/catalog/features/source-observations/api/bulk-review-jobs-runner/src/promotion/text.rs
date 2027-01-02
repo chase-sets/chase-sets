@@ -18,6 +18,7 @@ const READINESS: &str =
     include_str!("../../../governance/catalog-integration-control-plane-readiness.ts");
 const QUERIES: &str = include_str!("../../../../read-model/queries.ts");
 const ITEMS: &str = include_str!("../../../../../catalog-items/domain/domain.ts");
+const WORDS: &str = include_str!("../../../../ui/localization/locales/en/api-detail-mapping.ts");
 const SHOWN: &str = include_str!("../../../../../catalog-items/read-model/display-identity.ts");
 
 /// A whole file, by its name.
@@ -38,7 +39,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "catalog-merge-candidate-application.ts",
-            0x27a9_0b96_f61b_51e5
+            0x59eb_bd26_f056_f3ab
         ),
         whole!("promotion/", "operator-picture.ts", 0xb408_1734_a3fb_dd5f),
         whole!(
@@ -109,7 +110,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "promotion-target-exclusion.ts",
-            0x6233_1319_40d3_7bea
+            0x3369_2a40_7b0d_6cd3
         ),
         whole!(
             "promotion/",
@@ -145,14 +146,14 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "providers/",
             "bounded-http-object.ts",
-            0x570f_f15f_e7a4_6c8f
+            0x41c0_012f_a99a_629a
         ),
         whole!("providers/", "magic-finishes.ts", 0x5177_f1f4_51a9_cdee),
-        whole!("providers/", "picture-hosts.ts", 0xab0b_5af5_d606_4f17),
+        whole!("providers/", "picture-hosts.ts", 0x374a_02e0_c91b_3ecf),
         whole!(
             "seeding/",
             "product-asset-normalization.ts",
-            0x44c5_6533_401a_3ec2
+            0xdd95_5bfd_813f_ddca
         ),
         whole!(
             "../../../support/runtime-support/",
@@ -205,7 +206,7 @@ fn the_rules_are_the_incumbent_text() {
             REVIEWS,
             "async function promoteAliasesForObservation(",
             "  // What a review will say of an observation",
-            0xfe21_dbb3_c1cc_308b,
+            0x00ec_5831_0266_df5a,
         ),
         (
             READINESS,
@@ -223,7 +224,7 @@ fn the_rules_are_the_incumbent_text() {
             EXECUTION,
             "function createCatalogDraftFromObservation(",
             "export function requireSourceObservationMappingContract(",
-            0xd5e3_6c6e_2d94_a716,
+            0x5c2e_3d52_ad26_c5c1,
         ),
         (
             DOMAIN,
@@ -463,13 +464,19 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX,
             "function normalizeTcgdexImageAsset(",
             "\n}\n",
-            0x8401_b8b1_0817_853a,
+            0x1c11_a755_ca95_64eb,
+        ),
+        (
+            TCGDEX,
+            "async function fetchPokemonTcgDataPicture(",
+            "\n}\n",
+            0x3078_ecec_66dd_75b1,
         ),
         (
             TCGDEX,
             "const PICTURE_TIMEOUT_MS = ",
             "\n}\n",
-            0x7cd0_a84b_02d4_fe44,
+            0xde5c_48bd_e3f3_736e,
         ),
         (
             REGISTRY,
@@ -602,6 +609,12 @@ fn the_rules_are_the_incumbent_text() {
             "function normalizeDisplayIdentityResolvedData(",
             "\n}\n",
             0x3637_48e4_2dc6_b455,
+        ),
+        (
+            WORDS,
+            "  \"catalog.features.sourceObservations.api.promotion.itemChanged\":",
+            "\",\n",
+            0x9253_c835_bdfe_ce2b,
         ),
         (
             SHOWN,

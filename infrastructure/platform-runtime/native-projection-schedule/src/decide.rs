@@ -210,6 +210,16 @@ impl Stored {
         self.members.iter().map(|member| member.blocked).sum()
     }
 
+    /// Whether a rebuild for this build is under way, which the host goes on with instead of
+    /// resetting the group. One that is cut over at its end counts too: its readers still see
+    /// the old rows, so `standing` tells of no rebuild.
+    pub fn is_rebuilding(&self, group: &Group) -> bool {
+        self.members.len() == group.members.len()
+            && matches!(self.generation(), Generation::Rebuilding(_))
+            && self.target_revision == Some(group.revision)
+            && !self.lost()
+    }
+
     /// The rebuild that has replayed up to `heads` and that only a blocked stream still
     /// holds open. A fault that stops new facts from applying leaves it behind them.
     pub fn held_open(&self, group: &Group, heads: &[i64]) -> Option<Rebuild> {

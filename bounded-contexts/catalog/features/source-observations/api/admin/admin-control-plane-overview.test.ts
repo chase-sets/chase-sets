@@ -6,9 +6,6 @@ import { createCatalogIntegrationDryRunProofRegistry } from "../governance/catal
 import { createCatalogIntegrationRolloutControlPolicy } from "../governance/catalog-integration-rollout-controls";
 import type { CatalogIntegrationUnitKey } from "../governance/integration-unit";
 import { createScrydexOnePieceProviderAdapter, type ScrydexOnePieceCredentials } from "../providers/scrydex/adapter";
-import { readProviderSendWindow } from "../providers/provider-send-runtime";
-import { createPostgresProviderSendLedger } from "../providers/provider-send-ledger";
-import { createProviderSendAdmission } from "../providers/provider-send-admission";
 import { buildCatalogIntegrationControlPlaneOverview } from "./admin-control-plane-overview";
 import { SCRYDEX_ONE_PIECE_SEALED_PRODUCT_SOURCE_OBSERVATION_IMPORT_UNIT_KEY } from "../provider-adapters/scrydex-one-piece";
 import type {
@@ -104,18 +101,6 @@ describe("Catalog integration control-plane overview", () => {
       });
       expect(invalid.providerReadiness.providers.find((row) => row.providerKey === "scrydex")?.countSpend).toEqual([]);
     }
-  });
-  it("lost ledger authority is unavailable, never zero or raw driver detail", async () => {
-    const connect = vi.fn(async () => {
-      throw new Error("synthetic-private-driver-detail");
-    });
-    const ledger = createPostgresProviderSendLedger({ query: vi.fn(), connect });
-    const admission = createProviderSendAdmission({ enabled: true, ledger });
-    const readout = await readProviderSendWindow({ ledger, admission });
-    expect(readout).toEqual({ state: "unavailable", refusal: "authority-unavailable" });
-    expect(JSON.stringify(readout)).not.toContain("synthetic-private-driver-detail");
-    expect(connect).toHaveBeenCalledTimes(1);
-    expect(await readProviderSendWindow(null)).toEqual({ state: "disabled" });
   });
   it("summarizes failed import outcome reasons with redacted provider evidence", () => {
     const overview = buildCatalogIntegrationControlPlaneOverview({

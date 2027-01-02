@@ -35,8 +35,7 @@ pub struct Execution {
 
 impl Execution {
     pub fn new(fingerprint: &str, baseline: usize, batches: Vec<Vec<Written>>) -> Self {
-        let told =
-            |Written { kind, payload }: &Written| json!({ "eventType": kind, "payload": payload });
+        let told = |of: &Written| json!({ "eventType": of.kind, "payload": of.payload });
         let batch = |batch: &Vec<Written>| Value::from_iter(batch.iter().map(told));
         let told = json!({
             "planFingerprint": fingerprint,
@@ -61,10 +60,7 @@ impl Execution {
         let written = |event: &Value| {
             let kind = text(event, "eventType").filter(|kind| is_one(kind, 256))?;
             let payload = event.get("payload").filter(|payload| payload.is_object())?;
-            Some(Written {
-                kind: kind.to_owned().into(),
-                payload: payload.clone(),
-            })
+            Some(Written::new(kind.to_owned(), payload.clone()))
         };
         let batch = |batch: &Value| -> Option<Vec<Written>> {
             let batch = batch.as_array().filter(|batch| batch.len() <= 100)?;
@@ -237,10 +233,7 @@ pub fn bound(
     if let Some(execution) = execution {
         payload["execution"] = execution.told.clone();
     }
-    Written {
-        kind: BOUND.into(),
-        payload,
-    }
+    Written::new(BOUND, payload)
 }
 
 /// The event that takes a key from an Item.
@@ -251,17 +244,15 @@ pub fn released(
     generation: usize,
     reason: &str,
 ) -> Written {
-    Written {
-        kind: RELEASED.into(),
-        payload: json!({
-            "version": 2,
-            "key": key.value(),
-            "previousTargetId": from,
-            "operationId": operation,
-            "generation": generation,
-            "reason": reason,
-        }),
-    }
+    let payload = json!({
+        "version": 2,
+        "key": key.value(),
+        "previousTargetId": from,
+        "operationId": operation,
+        "generation": generation,
+        "reason": reason,
+    });
+    Written::new(RELEASED, payload)
 }
 
 /// Whether two of the same plan are the same.
@@ -288,7 +279,7 @@ pub mod tests {
                 "version": 2, "key": key.value(), "previousTargetId": target,
                 "operationId": "op", "generation": generation, "reason": "r",
             }),
-            corrects: None,
+            by: None,
             at: None,
         }
     }
@@ -345,10 +336,7 @@ pub mod tests {
 
     #[test]
     fn what_a_plan_writes_is_read_back_and_compared() {
-        let one = |kind: &'static str| Written {
-            kind: kind.into(),
-            payload: json!({ "a": 1 }),
-        };
+        let one = |kind: &'static str| Written::new(kind, json!({ "a": 1 }));
         let execution = Execution::new(&"a".repeat(64), 1, vec![vec![one("x"), one("y")], vec![]]);
         assert_eq!(Execution::read(&execution.told), Some(execution.clone()));
         let entries = ["w", "x", "y", "z"].map(|kind| entry(one(kind)));

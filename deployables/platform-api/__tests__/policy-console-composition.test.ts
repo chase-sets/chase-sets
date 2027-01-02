@@ -15,9 +15,10 @@ const sourceOrder = [
   ["commercial-terms", 3],
   ["marketplace", 5],
   ["pricing", 11],
-  ["public-presence", 1],
+  ["public-presence", 2],
   ["discovery", 1],
   ["ordering", 1],
+  ["channels", 9],
 ] as const;
 
 function fakePool(): PgTransactionalPool {

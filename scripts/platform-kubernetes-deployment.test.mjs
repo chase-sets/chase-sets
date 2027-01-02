@@ -522,54 +522,6 @@ function completedSpawn(calls, completions) {
 }
 
 describe("platform Kubernetes deployment", () => {
-  it.each([undefined, "true", "false"])(
-    "threads Catalog send-window %s through real CLI parsing and Helm arguments",
-    (flag) => {
-      const argv = [
-        "deploy",
-        "--image",
-        rollbackImageRef,
-        "--corten-admin-image",
-        stagingCortenAdminImage,
-        "--corten-marketplace-image",
-        stagingCortenMarketplaceImage,
-        "--corten-public-image",
-        stagingCortenPublicImage,
-        "--runtime-env",
-        "DEPLOYMENT_ENVIRONMENT=staging",
-      ];
-      if (flag !== undefined) argv.push("--runtime-env", `CATALOG_PROVIDER_SEND_WINDOW_ENABLED=${flag}`);
-      const parsed = parseArgs(argv, {});
-      expect(parsed.envOverrides.CATALOG_PROVIDER_SEND_WINDOW_ENABLED).toBe(flag);
-      const args = buildHelmUpgradeArgs(parsed);
-      expect(args).toContain("infrastructure/helm/platform/values.staging.yaml");
-      const index = args.indexOf(`global.envOverrides.CATALOG_PROVIDER_SEND_WINDOW_ENABLED=${flag}`);
-      if (flag === undefined) {
-        expect(args.some((arg) => arg.includes("CATALOG_PROVIDER_SEND_WINDOW_ENABLED"))).toBe(false);
-      } else {
-        expect(index).toBeGreaterThan(0);
-        expect(args[index - 1]).toBe("--set-string");
-      }
-    },
-  );
-
-  it("does not introduce the Catalog send-window override into production Helm arguments", () => {
-    const parsed = parseArgs(
-      [
-        "deploy",
-        "--image",
-        rollbackImageRef,
-        "--runtime-env",
-        "DEPLOYMENT_ENVIRONMENT=production",
-        ...productionMarketplaceArgv,
-      ],
-      {},
-    );
-    const args = buildHelmUpgradeArgs(parsed);
-    expect(args).toContain("infrastructure/helm/platform/values.production.yaml");
-    expect(args.some((arg) => arg.includes("CATALOG_PROVIDER_SEND_WINDOW_ENABLED"))).toBe(false);
-  });
-
   it("parses DigitalOcean platform image refs with tags or digests", () => {
     expect(parsePlatformImageRef("registry.digitalocean.com/chase-sets/chase-sets-platform:abc123")).toEqual({
       registry: "registry.digitalocean.com",
@@ -2288,23 +2240,56 @@ describe("platform Kubernetes deployment", () => {
       return lines;
     };
     const warning = "::warning title=Native schema look::";
+    const [seeded, unseeded] = ["[native-seed] done: nothing was missing.", "[native-seed] off."];
 
     expect(
-      await told({ stdout: `something else\n${done("before")}\nmore ${mark} before problem: x\n${done("after")}\n` }),
-    ).toEqual([done("before"), done("after")]);
+      await told({
+        stdout: `something else\n${done("before")}\nmore ${mark} before problem: x\n${seeded}\n${done("after")}\n`,
+      }),
+    ).toEqual([done("before"), seeded, done("after")]);
 
     const problem = `${mark} after problem: cards lacks 1: 100%.`;
-    expect(await told({ stdout: [done("before"), problem, done("after")].join("\n") })).toEqual([
+    expect(await told({ stdout: [done("before"), unseeded, problem, done("after")].join("\n") })).toEqual([
       done("before"),
+      unseeded,
       problem,
       done("after"),
       `${warning}1 problems. The first: ${problem.replaceAll("%", "%25")}`,
     ]);
 
     const missing = `${warning}the log of proof-chase-sets-platform-platform-bootstrap has no finished look`;
-    expect(await told({ stdout: done("before") })).toEqual([done("before"), `${missing} after the bootstrap.`]);
-    expect(await told({ code: 1, stderr: "not found" })).toEqual([`${missing} before and after the bootstrap.`]);
-    expect(await told({ stdout: `one\n${mark} off.\ntwo\n` })).toEqual([`${mark} off.`]);
+    const seedWarning =
+      "::warning title=Native seed::it missed something after the TypeScript seeds, or did not finish. ";
+    const cut = `${seedWarning}the log of proof-chase-sets-platform-platform-bootstrap has no line of it.`;
+    expect(await told({ stdout: done("before") })).toEqual([done("before"), cut, `${missing} after the bootstrap.`]);
+    expect(await told({ code: 1, stderr: "not found" })).toEqual([cut, `${missing} before and after the bootstrap.`]);
+    expect(await told({ stdout: `one\n${mark} off.\n${unseeded}\ntwo\n` })).toEqual([`${mark} off.`, unseeded]);
+
+    const applied = "[native-schema-apply] done after 900 ms. New migrations: cards (a, b).";
+    expect(
+      await told({ stdout: [done("before"), applied, "Schema bootstrap x", done("after"), unseeded].join("\n") }),
+    ).toEqual([done("before"), applied, done("after"), unseeded]);
+    const stopped = "[native-schema-apply] problem: cards has no database address.";
+    expect(await told({ stdout: [`${mark} off.`, stopped, unseeded].join("\n") })).toEqual([
+      `${mark} off.`,
+      stopped,
+      unseeded,
+      `${warning}1 problems. The first: ${stopped}`,
+    ]);
+
+    const made = ["[bootstrap] cards: 1 migration applied.", "[native-seed] done: 2 missing, there now."];
+    const ended = "[bootstrap] done after 2400 ms.";
+    expect(await told({ stdout: ["[release-start] x", ...made, ended].join("\n") })).toEqual([...made, ended]);
+    expect(await told({ stdout: made.join("\n") })).toEqual([
+      ...made,
+      `${warning}the log of proof-chase-sets-platform-platform-bootstrap does not say that it ended well. ${made[0]}`,
+    ]);
+
+    const looks = [done("before"), done("after")];
+    for (const differs of ["done: 2 missing, there now.", "problem: no answer.", "1 first product measures made"]) {
+      const lines = [...looks, `[native-seed] ${differs}`];
+      expect(await told({ stdout: lines.join("\n") })).toEqual([...lines, `${seedWarning}[native-seed] ${differs}`]);
+    }
   });
 
   it("deploys with Helm and waits for every runtime deployment", async () => {
@@ -7927,9 +7912,10 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
       const mounting = workloads.filter((item) =>
         JSON.stringify(item.spec.template.spec.volumes ?? []).includes(secret.metadata.name),
       );
-      // Only the worker's and the API's native hosts and the server read this material; the hosts read only the CA.
+      // Only the native programs and the server read this material; the programs read only the CA.
       expect(mounting.map((item) => item.metadata.labels["app.kubernetes.io/component"]).sort()).toEqual([
         "platform-api",
+        "platform-bootstrap",
         "platform-worker",
         "preview-postgres",
       ]);
@@ -7968,6 +7954,39 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
     }
   });
 
+  it("prepares the releases of previews and staging without Node, and production's with it", () => {
+    const jobOf = (args) =>
+      documents(helmTemplate(templateArgs(args))).find(
+        (item) => item.kind === "Job" && item.metadata.labels["app.kubernetes.io/component"] === "platform-bootstrap",
+      ).spec.template.spec;
+    const command = "/usr/local/bin/chase-sets-platform-api bootstrap /usr/local/share/chase-sets/schema.json";
+    const native = jobOf(deployArgs("preview", "chase-sets-pr-123"));
+    // Without a shell in between, the program hears that its pod has to end.
+    expect(native.containers[0].args).toEqual([
+      `exec /usr/local/bin/chase-sets-platform-api workers-stopped -- ${command}`,
+    ]);
+    expect(native.terminationGracePeriodSeconds).toBe(90);
+    expect(native.containers[0].volumeMounts).toEqual([
+      { name: "preview-postgres-ca", mountPath: "/var/run/secrets/chase-sets/preview-postgres", readOnly: true },
+    ]);
+    const staging = jobOf(deployArgs("staging", "chase-sets-platform"));
+    expect(staging.containers[0].args).toEqual(native.containers[0].args);
+    expect(staging.terminationGracePeriodSeconds).toBe(90);
+    const script = "node ./infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs -- node ";
+    const production = jobOf(deployArgs("production", "chase-sets-platform"));
+    expect(production.containers[0].args[0].startsWith(script)).toBe(true);
+    expect(production).not.toHaveProperty("terminationGracePeriodSeconds");
+    expect(() =>
+      helmTemplate(
+        templateArgs([
+          ...deployArgs("production", "chase-sets-platform"),
+          "--set",
+          "components.platform-bootstrap.job.nativeCommand=anything",
+        ]),
+      ),
+    ).toThrow(/job\.nativeCommand requires terminationGracePeriodSeconds/);
+  });
+
   it("refuses conflicting global affinity when preview stack colocation is enabled", () => {
     expect(() =>
       helmTemplate([
@@ -7978,12 +7997,49 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
     ).toThrow(/global.affinity cannot be set when global.previewStackColocation is enabled/);
   });
 
-  it("does not add pod affinity or anti-affinity to staging or production", () => {
-    for (const environment of ["staging", "production"]) {
-      const rendered = helmTemplate(templateArgs(deployArgs(environment, "chase-sets-platform")));
-      expect(rendered).not.toContain("podAffinity:");
-      expect(rendered).not.toContain("podAntiAffinity:");
+  it("places the API and the worker by each other in production only", () => {
+    const staging = helmTemplate(templateArgs(deployArgs("staging", "chase-sets-platform")));
+    for (const text of ["podAffinity:", "podAntiAffinity:", "PriorityClass", "priorityClassName:"]) {
+      expect(staging).not.toContain(text);
     }
+
+    const args = templateArgs(deployArgs("production", "chase-sets-platform"));
+    const rendered = documents(helmTemplate(args)).filter(Boolean);
+    const priorityClass = rendered.find(({ kind }) => kind === "PriorityClass");
+    const template = (component) =>
+      rendered.find(
+        ({ kind, metadata }) => kind === "Deployment" && metadata.labels["app.kubernetes.io/component"] === component,
+      ).spec.template;
+    const api = template("platform-api");
+    const worker = template("platform-worker");
+    const onApiNode = {
+      topologyKey: "kubernetes.io/hostname",
+      labelSelector: {
+        matchLabels: {
+          "app.kubernetes.io/name": "chase-sets-platform",
+          "app.kubernetes.io/instance": "chase-sets-platform",
+          "app.kubernetes.io/component": "platform-api",
+        },
+      },
+    };
+
+    expect(api.metadata.labels).toMatchObject(onApiNode.labelSelector.matchLabels);
+    expect(worker.spec.affinity).toEqual({
+      podAntiAffinity: { requiredDuringSchedulingIgnoredDuringExecution: [onApiNode] },
+    });
+    expect(api.spec.affinity).toEqual({
+      podAffinity: {
+        preferredDuringSchedulingIgnoredDuringExecution: [{ weight: 100, podAffinityTerm: onApiNode }],
+      },
+    });
+    expect(priorityClass).toMatchObject({ value: -10, preemptionPolicy: "Never" });
+    expect(priorityClass).not.toHaveProperty("globalDefault");
+    expect(worker.spec.priorityClassName).toBe(priorityClass.metadata.name);
+    expect(api.spec).not.toHaveProperty("priorityClassName");
+
+    expect(() => helmTemplate([...args, "--set", "components.platform-worker.priorityClass=null"])).toThrow(
+      /neverBeside needs a priorityClass with a value below 0/,
+    );
   });
 
   it("refuses a preview render without max_connections", () => {
@@ -8256,6 +8312,40 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
           "--set",
           `components.platform-worker.terminationGracePeriodSeconds=${grace}`,
         ]),
+      ).toThrow();
+    }
+  });
+
+  it("keeps a page component answering until the ingress has heard that its pod is going", () => {
+    const pods = (environment) =>
+      documents(helmTemplate(templateArgs(deployArgs(environment, "chase-sets-platform")))).filter((item) =>
+        ["Deployment", "Rollout"].includes(item.kind),
+      );
+    for (const environment of ["staging", "production"]) {
+      const waiting = pods(environment).filter((item) =>
+        item.spec.template.spec.containers.some((container) => container.lifecycle?.preStop.sleep),
+      );
+      expect(waiting.map((item) => item.metadata.labels["app.kubernetes.io/component"]).sort(), environment).toEqual([
+        "admin-corten",
+        "marketplace-corten",
+        "public-corten",
+      ]);
+      for (const { spec } of waiting) {
+        const { containers, terminationGracePeriodSeconds } = spec.template.spec;
+        expect(containers.map(({ lifecycle }) => lifecycle)).toEqual([{ preStop: { sleep: { seconds: 5 } } }]);
+        // After the wait, a request that has begun may still take the 30 seconds that most of them are given.
+        expect(terminationGracePeriodSeconds).toBeGreaterThan(5 + 30);
+      }
+    }
+    for (const setting of ["preStopSleepSeconds=0", "preStopSleepSeconds=45", "terminationGracePeriodSeconds=null"]) {
+      expect(
+        () =>
+          helmTemplate([
+            ...templateArgs(deployArgs("staging", "chase-sets-platform")),
+            "--set",
+            `components.public-corten.${setting}`,
+          ]),
+        setting,
       ).toThrow();
     }
   });

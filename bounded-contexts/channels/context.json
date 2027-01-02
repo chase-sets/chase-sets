@@ -61,7 +61,7 @@
       "id": "channels.outbound-operations",
       "schedule": {
         "kind": "durable",
-        "laneCount": "channelsOutboundOperationLaneCount"
+        "laneCount": 1
       },
       "runnerExport": "createChannelsOutboundRunners",
       "group": "outbound-jobs",
@@ -107,6 +107,15 @@
       "order": 69,
       "runtimeProfiles": ["proof", "public"],
       "lockScope": "job:job:channels.ebay-listing-photos.lane-{lane}"
+    },
+    {
+      "id": "channels.ebay-card-origins",
+      "schedule": { "kind": "interval", "intervalMs": 30000 },
+      "runnerExport": "createChannelsEbayCardOriginRunners",
+      "group": "scheduled",
+      "order": 200,
+      "runtimeProfiles": ["proof", "public"],
+      "lockScope": "job:channels.ebay-card-origins"
     },
     {
       "id": "channels.ebay-listing-comparison",
@@ -231,6 +240,7 @@
     "ebay-listing-labels",
     "ebay-listing-stock",
     "ebay-listing-photos",
+    "ebay-card-origins",
     "ebay-account-deletion",
     "connector-feed",
     "connections",
@@ -1163,6 +1173,18 @@
       }
     },
     {
+      "id": "channels.ebay-missing-card",
+      "owner": "channels",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": ["api-route:bounded-contexts/channels/features/ebay-connection/api/route.ts:POST /missing-cards"],
+      "visibleDestination": { "description": "The page presents the cards that still wait for an answer, without the one the seller said is still there." },
+      "proof": {
+        "authoritativeResponse": "The seller's word is kept on the card's own row and the response reads the remaining rows after it. A repeat finds it kept and changes nothing. A card whose eBay listing may still sell it is refused.",
+        "tests": ["bounded-contexts/channels/features/ebay-card-origins/tests/card-origins.db.test.ts"]
+      }
+    },
+    {
       "id": "channels.ebay-order-checked",
       "owner": "channels",
       "risk": "important",
@@ -1544,6 +1566,11 @@
       "purpose": "The ebay-listing-photos slice brings the photos of a seller's own eBay listings into the draft listings of the same cards, and takes the seller's word on which photo is the front and which the back.",
       "expectedConsumers": ["Channels module composition, eBay connection routes and platform worker"]
     },
+    "ebay-card-origins": {
+      "classification": "slice",
+      "purpose": "The ebay-card-origins slice remembers which eBay listing each card was added from, and keeps the card off sale here while that listing may sell it or has sold it without a sale being counted here.",
+      "expectedConsumers": ["Channels module composition, eBay connection routes, eBay listing checks, platform-api and platform worker"]
+    },
     "ebay-account-deletion": {
       "classification": "slice",
       "purpose": "Channels owns ebay-account-deletion challenge GET, deployment configuration, encrypted receipt custody, stable subject matching, expiry and staff exact lookup.",
@@ -1608,13 +1635,14 @@
     "request-support": {
       "classification": "support",
       "purpose": "Hold the connector sign-in contract and adapt request-time Marketplace capabilities for Channels publication at the context boundary.",
-      "expectedConsumers": ["manual-sync", "connector-feed"],
+      "expectedConsumers": ["manual-sync", "connector-feed", "ebay-card-origins"],
       "crossCuttingRuntimeComposition": true
     },
     "runtime-support": {
       "classification": "support",
       "purpose": "Own the context-level Channels runtime service composition contract.",
       "expectedConsumers": [
+        "connector-feed",
         "ebay-connection",
         "ebay-orders",
         "ebay-publication",

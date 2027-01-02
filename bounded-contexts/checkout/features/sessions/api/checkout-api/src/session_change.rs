@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 /// The code of what is refused without one of its own.
 pub(crate) const INVALID: &str = "validation_failed";
 pub(crate) const NO_SUCH_OPTION: &str = "shipping_option_unavailable";
-const OVERTAKEN: &str = "concurrency_conflict";
+pub(crate) const OVERTAKEN: &str = "concurrency_conflict";
 pub(crate) const TOO_LARGE: &str = "cart_too_large";
 
 pub(crate) const NOT_OFFERED: &str = "Choose an available shipping method before continuing.";
@@ -71,7 +71,7 @@ pub struct Chooser<'a> {
 pub async fn choose(who: &Chooser<'_>, way: Way, body: Option<Value>) -> Result<Answer, Failed> {
     let body = body.ok_or_else(|| Failed("the body of a request is no JSON".into()))?;
     match who.chosen(way, &body).await {
-        Ok(()) => Ok(Answer::ok(
+        Ok(_) => Ok(Answer::ok(
             json!({ "session_id": who.session, "status": way.done() }),
         )),
         Err(Stop::Refused { code, message }) => {
@@ -96,22 +96,32 @@ pub(crate) fn unreadable() -> Stop {
 }
 
 impl Chooser<'_> {
-    async fn chosen(&self, way: Way, body: &Value) -> Result<(), Stop> {
+    /// What the session is afterwards, and what was stored.
+    pub(crate) async fn chosen(&self, way: Way, body: &Value) -> Result<(Row, Vec<Stored>), Stop> {
         let choice = way.asked(body)?;
         let decide = |state: &State| choice.decided(state, &now()).map(Some);
-        self.change(decide).await.map(|_| ())
+        self.change(decide).await
     }
 
     /// `loadSessionStateForBuyer`, and where its stream ends.
     pub(crate) async fn state(&self, db: &mut Session) -> Result<(State, i64), Stop> {
+        let (state, version) = State::read(db, &self.stream()).await?;
+        Ok((self.own(state)?, version))
+    }
+
+    /// The same with every event that made it what it is.
+    pub(crate) async fn history(&self, db: &mut Session) -> Result<(State, Vec<Stored>), Stop> {
         let history = read_stream(db, &self.stream(), usize::MAX).await;
         let history = history.map_err(Failed::from)?;
-        let state = State::of(&history)?;
+        Ok((self.own(State::of(&history)?)?, history))
+    }
+
+    fn own(&self, state: State) -> Result<State, Stop> {
         if !state.is_of(self.session, self.buyer) {
             return Err(invalid(NOT_FOUND));
         }
         state.retained()?;
-        Ok((state, history.last().map_or(0, |event| event.version)))
+        Ok(state)
     }
 
     /// `applySessionCommandForBuyer`: what the session is afterwards, and what was stored if anything

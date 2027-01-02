@@ -2,10 +2,14 @@ name: Native Release Hosts
 
 # Compiling the platform image's two native hosts is most of a release's image build. This compiles the release
 # variant of each once per set of inputs, and Build Release Image (platform-production.yml) takes the files from
-# here when its own checkout has the same inputs. scripts/native-release-hosts.mjs names the inputs and holds every
-# check. Nothing here restores a cache: any job on main can write the Actions cache, and a release would then run
-# what that job left. native-host-image-cache.yml keeps the caches that pull requests, previews and checks use.
+# here when its own checkout has the same inputs. It starts with the merge group, whose commit becomes main's own when
+# the group merges, so most hosts are ready when their release starts. No required check waits for it. The push to main
+# compiles what is still missing then. scripts/native-release-hosts.mjs names the inputs and holds every check.
+# Nothing here restores a cache: any job on main can write the Actions cache, and a release would then run
+# what that job left. native-host-image-cache.yml keeps the cache that the image checks use.
 on:
+  merge_group:
+    types: [checks_requested]
   push:
     branches: ["main"]
     # Wider than the hosts' own crates, which the first job works out in seconds.
@@ -36,6 +40,17 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           persist-credentials: false
+          fetch-depth: 2
+
+      # The group ahead in the queue, or main. Its own run compiles what it changed.
+      - name: Check out what the merge group is built on
+        if: github.event_name == 'merge_group'
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          git worktree add --quiet --detach "$RUNNER_TEMP/base" "$BASE_SHA"
+          echo "BASE_CHECKOUT=$RUNNER_TEMP/base" >> "$GITHUB_ENV"
 
       - name: Look for each host's artifact
         id: plan
@@ -57,10 +72,13 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.missing) }}
-    # Pushes that need the same files take turns, and the later one finds the artifact. Others run side by side.
+    # Runs that need the same files take turns, and the later one finds the artifact: the push that follows a merge waits
+    # here for its group's compile, without a runner. Others run side by side.
     concurrency:
       group: native-release-hosts-${{ matrix.host }}-${{ matrix.digest }}
       cancel-in-progress: false
+      # Without this, a later run would cancel one that still waits.
+      queue: max
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -81,7 +99,9 @@ jobs:
 
       - name: Compile the host
         if: steps.again.outputs.missing != '[]'
+        # Stops when its merge group leaves the queue.
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           HOST: ${{ matrix.host }}
           DIGEST: ${{ matrix.digest }}
         run: node ./scripts/native-release-hosts.mjs compile . "$HOST" "$DIGEST" "$RUNNER_TEMP/host"

@@ -1,0 +1,98 @@
+{
+  "types": [
+    {
+      "contentTypeId": "pct_seed_card",
+      "key": "card",
+      "displayName": {
+        "defaultLocale": "en",
+        "values": {
+          "en": "Card"
+        }
+      },
+      "sortOrder": 10,
+      "discoverySearchWeight": 0.7
+    },
+    {
+      "contentTypeId": "pct_seed_pack",
+      "key": "pack",
+      "displayName": {
+        "defaultLocale": "en",
+        "values": {
+          "en": "Pack"
+        }
+      },
+      "sortOrder": 20,
+      "discoverySearchWeight": 0.4
+    },
+    {
+      "contentTypeId": "pct_seed_accessory",
+      "key": "accessory",
+      "displayName": {
+        "defaultLocale": "en",
+        "values": {
+          "en": "Accessory"
+        }
+      },
+      "sortOrder": 30,
+      "discoverySearchWeight": 0.1
+    },
+    {
+      "contentTypeId": "pct_seed_inserted_item",
+      "key": "inserted-item",
+      "displayName": {
+        "defaultLocale": "en",
+        "values": {
+          "en": "Inserted item"
+        }
+      },
+      "sortOrder": 40,
+      "discoverySearchWeight": 0.2
+    }
+  ],
+  "policies": [
+    {
+      "inclusionPolicyId": "pcp_seed_guaranteed",
+      "key": "guaranteed",
+      "displayName": {
+        "defaultLocale": "en",
+        "values": {
+          "en": "Guaranteed"
+        }
+      },
+      "sortOrder": 10
+    },
+    {
+      "inclusionPolicyId": "pcp_seed_randomized",
+      "key": "randomized",
+      "displayName": {
+        "defaultLocale": "en",
+        "values": {
+          "en": "Randomized"
+        }
+      },
+      "sortOrder": 20
+    },
+    {
+      "inclusionPolicyId": "pcp_seed_variable_assortment",
+      "key": "variable-assortment",
+      "displayName": {
+        "defaultLocale": "en",
+        "values": {
+          "en": "Variable assortment"
+        }
+      },
+      "sortOrder": 30
+    },
+    {
+      "inclusionPolicyId": "pcp_seed_optional",
+      "key": "optional",
+      "displayName": {
+        "defaultLocale": "en",
+        "values": {
+          "en": "Optional"
+        }
+      },
+      "sortOrder": 40
+    }
+  ]
+}

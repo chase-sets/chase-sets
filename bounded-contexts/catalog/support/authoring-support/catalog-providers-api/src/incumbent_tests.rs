@@ -14,7 +14,6 @@ const LIMITS: &str = observations!("api/admin/admin-control-plane-read-model-slo
 const MANIFEST: &str = include_str!("../../../../context.json");
 const LOAD: &str = observations!("api/route-modules/control-plane-overview-load.ts");
 const OVERVIEW: &str = observations!("api/admin/admin-control-plane-overview.ts");
-const WINDOW: &str = observations!("api/providers/provider-send-runtime.ts");
 const JOBS: &str = observations!("api/source-observation-integration-job-runtime.ts");
 const WORDS: &str = observations!("ui/localization/locales/en/api-detail-mapping.ts");
 const JOB_STORE: &str =
@@ -32,13 +31,22 @@ const TCGDEX: &str = observations!("api/providers/tcgdex/adapter.ts");
 const SURFACES: &str = observations!("api/route-modules/primary-workbench-surface-routes.ts");
 const SURFACE_READ: &str = observations!("api/admin/primary-workbench-surface-read.ts");
 const PLACE: &str = observations!("api/admin/scope-detail-workbench-location.ts");
+const IMPORT_PREVIEW: &str = observations!("api/admin/daily-import-preview.ts");
+const IMPORTS: &str = observations!("api/source-observation-provider-import-runtime.ts");
+const JOB_WORDS: &str = observations!("api/source-observation-job-serialization.ts");
 const RUNS: &str = observations!("api/source-observation-catalog-sync-run-runtime.ts");
 const SESSION: &str = include_str!(
     "../../../../features/operator-session/ui/admin-panel/operator-session-admin-types.ts"
 );
 const SCOPES: &str = observations!("read-model/queries.ts");
+const DISCOVERY: &str = include_str!("../../../../features/provider-scope-discovery/api/route.ts");
 const REVIEWS: &str = observations!("api/providers/provider-profile-review.ts");
 const VERSIONS: &str = observations!("api/providers/provider-integration-profile-store.ts");
+const TCGDEX_CLIENT: &str = observations!("api/providers/tcgdex-client.ts");
+const SET_FACTS: &str =
+    include_str!("../../../../features/provider-scope-discovery/api/proposal-set-facts.ts");
+const DISCOVERY_TOOLS: &str =
+    include_str!("../../../../features/provider-scope-discovery/api/mcp.ts");
 /// What plans a batch of syncs and stores it.
 macro_rules! batches {
     ($path:literal) => {
@@ -50,8 +58,12 @@ const BATCH_RUNTIME: &str = batches!("api/runtime.ts");
 const BATCH_COUNTS: &str = batches!("api/count-runtime.ts");
 const BATCH_PLANNER: &str = batches!("api/planner.ts");
 const BATCH: &str = batches!("domain/batch.ts");
+const BATCH_AGENTS: &str = batches!("api/mcp.ts");
+const QUOTES: &str = batches!("api/count-acquisition.ts");
+const PERIODS: &str = batches!("domain/scrydex-billing-period.ts");
 const COUNTS: &str =
     include_str!("../../../../features/scope-sync-batches/read-model/count-store.ts");
+const SCOPE_TABLE: &str = include_str!("../../../../features/scope-registry/read-model/schema.ts");
 
 /// From the one place where a source says `from` to where it next says `to`.
 fn part(source: &str, from: &str, to: &str) -> String {
@@ -76,6 +88,19 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        // What agents start.
+        (
+            BATCH_AGENTS,
+            "export function createScopeSyncBatchMcpHandlers(",
+            "\n  const get: ",
+            0xa58b_e50c_e0ee_6beb,
+        ),
+        (
+            DISCOVERY_TOOLS,
+            "  const runProviderRefresh: McpToolHandler = ",
+            "\n  const setPaused =",
+            0x018f_ff95_6610_3315,
+        ),
         (
             CONNECTIONS,
             "export function createCatalogProviderConnectionsReadSource(",
@@ -104,13 +129,13 @@ fn the_typescript_is_the_one_this_follows() {
             PAGE,
             "  app.get(\"/integration-control-plane/overview\",",
             "\n  });\n",
-            0x20a9_2f67_f115_189b,
+            0x25ab_0d21_eb6d_ef6a,
         ),
         (
             LOAD,
             "export async function loadCatalogIntegrationControlPlaneOverview(",
             "\n}\n",
-            0x1735_2245_97e2_6018,
+            0x72f6_8fcc_9bcd_8061,
         ),
         // All that puts the page together, to the end of the file.
         (
@@ -118,12 +143,6 @@ fn the_typescript_is_the_one_this_follows() {
             "export function buildCatalogIntegrationControlPlaneOverview(",
             "\n    status: \"unknown\",\n    diagnosticCodes: [],\n",
             0x84be_d2a8_37ba_211c,
-        ),
-        (
-            WINDOW,
-            "export async function readProviderSendWindow(",
-            "\n}\n",
-            0xab9c_91bc_15a4_c562,
         ),
         (
             JOBS,
@@ -215,13 +234,13 @@ fn the_typescript_is_the_one_this_follows() {
             SCRYDEX,
             "async function getScrydexUsageReadiness(",
             "\n}\n",
-            0x6695_4f3e_7c7c_0419,
+            0xaa6d_4546_7136_fd42,
         ),
         (
             SCRYDEX,
             "function createScrydexUsageObservationCache(",
             "\n}\n",
-            0x90d7_56f5_ed6c_e563,
+            0xb970_5f71_e56d_c784,
         ),
         (
             SCRYDEX,
@@ -239,7 +258,7 @@ fn the_typescript_is_the_one_this_follows() {
             SCRYDEX,
             "async function fetchScrydexJson(",
             "\n}\n",
-            0x7c20_44f0_1ec1_0021,
+            0xaffc_1d8b_5b51_182d,
         ),
         (
             SCRYDEX,
@@ -307,7 +326,7 @@ fn the_typescript_is_the_one_this_follows() {
             SURFACES,
             "    canManageCatalog: ",
             "\n    listSourceObservations: ",
-            0x4ad7_896f_1362_91c7,
+            0x6652_a619_9650_aec1,
         ),
         (
             SURFACES,
@@ -368,7 +387,7 @@ fn the_typescript_is_the_one_this_follows() {
             SURFACES,
             "    previewCatalogSyncScope: ",
             "\n  };\n",
-            0x3770_98a9_cdaf_66e7,
+            0x9cf3_e0fa_ce6b_9e17,
         ),
         (
             SURFACE_READ,
@@ -425,6 +444,61 @@ fn the_typescript_is_the_one_this_follows() {
             "\nfunction sourceOptionRefusalBody(",
             0x44c3_5d42_3656_3333,
         ),
+        // What an import of the chosen set would ask for.
+        (
+            SURFACES,
+            "  app.get(\"/workbench-surfaces/daily/import-preview\",",
+            "\n  });\n",
+            0xe031_25ae_7c24_02da,
+        ),
+        (
+            SURFACES,
+            "    previewIntegrationImport:",
+            "\n        : undefined,\n",
+            0xe17f_35cb_ce37_ac62,
+        ),
+        (
+            SURFACE_READ,
+            "export async function readCatalogPrimaryWorkbenchDeferredImportPreview(",
+            "\n}\n",
+            0x26c9_a4c2_e90d_0264,
+        ),
+        (
+            IMPORT_PREVIEW,
+            "// Both the planned scope and the selected route",
+            "\nexport class CatalogImportPreviewTimeoutError ",
+            0x7878_034c_8c4c_9d13,
+        ),
+        (
+            IMPORT_PREVIEW,
+            "export function boundCatalogImportPreview<",
+            "\n}\n",
+            0x763e_e3a3_c253_c5ff,
+        ),
+        (
+            JOBS,
+            "  async function previewIntegrationImport(",
+            "\n  }\n",
+            0x8471_5109_8d5a_8319,
+        ),
+        (
+            IMPORTS,
+            "  async function resolveProviderAdapterImportTargets(",
+            "\n  }\n",
+            0x211f_177b_7e53_7fef,
+        ),
+        (
+            IMPORTS,
+            "  async function previewProviderAdapterIntegrationImportTargets(",
+            "\n  }\n",
+            0xa342_9699_fe01_a90d,
+        ),
+        (
+            JOB_WORDS,
+            "export function integrationImportPreviewTargetFromPlan(",
+            "\n}\n",
+            0x8bdd_6d51_2c3f_6278,
+        ),
         (
             PLACE,
             "export const CATALOG_SCOPE_RECORD_QUERY_KEYS = [",
@@ -441,7 +515,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNS,
             "  async function previewCatalogSyncScope(",
             "\n  }\n",
-            0x9282_0f8e_250b_9a37,
+            0x7c03_fd8d_efbd_ef03,
         ),
         (
             RUNS,
@@ -503,6 +577,166 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0x292c_8554_eb6d_f548,
         ),
+        // A quote of counts.
+        (
+            BATCH_ROUTES,
+            "async function adminCountAccess(",
+            "  app.post(\"/counts/acquire\"",
+            0x54e6_77d7_e0bc_dc70,
+        ),
+        (
+            BATCH_ROUTES,
+            "  app.get(\"/counts/quote/:quoteId\"",
+            "\n  });\n",
+            0x4e50_c473_10fc_f428,
+        ),
+        (
+            BATCH_COUNTS,
+            "  async function resolve(selection: unknown) {",
+            "  const engine = createCountAcquisition({",
+            0xdf62_c768_55de_dc7a,
+        ),
+        (
+            BATCH_COUNTS,
+            "  const owner = (context: EventStoreContext) =>",
+            "    acquireCounts: async ({",
+            0xc9ca_fb5b_4d23_5aaf,
+        ),
+        (
+            BATCH_COUNTS,
+            "    getCountQuote: async (input: {",
+            "    countSpend: (",
+            0x0905_b262_72b3_f8bb,
+        ),
+        (
+            BATCH_PLANNER,
+            "export async function resolveScopeSyncCountMembership(",
+            "\n}\n",
+            0x0cf4_082f_af83_1e37,
+        ),
+        (
+            QUOTES,
+            "  async function quote(",
+            "  async function acquire(",
+            0xa753_0fc4_d398_1029,
+        ),
+        (
+            COUNTS,
+            "  async function blocked(",
+            "\n  }\n",
+            0xabe1_b529_2941_369b,
+        ),
+        (
+            COUNTS,
+            "  async function saveQuote(",
+            "  async function approve(",
+            0x645b_e03c_33fe_328f,
+        ),
+        (
+            COUNTS,
+            "  async function quoteDebits(",
+            "\n  }\n",
+            0x583a_d93f_fa23_f8ab,
+        ),
+        (
+            COUNTS,
+            "  async function preparationView(",
+            "\n  }\n",
+            0xfd84_fd01_f415_c5b0,
+        ),
+        (
+            SCRYDEX,
+            "export function scrydexCountQuery(",
+            "\n}\n",
+            0xc2e4_a644_996f_67b5,
+        ),
+        // A quote that is paid for.
+        (
+            BATCH_ROUTES,
+            "  app.post(\"/counts/acquire\"",
+            "\n  });\n",
+            0x0071_2102_ceac_fbb8,
+        ),
+        (
+            BATCH_COUNTS,
+            "  const engine = createCountAcquisition({",
+            "  const owner = (context: EventStoreContext) =>",
+            0x5a6d_00cf_2637_643b,
+        ),
+        (
+            BATCH_COUNTS,
+            "    acquireCounts: async ({",
+            "    getCountQuote: async (input: {",
+            0x21c8_0e5a_7606_adb9,
+        ),
+        (
+            QUOTES,
+            "  async function acquire(",
+            "",
+            0xb370_9245_d532_a2eb,
+        ),
+        (
+            COUNTS,
+            "  async function approve(",
+            "  async function allocationConflict(",
+            0x4722_0d91_5ebc_39c6,
+        ),
+        (
+            BATCH_COUNTS,
+            "function stagingPeriod(",
+            "\n}\n",
+            0x3aa2_871a_9af0_358e,
+        ),
+        (
+            COUNTS,
+            "  async function periodAdmission(",
+            "\n  }\n",
+            0xd60d_9403_ee81_85f7,
+        ),
+        (
+            COUNTS,
+            "  async function claim(",
+            "  async function quoteState(",
+            0xf0de_da41_a70a_90b4,
+        ),
+        (
+            SPEND,
+            "export class CountPeriodCapRefused extends Error {",
+            "\n}\n",
+            0x0e8a_a192_aba7_c775,
+        ),
+        (
+            PERIODS,
+            "export const scrydexPeriodReserveSchema = z",
+            "\n  .strict();\n",
+            0x275a_564e_9036_14fb,
+        ),
+        (
+            SCRYDEX,
+            "export async function acquireScrydexPageOneCount(",
+            "\n}\n",
+            0x773d_533e_3a83_421e,
+        ),
+        (
+            SCRYDEX,
+            "function scrydexUrl(",
+            "\n}\n",
+            0xeb13_8492_3979_830f,
+        ),
+        (
+            SCRYDEX,
+            "function scrydexBaseUrl(",
+            "\n}\n",
+            0xe50a_c103_a23c_20b6,
+        ),
+        // A provider that is refreshed now.
+        (
+            DISCOVERY,
+            "  app.post(\"/refresh-schedule/:providerKey/run\"",
+            "\n  app.get(\"/scope-observations\"",
+            0x1a9b_b8c0_20e4_4b0c,
+        ),
+        // A batch.
         (
             BATCH_ROUTES,
             "  app.post(\"/preview\", async (c) => {",
@@ -519,13 +753,13 @@ fn the_typescript_is_the_one_this_follows() {
             BATCH_RUNTIME,
             "  async function resolveConfirmation(",
             "  async function cancel(input: {",
-            0xcb97_360e_efde_2c60,
+            0x7825_2bd5_9190_97f4,
         ),
         (
             BATCH_COUNTS,
             "    reserveBatch: (",
             "",
-            0x972e_e976_62b0_532c,
+            0xd99d_e4a2_a2cc_1f52,
         ),
         (
             BATCH_PLANNER,
@@ -543,7 +777,7 @@ fn the_typescript_is_the_one_this_follows() {
             BATCH,
             "export function normalizeScopeSyncBatchSelection(",
             "export function scopeSyncBatchStatusFromUnits(",
-            0xb523_dbf8_7580_4a96,
+            0x940b_3559_b980_a9be,
         ),
         (
             BATCH,
@@ -556,6 +790,60 @@ fn the_typescript_is_the_one_this_follows() {
             "function aggregateNullableEstimates(",
             "",
             0x2f3c_ba0c_3caf_f396,
+        ),
+        (
+            SET_FACTS,
+            "export type ProposalSetFacts =",
+            "",
+            0x5116_1b28_4d5f_9c24,
+        ),
+        (
+            TCGDEX_CLIENT,
+            "const SET_FACTS_TIMEOUT_MS =",
+            "\nexport async function fetchTcgdexSetObservationPayloads(",
+            0xd4ec_9d31_fa0f_a4f3,
+        ),
+        (
+            TCGDEX_CLIENT,
+            "function expansionAbbreviation(",
+            "\n}\n",
+            0xf02b_d78c_ce37_7e38,
+        ),
+        (
+            TCGDEX_CLIENT,
+            "function requireTcgdexConnector(",
+            "\n}\n",
+            0x65a3_e4ae_5c83_7aa2,
+        ),
+        (
+            TCGDEX_CLIENT,
+            "function tcgdexUrl(",
+            "\n}\n",
+            0xb3bc_eed6_f9df_fb7b,
+        ),
+        (
+            RUNTIME,
+            "    readTcgdexSetFacts: async (",
+            "\n    queryIntegrationOptions:",
+            0xfa59_362a_458a_d36e,
+        ),
+        (
+            RUNTIME,
+            "function assertTcgdexOptionListAllowed(",
+            "\n}\n",
+            0x5e3b_c42d_ea79_84e1,
+        ),
+        (
+            TELLS,
+            "  async function requireCatalogImportProfileVersion(",
+            "\n  }\n",
+            0x8cd5_529e_6416_40b9,
+        ),
+        (
+            DISCOVERY_TOOLS,
+            "  const createScopes: McpToolHandler =",
+            "\n  };\n",
+            0x82b9_9b70_b619_788c,
         ),
     ];
     let moved = pins.into_iter().filter_map(|(source, from, to, pinned)| {
@@ -605,4 +893,22 @@ fn the_refusals_of_the_workbench_are_those_of_the_typescript() {
         );
         assert!(WORDS.replace('\r', "").contains(&line), "{line}");
     }
+}
+
+/// A quote is held to every column of a scope, as the table has them.
+#[test]
+fn a_quote_reads_every_column_of_a_scope() {
+    let table = part(
+        SCOPE_TABLE,
+        "CREATE TABLE IF NOT EXISTS catalog_scope_records (",
+        "  CHECK (",
+    );
+    let columns = table
+        .lines()
+        .skip(1)
+        .filter_map(|line| line.split_whitespace().next());
+    let read = crate::counts::RECORDS.split(',').map(str::trim);
+    let read = read.filter_map(|one| one.rsplit(' ').next());
+    let read = read.filter(|name| !name.contains(['\'', '(']));
+    assert_eq!(read.collect::<Vec<_>>(), columns.collect::<Vec<_>>());
 }

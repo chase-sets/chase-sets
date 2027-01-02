@@ -36,12 +36,14 @@ const claimed = {
 export type Caught = Readonly<{ table: string; on: string; when: string; kind?: "CONSTRAINT" }>;
 
 /** Lets one write, unless told otherwise the last of a claim, wait until it is told to go on, or fail. */
-export async function trap(pool: PgTransactionalPool, fails: boolean, write: Caught = claimed) {
+export async function trap(pool: PgTransactionalPool, fails: boolean | "the connection", write: Caught = claimed) {
+  const ends = fails === "the connection";
   await pool.query(`
     CREATE OR REPLACE FUNCTION parity_trap() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
     BEGIN
       PERFORM pg_advisory_xact_lock(${lock.join(", ")});
-      ${fails ? "RAISE EXCEPTION 'the parity test broke this write';" : ""}
+      ${ends ? "PERFORM pg_terminate_backend(pg_backend_pid());" : fails ? "RAISE EXCEPTION 'the parity test broke this write';" : ""}
+      IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
       RETURN NEW;
     END $$;
     DROP TRIGGER IF EXISTS parity_trap ON ${write.table};
@@ -58,7 +60,7 @@ export async function until(what: string, done: () => Promise<boolean>) {
   }
 }
 
-/** Holds the lock while `during` runs, and passes it what waits until a write is caught in the trap. */
+/** Holds the lock while `during` runs, and passes it what waits until a write to this database is caught in the trap. */
 export async function holding(pool: PgTransactionalPool, during: (caught: () => Promise<void>) => Promise<void>) {
   const client = await pool.connect();
   try {
@@ -66,7 +68,8 @@ export async function holding(pool: PgTransactionalPool, during: (caught: () => 
     await during(() =>
       until("the write that waits", async () => {
         const waiting = await client.query<{ waiting: boolean }>(
-          "SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND classid = $1 AND objid = $2 AND NOT granted) AS waiting",
+          `SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND classid = $1 AND objid = $2 AND NOT granted
+            AND database = (SELECT oid FROM pg_database WHERE datname = current_database())) AS waiting`,
           [...lock],
         );
         return waiting.rows[0]?.waiting === true;

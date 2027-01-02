@@ -24,13 +24,16 @@ use crate::{
     text,
 };
 use chase_sets_api_mounts::{
-    Failed,
+    Answer, Failed,
     rows::{Bind, all, unread},
 };
 use chase_sets_event_store::{
     Append, Expected, NewEvent, Pool, StoreError, Stored, append_all, create_id, now, read_stream,
 };
-use chase_sets_projection_runner::js;
+use chase_sets_projection_runner::{
+    js,
+    time::{self, Parsed},
+};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 
@@ -65,6 +68,7 @@ pub(crate) const NO_PRICE: &str =
 pub(crate) const REGROUPED: &str = "Cart readiness split groups must match checkout line listings.";
 pub(crate) const TWICE: &str = "Cart readiness split groups must have unique ids.";
 const SUBJECT: &str = "Checkout quantity";
+const UNPREVIEWED: &str = "What this checkout comes to is not known.";
 
 /// A line of a session before it is stored: `CheckoutSessionLine`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -148,6 +152,8 @@ struct New<'a> {
     /// How the cart was judged.
     readiness: Value,
     presented: Option<String>,
+    /// For how long its buyer may go on with what an agent began, in milliseconds.
+    lasts: Option<i64>,
 }
 
 impl New<'_> {
@@ -167,6 +173,7 @@ impl New<'_> {
             return Err(Stop::refused(NO_SUCH_OPTION, STANDARD_ALONE));
         }
         let (revision, preview) = self.preview.unzip();
+        let until = self.lasts.map(|lasts| later(at, lasts)).transpose()?;
         Ok(event(
             STARTED,
             json!({
@@ -181,11 +188,18 @@ impl New<'_> {
                 "splitGroupHandoff": handoff,
                 "shippingOption": self.shipping,
                 "lines": lines,
-                "handoffExpiresAt": null,
+                "handoffExpiresAt": until,
                 "createdAt": at,
             }),
         ))
     }
+}
+
+fn later(at: &str, lasts: i64) -> Result<String, Failed> {
+    let Parsed::Ms(at) = time::parse(at) else {
+        return Err(unread());
+    };
+    time::iso(at + lasts).ok_or_else(unread)
 }
 
 /// `normalizeSplitGroupHandoff`: the parcels a cart comes in. They were made from these very lines, so
@@ -271,6 +285,23 @@ fn refused(message: impl Into<Cow<'static, str>>) -> Stop {
     Stop::refused(INVALID, message)
 }
 
+/// What Ordering said of what an agent wants, or a refusal that names no reason. An agent hears none of
+/// Ordering's, and nothing was stored yet.
+fn unnamed(preview: Result<Answer, Failed>) -> Result<Value, Stop> {
+    match preview {
+        Ok(answer) if answer.status.is_success() => Ok(answer.body),
+        Ok(_) => Err(refused(UNPREVIEWED)),
+        Err(why) => {
+            tracing::warn!(
+                r#type = "checkout.agent.preview-failed",
+                reason = %why,
+                "What an agent's checkout comes to could not be worked out."
+            );
+            Err(refused(UNPREVIEWED))
+        }
+    }
+}
+
 /// `unresolvedFulfillmentError`
 fn unresolved() -> Stop {
     Stop::refused(UNRESOLVED, UNAVAILABLE)
@@ -349,6 +380,7 @@ pub async fn start(
         entry,
         attempt,
         session: entry.session(who.buyer, key),
+        lasts: None,
     };
     let started = match &entry.source {
         Source::Cart {
@@ -379,7 +411,8 @@ pub async fn start(
             preference,
         } => {
             let preference = preference.as_deref();
-            start.buy_now(card, [listing, locked], preference).await?
+            let new = start.buy_now(card, [listing, locked], preference).await?;
+            start.stored(new).await?
         }
         Source::Offer {
             card,
@@ -390,6 +423,61 @@ pub async fn start(
     Ok(started.told())
 }
 
+/// What an agent begins for a buyer.
+pub(crate) struct Handed<'a> {
+    /// What it asked for, by which its attempt is known.
+    pub entry: &'a Entry,
+    /// The Listing it is of, which there is.
+    pub listing: &'a String,
+    pub card: &'a Card,
+    pub key: &'a str,
+    /// The id its session has.
+    pub session: String,
+    pub lasts: i64,
+}
+
+/// The session an attempt has opened before: `resolveEntryAttempt`.
+pub(crate) async fn begun(
+    who: &Chooser<'_>,
+    entry: &Entry,
+    key: &str,
+) -> Result<Option<String>, Stop> {
+    let hash = entry.hash();
+    let attempt = Attempt::named(who.buyer, ENTRY, ENTRY_TARGET, &hash, key);
+    let told = attempt.known(who.db).await?;
+    let started = told.map(|told| Started::replayed(&told)).transpose()?;
+    Ok(started.map(|started| started.session))
+}
+
+/// Opens a session for an agent's buyer: `prepareBuyNowCheckout`, as `create_checkout` calls it. Beside its
+/// id it tells what Ordering said it comes to.
+pub(crate) async fn hand_over(
+    who: &Chooser<'_>,
+    others: &Others,
+    handed: Handed<'_>,
+) -> Result<(String, Value), Stop> {
+    let hash = handed.entry.hash();
+    let start = Start {
+        who,
+        others,
+        entry: handed.entry,
+        attempt: Some(Attempt::named(
+            who.buyer,
+            ENTRY,
+            ENTRY_TARGET,
+            &hash,
+            handed.key,
+        )),
+        session: Some(handed.session),
+        lasts: Some(handed.lasts),
+    };
+    let bought = [handed.listing, handed.listing];
+    let new = start.buy_now(handed.card, bought, None).await?;
+    let preview = new.preview.as_ref().map(|(_, preview)| preview.clone());
+    let started = start.stored(new).await?;
+    Ok((started.session, preview.unwrap_or_default()))
+}
+
 struct Start<'a> {
     who: &'a Chooser<'a>,
     others: &'a Others,
@@ -397,6 +485,7 @@ struct Start<'a> {
     attempt: Option<Attempt<'a>>,
     /// The id this request always opens, where it has one.
     session: Option<String>,
+    lasts: Option<i64>,
 }
 
 impl Start<'_> {
@@ -420,7 +509,7 @@ impl Start<'_> {
             readiness: now.whole(),
             lines: judged.lines,
             presented: judged.presented,
-            preview: None,
+            ..New::default()
         };
         let mut started = self.stored(new).await?;
         match self.previewed(&started.session).await {
@@ -463,7 +552,7 @@ impl Start<'_> {
         card: &Card,
         [listing, locked]: [&String; 2],
         preference: Option<&str>,
-    ) -> Result<Started, Stop> {
+    ) -> Result<New<'_>, Stop> {
         if locked.is_empty() {
             return Err(unresolved());
         }
@@ -495,7 +584,11 @@ impl Start<'_> {
         if let Some(address) = address {
             body["shippingAddress"] = address;
         }
-        let preview = heard(self.others.previews.preview(self.who.buyer, &body).await?)?;
+        let preview = self.others.previews.preview(self.who.buyer, &body).await;
+        let preview = match self.lasts {
+            None => heard(preview?)?,
+            Some(_) => unnamed(preview)?,
+        };
         if preview["readyLineKeys"]
             .as_array()
             .is_none_or(Vec::is_empty)
@@ -523,9 +616,10 @@ impl Start<'_> {
             goal: self.entry.goal,
             lines: vec![line],
             preview: Some((revision, preview)),
+            lasts: self.lasts,
             ..New::default()
         };
-        self.stored(new).await
+        Ok(new)
     }
 
     /// `createOfferIntent`

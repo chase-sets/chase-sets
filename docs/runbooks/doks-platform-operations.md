@@ -18,6 +18,16 @@ Use the environment-specific kubeconfig output from the DOKS Terraform root. Nev
 
 Staging has a separate `runtime-xl` node pool for migrations that need more memory than the default pool. It is untainted, so ordinary platform workloads can schedule there while the pool is enabled. Before removing or resizing it, cordon and drain its nodes, confirm every workload is ready on the default pool, and then apply the Terraform change. Terraform intentionally does not automate this drain because eviction timing and disruption evidence require an operator decision.
 
+## Production's Two Runtime Nodes
+
+`platform-api` and `platform-worker` never share a node in production (`productionNodePlacement` in `scripts/render-platform-helm-values.mjs`). The worker has a lower priority than every other pod, so any pod that has no other place may push it out. When only one node is left, the API, the three Corten apps and the add-ons fit on it, and the worker leaves it or stays `Pending` until the second node is back. Nothing it does is lost: jobs, projections and mail go on from where they stood. Until then listings, search and orders show what was last applied, and nothing is sent to a sales channel.
+
+During a release the worker may be `Pending` for some minutes while an API pod stands on each node. A worker that stays `Pending` with "didn't match pod anti-affinity rules" or "Insufficient memory" means that a node is missing or cordoned, or that the other pods on its node now request more than before. Compare `kubectl describe node` for both nodes, and restore the missing one; do not lower the requests to get past it. Drain one node at a time, and expect the worker to stop while the API moves to its node: the API starts once the worker has ended, which the worker may take up to 180 s for.
+
+A change to the worker's Deployment outside a release stops the old pod before it starts the new one, because a second worker would need the API's node.
+
+To take the rule back, remove `nodePlacement`, `priorityClass` and `strategy` of `platform-worker` together and render the values again. Kubernetes does not change the value of an existing PriorityClass, and the chart names the class after the component, so another value also needs another name in `templates/priority-class.yaml` and `_helpers.tpl`.
+
 ## Preview Node Pool
 
 Terraform targets `s-8vcpu-16gb` for the dedicated staging preview pool with a 0-3 autoscale bound. A merge does not resize the live pool. Check the census for the observed size. Nodes carry the `chase-sets.com/preview-only=true:NoSchedule` taint, and preview workloads supply the matching toleration plus the `chase-sets.com/pool=preview` nodeSelector. The pool uses `min_nodes = 0`, so it can scale to zero. Staging runtime workloads must never tolerate the preview-only taint.
@@ -144,6 +154,13 @@ The activation step runs `activate` twice at the same commit and digest:
 1. The first call freezes admission, captures every serving API and worker pod, and appends the activation once. Pods whose phase is `Failed` or `Succeeded`, such as evicted ones, never run again and are left out; a `Pending` or `Unknown` pod still refuses the activation.
 2. The second call is an in-run replay. It writes `{"replay": true}` and reinstalls the unfrozen floor, and it appends no event.
 
+Since the native host (`platform-api-native`) runs beside the TypeScript API in the same image, both are one member of the census, and both must be ready and of the release's image. The release script asks the TypeScript container as long as a pod has it, and the native host where no pod does:
+
+- `prepare` and `check-rollback` then read Identity's state from the native host (`chase-sets-platform-api activate-agent-grant-revocation --status`). If it refuses, as an image without that command does, so does the script.
+- `activate` stops with `revocation_activation_command_missing` before it fences anything, because only the TypeScript command turns revocations on.
+- The native host's log is plain text. Its lines count as unparsed, and its errors are not in the error counts.
+- A worker pod counts in the same way, with a native container named `platform-worker-native`. No environment has that container yet. What a worker pod supports is asked of the API's program in the worker's container, because every container of the image has it. For the receipt of sign-ins that end together it needs `CHASE_SETS_IMPLEMENTATION_SHA` and `CHASE_SETS_DEPLOYMENT_INSTANCE`, as the TypeScript container does. The answer says what the image supports, not what this worker runs: before an environment gets such a container, see that its jobs include `auth.agent-grant-revocation-recovery`. The status record counts that job's cycles from either container's log lines. Of a worker without Node, only that job's errors are in the error counts.
+
 A refusal prints one `revocation_*` code and fails the run. It never aborts or rolls back the healthy release. The incident is classified `agent-grant-revocation-activation-refused`. A real deploy failure before activation keeps the floor-checked abort and rollback.
 
 Each `prepare` and `activate` writes a post-command status record. The deploy job uploads the records as the `agent-grant-revocation-status-<environment>` artifact. When activation ran, the artifact also holds `activation.json` and `replay.json`. Each record contains:
@@ -152,7 +169,7 @@ Each `prepare` and `activate` writes a post-command status record. The deploy jo
 - the refusal code, if any;
 - the floor's minimum commit, its image digests and its frozen flag;
 - Identity's state, the activation event's identity and version, and the nonterminal count and oldest age;
-- a summary of the last 5 minutes of available API and worker logs, initially read with `kubectl logs --since=5m --tail=200` for each pod. A capped read is repeated with `--tail=8000` under the same 4 MiB subprocess output limit. The reread replaces the first summary only if it contains the entire first tail as consecutive lines in the same order. A failed, smaller, or non-overlapping reread keeps the first summary and leaves the evidence incomplete; a reread that hits its cap is also incomplete. Kubernetes exposes only the current container log file; this cannot recover rotated logs. The summary keeps line counts, truncation, error counts, and the first and last `auth.agent-grant-revocation-recovery` cycle. Where the native host runs that job (`WORKER_NATIVE_JOBS`), a cycle that finished at least one revocation is a completed one, and each revocation it could not finish is an error of its own, counted in `revocationErrors` and not as a failed cycle. It never keeps raw log lines.
+- a summary of the last 5 minutes of available API and worker logs, initially read with `kubectl logs --since=5m --tail=200` for each pod. A capped read is repeated with `--tail=8000` under the same 4 MiB subprocess output limit. The reread replaces the first summary only if it contains the entire first tail as consecutive lines in the same order. A failed, smaller, or non-overlapping reread keeps the first summary and leaves the evidence incomplete; a reread that hits its cap is also incomplete. Kubernetes exposes only the current container log file; this cannot recover rotated logs. The summary keeps line counts, truncation, error counts, and the first and last `auth.agent-grant-revocation-recovery` cycle. Where the native host runs that job (`WORKER_NATIVE_JOBS`), a cycle that finished at least one revocation is a completed one, and each revocation it could not finish is an error of its own, counted in `revocationErrors` and not as a failed cycle. That holds for the JSON lines of the TypeScript worker and for the text lines of a worker without Node, and a pass that the TypeScript worker reports in two lines counts once. It never keeps raw log lines.
 
 Identity reads its status in a read-only transaction and never calls `pending()`. The oldest age runs from the admission of the lowest-position nonterminal operation. When recovery has not adopted that operation yet, it runs from activation instead. A lease rewrite of `next_attempt_at` never resets it. Any section that cannot be read is recorded as `state: unknown` with a code. An unknown section, a truncated log, or an unobserved recovery cycle is never a pass.
 
@@ -220,11 +237,17 @@ The census is strictly read-only: its script permits only `kubectl get` and kube
 
 ## Rollback
 
+Never roll back to a commit before the Wallet's [rollback floor](./money-operations.md#charge-and-funds-strategy). The workflow's own target is the `production` marker, which is past it, but nothing checks a Helm revision that you choose by hand, in production or for the staging drill.
+
 Use the immutable release reference and rollback target recorded by the workflow. A Helm rollback does not alter managed Postgres or DNS. After rollback, rerun workload readiness, ingress, projection-readiness, admin-shell, and money-path smoke before moving the production marker.
 
 If bootstrap failed, distinguish an advisory-lock wait from a migration error. Never run a second bootstrap writer manually against the same environment.
 
-A release with the warning **Native schema look** has succeeded. The native schema bootstrap, which does not apply anything yet, disagreed with the one that did, or could not look. The deploy step repeats its lines. Until the next release, for up to an hour, `kubectl logs job/chase-sets-platform-chase-sets-platform-platform-bootstrap` has the whole log. The [crate's README](../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#looking-only) says what counts as a problem. To turn it off, set `CHASE_SETS_NATIVE_SCHEMA_LOOK` to `"false"` in `nativeSchemaLookBootstrap` of `scripts/render-platform-helm-values.mjs` and render the values again.
+In staging the Job runs without TypeScript (`job.nativeCommand`). A migration, a step or a database that fails there fails the release, and nothing does the rest. Its last line begins with `[bootstrap] failed` and names the part. The reason stands there or in the line before it that begins with `[native-seed] problem:` or `[release-start] failed:`. A Job that ran out of time, or did not begin because a worker went on, says so with `[workers-stopped]`. To let the TypeScript one do it again, take `...nativeBootstrap.job` out of `nativeStagingBootstrap` in `scripts/render-platform-helm-values.mjs` and render the values. A release with a migration that runs TypeScript needs that too.
+
+A release with the warning **Native seed** has succeeded too: where `CHASE_SETS_NATIVE_SEED` is `true`, the native seed runs after the TypeScript seeds, and it made something that they had left out, or did not finish. Its lines begin with `[native-seed]`. To turn it off, take the setting out of `nativeStagingBootstrap` in `scripts/render-platform-helm-values.mjs` and render the values again.
+
+A release with the warning **Native schema look** has succeeded. The native schema bootstrap disagreed with the TypeScript one, or could not look. Where `CHASE_SETS_NATIVE_SCHEMA_APPLY` lets it go first, a line with `[native-schema-apply] problem:` says that it did not finish and the TypeScript one did the rest. The deploy step repeats its lines. Until the next release, for up to an hour, `kubectl logs job/chase-sets-platform-chase-sets-platform-platform-bootstrap` has the whole log. The [crate's README](../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#looking-only) says what counts as a problem. To turn it off, set `CHASE_SETS_NATIVE_SCHEMA_LOOK` to `"false"` in `nativeSchemaLookBootstrap` of `scripts/render-platform-helm-values.mjs` and render the values again. To let the TypeScript one work alone again, take `CHASE_SETS_NATIVE_SCHEMA_APPLY` out of `nativeStagingBootstrap`.
 
 ## Production Marker Recovery
 
@@ -236,7 +259,7 @@ The source run is the Platform Deploy run whose release commit equals the tag He
 gh workflow run platform-production-marker-recovery-receipt.yml --ref main --field source_run_id="$SOURCE_RUN_ID"
 ```
 
-The receipt is the artifact `production-marker-recovery-<source run id>-<attempt>`, and the run summary shows its verdict. A failed Platform Deploy run also gets one without a dispatch, but not at once: automatic deploys are dispatched with `GITHUB_TOKEN`, so GitHub sends no event when they fail. The next merge group to finish, or the hourly schedule, publishes every receipt missing from the last 24 hours. GitHub can delay a scheduled run by hours, so during an incident dispatch it by hand instead of waiting. After a cancelled run it must always be dispatched by hand.
+The receipt is the artifact `production-marker-recovery-<source run id>-<attempt>`, and the run summary shows its verdict. A failed Platform Deploy run also gets one without a dispatch, but not at once: automatic deploys are dispatched with `GITHUB_TOKEN`, so GitHub sends no event when they fail. The next merge group to finish finds the failure through **Platform Delivery Failure Signatures**, which then calls the receipt workflow, so look for the receipt in the run of that name. The receipt workflow also has an hourly schedule. Each time it publishes every receipt missing from the last 24 hours. GitHub can delay a scheduled run by hours, so during an incident dispatch it by hand instead of waiting. After a cancelled run it must always be dispatched by hand.
 
 ### What An Interrupted Job Reports
 
@@ -359,9 +382,28 @@ kubectl --namespace chase-sets-platform scale deployments,rollouts \
   --replicas=0
 ```
 
-A release takes a restore-point fork only when it can damage stored data. That is a change to the event store, an upcaster, the database's own Terraform or the restore-point helper; an added statement that drops a table, column, schema, type or sequence, truncates or renames, or changes a column's type or a table's logging; an added `dataStep`; or an `UPDATE` or `DELETE` added to a schema or migration file. It also takes one when its changes cannot be read. Every other release, money code included, relies on PITR. `production-recovery-mode.json` records the decision and the files behind it.
+A release takes a restore-point fork for what it does to the schema, not for the names of the files it changes. It compares each file the release changed with the same file at the merge base of the release and the commit production runs, and judges every statement that is new or changed. For an ordinary release the merge base is the commit production runs. When production runs a commit the release does not contain, such as a hotfix from a branch, it is the last commit the two share, and a statement the release shares only with that hotfix is judged as new. A statement is the text between two semicolons, so a table named on the next line and a condition that was taken away are both seen. Its text is compared exactly as the file holds it, apart from a Windows line end, because a space, a line end or a backslash can change what SQL means; a statement that is only laid out differently, or written with `\n` where a line end stood, therefore takes a fork too. The words a rule looks for are found both as written and as a string would hold them, with `\n`, `\r` and `\t` written out and a backslash at a line end joining the lines. The release takes a fork for:
 
-The rules cannot see a backfill in ordinary code or an `INSERT` that overwrites rows. For such a change, dispatch **Platform Deploy** yourself with `force_restore_point=true` and a `recovery_reason`. Automatic releases have no such input, and one may ship the change first, so put the rewrite in a migration's `dataStep` instead whenever you can.
+1. A statement that drops a table, column, schema, type or sequence, truncates or renames, or changes a column's type or a table's logging, whatever table it names.
+2. An `UPDATE` or `DELETE` of `event_store_events`, or a `DELETE` of `event_store_streams`, also as the action of a `MERGE`.
+3. Any other `UPDATE` or `DELETE`, or a `MERGE` that updates or deletes, in schema work or in the code that stores events. Schema work is a file named for a schema or migration, and the whole of any other file that declares a `migrationId`. The code that stores events is a file whose path holds `event-store`, `upcaster` or `stored-event`, and the schema, stream reservation and native owner writes under `infrastructure/event-core-postgres/`.
+4. A new line that names a `dataStep`: a property, a shorthand, a method, an assignment such as `migration.dataStep = purge`, or a read. Only a call of a migration's own step, `migration.dataStep(...)`, is left out.
+
+Statements in an `emptyDatabaseStatements` list run only in an empty database and are left out. So is a test helper kept beside the code (`*.test-support.ts` or `*-test-support.ts`) when nothing in the deployed directories names it except tests, documents and other such helpers; the record lists it under `testSupportFiles`. Keep a migration in a file named for a schema or migration: any other file that declares one is schema work as a whole, so a change to an ordinary `UPDATE` or `DELETE` in it takes a fork.
+
+A release also takes a fork when it changes the database's own Terraform or the restore-point helper, or when its changes cannot be read. Every other release relies on PITR, money code included. So does code that reads or appends events, and an upcaster: it leaves stored rows as they are, and a mistake there is undone by a revert, a correcting event or PITR. PITR can return the database to any second inside DigitalOcean's restoration window, for every release, with or without a fork. A ready fork adds no coverage. It saves the minutes a PITR fork needs to come online before recovery can start: the restore-point forks of the releases from 2026-12-30 to 2027-01-01 took 7 to 19 minutes, and that time grows with the database. `production-recovery-mode.json` records the decision, the files behind it and the statement that asked for the fork.
+
+The rules have limits:
+
+- They read only files under `bounded-contexts/`, `contracts/`, `deployables/` and `infrastructure/` whose names end in `.js`, `.mjs`, `.rs`, `.sql` or `.ts`.
+- A semicolon inside a quoted value ends a statement early, so a change after that semicolon is judged without the part before it.
+- Statements with no semicolon between them count as one: strings in a list, or templates that hold a placeholder. A change to one re-judges the others, so an old statement can take a fork again.
+- Statements that only change places are not seen. Moving an unchanged `DELETE` ahead of the `INSERT` that archives its rows takes no fork; PITR still covers such a release. Judging everything after the first change in a file instead would have taken a fork in 67 of the 129 releases from 2026-12-30 to 2027-01-01.
+- A `]` inside an `emptyDatabaseStatements` list ends the list early, and the statements after it count.
+- A column dropped or renamed without the word `COLUMN` is seen on the line of its `ALTER TABLE`, and on a later line only when no quote stands between the two.
+- They cannot see a backfill in ordinary code, an `INSERT` that overwrites rows, a rewrite that code runs when it starts, a statement a helper function builds, or a delete of events whose table is named through a variable outside the code that stores events.
+
+For such a change, dispatch **Platform Deploy** yourself with `force_restore_point=true` and a `recovery_reason`. Automatic releases have no such input, and one may ship the change first, so write the rewrite as an `UPDATE` in a migration instead whenever you can. A new migration has no `dataStep`: the native bootstrap cannot run one.
 
 Use exactly one source:
 
@@ -648,7 +690,7 @@ If `recovery.json` reports `failure` rather than `refused`, the rollback was att
      --namespace chase-sets-platform --commit "$TARGET_COMMIT"
    ```
 
-   Stop if it refuses. It reads Identity's state through a running `platform-api` pod:
+   Stop if it refuses. It reads Identity's state through a running `platform-api` pod, from the container `platform-api` or, where no pod has that one, from `platform-api-native`:
 
    - With the policy but no such pod, it refuses with `revocation_status_api_pod_missing`. A new release refuses for the same reason, because `prepare` needs that pod too. There is no supported way around this. Do not delete the policy or skip the check. Find out why no pod runs, using read-only commands, and attach that and the saved policy to the incident. The incident owner decides what happens next, including any change that brings an API pod back, and takes operator-only actions to Todd.
    - With neither the policy nor a pod that answers, it succeeds without having checked anything. Treat that as unknown, not as approval, and take it to the incident owner in the same way.
@@ -675,6 +717,8 @@ pnpm run smoke:platform -- https://chasesets.com https://admin.chasesets.com
 
 If public marketplace is enabled, set `SMOKE_REQUIRE_MARKETPLACE=true`, set the topology to `public-marketplace`, include `https://marketplace.chasesets.com`, and run the approved money-path smoke. Verify projection readiness against the restored event-store head; rebuild only derived read models using [Projection Operations](./projection-operations.md). Never replay provider side effects, outboxes, idempotency ledgers, or other non-derived state.
 
+After a restore to a time before 2027-01-01 08:30 UTC, also follow [Item Shipping Measures](#item-shipping-measures) before you reopen.
+
 For a drill, roll forward to the originally captured Helm revision with the same command and repeat every probe; this creates a new Helm revision that restores the original release content. For a real incident, remain on the recovered revision until a reviewed revert or fix-forward passes Platform Deploy. Restore the pre-incident lock values only after the incident owner accepts the recovered database/compute evidence and one of these two states is read from production:
 
 1. The `production` marker names the served commit: the tag in `helm get values chase-sets-platform --namespace chase-sets-platform --all --output json` equals `git rev-parse refs/remotes/origin/production`. The emergency Helm rollback in section 4 produces this state, because its target is the marker commit.
@@ -683,6 +727,41 @@ For a drill, roll forward to the originally captured Helm revision with the same
 Do not unlock in any other state. A served release whose verification did not finish, or a served commit that is neither the marker nor an eligible release ahead of it, is repaired under the lock first, by making Helm match the marker.
 
 Delete local Secret snapshots and kubeconfig files when evidence capture is complete. Retain only support-safe histories, image digests, workflow URLs, probe results, recovery timestamps, cluster IDs/names, and JSON records.
+
+#### Item Shipping Measures
+
+**An old image is needed again.** The table `catalog_resolved_product_measures` was dropped after [#15316 Stop writing the product rows of shipping measures](https://github.com/chase-sets/chase-sets/pull/15316) was in production. Images with commit `ccd9662f73` in their history work without it.
+
+Do not go back to an image from before [#15237 Read an item's shipping measures from its one row](https://github.com/chase-sets/chase-sets/pull/15237) (commit `794c7bb787`). It reads postage measures from the dropped table. Use a forward recovery release.
+
+For an image from `794c7bb787` or later and before `ccd9662f73`:
+
+- Do not use a plain Helm rollback. It runs no bootstrap, so the table stays away and every write of measures fails.
+- Deploy the image instead. Its bootstrap creates the table empty. If the image still has `catalog.item-product-measures-fill`, that bootstrap also deletes the measures of every item, so follow steps 2 to 4 below before you reopen.
+- A later release does not drop the table again, because that migration is already recorded. Have its removal reviewed once no such image is needed.
+
+**The database was restored to a time before 2027-01-01 08:30 UTC.** Production finished writing `catalog_item_product_measures`, one row per Catalog Item, at 2027-01-01 08:29:53 UTC, and postage reads only this table. After any restore to a time before 08:30 UTC that day, rebuild its projection group before you reopen, even if the rows are there: some can be old or incomplete. The workers also start to rebuild the groups of a restored fork by themselves, because a fork has no recovery markers. Request this rebuild anyway and wait for it.
+
+1. If the table does not exist, the recovery time is before the release that added it, and a Helm rollback runs no bootstrap. Leave the [incident lock](#1-open-the-incident-and-freeze-promotion) on. With the incident owner's approval, deploy the recovery pull request of [section 3](#3-move-doks-to-a-recovered-database) through an emergency Platform Deploy (`emergency_release=true` with its `emergency_reference`), never an ordinary dispatch. Its bootstrap creates the table.
+2. Wait until the group `catalog-item-projection` of context `catalog` is caught up.
+3. Rebuild `catalog-product-measures-projection` of context `catalog`, and no other group, in [Projection Operations](./projection-operations.md#rebuild). The same request is `POST /api/platform/projections/groups/catalog/catalog-product-measures-projection/rebuild` with the JSON body `{"confirm":"rebuild"}`. Both need the grant `projection-operations.rebuild`. The rebuild writes every item's row from its stored events. It cannot finish while one of the group's streams is blocked.
+4. Check that the operation succeeded, the group is caught up and none of its streams is blocked. Then count, in the Catalog database, the items whose events have measures but which have no row, and expect 0:
+
+   ```sql
+   SELECT count(DISTINCT event.payload ->> 'catalogItemId')
+   FROM event_store_events AS event
+   WHERE event.event_type IN (
+       'catalog.catalog-item.product-measures-resolved',
+       'catalog.catalog-item.product-measures-publication-completed'
+     )
+     AND coalesce((event.payload ->> 'productCount')::int, jsonb_array_length(event.payload -> 'products')) > 0
+     AND NOT EXISTS (
+       SELECT FROM catalog_item_product_measures AS item
+       WHERE item.catalog_item_id = event.payload ->> 'catalogItemId'
+     );
+   ```
+
+Every item that had measures in production on 2027-01-01 also had them in its events, so this is enough there. On staging, run the scenario seed again if one of its items still has no measures.
 
 ### Rehearsed Evidence (#4054)
 
@@ -743,6 +822,8 @@ A restore-point fork copies the passwords its source had when it was created. Af
 ## Ingress, Certificates, And Load Balancer
 
 Cluster-scoped ingress-nginx, cert-manager, issuers, Argo Rollouts, and preview wildcard resources are managed by `scripts/doks-cluster-addons.mjs`. Application Ingress resources live in the platform chart.
+
+Platform Deploy sets `DOKS_ADDONS_SKIP_UNCHANGED=true` on its two add-on steps. It is a variable and not an argument because the workflow can run an older commit's copy of the script, which ignores it and installs. A release that installs an add-on writes a digest of that upgrade's arguments, chart files and values files into the Helm revision's description. The next release reads the latest revision of each add-on in its plan (`helm history <release> --max 1`) and installs nothing when every one is `deployed`, carries exactly the digest this release would write, and is under 24 hours old. In every other case it runs the whole plan as before: a read that fails or takes over 30 seconds, a rollback, a manual or maintenance upgrade, or any changed input. The first release after 24 hours therefore reinstalls every add-on, and that is what repairs an object edited in the cluster without a Helm revision; until then such an edit stays. A skip also leaves out Helm's wait for the add-on workloads to be ready, so for up to 24 hours no release checks that the ingress controller, cert-manager and Argo Rollouts pods are ready; only the release's own requests through the ingress would show a broken controller. In production the DNS-01 token Secret is applied at every release, skipped or not; staging's token is applied by its own release step. A `force_deploy` release and the maintenance workflows never skip and write no digest, so the release after them installs again.
 
 ```bash
 node scripts/doks-cluster-addons.mjs --environment staging --dry-run

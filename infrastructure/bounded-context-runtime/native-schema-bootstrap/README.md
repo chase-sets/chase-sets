@@ -1,9 +1,12 @@
 # Native schema bootstrap
 
-Applies every database's schema without TypeScript. Nothing applies one with it yet: `deployables/platform-api/src/bootstrap.ts`
-does this in every environment. In staging and production that bootstrap lets this one look, as
-[below](#looking-only). It is a library, and it follows [schema.ts](../schema.ts) and the control plane's
-[control-plane.ts](../../platform-runtime/control-plane.ts) rule by rule. `src/incumbent_tests.rs` notices when they change.
+Applies every database's schema without TypeScript. It is a library, and it follows [schema.ts](../schema.ts) and the
+control plane's [control-plane.ts](../../platform-runtime/control-plane.ts) rule by rule. `src/incumbent_tests.rs`
+notices when they change.
+
+The TypeScript bootstrap, `deployables/platform-api/src/bootstrap.ts`, still runs everywhere but in
+previews and staging. In production it lets this one [look](#looking-only). Where a setting asks for it, it lets this one
+go [first](#going-first).
 
 ## The file
 
@@ -23,7 +26,9 @@ database. The file has to come from the same commit as the program that reads it
 3. The control plane comes first, then the contexts in the file's order, one after another with one session each.
 4. Each time it applies the schema that may be repeated, then each migration that the ledger
    `bounded_context_schema_migrations` lacks, statement by statement, and then its ledger row.
-5. A session that a killed bootstrap left at work in a database is waited for, as is a locked table.
+5. A session that a killed bootstrap left at work in a database is waited for, as is a locked table. The TypeScript
+   bootstrap waits for the same sessions, and holds the same lock while it works, so either may come after the other.
+   Not in the control plane's database: TypeScript takes no lock there.
 6. An index that a concurrent build left invalid is dropped and built again. A migration is recorded only when its index is
    valid.
 7. A deadlock, a table that stays locked for 5 seconds and PgBouncer's `query_wait_timeout` are tried again for up to 300
@@ -65,6 +70,20 @@ ledger the file does not have. It goes on after a database that cannot be read.
 4. The Job is kept after its success until the next release, or for an hour. The deployment repeats the lines of the look
    from its log, with a warning when there is a problem or a look did not finish. Where it is switched off
    the bootstrap says so, and there is no warning.
+
+## Going first
+
+`chase-sets-platform-api schema-apply <file>` is the bootstrap as a command. Where `CHASE_SETS_NATIVE_SCHEMA_APPLY` is
+`true`, the TypeScript bootstrap runs it between the first look and its own work.
+
+1. It has 300 seconds in all, and 120 for another bootstrap's lock or for one database that others are in the way of.
+2. The TypeScript bootstrap then goes over every database as before. It finds nothing to do, or does what is missing.
+   A program that fails, hangs or is missing does not end the Job, and the log names the problem. But the time it took is
+   gone from the Job's 780 seconds. A migration that needs more than 300 is cut off and begun again by TypeScript with
+   what is left, so such a release needs the setting off.
+3. At its end it names the migrations it applied, at most 20 for each database. The deployment repeats that line, cut at 500
+   characters, and warns when there is a problem. Its other lines stay in the Job's log.
+4. Taking the setting away is the whole way back.
 
 ## What is different from the TypeScript
 

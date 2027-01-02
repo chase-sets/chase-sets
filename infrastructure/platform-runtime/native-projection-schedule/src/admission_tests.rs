@@ -457,6 +457,30 @@ async fn a_group_that_fell_due_first_goes_first_once_the_schedule_gets_to_it() {
     assert_eq!(tokio::join!(running, job(), falls_due).1, 8_400);
 }
 
+/// For a wake, the worker asks for a pass of a group that is due in the schedule too.
+#[tokio::test(start_paused = true)]
+async fn a_pass_the_worker_asks_for_does_not_make_the_schedule_wait_for_itself() {
+    let leases = Fake::default();
+    let admission = &admission(&leases);
+    let places = admission.places();
+    let began = Instant::now();
+    places.due("cart");
+    let wake = admission.pass("cart", sleep(Duration::from_secs(1)));
+    let falls_due = async {
+        sleep(Duration::from_millis(500)).await;
+        places.due("search");
+    };
+    assert_eq!(tokio::join!(wake, falls_due).0, Admitted::Ran(()));
+    // It asks for one group at a time, so the other cannot ask before this one's turn.
+    places.asks("cart", None);
+    let ran = admission.pass("cart", async { began.elapsed() }).await;
+    assert_eq!(ran, Admitted::Ran(Duration::from_secs(1)));
+    // What the worker asks for next is its own again, and lets the other go first.
+    places.over("cart", false);
+    let ran = admission.pass("cart", async { began.elapsed() }).await;
+    assert_eq!(ran, Admitted::Ran(Duration::from_secs(3)));
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_first_turns_are_in_the_order_the_groups_are_named_in() {
     let leases = Fake::default();

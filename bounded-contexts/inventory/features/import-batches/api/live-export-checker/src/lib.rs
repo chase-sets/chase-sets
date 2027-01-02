@@ -27,6 +27,9 @@ pub(crate) const UNIT_KIND: &str = "create-snapshot-v1";
 /// What Inventory says of an export it cannot read.
 const INVALID: &str =
     "Import source snapshot is invalid; reselect the source or reconcile this attempt.";
+/// The most columns and bytes a row may have: `importRowLimits`.
+const MOST_COLUMNS: usize = 2_000;
+const MOST_BYTES: usize = 256 * 1024;
 const REUSED: &str = "Inventory import request ID was already used for different source content.";
 
 /// One Live export, as Channels admitted it.
@@ -41,20 +44,25 @@ pub struct Export<'a> {
     pub captured_at: &'a str,
     /// The sha256 of its file.
     pub content: &'a str,
-    /// In the order of their numbers, each of which is there once.
-    pub rows: &'a [Listing<'a>],
+    /// How many rows it has.
+    pub count: usize,
+    /// The row at a place, from 0 on, or none if it cannot be read. They are in the
+    /// order of their numbers, each of which is there once. A row is asked for whenever
+    /// it is needed, so nobody has to hold all those of a large export.
+    pub row: &'a (dyn Fn(usize) -> Option<Listing> + Sync),
 }
 
 /// One row of an export.
-pub struct Listing<'a> {
+#[derive(Clone)]
+pub struct Listing {
     /// As in the file.
     pub number: i64,
     /// Its columns by their names in the file, each a text.
-    pub columns: &'a Map<String, Value>,
+    pub columns: Map<String, Value>,
     /// "Add to Quantity", whatever `columns` says of it.
     pub delta: i64,
     /// "TCG Marketplace Price", whatever `columns` says of it.
-    pub price: &'a str,
+    pub price: String,
 }
 
 /// The batch, job and staged input of an export: `connectorShadowIdentity`.
@@ -89,28 +97,50 @@ impl Export<'_> {
     /// `prepareInventoryImportSnapshot`, but for the rows, which `Listing::row` reads
     /// again when they are stored. An error is what Inventory says of the export.
     pub(crate) fn staged(&self, location: Option<&str>) -> Result<Staged, String> {
-        if !self.rows.iter().all(Listing::printable) {
-            return Err(INVALID.into());
-        }
-        for row in self.rows {
-            row.stock().map_err(|reason| {
-                format!("Invalid TCGplayer Live stock row {}: {reason}.", row.number)
-            })?;
-        }
         let location = location
             .map(js::trim)
             .filter(|location| !location.is_empty());
-        if !safe(self.account) || !location.is_none_or(safe) {
-            return Err(INVALID.into());
-        }
-        let leaf = |row: &Listing<'_>| {
+        let leaf = |row: &Listing| {
             let kept = row.row(location)?;
             Some(fingerprint(
                 &json!({ "rowNumber": row.number, "rowFingerprint": kept["rowFingerprint"] }),
             ))
         };
-        let leaves: Option<Vec<String>> = self.rows.iter().map(leaf).collect();
-        let tree = Tree::of(leaves.ok_or(INVALID)?);
+        let mut leaves = Vec::with_capacity(self.count);
+        let mut refusal = None;
+        for at in 0..self.count {
+            let row = (self.row)(at).ok_or(INVALID)?;
+            // One that no sheet can hold comes before any stock that is wrong, and that
+            // before a text that is unsafe.
+            if !row.printable() {
+                return Err(INVALID.into());
+            }
+            if refusal.is_some() {
+                continue;
+            }
+            // Nobody reads the stock of a row that is refused by itself.
+            let wrong = match row.refusal() {
+                None => row.stock().err(),
+                Some(_) => None,
+            };
+            match wrong {
+                None => leaves.extend(leaf(&row)),
+                Some(reason) => {
+                    let number = row.number;
+                    refusal = Some(format!(
+                        "Invalid TCGplayer Live stock row {number}: {reason}."
+                    ));
+                }
+            }
+        }
+        if let Some(refusal) = refusal {
+            return Err(refusal);
+        }
+        let is_safe = safe(self.account) && location.is_none_or(safe);
+        if !is_safe || leaves.len() != self.count {
+            return Err(INVALID.into());
+        }
+        let tree = Tree::of(leaves);
         let hash = fingerprint(&json!({
             "version": 1,
             "accountId": js::trim(self.account),
@@ -118,7 +148,7 @@ impl Export<'_> {
             "adapterVersion": ADAPTER,
             "quantityMode": MODE,
             "defaultStorageLocationId": location,
-            "rowCount": self.rows.len(),
+            "rowCount": self.count,
             "root": tree.root(),
         }));
         Ok(Staged {
@@ -137,11 +167,50 @@ pub(crate) struct Staged {
     pub tree: Tree,
 }
 
-impl Listing<'_> {
+impl Listing {
     /// A column without the spaces around it, empty when the row has none.
     fn column(&self, name: &str) -> &str {
         let text = self.columns.get(name).and_then(Value::as_str);
         js::trim(text.unwrap_or_default())
+    }
+
+    /// `importRowWithinLimits`: why a row is not read, if it has too many columns or is too long.
+    fn refusal(&self) -> Option<String> {
+        let (number, delta) = (self.number, self.delta.to_string());
+        let kept = self.columns.iter();
+        let kept = kept.filter(|(name, _)| *name != DELTA && *name != PRICE);
+        let kept = kept.map(|(name, text)| (name.as_str(), text.as_str().unwrap_or_default()));
+        let own = [(DELTA, delta.as_str()), (PRICE, self.price.as_str())];
+        let (columns, bytes) = kept
+            .chain(own)
+            .fold((0, 0), |(columns, bytes), (name, text)| {
+                (columns + 1, bytes + name.len() + text.len())
+            });
+        if columns > MOST_COLUMNS {
+            return Some(format!(
+                "Row {number} has more than 2,000 columns, the most one row may have. Leave out those you don't need, then import it again."
+            ));
+        }
+        (bytes > MOST_BYTES).then(|| {
+            format!(
+                "Row {number} is larger than 256 KiB, the most one row may have. Shorten it, then import it again."
+            )
+        })
+    }
+
+    /// `refusedRow`: such a row keeps its number and why.
+    fn refused(&self, why: &str) -> Value {
+        let values = json!({ "importSkipReason": why, "pendingQuantityDelta": "0" });
+        let mut row = json!({
+            "rowNumber": self.number,
+            "values": values,
+            "rawRow": values,
+            "externalReference": null,
+            "externalReferences": [],
+            "selectedOptionCandidates": [],
+        });
+        row["rowFingerprint"] = fingerprint(&row).into();
+        row
     }
 
     /// Whether every text of the row is free of what a sheet cannot hold.
@@ -149,7 +218,7 @@ impl Listing<'_> {
         let kept = self.columns.iter();
         let kept = kept.filter(|(name, _)| *name != DELTA && *name != PRICE);
         kept.filter_map(|(_, text)| text.as_str())
-            .chain([self.price])
+            .chain([self.price.as_str()])
             .all(printable)
     }
 
@@ -176,6 +245,9 @@ impl Listing<'_> {
     /// The row as the snapshot keeps it, with its own fingerprint. None is a text
     /// that `safeText` refuses, or a row `stock` does.
     pub(crate) fn row(&self, location: Option<&str>) -> Option<Value> {
+        if let Some(why) = self.refusal() {
+            return Some(self.refused(&why));
+        }
         let location = location.unwrap_or_default();
         let title = match self.column("Product Name") {
             "" => self.column("Title"),
@@ -209,7 +281,7 @@ impl Listing<'_> {
                 (values, None)
             }
             Stock::Sku { id, total } => {
-                let price = js::trim(self.price);
+                let price = js::trim(&self.price);
                 let note = joined([title, set, condition]);
                 let reference = json!({
                     "providerKey": "tcgplayer",

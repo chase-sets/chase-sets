@@ -24,6 +24,7 @@ import {
   JOB_EVENTS,
   JOBS,
   lane,
+  PENDING,
   roles,
   schemas,
   scopes,
@@ -44,6 +45,7 @@ const LANE = {
   tables: { jobs: JOBS, events: JOB_EVENTS, units: UNITS, scopes: "catalog_scope_sync_state" },
   copies: [schemas[0], schemas[3]] as readonly [string, string],
   role: roles[0] as string,
+  pending: PENDING,
 };
 const NOW = "current-active-profile";
 const ORIGINAL = "original-source-profile";
@@ -775,7 +777,7 @@ const RECEIPTS: readonly string[] = [
   "e-lost-incumbent=processed 1 | obs_lost failed 11",
   "f-rejected-meanwhile=ran 1 1 1 0",
   "f-rejected=ran 0 0 0 0 | processed 1",
-  "f-rejected-says=obs_theirs: failed promotion-target-source-changed",
+  "f-rejected-says=obs_theirs: failed This item changed while it was being promoted. Promote it again.",
   "f-hindered-meanwhile=ran 1 0 0 1 | obs_hindered queued 1",
   "f-hindered=ran 1 1 1 0 | processed 1",
   "f-hindered-says=obs_hindered: reapplied",

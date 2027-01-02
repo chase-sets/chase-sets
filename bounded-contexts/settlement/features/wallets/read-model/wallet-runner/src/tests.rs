@@ -5,7 +5,7 @@ use serde_json::json;
 /// The incumbent handlers and the notices they enqueue, pinned whole so a change to
 /// any bind or text fails here until it is mirrored.
 const PINS: [(&str, usize, u64); 5] = [
-    ("projection.ts", 20135, 0x1c5e_11e5_868d_8a04),
+    ("projection.ts", 20254, 0xf9e3_2b2a_00ff_814c),
     (
         "wallet-adjustment-projection.ts",
         14288,
@@ -428,6 +428,18 @@ fn a_wallet_fact_binds_the_incumbents_values() {
     assert_eq!(shown(&released[0]), ["led_1", "t-available"]);
     assert_eq!(released[1].sql, sql::RELEASE_PENDING);
     assert_eq!(shown(&released[1]), ["acc_1", "4.00", "t-available"]);
+    // Only a fact that says so is of a debit.
+    for (direction, amount, told) in [
+        (json!("debit"), json!("4.00"), "-4.00"),
+        (json!("debit"), json!(4), "-4"),
+        (json!("debit"), json!(null), "-null"),
+        (json!("credit"), json!("4.00"), "4.00"),
+        (json!(null), json!("4.00"), "4.00"),
+    ] {
+        let data = json!({ "accountId": "acc_1", "ledgerEntryId": "led_1", "amount": amount, "availableAt": "t", "direction": direction });
+        let released = planned(ENTRY_AVAILABLE, data);
+        assert_eq!(shown(&released[1]), ["acc_1", told, "t"], "{direction}");
+    }
 }
 
 fn prepaid_fact() -> Value {

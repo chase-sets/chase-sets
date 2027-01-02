@@ -98,20 +98,20 @@ describe("push wake capacity evidence", () => {
       headroom: 292,
       upgradeTriggerHeadroom: 213,
       allowance: null,
-      additionalDirectListenerContextsBeforeUpgradeTrigger: 99,
+      additionalDirectListenerContextsBeforeUpgradeTrigger: 98,
     });
-    expect(evidence.terraformDefaults.doksStagingWorkerDatabasePoolMax).toBe(14);
+    expect(evidence.terraformDefaults.doksStagingWorkerDatabasePoolMax).toBe(15);
     expect(evidence.environments.doksStaging).toMatchObject({
       queryConnectionMode: "transaction-pool",
       apiPoolDemand: 12,
-      workerPoolDemand: 14,
+      workerPoolDemand: 15,
       upgradeTriggerPercent: 80,
       upgradeTrigger: 315,
       apiWaiterListenerDemand: 12,
       workerCapacity: {
         previousDatabasePoolMax: 10,
-        databasePoolMax: 14,
-        configuredRunnerConcurrency: 12,
+        databasePoolMax: 15,
+        configuredRunnerConcurrency: 15,
         wakeMaxConcurrentRunners: 3,
         wakeStandardLaneRunnerCount: 2,
         steadyStatePoolDelta: 0,
@@ -125,7 +125,7 @@ describe("push wake capacity evidence", () => {
         limit: 394,
         headroom: 292,
         allowance: null,
-        additionalDirectListenerContextsBeforeUpgradeTrigger: 99,
+        additionalDirectListenerContextsBeforeUpgradeTrigger: 98,
       },
     });
     // #4655 converged production query traffic onto managed transaction pools:
@@ -134,10 +134,10 @@ describe("push wake capacity evidence", () => {
     // apiPoolDemand/workerPoolDemand are client-side only. What still grows with
     // instances is direct: per API process 6 waiters, 2 work-signal listeners and
     // 2 Auth locks, and per worker 1 work-signal listener. The listener room also
-    // leaves the native host its 14 sessions, so none fits before the trigger.
+    // leaves the native host its 17 sessions, so none fits before the trigger.
     expect(evidence.environments.production).toMatchObject({
       apiPoolDemand: 6,
-      workerPoolDemand: 10,
+      workerPoolDemand: 11,
       pgbouncerServerBackendAllocation: 33,
       upgradeTriggerPercent: 80,
       upgradeTrigger: 75,
@@ -153,7 +153,7 @@ describe("push wake capacity evidence", () => {
         headroom: 25,
         upgradeTriggerHeadroom: 6,
         allowance: null,
-        additionalDirectListenerContextsAtCurrentTier: 5,
+        additionalDirectListenerContextsAtCurrentTier: 4,
         additionalDirectListenerContextsBeforeUpgradeTrigger: 0,
       },
     });
@@ -274,14 +274,14 @@ describe("push wake capacity evidence", () => {
       "commercial-terms",
       "fulfillment",
     ]);
-    // With the native host's 14 sessions, three more contexts fit the 94 limit but take a
+    // With the native host's 17 sessions, three more contexts fit the 94 limit but take a
     // production rollout past its 75 trigger.
     expect(evidence.expansionDecision.nativeHostPassSessions).toBe(NATIVE_HOST_PASS_SESSIONS);
     expect(evidence.expansionDecision.posture).toBe("hold-wave-2-direct-listeners-until-tier-or-overlap-decision");
     expect(evidence.expansionDecision.wave2DirectListenerExpansion).toMatchObject({
       additionalListenerContextCount: 3,
       additionalOverlapDemand: 6,
-      expandedOverlapDemand: 89,
+      expandedOverlapDemand: 92,
       fitsCurrentTier: true,
       upgradeTrigger: 75,
       fitsUpgradeTrigger: false,
@@ -303,10 +303,10 @@ describe("push wake capacity evidence", () => {
       "Direct work-signal backends: 8 steady, 16 rolling (API 2 × 2, worker 1 × 2, KEDA scaler 2; two generations while rolling)",
     );
     expect(markdown).toContain(
-      "Wave-2 rolling-deploy overlap: 89/94 (above the 75 tier-upgrade trigger; counts 14 native host sessions the totals above leave out)",
+      "Wave-2 rolling-deploy overlap: 92/94 (above the 75 tier-upgrade trigger; counts 17 native host sessions the totals above leave out)",
     );
     expect(markdown).toContain("Tier-upgrade trigger: 315/394 (80%; headroom 213, no allowance)");
-    expect(markdown).toContain("Worker pool: 10 -> 14; wake max 3; standard lane 2");
+    expect(markdown).toContain("Worker pool: 10 -> 15; wake max 3; standard lane 2");
     expect(markdown).toContain("Query connection mode: `transaction-pool`");
     expect(markdown).toContain("Tier-upgrade trigger: 75/94 (80%; headroom 6, no allowance)");
     expect(markdown).toContain("Posture: **hold-wave-2-direct-listeners-until-tier-or-overlap-decision**");

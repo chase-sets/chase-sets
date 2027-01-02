@@ -4,6 +4,7 @@
 use crate::{
     Refused, Stop,
     command::{Commands, Event, Record, Status, read},
+    first_records::Begun,
     must, sent,
     structure::{
         About, Described, DimensionRule, FieldRule, dimension_rules, field_rules, nothing,
@@ -60,7 +61,7 @@ const ARCHIVED: &str = "catalog.component.archived";
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Component {
+pub(crate) struct Component {
     #[serde(flatten)]
     about: Described,
     field_rules: Vec<FieldRule>,
@@ -87,6 +88,8 @@ impl Component {
         rules.any(|rule| rule.dimension_id == id)
     }
 }
+
+impl Begun for Component {}
 
 impl Record for Component {
     fn after(now: Option<Self>, kind: &str, payload: &Value) -> Option<Self> {

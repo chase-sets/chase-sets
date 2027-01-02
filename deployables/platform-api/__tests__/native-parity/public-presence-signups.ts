@@ -10,7 +10,7 @@ import { sides, type Side } from "./databases";
 import { after } from "./freshness";
 import { align, blocking, events, waiting } from "./identity-attempts";
 import { expected } from "./payments-reads";
-import { checks, launch, person, policy, type Row } from "./public-presence-fixtures";
+import { checks, emailPolicy, launch, person, policy, type Row } from "./public-presence-fixtures";
 import { elsewhere, operator, paths } from "./public-presence-reads";
 import { everywhere, own, tables } from "./public-presence-stored";
 import { leaves } from "./public-presence-writes";
@@ -510,6 +510,27 @@ export async function admitted(bench: Bench) {
     await inForce(bench, value);
     await compare.same(`a wave ${name}`, status, letIn(bench, 3, ready));
   }
+  // The emails of a wave need our postal address.
+  const addressed = async (value: unknown, status = "active") => {
+    await everywhere(bench, `UPDATE ${tables.documents} SET value = $1, status = $2 WHERE policy_key = $3`, [
+      JSON.stringify(value),
+      status,
+      emailPolicy,
+    ]);
+    await pause(1_100);
+  };
+  await inForce(bench, later);
+  const address = { postalAddress: "1 Example Street" };
+  for (const [name, value, status] of [
+    ["an address of blanks", { postalAddress: " \n" }, "active"],
+    ["an address that is a number", { postalAddress: 1 }, "active"],
+    ["an address too long", { postalAddress: "a".repeat(301) }, "active"],
+    ["an address nobody put in force", address, "inactive"],
+  ] as const) {
+    await addressed(value, status);
+    await compare.same(`a wave with ${name}`, 409, letIn(bench, 3, ready));
+  }
+  await addressed(address);
   // A day in a form of its own, which only JavaScript reads.
   await inForce(bench, opening(1, "8 August 2026"));
   await compare.alone("a day in words", "typescript", letIn(bench, 2), "front", 409);

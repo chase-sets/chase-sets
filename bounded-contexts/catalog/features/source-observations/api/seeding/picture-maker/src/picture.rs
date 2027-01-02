@@ -1,8 +1,8 @@
 //! `prepareProductAssetSource` with `sharpImageProcessor`, both of
 //! `seeding/product-asset-normalization.ts`.
 use crate::{
-    listing,
-    vips::{Api, Asked, Input, Output, Pixels},
+    evidence, limits, listing,
+    vips::{Api, Asked, Input, Output, Pixels, TOO_LARGE},
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -32,6 +32,9 @@ const EFFORT: i32 = 2;
 const LARGEST: u64 = 32 << 20;
 const LARGEST_PHOTO: u64 = 100 << 20;
 const LINE: u64 = 1 << 20;
+/// The most pixels of a picture of the Catalog, in millions. One of so many is made within the memory
+/// there is for it, in every format a provider sends.
+const MEGAPIXELS: i64 = 8;
 
 /// What the first line asks for.
 enum Request {
@@ -40,11 +43,15 @@ enum Request {
     Listing(i64),
     /// The copy that is kept of such a photo, of no more pixels than these.
     Jpeg(i64),
+    Evidence(evidence::Wanted),
 }
 
 impl Request {
     fn read(line: &[u8]) -> Option<Self> {
         let told: Value = serde_json::from_slice(line).ok()?;
+        if !told["evidence"].is_null() {
+            return evidence::Wanted::read(&told).map(Self::Evidence);
+        }
         let most = |most: &Value| most.as_i64().filter(|most| *most > 0);
         match (&told["listing"], &told["jpeg"]) {
             (Value::Null, Value::Null) => Wanted::read(&told).map(Self::Catalog),
@@ -56,7 +63,7 @@ impl Request {
 
     fn largest(&self) -> u64 {
         match self {
-            Self::Catalog(_) => LARGEST,
+            Self::Catalog(_) | Self::Evidence(_) => LARGEST,
             Self::Listing(_) | Self::Jpeg(_) => LARGEST_PHOTO,
         }
     }
@@ -94,6 +101,9 @@ pub fn serve(library: &str, input: impl Read, mut output: impl Write) -> io::Res
     let mut line = Vec::new();
     (&mut input).take(LINE).read_until(b'\n', &mut line)?;
     let request = Request::read(&line).ok_or_else(refused)?;
+    if matches!(request, Request::Catalog(_)) && !limits::for_catalog() {
+        return Err(io::Error::other("no limit"));
+    }
     let mut body = Vec::new();
     let largest = request.largest();
     input.take(largest + 1).read_to_end(&mut body)?;
@@ -103,7 +113,10 @@ pub fn serve(library: &str, input: impl Read, mut output: impl Write) -> io::Res
     let api = Api::open(library).map_err(io::Error::other)?;
     let refused = |words| Told(json!({ "error": words }), Vec::new());
     let Told(line, bodies) = match request {
-        Request::Catalog(wanted) => made(&api, &wanted, &body).unwrap_or_else(refused),
+        Request::Catalog(wanted) => {
+            let api = api.of_at_most(MEGAPIXELS * 1_000_000);
+            made(&api, &wanted, &body).unwrap_or_else(|words| refused(plain(words)))
+        }
         Request::Listing(most_pixels) => {
             let api = api.of_at_most(most_pixels);
             let photo = listing::made(&api, &body).map_err(io::Error::other)?;
@@ -113,6 +126,12 @@ pub fn serve(library: &str, input: impl Read, mut output: impl Write) -> io::Res
             let api = api.of_at_most(most_pixels);
             listing::jpeg(&api, &body).unwrap_or_else(refused)
         }
+        Request::Evidence(wanted) => {
+            if !limits::for_lossless() {
+                return Err(io::Error::last_os_error());
+            }
+            evidence::made(api, &wanted, &body).map_err(io::Error::other)?
+        }
     };
     serde_json::to_writer(&mut output, &line)?;
     output.write_all(b"\n")?;
@@ -120,6 +139,16 @@ pub fn serve(library: &str, input: impl Read, mut output: impl Write) -> io::Res
         output.write_all(body)?;
     }
     output.flush()
+}
+
+/// Why a picture is not made, with the limit where it has too many pixels.
+fn plain(words: String) -> String {
+    match words.as_str() {
+        TOO_LARGE => format!(
+            "The picture has more than {MEGAPIXELS} million pixels, the most Catalog makes."
+        ),
+        _ => words,
+    }
 }
 
 fn made(api: &Api, wanted: &Wanted, body: &[u8]) -> Result<Told, String> {
@@ -359,6 +388,19 @@ mod tests {
         assert_eq!(jpeg(r#"{"jpeg":24000000}"#), Some(24_000_000));
         assert_eq!(jpeg(r#"{"jpeg":-1}"#), None);
         assert!(Request::read(br#"{"jpeg":1,"listing":1}"#).is_none());
+    }
+
+    #[test]
+    fn a_picture_with_too_many_pixels_is_told_how_many_it_may_have() {
+        let told = plain(TOO_LARGE.into());
+        assert_eq!(
+            told,
+            "The picture has more than 8 million pixels, the most Catalog makes."
+        );
+        assert_eq!(
+            plain("Input buffer is empty".into()),
+            "Input buffer is empty"
+        );
     }
 
     #[test]

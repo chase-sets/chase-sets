@@ -19,6 +19,8 @@ pub struct Debit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unpaid {
     Unopened,
+    /// It has paid for it. Somebody else may have asked for the same payout.
+    Posted,
     /// Its available balance is less.
     Low,
     /// It has enough, and active holds reserve some of that.
@@ -30,6 +32,7 @@ impl Unpaid {
     pub fn told(self) -> &'static str {
         match self {
             Self::Unopened => "Wallet must be opened first.",
+            Self::Posted => "Ledger entry has already been posted.",
             Self::Low => "Available balance is too low for this payout.",
             Self::Reserved => {
                 "Wallet balance is reserved for an in-flight checkout and is not yet payable."
@@ -53,7 +56,7 @@ impl Wallet {
         let (mut wallet, mut events) = (self.clone(), Vec::new());
         for debit in debits {
             if wallet.has(&debit.entry) {
-                return Err(Stop::Poison);
+                return Ok(Err(Unpaid::Posted));
             }
             if wallet.available < debit.cents {
                 return Ok(Err(Unpaid::Low));
@@ -250,9 +253,6 @@ mod tests {
         // Nothing is taken twice.
         let mut paid = earned();
         paid.record(&told).unwrap();
-        assert_eq!(
-            paid.pay_out("pyo_1", &debits, &AT.into()),
-            Err(Stop::Poison)
-        );
+        assert_eq!(left(&paid, &debits), Err(Unpaid::Posted));
     }
 }

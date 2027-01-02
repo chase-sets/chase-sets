@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { MARKETPLACE_CHANNEL_INBOUND_CLAMP_MAX_LISTINGS } from "../domain/contracts";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import { channelInboundClampAttemptKey, createMarketplaceChannelInboundClampRuntime } from "./runtime";
 
 const context: EventStoreContext = {
@@ -196,6 +197,23 @@ describe("marketplace-channel-inbound-clamp keyed pause and release convergence"
       Object.assign(new Error("synthetic lost append race"), { code: "concurrency_conflict" }),
     );
 
+    await expect(runtime.engage(input(), context)).resolves.toMatchObject({ kind: "engaged", clampedListingCount: 1 });
+    expect(world.clamp()).toMatchObject({ state: "engaged", observed: 1, paused: 2 });
+  });
+
+  it("keeps a pause it can still confirm when nobody knows whether it was stored", async () => {
+    const world = clampWorld();
+    const runtime = createMarketplaceChannelInboundClampRuntime(world.pool as never, world.listings as never);
+    world.crashOn("SET state='engaged'");
+    await expect(runtime.engage(input(), context)).rejects.toThrow("synthetic crash");
+    world.restart();
+    world.listings.pauseListing.mockRejectedValueOnce(await lostCommitAnswer());
+    world.listings.pauseListing.mockRejectedValueOnce(await lostCommitAnswer());
+
+    await runtime.engage(input(), context);
+    expect(world.clamp()).toMatchObject({ state: "pending", observed: 1 });
+    world.listings.pauseListing.mockReset();
+    world.listings.pauseListing.mockImplementation(async () => ({ listingId: "unused", version: 2 }));
     await expect(runtime.engage(input(), context)).resolves.toMatchObject({ kind: "engaged", clampedListingCount: 1 });
     expect(world.clamp()).toMatchObject({ state: "engaged", observed: 1, paused: 2 });
   });

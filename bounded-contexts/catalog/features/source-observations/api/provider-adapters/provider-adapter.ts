@@ -85,11 +85,6 @@ export type ProviderImportScope = Readonly<{
 
 export type ProviderUsageEstimate = Readonly<{
   countSource?: import("../../../scope-sync-batches/domain/count-acquisition").ScrydexCountSource | null;
-  enforcedAdmissionMaximum?: Readonly<{
-    label: "enforced-admission-maximum";
-    requestCount: 256;
-    windowId: string;
-  }> | null;
   requestStrategy: "bulk-first" | "single-record" | "unknown";
   estimateState: "estimated" | "estimate-unavailable";
   estimatedRequestCount: number | null;
@@ -147,6 +142,8 @@ export type ProviderPayloadFetchOptions = Readonly<{
   onProgress?: (progress: ProviderPayloadFetchProgress) => void | Promise<void>;
   /** Says what the provider left out. The payloads it did give are still yielded, but the import is not finished. */
   onIncomplete?: (reason: string) => void;
+  /** Awaited before each request of a provider that spends credits. Throws when the import may not go on. */
+  beforeRequest?: () => Promise<void>;
 }>;
 
 export type ProviderPayloadProvenance = Readonly<{
@@ -177,7 +174,11 @@ export type ProviderAdapter<TPayload = unknown> = Readonly<{
   capabilities: ProviderAdapterCapabilities;
   listIntegrationUnits(): Promise<readonly CatalogIntegrationUnitDescriptor[]>;
   listOptions(input: ProviderOptionQueryInput): Promise<ProviderOptionQueryResult>;
-  planImport(scope: ProviderImportScope): Promise<ProviderImportPlan>;
+  /**
+   * `round` stands for one plan of several units. Calls given the same object may share what the provider says about
+   * the account; a call without one reads it for itself.
+   */
+  planImport(scope: ProviderImportScope, round?: object): Promise<ProviderImportPlan>;
   fetchPayloads(
     plan: ProviderImportPlan,
     options?: ProviderPayloadFetchOptions,

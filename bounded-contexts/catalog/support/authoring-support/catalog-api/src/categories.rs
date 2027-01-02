@@ -4,6 +4,7 @@ use crate::{
     Refused, Stop,
     authored::{Command, Events, Kind, Written, events, paths},
     command::{Commands, Status},
+    first_records::Begun,
     must, sent,
     table::Table,
     text, uses,
@@ -89,6 +90,8 @@ pub struct Category {
     /// None when nothing is said about them.
     facts: Option<Value>,
 }
+
+impl Begun for Written<Category> {}
 
 impl Kind for Category {
     const ALL: &'static str = ALL;

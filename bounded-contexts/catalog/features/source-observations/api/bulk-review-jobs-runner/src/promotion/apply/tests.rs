@@ -1,7 +1,7 @@
 use super::*;
 use crate::promotion::{
-    Entry,
-    pictures::Unmade,
+    Correction, Entry,
+    pictures::{Unmade, Why},
     profile::{registry, tests::version},
     rollout::Work,
     tests::{MOVED, World, done},
@@ -188,7 +188,7 @@ fn a_candidate_becomes_an_item_and_says_so_once() {
     let bound: Vec<_> = world.streams.keys().filter(keys).cloned().collect();
     assert_eq!(bound.len(), 3);
     for stream in &bound {
-        assert_eq!(world.kinds(stream), ["bound", "bound"]);
+        assert_eq!(world.kinds(stream), ["bound"]);
     }
     // The same unit again, as after a lost answer, and a unit of another job.
     let (before, writes) = (world.streams.clone(), world.writes);
@@ -301,38 +301,33 @@ fn what_cannot_be_promoted_says_why() {
 }
 
 #[test]
-fn a_stream_that_moves_is_looked_at_again_or_ends_the_try() {
+fn a_stream_that_moves_ends_the_try() {
     let note = |stream: &str| {
         let payload = json!({ "observationId": "o1" });
         let entry = Entry {
             kind: "catalog.source-observation.deferred".into(),
             payload,
-            corrects: None,
+            by: None,
             at: None,
         };
         Some((stream.to_owned(), entry))
     };
-    // While its target is looked for.
+    // This try ends with nothing of its plan, nor a key of its Item, and the next one does it all.
     let mut world = sealed();
-    world.others = vec![note(RECORD), note(RECORD)];
-    assert_eq!(run(&mut world).status, "promoted");
-    let mut world = sealed();
-    world.others = vec![note(RECORD); 3];
-    let words = "promotion-target-rediscovery-exhausted";
-    assert_eq!(run(&mut world).reason.as_deref(), Some(words));
-    // After that: this try ends with nothing of its plan, and the next one does all of it.
-    let mut world = sealed();
-    world.others = vec![note(RECORD), None];
+    world.others = vec![note(RECORD)];
     let told = run_with(&mut world, "job_1", &Err("none".into()), 9).unwrap_err();
     assert_eq!(told.words, MOVED);
     assert_eq!(world.kinds(CANDIDATE), ["created"]);
     assert!(is_untouched(&world));
     assert_eq!(run(&mut world).status, "promoted");
+    assert!(!is_untouched(&world));
 }
 
 fn is_untouched(world: &World) -> bool {
     let mut streams = world.streams.iter();
-    streams.all(|(stream, history)| !stream.starts_with(item::STREAM) || history.is_empty())
+    let own = [item::STREAM, crate::promotion::keys::STREAM];
+    let is_own = |stream: &str| own.iter().any(|of| stream.starts_with(of));
+    streams.all(|(stream, history)| !is_own(stream) || history.is_empty())
 }
 
 /// The plan of a candidate, before any of it is stored.
@@ -371,7 +366,8 @@ fn a_plan_is_stored_with_all_it_does() {
     assert!(made.1 < kept.0, "{made:?} {kept:?}");
     let keys = |stream: &&String| stream.starts_with(crate::promotion::keys::STREAM);
     for key in world.streams.keys().filter(keys) {
-        assert!(kept.1 < at(key, 1).0, "{key}");
+        assert!(kept.1 < at(key, 0).0, "{key}");
+        assert_eq!(world.streams[key].len(), 1, "{key}");
     }
 
     // A profile that is withdrawn meanwhile ends the unit, which keeps nothing.
@@ -397,10 +393,10 @@ fn another_set_at_the_second_look_ends_the_try() {
     let recorded = [recorded.latest()];
     let authors = authors_of(&mut world, unit(&rollout, "job_1"), &recorded);
     let authors = done(authors).unwrap();
-    let mut look = |chosen| done(rests_on(&mut world, &authors[0], "", chosen));
+    let mut look = |chosen| done(rests_on(&mut world, &authors[0], "", chosen)).unwrap();
     assert!(!look("ref_set").unwrap().is_empty());
-    assert!(look("").is_ok());
-    assert_eq!(look("ref_other").unwrap_err().words, MOVED);
+    assert!(look("").is_some());
+    assert_eq!(look("ref_other"), None);
 }
 
 #[test]
@@ -420,14 +416,13 @@ fn a_category_is_waited_for_before_anything_is_written() {
     let (stream, _) = item(&world);
     let of = &stream[item::STREAM.len()..];
     let is_own = |asked: &&String| asked.ends_with(&format!(" {of} id-cards"));
-    // The hold on its target is the one write before that.
     let asked: Vec<_> = world.asked.iter().filter(is_own).cloned().collect();
-    assert_eq!(asked, [format!("1 {of} id-cards")]);
+    assert_eq!(asked, [format!("0 {of} id-cards")]);
     world.streams.get_mut(CANDIDATE).unwrap().truncate(3);
     (world.writes, world.asked) = (0, Vec::new());
     run(&mut world);
     let asked: Vec<_> = world.asked.iter().filter(is_own).cloned().collect();
-    assert_eq!(asked, [format!("1 {of} id-cards")]);
+    assert_eq!(asked, [format!("0 {of} id-cards")]);
 }
 
 pub(super) fn picture(source: &str) -> Value {
@@ -490,7 +485,8 @@ pub(super) fn pokemon(base: Value) -> World {
 
 fn unmade(cause: Option<Cause>) -> Made {
     let words = "Words.".into();
-    Err(Unmade { words, cause })
+    let why = Why::Answered(403);
+    Err(Unmade { words, cause, why })
 }
 
 const BASE: &str = "https://assets.tcgdex.net/en/a/1";
@@ -516,6 +512,70 @@ fn a_new_pokemon_card_waits_for_its_picture_or_goes_without() {
         assert_eq!(
             (told.status, told.reason.as_deref()),
             ("failed", Some(words))
+        );
+    }
+}
+
+/// Where Catalog looks for the picture of a promo whose record names none.
+pub(super) const WORKED_OUT: &str = "https://assets.tcgdex.net/en/me/mep/1";
+
+/// A card of TCGdex whose record names no picture.
+pub(super) fn unnamed() -> World {
+    let mut world = pokemon(WORKED_OUT.into());
+    let record = &mut world.streams.get_mut(RECORD).unwrap()[0].payload;
+    record["sourcePayload"] = json!({ "localId": "1" });
+    world
+}
+
+#[test]
+fn a_card_goes_without_what_is_not_at_an_address_that_was_worked_out() {
+    for cause in [Cause::NotFound, Cause::Invalid] {
+        let mut world = unnamed();
+        let told = run_as(&mut world, "job_1", &unmade(Some(cause)));
+        assert_eq!(told.status, "promoted", "{}", told.value);
+        assert_eq!(told.value["diagnosticCode"], "asset-processing-failed");
+        assert_eq!(item(&world).1.told["productAssetSets"], json!([]));
+    }
+    // Nor does it matter that the address looks like one, if the record names it itself.
+    let mut named = unnamed();
+    let record = &mut named.streams.get_mut(RECORD).unwrap()[0].payload;
+    record["sourcePayload"]["image"] = WORKED_OUT.into();
+    for (mut world, cause) in [(named, Cause::Invalid), (unnamed(), Cause::Passing)] {
+        let told = run_as(&mut world, "job_1", &unmade(Some(cause)));
+        assert_eq!(told.status, "failed", "{cause:?}");
+    }
+}
+
+#[test]
+fn an_address_that_was_worked_out_gives_way_to_a_later_one() {
+    const NAMED: &str = "https://assets.tcgdex.net/en/me/mep-named/1";
+    let asked = |world: &World| {
+        let mut world = world.clone();
+        (1..9).find_map(
+            |steps| match run_with(&mut world, "job_2", &Ok(None), steps) {
+                Ok(Step::Picture(order, _)) => match *order {
+                    Order::Fetch { address, .. } => Some(address),
+                    Order::Recut { .. } => None,
+                },
+                _ => None,
+            },
+        )
+    };
+    let mut world = unnamed();
+    let told = run_as(&mut world, "job_1", &unmade(Some(Cause::NotFound)));
+    assert_eq!(told.status, "promoted", "{}", told.value);
+    for (base, expected) in [(json!(NAMED), NAMED), (Value::Null, WORKED_OUT)] {
+        let mut world = world.clone();
+        let mut changed = world.streams[RECORD][0].payload.clone();
+        changed["normalized"]["imageBaseUrl"] = base;
+        changed["sourceRecordHash"] = "h2".into();
+        world.add(RECORD, "catalog.source-observation.changed", changed);
+        assert_eq!(asked(&world), Some(format!("{expected}/high.webp")));
+        let told = run_as(&mut world, "job_2", &Ok(Some(picture("a"))));
+        assert_eq!(told.status, "promoted", "{}", told.value);
+        assert_eq!(
+            item(&world).1.told["productAssetSets"],
+            json!([picture("a")])
         );
     }
 }
@@ -613,7 +673,7 @@ fn a_later_job_corrects_what_the_plan_wrote_and_the_source_changed() {
         last.payload,
         json!({ "fieldId": "id-rarity", "value": "Secret" })
     );
-    assert_eq!(last.corrects, Some(Correction::of("c1")));
+    assert_eq!(last.corrects(), Some(&Correction::of("c1")));
     // Its own correction gives way to a later one, and an operator's value to none.
     changed["normalized"]["rarity"] = "Common".into();
     changed["sourceRecordHash"] = "h3".into();
@@ -716,7 +776,7 @@ fn a_name_nobody_can_read_gives_way_to_the_one_its_source_has_now() {
     assert!(
         written
             .iter()
-            .all(|entry| entry.corrects == Some(Correction::of("c1")))
+            .all(|entry| entry.corrects() == Some(&Correction::of("c1")))
     );
     assert_eq!(revised.payload["title"], title);
     for kept in ["languageCode", "subtitle", "description"] {
@@ -792,15 +852,17 @@ fn a_name_stays_unless_it_is_still_the_one_that_was_set_aside() {
     let edit = Entry {
         kind: "catalog.catalog-item.metadata-revised".into(),
         payload: json!({ "languageCode": "en", "title": own, "subtitle": null, "description": null }),
-        corrects: None,
+        by: None,
         at: None,
     };
-    world.others = vec![Some((stream.clone(), edit.clone()))];
+    world.others = vec![Some((stream.clone(), edit))];
+    let moved = run_with(&mut world, "job_2", &Err("none".into()), 9).unwrap_err();
+    assert_eq!(moved.words, MOVED);
     let written = added(&mut world, &stream);
-    let [first, second] = written.as_slice() else {
+    let [second] = written.as_slice() else {
         panic!("{written:?}");
     };
-    assert_eq!((first, &second.payload["value"]), (&edit, &json!("Land")));
+    assert_eq!(second.payload["value"], json!("Land"));
     // The provider only spells it another way now, or none of these is Scryfall's.
     let (mut world, stream) = misnamed("scryfall");
     let card = json!({ "printed_name": "Fury Sliver" });
@@ -851,7 +913,7 @@ fn a_name_tcgdex_corrects_is_corrected_and_can_go_back() {
             json!({ "fieldId": "id-name", "value": title })
         );
         assert_eq!(shown.payload["title"], name);
-        assert!({ written.iter() }.all(|entry| entry.corrects == Some(Correction::of("c1"))));
+        assert!({ written.iter() }.all(|entry| entry.corrects() == Some(&Correction::of("c1"))));
         assert_eq!(goes_by(&world), name);
         assert_eq!(added(&mut world, &stream), [], "{name}");
     }
@@ -937,10 +999,7 @@ fn an_event_that_is_too_large_fails_its_unit() {
     let write = Write {
         stream: "s".into(),
         expected: 0,
-        events: vec![Written {
-            kind: "k".into(),
-            payload: json!({ "a": "x".repeat(LARGEST) }),
-        }],
+        events: vec![Written::new("k", json!({ "a": "x".repeat(LARGEST) }))],
     };
     let words = "Event payload is 65544 bytes, which exceeds the 65536 byte limit.";
     assert_eq!(sized(&write).unwrap_err().words, words);

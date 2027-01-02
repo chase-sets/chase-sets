@@ -19,6 +19,7 @@ import {
   managedPostgresCaMountPath,
   managedPostgresCaSecretKey,
   managedPostgresCaVolumeName,
+  nativeApiPreviewContexts,
   platformHelmPreviewPostgresName,
   previewWildcardTlsSecretName,
   previewWildcardTlsSecretNamespace,
@@ -242,6 +243,7 @@ export function buildHelmUpgradeArgs(options = {}) {
   const imagePullSecret = managedRegistryPullSecret(options.imagePullSecret);
   const requestedEnvOverrides = normalizeEnvOverrides(options.envOverrides ?? {});
   const deploymentEnvironment = requestedEnvOverrides.DEPLOYMENT_ENVIRONMENT;
+  const nativeApiAloneSetArgs = options.nativeApiAlone ? buildNativeApiAloneHelmSetArgs(deploymentEnvironment) : [];
   const cortenPilotSetArgs = [];
   const droppedPilots = droppedAdvisoryCortenPilots({ ...options, envOverrides: requestedEnvOverrides });
   for (const { option, flag, component, repository, environments } of cortenPilotImages) {
@@ -397,6 +399,7 @@ export function buildHelmUpgradeArgs(options = {}) {
     ...(environmentValuesPath ? ["--values", environmentValuesPath] : []),
     ...doksIngressSetArgs,
     ...previewPostgresSetArgs,
+    ...nativeApiAloneSetArgs,
     ...observabilitySetArgs,
     ...rolloutSetArgs,
     ...waveExposureSetArgs,
@@ -486,6 +489,19 @@ export function platformValuesPathForEnvironment(environmentName) {
   if (environmentName === "production") return productionValuesPath;
   if (environmentName === "preview") return previewValuesPath;
   return null;
+}
+
+/** A preview whose API pod has the native host and nothing behind it. The host then says itself how the API is. */
+function buildNativeApiAloneHelmSetArgs(deploymentEnvironment) {
+  if (deploymentEnvironment !== "preview") throw new Error("--native-api-alone is for previews only.");
+  const contexts = [...Object.keys(nativeApiPreviewContexts), "platform-health"].sort().join(",");
+  const host = "components.platform-api.nativeHost";
+  return [
+    "--set",
+    `${host}.alone=true`,
+    "--set-string",
+    `${host}.env.PLATFORM_API_NATIVE_CONTEXTS=${escapeHelmSetStringValue(contexts)}`,
+  ];
 }
 
 function escapeHelmSetStringValue(value) {
@@ -2878,17 +2894,22 @@ export async function deployPlatformToKubernetes(options = {}) {
 }
 
 const nativeSchemaLookMark = "[native-schema-look] ";
+const nativeSeedMark = "[native-seed] ";
+const nativeBootstrapMark = "[bootstrap] ";
+const nativeSchemaMarks = [nativeSchemaLookMark, "[native-schema-apply] ", nativeSeedMark, nativeBootstrapMark];
 const nativeSchemaLookMaxLines = 100;
 const nativeSchemaLookMaxLineLength = 500;
 
 /**
- * Says what the native schema bootstrap found beside the one that applied this release (native-schema-look.ts in
- * platform-api). The Job's log is all there is of it, and the log is public, so only its own lines are repeated.
+ * Says what the native schema bootstrap found beside the TypeScript one, and what it applied before it where a setting
+ * asks for that (native-schema-look.ts in platform-api), and what the native seed still missed after it
+ * (native-seed.ts). Where the Job runs without TypeScript, there is nothing to compare, and it says what it did.
+ * The Job's log is all there is of it, and the log is public, so only its own lines are repeated.
  * Nothing that goes wrong here is a reason to fail a release that is already serving.
  */
 export async function tellNativeSchemaLook(options = {}) {
   const say = options.say ?? ((line) => console.error(line));
-  const warn = (text) => say(`::warning title=Native schema look::${text.replaceAll("%", "%25")}`);
+  const warn = (text, title = "Native schema look") => say(`::warning title=${title}::${text.replaceAll("%", "%25")}`);
   const job = kubernetesComponentName(options.release ?? defaultRelease, "platform-bootstrap");
   const read = await runProcess({
     command: options.kubectlPath ?? "kubectl",
@@ -2899,15 +2920,25 @@ export async function tellNativeSchemaLook(options = {}) {
   });
   const lines = (read.stdout ?? "")
     .split(/\r?\n/)
-    .filter((line) => line.startsWith(nativeSchemaLookMark))
+    .filter((line) => nativeSchemaMarks.some((mark) => line.startsWith(mark)))
     .map((line) => line.slice(0, nativeSchemaLookMaxLineLength));
   for (const line of lines.slice(0, nativeSchemaLookMaxLines)) say(line);
-  if (lines.includes(`${nativeSchemaLookMark}off.`)) return;
-  const problems = lines.filter((line) => / problem: /.test(line));
+  const whole = lines.filter((line) => line.startsWith(nativeBootstrapMark)).at(-1);
+  if (whole) {
+    if (!/^\[bootstrap\] done after \d+ ms\.$/u.test(whole))
+      warn(`the log of ${job} does not say that it ended well. ${whole}`);
+    return;
+  }
+  const seeds = lines.filter((line) => line.startsWith(nativeSeedMark));
+  const problems = lines.filter((line) => / problem: /.test(line) && !seeds.includes(line));
   const unfinished = ["before", "after"].filter(
     (moment) => !lines.some((line) => line.startsWith(`${nativeSchemaLookMark}${moment} done: `)),
   );
   if (problems.length > 0) warn(`${problems.length} problems. The first: ${problems[0]}`);
+  const seeded = seeds.at(-1) ?? `the log of ${job} has no line of it.`;
+  if (![`${nativeSeedMark}done: nothing was missing.`, `${nativeSeedMark}off.`].includes(seeded))
+    warn(`it missed something after the TypeScript seeds, or did not finish. ${seeded}`, "Native seed");
+  if (lines.includes(`${nativeSchemaLookMark}off.`)) return;
   if (unfinished.length > 0) warn(`the log of ${job} has no finished look ${unfinished.join(" and ")} the bootstrap.`);
 }
 
@@ -4519,7 +4550,7 @@ export function parseArgs(argv, env = process.env) {
     ].includes(command)
   ) {
     throw new Error(
-      "Usage: node ./scripts/platform-kubernetes-deployment.mjs <deploy|reconcile-managed-postgres-ca|scenario-seed|promote|abort|rollback|diagnostics|preview-postgres-snapshot|plan|capture-rollback-target|verify-deployment-transition|recover-stale-pending-upgrade|teardown> [--image <ref>] [--namespace <name>] [--release <name>] [--timeout <duration>] [--revision <n>] [--pending-revision <n>] [--pending-status <status>] [--platform-digest <digest>] [--source-description <text>] [--pending-description <text>] [--issue-number <n>] [--admission-out <path>] [--rollback-target <path>] [--attempts-out <path>] [--admission-retry-rollback-target <path>] [--deploy-attempts <path>] [--index-manifest <path>] [--platform <os/architecture>] [--check-only] [--rollouts-enabled true|false] [--quiesce-workers true|false] [--preview-postgres true|false] [--beta-wave-size <n>] [--beta-wave-rollout-exposure <10|25|50>] [--observability-exporter-endpoint <url>] [--managed-postgres-ca-sha256 <digest>] [--runtime-env NAME=VALUE] [--out <path>] [--github-output <path>] [--github-summary <path>]",
+      "Usage: node ./scripts/platform-kubernetes-deployment.mjs <deploy|reconcile-managed-postgres-ca|scenario-seed|promote|abort|rollback|diagnostics|preview-postgres-snapshot|plan|capture-rollback-target|verify-deployment-transition|recover-stale-pending-upgrade|teardown> [--image <ref>] [--namespace <name>] [--release <name>] [--timeout <duration>] [--revision <n>] [--pending-revision <n>] [--pending-status <status>] [--platform-digest <digest>] [--source-description <text>] [--pending-description <text>] [--issue-number <n>] [--admission-out <path>] [--rollback-target <path>] [--attempts-out <path>] [--admission-retry-rollback-target <path>] [--deploy-attempts <path>] [--index-manifest <path>] [--platform <os/architecture>] [--check-only] [--rollouts-enabled true|false] [--quiesce-workers true|false] [--preview-postgres true|false] [--native-api-alone true|false] [--beta-wave-size <n>] [--beta-wave-rollout-exposure <10|25|50>] [--observability-exporter-endpoint <url>] [--managed-postgres-ca-sha256 <digest>] [--runtime-env NAME=VALUE] [--out <path>] [--github-output <path>] [--github-summary <path>]",
     );
   }
 
@@ -4544,6 +4575,7 @@ export function parseArgs(argv, env = process.env) {
     quiesceWorkers: readBooleanOption(rest, "--quiesce-workers", env.CHASE_SETS_SCENARIO_SEED_QUIESCE_WORKERS),
     reclaim: readBooleanOption(rest, "--reclaim", "false"),
     previewPostgres: readBooleanOption(rest, "--preview-postgres"),
+    nativeApiAlone: readBooleanOption(rest, "--native-api-alone"),
     betaWaveSize: readOption(rest, "--beta-wave-size", env.BETA_WAVE_SIZE),
     betaWaveRolloutExposure: readOption(rest, "--beta-wave-rollout-exposure", env.BETA_WAVE_ROLLOUT_EXPOSURE_PERCENT),
     managedPostgresCaSha256: readOption(rest, "--managed-postgres-ca-sha256", env.MANAGED_POSTGRES_CA_SHA256),

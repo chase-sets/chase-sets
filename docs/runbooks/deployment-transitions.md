@@ -180,22 +180,15 @@ operation state and business facts.
 
 ## Same-Job Parallelism Controls
 
-Staging runs two platform-worker instances with four job runners per instance.
-Same-job lanes are enabled for the migrated workflows, with workflow caps higher
-than per-parent caps so a massive job can use spare capacity without starving a
-second job:
-
-- Source Observation bulk review: four lanes, workflow cap four, parent cap two.
-- Source Observation integration reapply: four lanes, workflow cap four, parent cap two.
-- Inventory import create: four lanes, workflow cap four, parent cap two.
-- Catalog authoring item publish: three lanes, workflow cap three, parent cap two.
-- Pricing recommendation dismiss: three lanes, workflow cap three, parent cap two.
-- Settlement payout reconciliation: two lanes, workflow cap two, parent cap one.
-
-Production defaults stay conservative: one lane and one active claim per parent
-job for each migrated workflow. To scale production, raise the workflow's
-`*_LANE_COUNT`, then `*_WORKFLOW_MAX_ACTIVE_CLAIMS`, then
-`*_MAX_ACTIVE_CLAIMS_PER_JOB` in that order. Keep
+Staging and production run three job runners in each platform-worker instance, so
+a long job such as an import does not stop a job of another workflow. Previews
+keep one. Source Observation bulk review, which promotes cards, has two lanes
+there, a workflow cap of two and a parent cap of two. Every other migrated
+workflow has one fixed lane and one active claim per parent
+job. To promote more cards side by side, raise
+`SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT`, then its
+`*_WORKFLOW_MAX_ACTIVE_CLAIMS`, then its `*_MAX_ACTIVE_CLAIMS_PER_JOB` in that
+order. Keep
 `WORKER_JOB_MAX_CONCURRENT_RUNNERS`, worker instance count, and database pool
 capacity above the requested active lanes. Roll back by lowering the lane count
 or caps; active claims finish, release, or expire under the normal durable job

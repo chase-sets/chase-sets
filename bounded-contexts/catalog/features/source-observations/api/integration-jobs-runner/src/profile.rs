@@ -103,7 +103,10 @@ pub fn reapplying<'a>(stored: &'a [Stored], scope: &Scope) -> Result<&'a Stored,
 
 /// `getActiveProfileVersion` of the provider that a scope names, or of the one that imports are from
 /// where it names none.
-fn active<'a>(stored: &'a [Stored], scope: &Scope) -> Result<(String, Option<&'a Stored>), String> {
+pub fn active<'a>(
+    stored: &'a [Stored],
+    scope: &Scope,
+) -> Result<(String, Option<&'a Stored>), String> {
     let provider = match scope.of("provider") {
         Some(provider) => small(provider),
         None => {

@@ -11,7 +11,10 @@ use chase_sets_projection_runner::{
     postgres::{self, Handler, Projection, append::Decided},
     recovery::Reset,
 };
-use tokio_postgres::{Row, types::FromSql};
+use tokio_postgres::{
+    Row,
+    types::{FromSql, ToSql},
+};
 
 /// `loadCatalogItemResolutionState` and `loadCatalogProductRow` in one read.
 pub(crate) const ITEM: &str = "SELECT item.status,
@@ -101,25 +104,30 @@ impl Projection for MeasureResolution {
         }
         // Each `Error::Waiting` below is the incumbent's dependency wait, which
         // its group retries as transient.
-        if !handler
-            .target_projection_applied(ITEM_PROJECTION_KEY)
-            .await?
-        {
+        let named = item_id(&row.stream).ok();
+        let named: [&(dyn ToSql + Sync); 1] = [&named];
+        let (applied, found) = handler
+            .target_projection_applied_then(ITEM_PROJECTION_KEY, &[(ITEM, &named)])
+            .await?;
+        if !applied {
             return Err(Error::Waiting);
         }
         let id = item_id(&row.stream).map_err(stopped)?;
-        if ready(handler, id).await?.is_none() {
+        if ready(found.first(), id)?.is_none() {
             return Ok(());
         }
         let stream = publication_stream(id);
-        let history = handler.target_stream(&stream).await?;
         // As the incumbent, the rows to resolve are read after the stream: a
         // publication another writer makes from newer rows meanwhile then
         // fails the append instead of being replaced with older measures.
-        let Some(item) = ready(handler, id).await? else {
+        let (history, found) = handler
+            .target_stream_then(&stream, &[(ITEM, &named), (PROFILES, &[])])
+            .await?;
+        let Some(item) = ready(found.first(), id)? else {
             return Ok(());
         };
-        let products = resolve(&item, &profiles(handler).await?).map_err(stopped)?;
+        let sizes = profiles(found.get(1).ok_or(Error::State)?)?;
+        let products = resolve(&item, &sizes).map_err(stopped)?;
         let decided = publish(id, &history, products).map_err(stopped)?;
         if decided.is_empty() {
             return Ok(());
@@ -143,10 +151,8 @@ fn get<'a, T: FromSql<'a>>(row: &'a Row, at: usize) -> Result<T, Error> {
 
 /// The item to resolve. None for one that was removed, is not active or has no
 /// Blueprint, which needs no publication.
-async fn ready(handler: &Handler<'_>, id: &str) -> Result<Option<Item>, Error> {
-    let read = handler.prepare(ITEM).await?;
-    let rows = handler.query(&read, &[&id]).await?;
-    let Some(row) = rows.first() else {
+fn ready(rows: Option<&Vec<Row>>, id: &str) -> Result<Option<Item>, Error> {
+    let Some(row) = rows.ok_or(Error::State)?.first() else {
         return Ok(None);
     };
     let status: String = get(row, 0)?;
@@ -169,9 +175,7 @@ async fn ready(handler: &Handler<'_>, id: &str) -> Result<Option<Item>, Error> {
     }))
 }
 
-async fn profiles(handler: &Handler<'_>) -> Result<Vec<Profile>, Error> {
-    let read = handler.prepare(PROFILES).await?;
-    let rows = handler.query(&read, &[]).await?;
+fn profiles(rows: &[Row]) -> Result<Vec<Profile>, Error> {
     rows.iter()
         .map(|row| {
             Ok(Profile {

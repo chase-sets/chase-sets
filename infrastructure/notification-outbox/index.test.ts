@@ -260,6 +260,96 @@ describe("notification outbox", () => {
     expect(outbox.sent).toEqual(["email_delivery", "web_delivery"]);
   });
 
+  it("lets the outbox's context change, end or leave a delivery right before it is sent", async () => {
+    const at = "2026-05-09T00:00:00.000Z";
+    const deliveries = ["current", "ended", "lost", "failing"].map((deliveryId, index) => ({
+      outboxId: String(index + 1),
+      deliveryId,
+      message,
+      channel: message.channels[0],
+      source: messageSource,
+      status: "sending" as const,
+      attemptCount: 1,
+      maxAttempts: 3,
+      createdAt: at,
+      updatedAt: at,
+      nextAttemptAt: at,
+      lastError: null,
+    }));
+    const outbox = createMemoryOutbox(deliveries);
+    const marked = vi.spyOn(outbox, "markNotificationDeliverySent");
+    const order: string[] = [];
+    const sent: string[] = [];
+    const reported: string[] = [];
+    const checked: unknown[] = [];
+    const dispatcher = createNotificationOutboxDispatcher({
+      outbox,
+      adapters: [
+        {
+          channel: "email",
+          sendNotificationChannel: async (delivery) => {
+            order.push(`send ${delivery.deliveryId}`);
+            sent.push(delivery.message.title);
+            return {
+              channel: "email",
+              providerName: "noop",
+              providerMessageId: "m_1",
+              acceptedAt: at,
+              attemptCount: 1,
+            };
+          },
+        },
+      ],
+      claimOwnerId: "worker_1",
+      preferenceResolver,
+      deliveryGuard: {
+        evaluateNotificationDelivery: async ({ deliveryId }) => {
+          order.push(`guard ${deliveryId}`);
+          return { allowed: true };
+        },
+      },
+      sendCheck: {
+        checkNotificationSend: async (delivery, claim) => {
+          order.push(`check ${delivery.deliveryId}`);
+          checked.push(claim);
+          if (delivery.deliveryId === "ended") return { suppressedBy: "stopped-by-reader" };
+          if (delivery.deliveryId === "lost") return { claimLost: true };
+          if (delivery.deliveryId === "failing") throw new Error("the database is away");
+          return { send: { ...delivery, message: { ...message, title: "Brought up to date" } } };
+        },
+      },
+      deliveryOutcomeReporter: {
+        reportNotificationDeliveryOutcome: async ({ outcome, deliveryId }) => {
+          reported.push(`${deliveryId} ${outcome}`);
+        },
+      },
+      now: () => new Date(at),
+    });
+
+    await dispatcher.runOnce();
+
+    expect(order).toEqual([
+      "guard current",
+      "check current",
+      "send current",
+      "guard ended",
+      "check ended",
+      "guard lost",
+      "check lost",
+      "guard failing",
+      "check failing",
+    ]);
+    expect(checked[0]).toEqual({ claimOwnerId: "worker_1", now: expect.any(Function) });
+    expect(sent).toEqual(["Brought up to date"]);
+    // Ended for good, as a provider that never sends it, while a claim that is gone records nothing.
+    expect(outbox.sent).toEqual(["current", "ended"]);
+    expect(marked.mock.calls[1]![0]).toMatchObject({
+      receipt: { providerName: "stopped-by-reader", providerMessageId: "suppressed:ended" },
+    });
+    expect(outbox.failed.map(({ deliveryId }) => deliveryId)).toEqual(["failing"]);
+    expect(reported).toEqual(["current sent", "ended suppressed", "failing failed"]);
+  });
+
   it("uses the latest preference state for subsequent sends while mandatory notifications still deliver", async () => {
     const preferenceMessage: NotificationMessage = {
       ...message,

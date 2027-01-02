@@ -46,6 +46,7 @@ pub struct Member<'a> {
     asks: bool,
     pub(super) only_reads: bool,
     pub(crate) independent: bool,
+    pub(super) across_streams: bool,
     pub(super) terminals: Terminals,
     handlers: &'a dyn Handles,
 }
@@ -62,6 +63,7 @@ impl<'a> Member<'a> {
             asks: P::ASKS,
             only_reads: P::ONLY_READS,
             independent: false,
+            across_streams: P::LEAVES_ACROSS_STREAMS,
             terminals: P::TERMINALS,
             handlers: projection,
         }

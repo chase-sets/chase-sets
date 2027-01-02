@@ -18,11 +18,7 @@ export type CatalogProductMeasureProfileRow = Readonly<{
 
 export type CatalogResolvedProductMeasureRow = Readonly<{
   product_id: string;
-  catalog_item_id: string;
-  selected_options: readonly { dimensionId: string; optionId: string }[];
   measure_snapshot: ProductMeasureSnapshot | null;
-  missing_reason: string | null;
-  updated_at: string;
 }>;
 
 /**
@@ -75,46 +71,26 @@ export async function listProductMeasureProfiles(db: PgQueryable) {
 
 export async function listResolvedProductMeasuresByProductIds(db: PgQueryable, productIds: readonly string[]) {
   if (!productIds.length) return [];
+  // An item's one row lists its products, each with the place of its measure among the item's different measures
+  // and its selected options. The item's id is what a product's id has before its first "::". A product the row
+  // does not list has no measure, so an emptied row reads as no row. OFFSET 0 keeps each lookup a step of its own,
+  // so the row's products and measures are unpacked once for a product, not once for each use of the result.
   const result = await db.query<Pick<CatalogResolvedProductMeasureRow, "product_id" | "measure_snapshot">>(
-    `SELECT product_id, measure_snapshot FROM catalog_resolved_product_measures
-     WHERE product_id = ANY($1::text[])`,
+    `SELECT requested.product_id,
+            CASE WHEN jsonb_typeof(shared.measure) = 'object'
+                 THEN shared.measure
+                   || jsonb_build_object('productId', requested.product_id, 'selectedOptions', listed.product -> 1)
+                 ELSE nullif(shared.measure, 'null'::jsonb)
+            END AS measure_snapshot
+     FROM (SELECT DISTINCT unnest($1::text[]) AS product_id) AS requested
+     JOIN catalog_item_product_measures AS kept
+       ON kept.catalog_item_id = split_part(requested.product_id, '::', 1)
+     CROSS JOIN LATERAL (SELECT kept.products -> requested.product_id AS product OFFSET 0) AS listed
+     CROSS JOIN LATERAL (SELECT kept.measures -> (listed.product ->> 0)::int AS measure OFFSET 0) AS shared
+     WHERE listed.product IS NOT NULL`,
     [productIds],
   );
   return result.rows;
-}
-
-export async function listResolvedProductMeasures(db: PgQueryable, catalogItemId?: string | null) {
-  const values: string[] = [];
-  const where = catalogItemId ? "WHERE catalog_item_id = $1" : "";
-  if (catalogItemId) {
-    values.push(catalogItemId);
-  }
-  const result = await db.query<{
-    product_id: string;
-    catalog_item_id: string;
-    selected_options: unknown;
-    measure_snapshot: unknown;
-    missing_reason: string | null;
-    updated_at: string;
-  }>(
-    catalogIsoUtcListSql(
-      `SELECT *
-     FROM catalog_resolved_product_measures
-     ${where}
-     ORDER BY catalog_item_id ASC, product_id ASC`,
-      "updated_at",
-    ),
-    values,
-  );
-
-  return result.rows.map((row) => ({
-    ...row,
-    selected_options: selectedOptionsFromUnknown(row.selected_options),
-    measure_snapshot:
-      typeof row.measure_snapshot === "object" && row.measure_snapshot !== null
-        ? (row.measure_snapshot as ProductMeasureSnapshot)
-        : null,
-  }));
 }
 
 /** The Fields that hold one text, which are the only ones a profile can match. */

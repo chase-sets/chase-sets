@@ -1648,7 +1648,7 @@ test.describe("catalog staging provider sync UAT helpers", () => {
       expect(frameNavigatedCount).toBe(0);
 
       await page.setContent(
-        adminError(true).replace("boom-8442", "Catalog provider-send window stopped (quota-exhausted)."),
+        adminError(true).replace("boom-8442", "Catalog provider requests stopped (quota-exhausted)."),
       );
       await expect(recoverSourceOptionSelection(page, "Set")).rejects.toThrow(/quota-exhausted/);
       expect(await page.locator("html").getAttribute("data-retry-clicks")).toBeNull();

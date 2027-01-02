@@ -88,7 +88,7 @@ async fn outcome(held: &Held<'_, '_>, status: &str, reason: Option<&str>) -> Res
     let provider = match scope.of("provider") {
         Some(provider) => provider.to_owned(),
         None => {
-            let stored = versions(held, "").await?;
+            let stored = versions(&**held, "").await?;
             let first = importing(&stored).map(|one| one.version.provider.clone());
             first.unwrap_or_default()
         }

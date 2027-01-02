@@ -24,8 +24,7 @@ const settings = {
   RUNNER_TEMP: "temp",
 };
 const gate = `node ./scripts/digitalocean-registry-gc-gate.mjs assert-writable --registry=chase-sets --out=${join("temp", "preview-registry-gc-gate.json")}`;
-const nativeHosts = `--cache-from type=local,src=${join("temp", "native-hosts")}`;
-const push = (cache = "") => `docker buildx build --pull ${cache}${nativeHosts} --push --tag ${image} .`;
+const push = (options = "") => `docker buildx build --pull ${options}--push --tag ${image} .`;
 
 /** Runs the script against a registry holding `images`; `fail` names the commands that exit 1. */
 function build({ env = {}, registry = "chase-sets", images = [], history = earlier, pushed = digest, fail = [] } = {}) {
@@ -70,6 +69,23 @@ describe("preview image", () => {
     const result = build(options);
     expect(result.outputs).toEqual({ image, digest });
     expect(result.writes).toEqual([gate, push()]);
+  });
+
+  it("takes the native hosts main compiled, and compiles the ones it was not given", () => {
+    const category = "category-host=/temp/native-release-hosts/category-host";
+    const api = "api-host=/temp/native-release-hosts/api-host";
+    for (const [given, options] of [
+      ["", ""],
+      [category, `--build-context ${category} `],
+      [`${category} ${api}`, `--build-context ${category} --build-context ${api} `],
+    ]) {
+      const result = build({ env: { NATIVE_HOST_CONTEXTS: given } });
+      expect(result.outputs).toEqual({ image, digest });
+      expect(result.writes).toEqual([gate, push(options)]);
+    }
+    const refused = build({ env: { NATIVE_HOST_CONTEXTS: "picture-maker=/temp/other" } });
+    expect(refused.error).toBe("NATIVE_HOST_CONTEXTS is invalid.");
+    expect(refused.calls).toEqual([]);
   });
 
   it("creates the registry when there is none", () => {
@@ -121,6 +137,24 @@ describe("the Build and push platform image step", () => {
       "pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}",
     );
     expect(step.run).toBe(`node ./${script}`);
+  });
+
+  it("gets the native hosts as a release does, and can read only what that takes", () => {
+    const lookup = job.steps.findIndex(({ id }) => id === "native_hosts");
+    expect(lookup).toBeGreaterThan(-1);
+    expect(lookup).toBeLessThan(job.steps.indexOf(step));
+    expect(job.steps[lookup]).toEqual({
+      name: "Look for native hosts main compiled",
+      id: "native_hosts",
+      "continue-on-error": true,
+      "timeout-minutes": 18,
+      env: { GITHUB_TOKEN: "${{ github.token }}", RELEASE_COMMIT: "${{ github.sha }}" },
+      run: "node ./scripts/native-release-hosts.mjs reuse .",
+    });
+    expect(step.env.NATIVE_HOST_CONTEXTS).toBe("${{ steps.native_hosts.outputs.contexts }}");
+    expect(job.permissions).toEqual({ actions: "read", contents: "read", "pull-requests": "read" });
+    // The files carry no build arguments, so an image built with one could not use them.
+    expect(JSON.stringify(job)).not.toContain("NATIVE_HOST_OPT_LEVEL");
   });
 
   it.skipIf(process.platform === "win32")(

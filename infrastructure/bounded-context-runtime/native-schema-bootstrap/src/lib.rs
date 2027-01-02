@@ -12,7 +12,7 @@ pub use chase_sets_managed_postgres::ConnectionError;
 pub use schema::{Database, Migration, Schema, Statement, Unreadable};
 pub use session::SqlError;
 
-use std::{fmt, time::Duration};
+use std::{convert::Infallible, fmt, time::Duration};
 
 /// How long is waited for whom.
 #[derive(Clone, Copy, Debug)]
@@ -281,6 +281,23 @@ pub async fn bootstrap(
     limits: &Limits,
     note: impl Fn(Note),
 ) -> Result<(), Failure> {
+    let nothing = async { Ok::<_, Infallible>(()) };
+    match bootstrap_then(schema, lock_url, url_of, limits, note, nothing).await? {
+        Ok(()) => Ok(()),
+        Err(never) => match never {},
+    }
+}
+
+/// As [`bootstrap`], and then `next` while the lock is still held. What becomes of `next` is told inside. It is
+/// dropped where it stands when the lock is lost.
+pub async fn bootstrap_then<E>(
+    schema: &Schema,
+    lock_url: &str,
+    url_of: impl Fn(&str) -> Option<String>,
+    limits: &Limits,
+    note: impl Fn(Note),
+    next: impl Future<Output = Result<(), E>>,
+) -> Result<Result<(), E>, Failure> {
     // Before anything is changed, so a missing address does not leave half of them done.
     let mut targets = Vec::new();
     for database in std::iter::once(&schema.control).chain(&schema.contexts) {
@@ -302,7 +319,7 @@ pub async fn bootstrap(
         for (database, url) in &targets {
             apply::database(database, url, limits, &note).await?;
         }
-        Ok(())
+        Ok(next.await)
     };
     let done = tokio::select! {
         biased;

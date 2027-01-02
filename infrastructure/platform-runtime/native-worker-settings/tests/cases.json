@@ -1,0 +1,4061 @@
+{
+  "contexts": {
+    "landing": [
+      "auth",
+      "catalog",
+      "fulfillment",
+      "identity",
+      "marketplace",
+      "ordering",
+      "platform-operations",
+      "public-presence"
+    ],
+    "proof": [
+      "auth",
+      "authenticity",
+      "catalog",
+      "channels",
+      "checkout",
+      "collections",
+      "commercial-terms",
+      "customer-feedback",
+      "discovery",
+      "fulfillment",
+      "identity",
+      "inventory",
+      "marketplace",
+      "notifications",
+      "ordering",
+      "payments",
+      "platform-operations",
+      "pricing",
+      "public-presence",
+      "settlement"
+    ],
+    "public": [
+      "auth",
+      "authenticity",
+      "catalog",
+      "channels",
+      "checkout",
+      "collections",
+      "commercial-terms",
+      "customer-feedback",
+      "discovery",
+      "fulfillment",
+      "identity",
+      "inventory",
+      "marketplace",
+      "notifications",
+      "ordering",
+      "payments",
+      "platform-operations",
+      "pricing",
+      "public-presence",
+      "settlement"
+    ]
+  },
+  "read": [
+    "BOOTSTRAP_DATABASE_URL_{CONTEXT}",
+    "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL",
+    "CATALOG_ASSET_LOCAL_ROOT",
+    "CATALOG_ASSET_PUBLIC_BASE_URL",
+    "CATALOG_ASSET_S3_ACCESS_KEY_ID",
+    "CATALOG_ASSET_S3_BUCKET",
+    "CATALOG_ASSET_S3_ENDPOINT",
+    "CATALOG_ASSET_S3_FORCE_PATH_STYLE",
+    "CATALOG_ASSET_S3_REGION",
+    "CATALOG_ASSET_S3_SECRET_ACCESS_KEY",
+    "CATALOG_ASSET_STORAGE_KIND",
+    "CATALOG_DISPLAY_IDENTITY_RECOMPUTE_ENABLED",
+    "CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS",
+    "CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS",
+    "CHANNELS_CREDENTIAL_KEYRING_JSON",
+    "CHANNEL_LISTING_RECHECK_ENABLED",
+    "CHASE_SETS_DEPLOYMENT_INSTANCE",
+    "CHASE_SETS_IMPLEMENTATION_SHA",
+    "CHASE_SETS_MARKETPLACE_INDEXING",
+    "CHASE_SETS_RUNTIME_PROFILE",
+    "CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS",
+    "CUSTOMER_FEEDBACK_ATTENTION_TEAM_RECIPIENT_USER_IDS",
+    "DATABASE_URL",
+    "DATABASE_URL_{CONTEXT}",
+    "DEPLOYMENT_ENVIRONMENT",
+    "DISCOVERY_ALIAS_SEARCH",
+    "DISCOVERY_SEARCH_EMBEDDINGS",
+    "DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS",
+    "DISCOVERY_SEARCH_RESCUE",
+    "EASYPOST_API_BASE_URL",
+    "EASYPOST_API_KEY",
+    "EASYPOST_MODE",
+    "EBAY_APPLICATION_CLIENT_ID",
+    "EBAY_APPLICATION_CLIENT_SECRET",
+    "EBAY_LISTING_COMPARISON_ENABLED",
+    "EBAY_LISTING_LABELS_ENABLED",
+    "EBAY_LISTING_PHOTOS_ENABLED",
+    "EBAY_LISTING_STOCK_ENABLED",
+    "EBAY_OAUTH_RUNAME",
+    "EBAY_PRODUCTION_CONNECTION_ENABLED",
+    "GMV_RECONCILIATION_INTERVAL_MS",
+    "GOOGLE_MERCHANT_ACCOUNT_ID",
+    "GOOGLE_MERCHANT_API_DATA_SOURCE_ID",
+    "GOOGLE_MERCHANT_CONTENT_LANGUAGE",
+    "GOOGLE_MERCHANT_CREDENTIAL_SECRET_NAME",
+    "GOOGLE_MERCHANT_DRY_RUN",
+    "GOOGLE_MERCHANT_FEED_LABEL",
+    "GOOGLE_MERCHANT_PRODUCTION_SYNC_APPROVAL_REFERENCE",
+    "GOOGLE_MERCHANT_SYNC_ENABLED",
+    "GOOGLE_MERCHANT_TARGET_COUNTRY",
+    "GOOGLE_SHOPPING_DIAGNOSTICS_BATCH_SIZE",
+    "GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS",
+    "GOOGLE_SHOPPING_DIAGNOSTICS_PREVIOUS_ISSUE_CHUNK_SIZE",
+    "GOOGLE_SHOPPING_MAINTENANCE_BATCH_SIZE",
+    "GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS",
+    "GOOGLE_SHOPPING_REFRESH_WINDOW_DAYS",
+    "LIABILITY_RECONCILIATION_INTERVAL_MS",
+    "LOCAL_EMAIL_CAPTURE_FILE",
+    "LOST_DISPUTE_CANCELLATION_FROM",
+    "MARKETPLACE_LISTING_PHOTO_LOCAL_ROOT",
+    "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL",
+    "MARKETPLACE_LISTING_PHOTO_S3_ACCESS_KEY_ID",
+    "MARKETPLACE_LISTING_PHOTO_S3_BUCKET",
+    "MARKETPLACE_LISTING_PHOTO_S3_ENDPOINT",
+    "MARKETPLACE_LISTING_PHOTO_S3_FORCE_PATH_STYLE",
+    "MARKETPLACE_LISTING_PHOTO_S3_REGION",
+    "MARKETPLACE_LISTING_PHOTO_S3_SECRET_ACCESS_KEY",
+    "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND",
+    "MARKET_ROLLUPS_CLOSER_INTERVAL_MS",
+    "MOBILE_MESSAGING_PROVIDER",
+    "NODE_ENV",
+    "NOTIFICATION_EMAIL_PROVIDER",
+    "PAYMENT_DEADLINE_SWEEP_INTERVAL_MS",
+    "PAYMENT_RECONCILIATION_INTERVAL_MS",
+    "PAYOUT_RECONCILIATION_INTERVAL_MS",
+    "PLATFORM_API_URL",
+    "PLATFORM_CONTROL_DATABASE_URL",
+    "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED",
+    "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS",
+    "PLATFORM_WORK_SIGNAL_DATABASE_URL",
+    "PORT",
+    "REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS",
+    "REVIEW_WINDOW_SWEEP_INTERVAL_MS",
+    "SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS",
+    "SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS",
+    "SELLER_FUNDS_RELEASE_INTERVAL_MS",
+    "SES_AWS_ACCESS_KEY_ID",
+    "SES_AWS_REGION",
+    "SES_AWS_SECRET_ACCESS_KEY",
+    "SES_CONFIGURATION_SET_NAME",
+    "SES_FROM_EMAIL",
+    "SES_SOURCE_ARN",
+    "SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS",
+    "SETTLEMENT_PREPAID_BALANCE_ENABLED",
+    "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT",
+    "SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB",
+    "SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS",
+    "SPEND_HOLD_SWEEP_INTERVAL_MS",
+    "STRIPE_API_BASE_URL",
+    "STRIPE_CONNECT_ACCOUNTS_API",
+    "STRIPE_CONNECT_WEBHOOK_SECRET",
+    "STRIPE_PUBLISHABLE_KEY",
+    "STRIPE_SECRET_KEY",
+    "STRIPE_WEBHOOK_SECRET",
+    "SUPPORT_EVIDENCE_CLEANUP_BINDING_JSON",
+    "SUPPORT_EVIDENCE_CLEANUP_INTERVAL_MS",
+    "SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS",
+    "TAX_PROVIDER_BACKED_QUOTES_REQUIRED",
+    "TWILIO_ACCOUNT_SID",
+    "TWILIO_AUTH_TOKEN",
+    "TWILIO_MESSAGING_SERVICE_SID",
+    "VOYAGE_API_KEY",
+    "VOYAGE_EMBEDDING_BATCH_SIZE",
+    "VOYAGE_EMBEDDING_MAX_ATTEMPTS",
+    "VOYAGE_EMBEDDING_MODEL",
+    "VOYAGE_EMBEDDING_RETRY_BACKOFF_BASE_MS",
+    "VOYAGE_EMBEDDING_RETRY_BACKOFF_MAX_MS",
+    "VOYAGE_EMBEDDING_TIMEOUT_MS",
+    "WORKER_ID",
+    "WORKER_LEASE_RENEW_INTERVAL_MS",
+    "WORKER_LEASE_TTL_MS",
+    "WORKER_LISTENER_DATABASE_URL_{CONTEXT}",
+    "WORKER_NATIVE_JOBS",
+    "WORKER_NATIVE_PROJECTION_GROUPS",
+    "WORKER_NATIVE_TURNS",
+    "WORKER_POLL_INTERVAL_MS",
+    "WORKER_PROJECTION_OPERATION_LEASE_ACQUIRE_TIMEOUT_MS",
+    "WORKER_PROJECTION_OPERATION_MAX_ATTEMPTS",
+    "WORKER_PROJECTION_OPERATION_REBUILD_TIMEOUT_MS",
+    "WORKER_PROJECTION_OPERATION_RETRY_BACKOFF_BASE_MS",
+    "WORKER_PROJECTION_OPERATION_RETRY_BACKOFF_MAX_MS",
+    "WORKER_PROJECTION_OPERATION_RUNNER_COUNT",
+    "WORKER_PROJECTION_OPERATION_TIMEOUT_MS",
+    "WORKER_PROJECTION_WAKE_RELAY_ENABLED",
+    "WORKER_PROJECTION_WAKE_SCHEDULER_ENABLED",
+    "WORKER_WAKE_BULK_LANE_RUNNER_COUNT",
+    "WORKER_WAKE_CLAIM_TTL_MS",
+    "WORKER_WAKE_DISABLED_PROJECTIONS",
+    "WORKER_WAKE_HOT_LANE_RUNNER_COUNT",
+    "WORKER_WAKE_MAX_ATTEMPTS",
+    "WORKER_WAKE_MAX_CLAIMS_PER_RUN",
+    "WORKER_WAKE_MAX_CONCURRENT_RUNNERS",
+    "WORKER_WAKE_POLL_INTERVAL_MS",
+    "WORKER_WAKE_PUSH_DISPATCH_ENABLED",
+    "WORKER_WAKE_RELAY_CATCH_UP_BATCH_SIZE",
+    "WORKER_WAKE_RELAY_FAILURE_BACKOFF_MAX_MS",
+    "WORKER_WAKE_RELAY_FAILURE_BACKOFF_MS",
+    "WORKER_WAKE_RELAY_NO_SOURCES_RETRY_MS",
+    "WORKER_WAKE_RELAY_STANDBY_RETRY_MS",
+    "WORKER_WAKE_RETRY_BACKOFF_BASE_MS",
+    "WORKER_WAKE_RETRY_BACKOFF_MAX_MS",
+    "WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT",
+    "WORKER_WAKE_STATEMENT_TIMEOUT_MS",
+    "WORK_SIGNAL_CLEANUP_INTERVAL_MS"
+  ],
+  "defaults": {
+    "profile": "public",
+    "deployment": "dev",
+    "port": 6183,
+    "wakesIgnoredFor": [],
+    "groups": [],
+    "jobs": [],
+    "turns": "one",
+    "attentionRecipients": [],
+    "recomputesDisplayIdentities": false,
+    "quotesTaxesWithAProvider": false,
+    "rechecksChannelListings": false,
+    "hasChannelKeyring": false,
+    "decisions.announced": [
+      "catalog",
+      "checkout",
+      "commercial-terms",
+      "identity",
+      "inventory",
+      "marketplace",
+      "ordering",
+      "payments",
+      "platform-operations",
+      "public-presence",
+      "settlement"
+    ],
+    "decisions.searchesAliases": true,
+    "decisions.isIndexed": true,
+    "decisions.keepsAddedFunds": false,
+    "databases.control": "postgres://localhost/all",
+    "databases.shared": "postgres://localhost/all",
+    "pace.poll": 1000,
+    "pace.lease": 30000,
+    "pace.renewal": 10000,
+    "operations.runners": 2,
+    "operations.limit": 600000,
+    "operations.rebuildLimit": 7200000,
+    "operations.attempts": 5,
+    "operations.backoff": 30000,
+    "operations.backoffAtMost": 600000,
+    "operations.leaseWait": 15000,
+    "wakes.areTaken": true,
+    "wakes.arePushed": true,
+    "wakes.atOnce": 2,
+    "wakes.poll": 1000,
+    "wakes.hotRunners": 1,
+    "wakes.standardRunners": 1,
+    "wakes.bulkRunners": 1,
+    "wakes.claims": 10,
+    "wakes.claim": 120000,
+    "wakes.statement": 30000,
+    "wakes.backoff": 1000,
+    "wakes.backoffAtMost": 60000,
+    "wakes.attempts": 10,
+    "wakes.cleanup": 60000,
+    "relay.isOn": true,
+    "relay.batch": 100,
+    "relay.standby": 15000,
+    "relay.withoutSources": 60000,
+    "relay.backoff": 5000,
+    "relay.backoffAtMost": 60000,
+    "intervals.PAYMENT_RECONCILIATION_INTERVAL_MS": 300000,
+    "intervals.PAYMENT_DEADLINE_SWEEP_INTERVAL_MS": 60000,
+    "intervals.CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS": 60000,
+    "intervals.SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS": 300000,
+    "intervals.SUPPORT_EVIDENCE_CLEANUP_INTERVAL_MS": 300000,
+    "intervals.CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS": 900000,
+    "intervals.REVIEW_WINDOW_SWEEP_INTERVAL_MS": 300000,
+    "intervals.REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS": 3600000,
+    "intervals.SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS": 60000,
+    "intervals.SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS": 60000,
+    "intervals.SELLER_FUNDS_RELEASE_INTERVAL_MS": 300000,
+    "intervals.SPEND_HOLD_SWEEP_INTERVAL_MS": 300000,
+    "intervals.PAYOUT_RECONCILIATION_INTERVAL_MS": 300000,
+    "intervals.LIABILITY_RECONCILIATION_INTERVAL_MS": 3600000,
+    "intervals.MARKET_ROLLUPS_CLOSER_INTERVAL_MS": 300000,
+    "intervals.SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS": 300000,
+    "intervals.GMV_RECONCILIATION_INTERVAL_MS": 86400000,
+    "intervals.CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": 900000,
+    "intervals.GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS": 86400000,
+    "intervals.GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": 86400000,
+    "intervals.DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS": 1000,
+    "lanes.SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": 1,
+    "lanes.SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": 1,
+    "lanes.SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": 1,
+    "googleShopping.maintenanceBatch": 100,
+    "googleShopping.refreshDays": 25,
+    "googleShopping.diagnosticsBatch": 100,
+    "googleShopping.previousIssues": 100,
+    "mobileMessaging": false,
+    "catalogAssets.root": "artifacts/catalog-assets",
+    "catalogAssets.publicBase": "http://localhost:6183/catalog-assets",
+    "listingPhotos.root": "artifacts/marketplace-listing-photos",
+    "listingPhotos.publicBase": "http://localhost:6183/marketplace-listing-photos",
+    "ebayListings.labels": false,
+    "ebayListings.stock": false,
+    "ebayListings.photos": false,
+    "ebayListings.comparison": false,
+    "voyage.model": "voyage-4-lite",
+    "voyage.batch": 128,
+    "voyage.timeout": 15000,
+    "voyage.attempts": 4,
+    "voyage.backoff": 500,
+    "voyage.backoffAtMost": 10000,
+    "voyage.embeds": false,
+    "googleMerchant.isOn": false,
+    "googleMerchant.isDry": true
+  },
+  "cases": [
+    {
+      "name": "a worker with one database",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all"
+      },
+      "changes": {}
+    },
+    {
+      "name": "a name and a port",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "WORKER_ID": " worker-1 ",
+        "PORT": "8080"
+      },
+      "changes": {
+        "catalogAssets.publicBase": "http://localhost:8080/catalog-assets",
+        "listingPhotos.publicBase": "http://localhost:8080/marketplace-listing-photos",
+        "port": 8080,
+        "workerId": "worker-1"
+      }
+    },
+    {
+      "name": "no database",
+      "env": {},
+      "refusal": "PLATFORM_CONTROL_DATABASE_URL or DATABASE_URL is required."
+    },
+    {
+      "name": "only a control database",
+      "env": {
+        "PLATFORM_CONTROL_DATABASE_URL": "postgres://control/all"
+      },
+      "refusal": "DATABASE_URL or per-context database URLs are required. Missing: DATABASE_URL_AUTH, DATABASE_URL_AUTHENTICITY, DATABASE_URL_CATALOG, DATABASE_URL_CHANNELS, DATABASE_URL_CHECKOUT, DATABASE_URL_COLLECTIONS, DATABASE_URL_COMMERCIAL_TERMS, DATABASE_URL_CUSTOMER_FEEDBACK, DATABASE_URL_DISCOVERY, DATABASE_URL_FULFILLMENT, DATABASE_URL_IDENTITY, DATABASE_URL_INVENTORY, DATABASE_URL_MARKETPLACE, DATABASE_URL_NOTIFICATIONS, DATABASE_URL_ORDERING, DATABASE_URL_PAYMENTS, DATABASE_URL_PLATFORM_OPERATIONS, DATABASE_URL_PRICING, DATABASE_URL_PUBLIC_PRESENCE, DATABASE_URL_SETTLEMENT."
+    },
+    {
+      "name": "each context's own database",
+      "env": {
+        "PLATFORM_CONTROL_DATABASE_URL": "postgres://control/all",
+        "PLATFORM_WORK_SIGNAL_DATABASE_URL": "postgres://signals/all",
+        "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL": "postgres://control/direct",
+        "DATABASE_URL_AUTH": "postgres://database_url/AUTH",
+        "DATABASE_URL_AUTHENTICITY": "postgres://database_url/AUTHENTICITY",
+        "DATABASE_URL_CATALOG": "postgres://database_url/CATALOG",
+        "DATABASE_URL_CHANNELS": "postgres://database_url/CHANNELS",
+        "DATABASE_URL_CHECKOUT": "postgres://database_url/CHECKOUT",
+        "DATABASE_URL_COLLECTIONS": "postgres://database_url/COLLECTIONS",
+        "DATABASE_URL_COMMERCIAL_TERMS": "postgres://database_url/COMMERCIAL_TERMS",
+        "DATABASE_URL_CUSTOMER_FEEDBACK": "postgres://database_url/CUSTOMER_FEEDBACK",
+        "DATABASE_URL_DISCOVERY": "postgres://database_url/DISCOVERY",
+        "DATABASE_URL_FULFILLMENT": "postgres://database_url/FULFILLMENT",
+        "DATABASE_URL_IDENTITY": "postgres://database_url/IDENTITY",
+        "DATABASE_URL_INVENTORY": "postgres://database_url/INVENTORY",
+        "DATABASE_URL_MARKETPLACE": "postgres://database_url/MARKETPLACE",
+        "DATABASE_URL_NOTIFICATIONS": "postgres://database_url/NOTIFICATIONS",
+        "DATABASE_URL_ORDERING": "postgres://database_url/ORDERING",
+        "DATABASE_URL_PAYMENTS": "postgres://database_url/PAYMENTS",
+        "DATABASE_URL_PLATFORM_OPERATIONS": "postgres://database_url/PLATFORM_OPERATIONS",
+        "DATABASE_URL_PRICING": "postgres://database_url/PRICING",
+        "DATABASE_URL_PUBLIC_PRESENCE": "postgres://database_url/PUBLIC_PRESENCE",
+        "DATABASE_URL_SETTLEMENT": "postgres://database_url/SETTLEMENT",
+        "BOOTSTRAP_DATABASE_URL_AUTH": "postgres://bootstrap_database_url/AUTH",
+        "BOOTSTRAP_DATABASE_URL_AUTHENTICITY": "postgres://bootstrap_database_url/AUTHENTICITY",
+        "BOOTSTRAP_DATABASE_URL_CATALOG": "postgres://bootstrap_database_url/CATALOG",
+        "BOOTSTRAP_DATABASE_URL_CHANNELS": "postgres://bootstrap_database_url/CHANNELS",
+        "BOOTSTRAP_DATABASE_URL_CHECKOUT": "postgres://bootstrap_database_url/CHECKOUT",
+        "BOOTSTRAP_DATABASE_URL_COLLECTIONS": "postgres://bootstrap_database_url/COLLECTIONS",
+        "BOOTSTRAP_DATABASE_URL_COMMERCIAL_TERMS": "postgres://bootstrap_database_url/COMMERCIAL_TERMS",
+        "BOOTSTRAP_DATABASE_URL_CUSTOMER_FEEDBACK": "postgres://bootstrap_database_url/CUSTOMER_FEEDBACK",
+        "BOOTSTRAP_DATABASE_URL_DISCOVERY": "postgres://bootstrap_database_url/DISCOVERY",
+        "BOOTSTRAP_DATABASE_URL_FULFILLMENT": "postgres://bootstrap_database_url/FULFILLMENT",
+        "BOOTSTRAP_DATABASE_URL_IDENTITY": "postgres://bootstrap_database_url/IDENTITY",
+        "BOOTSTRAP_DATABASE_URL_INVENTORY": "postgres://bootstrap_database_url/INVENTORY",
+        "BOOTSTRAP_DATABASE_URL_MARKETPLACE": "postgres://bootstrap_database_url/MARKETPLACE",
+        "BOOTSTRAP_DATABASE_URL_NOTIFICATIONS": "postgres://bootstrap_database_url/NOTIFICATIONS",
+        "BOOTSTRAP_DATABASE_URL_ORDERING": "postgres://bootstrap_database_url/ORDERING",
+        "BOOTSTRAP_DATABASE_URL_PAYMENTS": "postgres://bootstrap_database_url/PAYMENTS",
+        "BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS": "postgres://bootstrap_database_url/PLATFORM_OPERATIONS",
+        "BOOTSTRAP_DATABASE_URL_PRICING": "postgres://bootstrap_database_url/PRICING",
+        "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE": "postgres://bootstrap_database_url/PUBLIC_PRESENCE",
+        "BOOTSTRAP_DATABASE_URL_SETTLEMENT": "postgres://bootstrap_database_url/SETTLEMENT",
+        "WORKER_LISTENER_DATABASE_URL_AUTH": "postgres://worker_listener_database_url/AUTH",
+        "WORKER_LISTENER_DATABASE_URL_AUTHENTICITY": "postgres://worker_listener_database_url/AUTHENTICITY",
+        "WORKER_LISTENER_DATABASE_URL_CATALOG": "postgres://worker_listener_database_url/CATALOG",
+        "WORKER_LISTENER_DATABASE_URL_CHANNELS": "postgres://worker_listener_database_url/CHANNELS",
+        "WORKER_LISTENER_DATABASE_URL_CHECKOUT": "postgres://worker_listener_database_url/CHECKOUT",
+        "WORKER_LISTENER_DATABASE_URL_COLLECTIONS": "postgres://worker_listener_database_url/COLLECTIONS",
+        "WORKER_LISTENER_DATABASE_URL_COMMERCIAL_TERMS": "postgres://worker_listener_database_url/COMMERCIAL_TERMS",
+        "WORKER_LISTENER_DATABASE_URL_CUSTOMER_FEEDBACK": "postgres://worker_listener_database_url/CUSTOMER_FEEDBACK",
+        "WORKER_LISTENER_DATABASE_URL_DISCOVERY": "postgres://worker_listener_database_url/DISCOVERY",
+        "WORKER_LISTENER_DATABASE_URL_FULFILLMENT": "postgres://worker_listener_database_url/FULFILLMENT",
+        "WORKER_LISTENER_DATABASE_URL_IDENTITY": "postgres://worker_listener_database_url/IDENTITY",
+        "WORKER_LISTENER_DATABASE_URL_INVENTORY": "postgres://worker_listener_database_url/INVENTORY",
+        "WORKER_LISTENER_DATABASE_URL_MARKETPLACE": "postgres://worker_listener_database_url/MARKETPLACE",
+        "WORKER_LISTENER_DATABASE_URL_NOTIFICATIONS": "postgres://worker_listener_database_url/NOTIFICATIONS",
+        "WORKER_LISTENER_DATABASE_URL_ORDERING": "postgres://worker_listener_database_url/ORDERING",
+        "WORKER_LISTENER_DATABASE_URL_PAYMENTS": "postgres://worker_listener_database_url/PAYMENTS",
+        "WORKER_LISTENER_DATABASE_URL_PLATFORM_OPERATIONS": "postgres://worker_listener_database_url/PLATFORM_OPERATIONS",
+        "WORKER_LISTENER_DATABASE_URL_PRICING": "postgres://worker_listener_database_url/PRICING",
+        "WORKER_LISTENER_DATABASE_URL_PUBLIC_PRESENCE": "postgres://worker_listener_database_url/PUBLIC_PRESENCE",
+        "WORKER_LISTENER_DATABASE_URL_SETTLEMENT": "postgres://worker_listener_database_url/SETTLEMENT"
+      },
+      "changes": {
+        "databases.contexts.auth": "postgres://database_url/AUTH",
+        "databases.contexts.authenticity": "postgres://database_url/AUTHENTICITY",
+        "databases.contexts.catalog": "postgres://database_url/CATALOG",
+        "databases.contexts.channels": "postgres://database_url/CHANNELS",
+        "databases.contexts.checkout": "postgres://database_url/CHECKOUT",
+        "databases.contexts.collections": "postgres://database_url/COLLECTIONS",
+        "databases.contexts.commercial-terms": "postgres://database_url/COMMERCIAL_TERMS",
+        "databases.contexts.customer-feedback": "postgres://database_url/CUSTOMER_FEEDBACK",
+        "databases.contexts.discovery": "postgres://database_url/DISCOVERY",
+        "databases.contexts.fulfillment": "postgres://database_url/FULFILLMENT",
+        "databases.contexts.identity": "postgres://database_url/IDENTITY",
+        "databases.contexts.inventory": "postgres://database_url/INVENTORY",
+        "databases.contexts.marketplace": "postgres://database_url/MARKETPLACE",
+        "databases.contexts.notifications": "postgres://database_url/NOTIFICATIONS",
+        "databases.contexts.ordering": "postgres://database_url/ORDERING",
+        "databases.contexts.payments": "postgres://database_url/PAYMENTS",
+        "databases.contexts.platform-operations": "postgres://database_url/PLATFORM_OPERATIONS",
+        "databases.contexts.pricing": "postgres://database_url/PRICING",
+        "databases.contexts.public-presence": "postgres://database_url/PUBLIC_PRESENCE",
+        "databases.contexts.settlement": "postgres://database_url/SETTLEMENT",
+        "databases.control": "postgres://control/all",
+        "databases.direct.auth": "postgres://bootstrap_database_url/AUTH",
+        "databases.direct.authenticity": "postgres://bootstrap_database_url/AUTHENTICITY",
+        "databases.direct.catalog": "postgres://bootstrap_database_url/CATALOG",
+        "databases.direct.channels": "postgres://bootstrap_database_url/CHANNELS",
+        "databases.direct.checkout": "postgres://bootstrap_database_url/CHECKOUT",
+        "databases.direct.collections": "postgres://bootstrap_database_url/COLLECTIONS",
+        "databases.direct.commercial-terms": "postgres://bootstrap_database_url/COMMERCIAL_TERMS",
+        "databases.direct.customer-feedback": "postgres://bootstrap_database_url/CUSTOMER_FEEDBACK",
+        "databases.direct.discovery": "postgres://bootstrap_database_url/DISCOVERY",
+        "databases.direct.fulfillment": "postgres://bootstrap_database_url/FULFILLMENT",
+        "databases.direct.identity": "postgres://bootstrap_database_url/IDENTITY",
+        "databases.direct.inventory": "postgres://bootstrap_database_url/INVENTORY",
+        "databases.direct.marketplace": "postgres://bootstrap_database_url/MARKETPLACE",
+        "databases.direct.notifications": "postgres://bootstrap_database_url/NOTIFICATIONS",
+        "databases.direct.ordering": "postgres://bootstrap_database_url/ORDERING",
+        "databases.direct.payments": "postgres://bootstrap_database_url/PAYMENTS",
+        "databases.direct.platform-operations": "postgres://bootstrap_database_url/PLATFORM_OPERATIONS",
+        "databases.direct.pricing": "postgres://bootstrap_database_url/PRICING",
+        "databases.direct.public-presence": "postgres://bootstrap_database_url/PUBLIC_PRESENCE",
+        "databases.direct.settlement": "postgres://bootstrap_database_url/SETTLEMENT",
+        "databases.directControl": "postgres://control/direct",
+        "databases.listeners.auth": "postgres://worker_listener_database_url/AUTH",
+        "databases.listeners.authenticity": "postgres://worker_listener_database_url/AUTHENTICITY",
+        "databases.listeners.catalog": "postgres://worker_listener_database_url/CATALOG",
+        "databases.listeners.channels": "postgres://worker_listener_database_url/CHANNELS",
+        "databases.listeners.checkout": "postgres://worker_listener_database_url/CHECKOUT",
+        "databases.listeners.collections": "postgres://worker_listener_database_url/COLLECTIONS",
+        "databases.listeners.commercial-terms": "postgres://worker_listener_database_url/COMMERCIAL_TERMS",
+        "databases.listeners.customer-feedback": "postgres://worker_listener_database_url/CUSTOMER_FEEDBACK",
+        "databases.listeners.discovery": "postgres://worker_listener_database_url/DISCOVERY",
+        "databases.listeners.fulfillment": "postgres://worker_listener_database_url/FULFILLMENT",
+        "databases.listeners.identity": "postgres://worker_listener_database_url/IDENTITY",
+        "databases.listeners.inventory": "postgres://worker_listener_database_url/INVENTORY",
+        "databases.listeners.marketplace": "postgres://worker_listener_database_url/MARKETPLACE",
+        "databases.listeners.notifications": "postgres://worker_listener_database_url/NOTIFICATIONS",
+        "databases.listeners.ordering": "postgres://worker_listener_database_url/ORDERING",
+        "databases.listeners.payments": "postgres://worker_listener_database_url/PAYMENTS",
+        "databases.listeners.platform-operations": "postgres://worker_listener_database_url/PLATFORM_OPERATIONS",
+        "databases.listeners.pricing": "postgres://worker_listener_database_url/PRICING",
+        "databases.listeners.public-presence": "postgres://worker_listener_database_url/PUBLIC_PRESENCE",
+        "databases.listeners.settlement": "postgres://worker_listener_database_url/SETTLEMENT",
+        "databases.shared": null,
+        "databases.signals": "postgres://signals/all"
+      }
+    },
+    {
+      "name": "a landing worker",
+      "env": {
+        "PLATFORM_CONTROL_DATABASE_URL": "postgres://control/all",
+        "CHASE_SETS_RUNTIME_PROFILE": "landing",
+        "DATABASE_URL_AUTH": "postgres://database_url/AUTH",
+        "DATABASE_URL_AUTHENTICITY": "postgres://database_url/AUTHENTICITY",
+        "DATABASE_URL_CATALOG": "postgres://database_url/CATALOG",
+        "DATABASE_URL_CHANNELS": "postgres://database_url/CHANNELS",
+        "DATABASE_URL_CHECKOUT": "postgres://database_url/CHECKOUT",
+        "DATABASE_URL_COLLECTIONS": "postgres://database_url/COLLECTIONS",
+        "DATABASE_URL_COMMERCIAL_TERMS": "postgres://database_url/COMMERCIAL_TERMS",
+        "DATABASE_URL_CUSTOMER_FEEDBACK": "postgres://database_url/CUSTOMER_FEEDBACK",
+        "DATABASE_URL_DISCOVERY": "postgres://database_url/DISCOVERY",
+        "DATABASE_URL_FULFILLMENT": "postgres://database_url/FULFILLMENT",
+        "DATABASE_URL_IDENTITY": "postgres://database_url/IDENTITY",
+        "DATABASE_URL_INVENTORY": "postgres://database_url/INVENTORY",
+        "DATABASE_URL_MARKETPLACE": "postgres://database_url/MARKETPLACE",
+        "DATABASE_URL_NOTIFICATIONS": "postgres://database_url/NOTIFICATIONS",
+        "DATABASE_URL_ORDERING": "postgres://database_url/ORDERING",
+        "DATABASE_URL_PAYMENTS": "postgres://database_url/PAYMENTS",
+        "DATABASE_URL_PLATFORM_OPERATIONS": "postgres://database_url/PLATFORM_OPERATIONS",
+        "DATABASE_URL_PRICING": "postgres://database_url/PRICING",
+        "DATABASE_URL_PUBLIC_PRESENCE": "postgres://database_url/PUBLIC_PRESENCE",
+        "DATABASE_URL_SETTLEMENT": "postgres://database_url/SETTLEMENT",
+        "WORKER_LISTENER_DATABASE_URL_AUTH": "postgres://worker_listener_database_url/AUTH",
+        "WORKER_LISTENER_DATABASE_URL_AUTHENTICITY": "postgres://worker_listener_database_url/AUTHENTICITY",
+        "WORKER_LISTENER_DATABASE_URL_CATALOG": "postgres://worker_listener_database_url/CATALOG",
+        "WORKER_LISTENER_DATABASE_URL_CHANNELS": "postgres://worker_listener_database_url/CHANNELS",
+        "WORKER_LISTENER_DATABASE_URL_CHECKOUT": "postgres://worker_listener_database_url/CHECKOUT",
+        "WORKER_LISTENER_DATABASE_URL_COLLECTIONS": "postgres://worker_listener_database_url/COLLECTIONS",
+        "WORKER_LISTENER_DATABASE_URL_COMMERCIAL_TERMS": "postgres://worker_listener_database_url/COMMERCIAL_TERMS",
+        "WORKER_LISTENER_DATABASE_URL_CUSTOMER_FEEDBACK": "postgres://worker_listener_database_url/CUSTOMER_FEEDBACK",
+        "WORKER_LISTENER_DATABASE_URL_DISCOVERY": "postgres://worker_listener_database_url/DISCOVERY",
+        "WORKER_LISTENER_DATABASE_URL_FULFILLMENT": "postgres://worker_listener_database_url/FULFILLMENT",
+        "WORKER_LISTENER_DATABASE_URL_IDENTITY": "postgres://worker_listener_database_url/IDENTITY",
+        "WORKER_LISTENER_DATABASE_URL_INVENTORY": "postgres://worker_listener_database_url/INVENTORY",
+        "WORKER_LISTENER_DATABASE_URL_MARKETPLACE": "postgres://worker_listener_database_url/MARKETPLACE",
+        "WORKER_LISTENER_DATABASE_URL_NOTIFICATIONS": "postgres://worker_listener_database_url/NOTIFICATIONS",
+        "WORKER_LISTENER_DATABASE_URL_ORDERING": "postgres://worker_listener_database_url/ORDERING",
+        "WORKER_LISTENER_DATABASE_URL_PAYMENTS": "postgres://worker_listener_database_url/PAYMENTS",
+        "WORKER_LISTENER_DATABASE_URL_PLATFORM_OPERATIONS": "postgres://worker_listener_database_url/PLATFORM_OPERATIONS",
+        "WORKER_LISTENER_DATABASE_URL_PRICING": "postgres://worker_listener_database_url/PRICING",
+        "WORKER_LISTENER_DATABASE_URL_PUBLIC_PRESENCE": "postgres://worker_listener_database_url/PUBLIC_PRESENCE",
+        "WORKER_LISTENER_DATABASE_URL_SETTLEMENT": "postgres://worker_listener_database_url/SETTLEMENT"
+      },
+      "changes": {
+        "databases.contexts.auth": "postgres://database_url/AUTH",
+        "databases.contexts.catalog": "postgres://database_url/CATALOG",
+        "databases.contexts.fulfillment": "postgres://database_url/FULFILLMENT",
+        "databases.contexts.identity": "postgres://database_url/IDENTITY",
+        "databases.contexts.marketplace": "postgres://database_url/MARKETPLACE",
+        "databases.contexts.ordering": "postgres://database_url/ORDERING",
+        "databases.contexts.platform-operations": "postgres://database_url/PLATFORM_OPERATIONS",
+        "databases.contexts.public-presence": "postgres://database_url/PUBLIC_PRESENCE",
+        "databases.control": "postgres://control/all",
+        "databases.listeners.auth": "postgres://worker_listener_database_url/AUTH",
+        "databases.listeners.catalog": "postgres://worker_listener_database_url/CATALOG",
+        "databases.listeners.fulfillment": "postgres://worker_listener_database_url/FULFILLMENT",
+        "databases.listeners.identity": "postgres://worker_listener_database_url/IDENTITY",
+        "databases.listeners.marketplace": "postgres://worker_listener_database_url/MARKETPLACE",
+        "databases.listeners.ordering": "postgres://worker_listener_database_url/ORDERING",
+        "databases.listeners.platform-operations": "postgres://worker_listener_database_url/PLATFORM_OPERATIONS",
+        "databases.listeners.public-presence": "postgres://worker_listener_database_url/PUBLIC_PRESENCE",
+        "databases.shared": null,
+        "profile": "landing"
+      }
+    },
+    {
+      "name": "a landing worker in production",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_ASSET_S3_BUCKET": "files",
+        "CATALOG_ASSET_S3_REGION": "nyc3",
+        "CATALOG_ASSET_PUBLIC_BASE_URL": "https://files.example",
+        "DEPLOYMENT_ENVIRONMENT": "production",
+        "CHASE_SETS_RUNTIME_PROFILE": "landing"
+      },
+      "changes": {
+        "catalogAssets.bucket": "files",
+        "catalogAssets.hasPathStyle": false,
+        "catalogAssets.publicBase": "https://files.example",
+        "catalogAssets.region": "nyc3",
+        "catalogAssets.root": null,
+        "deployment": "production",
+        "listingPhotos.bucket": "files",
+        "listingPhotos.hasPathStyle": false,
+        "listingPhotos.publicBase": "https://files.example",
+        "listingPhotos.region": "nyc3",
+        "listingPhotos.root": null,
+        "profile": "landing"
+      }
+    },
+    {
+      "name": "a proof worker",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CHASE_SETS_RUNTIME_PROFILE": "proof"
+      },
+      "changes": {
+        "profile": "proof"
+      }
+    },
+    {
+      "name": "another profile",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CHASE_SETS_RUNTIME_PROFILE": "Public"
+      },
+      "refusal": "CHASE_SETS_RUNTIME_PROFILE must be landing, proof, or public."
+    },
+    {
+      "name": "another environment",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "DEPLOYMENT_ENVIRONMENT": "prod"
+      },
+      "refusal": "DEPLOYMENT_ENVIRONMENT must be one of: production, staging, preview, test, dev, local, remote-dev."
+    },
+    {
+      "name": "an environment in capitals",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "DEPLOYMENT_ENVIRONMENT": " Preview "
+      },
+      "changes": {
+        "deployment": "preview"
+      }
+    },
+    {
+      "name": "remote development",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "DEPLOYMENT_ENVIRONMENT": "remote-dev"
+      },
+      "changes": {
+        "deployment": "remote-dev"
+      }
+    },
+    {
+      "name": "local development",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "DEPLOYMENT_ENVIRONMENT": "local"
+      },
+      "changes": {
+        "deployment": "local"
+      }
+    },
+    {
+      "name": "Node's test environment",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "NODE_ENV": "test"
+      },
+      "changes": {
+        "deployment": "test"
+      }
+    },
+    {
+      "name": "Node's production environment",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_ASSET_S3_BUCKET": "files",
+        "CATALOG_ASSET_S3_REGION": "nyc3",
+        "CATALOG_ASSET_PUBLIC_BASE_URL": "https://files.example",
+        "STRIPE_SECRET_KEY": "sk_live_a",
+        "STRIPE_PUBLISHABLE_KEY": "pk_live_a",
+        "STRIPE_WEBHOOK_SECRET": "a",
+        "STRIPE_CONNECT_WEBHOOK_SECRET": "b",
+        "EASYPOST_API_KEY": "c",
+        "NODE_ENV": "production"
+      },
+      "changes": {
+        "catalogAssets.bucket": "files",
+        "catalogAssets.hasPathStyle": false,
+        "catalogAssets.publicBase": "https://files.example",
+        "catalogAssets.region": "nyc3",
+        "catalogAssets.root": null,
+        "deployment": "production",
+        "listingPhotos.bucket": "files",
+        "listingPhotos.hasPathStyle": false,
+        "listingPhotos.publicBase": "https://files.example",
+        "listingPhotos.region": "nyc3",
+        "listingPhotos.root": null,
+        "postage.apiKey": "c",
+        "postage.mode": "test",
+        "stripe.payments.secretKey": "sk_live_a",
+        "stripe.payouts.secretKey": "sk_live_a"
+      }
+    },
+    {
+      "name": "wakes that are ignored",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "WORKER_WAKE_DISABLED_PROJECTIONS": " ordering:b, catalog:a:c,,ordering:b"
+      },
+      "changes": {
+        "wakesIgnoredFor": ["catalog:a:c", "ordering:b"]
+      }
+    },
+    {
+      "name": "an ignored wake without its context",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "WORKER_WAKE_DISABLED_PROJECTIONS": "ordering:b,:a"
+      },
+      "refusal": "WORKER_WAKE_DISABLED_PROJECTIONS entries must use the form <target-context>:<projection-name>."
+    },
+    {
+      "name": "an ignored wake without its name",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "WORKER_WAKE_DISABLED_PROJECTIONS": "ordering:"
+      },
+      "refusal": "WORKER_WAKE_DISABLED_PROJECTIONS entries must use the form <target-context>:<projection-name>."
+    },
+    {
+      "name": "people to tell",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CUSTOMER_FEEDBACK_ATTENTION_TEAM_RECIPIENT_USER_IDS": "usr_b, usr_a,usr_b"
+      },
+      "changes": {
+        "attentionRecipients": ["usr_a", "usr_b"]
+      }
+    },
+    {
+      "name": "somebody else to tell",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CUSTOMER_FEEDBACK_ATTENTION_TEAM_RECIPIENT_USER_IDS": "usr_b,acc_a"
+      },
+      "refusal": "CUSTOMER_FEEDBACK_ATTENTION_TEAM_RECIPIENT_USER_IDS entries must be stable user ids."
+    },
+    {
+      "name": "groups and jobs",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "WORKER_NATIVE_PROJECTION_GROUPS": "policy-pricing",
+        "WORKER_NATIVE_JOBS": "catalog.product-measure-sweep"
+      },
+      "changes": {
+        "groups": ["policy-pricing"],
+        "jobs": ["catalog.product-measure-sweep"]
+      }
+    },
+    {
+      "name": "a group twice",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "WORKER_NATIVE_PROJECTION_GROUPS": "policy-pricing, policy-pricing"
+      },
+      "refusal": "WORKER_NATIVE_PROJECTION_GROUPS must list registered native groups, each once."
+    },
+    {
+      "name": "a job twice",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "WORKER_NATIVE_JOBS": "catalog.product-measure-sweep,catalog.product-measure-sweep"
+      },
+      "refusal": "WORKER_NATIVE_JOBS must list registered native jobs, each once."
+    },
+    {
+      "name": "two turns",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "WORKER_NATIVE_IDLE_CHECK": "native",
+        "WORKER_NATIVE_SCHEDULER": "native",
+        "WORKER_NATIVE_TURNS": "small"
+      },
+      "changes": {
+        "turns": "small"
+      }
+    },
+    {
+      "name": "two long turns",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "WORKER_NATIVE_IDLE_CHECK": "native",
+        "WORKER_NATIVE_SCHEDULER": "native",
+        "WORKER_NATIVE_TURNS": "any"
+      },
+      "changes": {
+        "turns": "any"
+      }
+    },
+    {
+      "name": "other turns",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "WORKER_NATIVE_IDLE_CHECK": "native",
+        "WORKER_NATIVE_SCHEDULER": "native",
+        "WORKER_NATIVE_TURNS": "Small"
+      },
+      "refusal": "WORKER_NATIVE_TURNS must be one, small or any."
+    },
+    {
+      "name": "disputes from a time on",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "LOST_DISPUTE_CANCELLATION_FROM": " 2028-02-29T23:59:59.999Z "
+      },
+      "changes": {
+        "lostDisputeCancellationFrom": "2028-02-29T23:59:59.999Z"
+      }
+    },
+    {
+      "name": "disputes from a day",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "LOST_DISPUTE_CANCELLATION_FROM": "2027-01-15"
+      },
+      "refusal": "LOST_DISPUTE_CANCELLATION_FROM must be a UTC time such as 2027-01-15T00:00:00.000Z."
+    },
+    {
+      "name": "disputes from a day that is none",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "LOST_DISPUTE_CANCELLATION_FROM": "2027-02-29T00:00:00.000Z"
+      },
+      "refusal": "LOST_DISPUTE_CANCELLATION_FROM must be a UTC time such as 2027-01-15T00:00:00.000Z."
+    },
+    {
+      "name": "disputes from an hour that is none",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "LOST_DISPUTE_CANCELLATION_FROM": "2027-01-15T24:00:00.000Z"
+      },
+      "refusal": "LOST_DISPUTE_CANCELLATION_FROM must be a UTC time such as 2027-01-15T00:00:00.000Z."
+    },
+    {
+      "name": "a keyring",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CHANNELS_CREDENTIAL_KEYRING_JSON": "{keyring}"
+      },
+      "changes": {
+        "hasChannelKeyring": true
+      }
+    },
+    {
+      "name": "an empty keyring",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CHANNELS_CREDENTIAL_KEYRING_JSON": ""
+      },
+      "changes": {}
+    },
+    {
+      "name": "a binding for evidence",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "SUPPORT_EVIDENCE_CLEANUP_BINDING_JSON": "{}",
+        "CHASE_SETS_DEPLOYMENT_INSTANCE": "a",
+        "CHASE_SETS_IMPLEMENTATION_SHA": "b"
+      },
+      "changes": {
+        "evidence.binding": "{}",
+        "evidence.implementation": "b",
+        "evidence.instance": "a"
+      }
+    },
+    {
+      "name": "a wake cleanup each half second",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "WORK_SIGNAL_CLEANUP_INTERVAL_MS": "500"
+      },
+      "changes": {
+        "wakes.cleanup": 1000
+      }
+    },
+    {
+      "name": "Voyage",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "VOYAGE_API_KEY": "a",
+        "VOYAGE_EMBEDDING_MODEL": "voyage-5",
+        "DISCOVERY_SEARCH_EMBEDDINGS": "b",
+        "DISCOVERY_SEARCH_RESCUE": "c"
+      },
+      "changes": {
+        "voyage.apiKey": "a",
+        "voyage.embeds": true,
+        "voyage.model": "voyage-5",
+        "voyage.rescue": "c",
+        "voyage.rollout": "b"
+      }
+    },
+    {
+      "name": "Voyage, switched off",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "VOYAGE_API_KEY": "a",
+        "DISCOVERY_SEARCH_EMBEDDINGS": " Kill "
+      },
+      "changes": {
+        "voyage.apiKey": "a",
+        "voyage.rollout": "Kill"
+      }
+    },
+    {
+      "name": "Voyage without a key",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "DISCOVERY_SEARCH_EMBEDDINGS": "on"
+      },
+      "changes": {
+        "voyage.rollout": "on"
+      }
+    },
+    {
+      "name": "searching by other names: \"disabled\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "DISCOVERY_ALIAS_SEARCH": "disabled"
+      },
+      "changes": {
+        "decisions.searchesAliases": false
+      }
+    },
+    {
+      "name": "searching by other names: \"OFF\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "DISCOVERY_ALIAS_SEARCH": "OFF"
+      },
+      "changes": {
+        "decisions.searchesAliases": false
+      }
+    },
+    {
+      "name": "searching by other names: \" false \"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "DISCOVERY_ALIAS_SEARCH": " false "
+      },
+      "changes": {
+        "decisions.searchesAliases": false
+      }
+    },
+    {
+      "name": "searching by other names: \"0\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "DISCOVERY_ALIAS_SEARCH": "0"
+      },
+      "changes": {
+        "decisions.searchesAliases": false
+      }
+    },
+    {
+      "name": "searching by other names: \"kill\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "DISCOVERY_ALIAS_SEARCH": "kill"
+      },
+      "changes": {
+        "decisions.searchesAliases": false
+      }
+    },
+    {
+      "name": "searching by other names: \"no\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "DISCOVERY_ALIAS_SEARCH": "no"
+      },
+      "changes": {}
+    },
+    {
+      "name": "searching by other names: \"on\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "DISCOVERY_ALIAS_SEARCH": "on"
+      },
+      "changes": {}
+    },
+    {
+      "name": "searching by other names: \" \"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "DISCOVERY_ALIAS_SEARCH": " "
+      },
+      "changes": {}
+    },
+    {
+      "name": "listed by search engines: \"0\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CHASE_SETS_MARKETPLACE_INDEXING": "0"
+      },
+      "changes": {
+        "decisions.isIndexed": false
+      }
+    },
+    {
+      "name": "listed by search engines: \"FALSE\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CHASE_SETS_MARKETPLACE_INDEXING": "FALSE"
+      },
+      "changes": {
+        "decisions.isIndexed": false
+      }
+    },
+    {
+      "name": "listed by search engines: \" no \"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CHASE_SETS_MARKETPLACE_INDEXING": " no "
+      },
+      "changes": {
+        "decisions.isIndexed": false
+      }
+    },
+    {
+      "name": "listed by search engines: \"off\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CHASE_SETS_MARKETPLACE_INDEXING": "off"
+      },
+      "changes": {
+        "decisions.isIndexed": false
+      }
+    },
+    {
+      "name": "listed by search engines: \"disabled\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CHASE_SETS_MARKETPLACE_INDEXING": "disabled"
+      },
+      "changes": {}
+    },
+    {
+      "name": "listed by search engines: \" \"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CHASE_SETS_MARKETPLACE_INDEXING": " "
+      },
+      "changes": {}
+    },
+    {
+      "name": "added funds are kept: \"TRUE\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "SETTLEMENT_PREPAID_BALANCE_ENABLED": "TRUE"
+      },
+      "changes": {}
+    },
+    {
+      "name": "added funds are kept: \" true\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "SETTLEMENT_PREPAID_BALANCE_ENABLED": " true"
+      },
+      "changes": {}
+    },
+    {
+      "name": "added funds are kept: \"1\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "SETTLEMENT_PREPAID_BALANCE_ENABLED": "1"
+      },
+      "changes": {}
+    },
+    {
+      "name": "added funds are kept: \"yes\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "SETTLEMENT_PREPAID_BALANCE_ENABLED": "yes"
+      },
+      "changes": {}
+    },
+    {
+      "name": "contexts that announce: \"*\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": "*"
+      },
+      "changes": {}
+    },
+    {
+      "name": "contexts that announce: \" * \"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": " * "
+      },
+      "changes": {}
+    },
+    {
+      "name": "contexts that announce: \"catalog, ordering,,catalog\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": "catalog, ordering,,catalog"
+      },
+      "changes": {
+        "decisions.announced": ["catalog", "ordering"]
+      }
+    },
+    {
+      "name": "contexts that announce: \"*,catalog\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": "*,catalog"
+      },
+      "changes": {
+        "decisions.announced": ["catalog"]
+      }
+    },
+    {
+      "name": "contexts that announce: \"auth,search\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": "auth,search"
+      },
+      "changes": {
+        "decisions.announced": []
+      }
+    },
+    {
+      "name": "contexts that announce: \",\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": ","
+      },
+      "changes": {
+        "decisions.announced": []
+      }
+    },
+    {
+      "name": "contexts that announce: \" \"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": " "
+      },
+      "changes": {}
+    },
+    {
+      "name": "announcing at all: \" ON \"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED": " ON "
+      },
+      "changes": {}
+    },
+    {
+      "name": "announcing at all: \"0\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED": "0"
+      },
+      "changes": {
+        "decisions.announced": []
+      }
+    },
+    {
+      "name": "announcing at all: \"enabled\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED": "enabled"
+      },
+      "changes": {
+        "decisions.announced": []
+      }
+    },
+    {
+      "name": "announcing at all: \" \"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED": " "
+      },
+      "changes": {}
+    },
+    {
+      "name": "Stripe for tests",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "STRIPE_SECRET_KEY": "sk_test_a",
+        "STRIPE_PUBLISHABLE_KEY": "pk_test_a",
+        "STRIPE_WEBHOOK_SECRET": "a",
+        "STRIPE_API_BASE_URL": "http://localhost:1"
+      },
+      "changes": {
+        "stripe.payments.apiBase": "http://localhost:1",
+        "stripe.payments.secretKey": "sk_test_a",
+        "stripe.payouts.apiBase": "http://localhost:1",
+        "stripe.payouts.secretKey": "sk_test_a"
+      }
+    },
+    {
+      "name": "Stripe with a secret for each",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "STRIPE_SECRET_KEY": "sk_test_a",
+        "STRIPE_PUBLISHABLE_KEY": "pk_test_a",
+        "STRIPE_WEBHOOK_SECRET": "a",
+        "STRIPE_CONNECT_WEBHOOK_SECRET": "b"
+      },
+      "changes": {
+        "stripe.payments.secretKey": "sk_test_a",
+        "stripe.payouts.secretKey": "sk_test_a"
+      }
+    },
+    {
+      "name": "Stripe for payouts only",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "STRIPE_SECRET_KEY": "sk_test_a",
+        "STRIPE_PUBLISHABLE_KEY": "pk_test_a",
+        "STRIPE_CONNECT_WEBHOOK_SECRET": "b"
+      },
+      "changes": {
+        "stripe.payouts.secretKey": "sk_test_a"
+      }
+    },
+    {
+      "name": "Stripe without a public key",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "STRIPE_SECRET_KEY": "sk_test_a",
+        "STRIPE_WEBHOOK_SECRET": "a"
+      },
+      "changes": {
+        "stripe.payouts.secretKey": "sk_test_a"
+      }
+    },
+    {
+      "name": "Stripe with a restricted key",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "STRIPE_SECRET_KEY": "rk_test_a",
+        "STRIPE_PUBLISHABLE_KEY": "pk_test_a",
+        "STRIPE_WEBHOOK_SECRET": "a"
+      },
+      "changes": {
+        "stripe.payments.secretKey": "rk_test_a",
+        "stripe.payouts.secretKey": "rk_test_a"
+      }
+    },
+    {
+      "name": "Stripe's other accounts API",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "STRIPE_CONNECT_ACCOUNTS_API": "v2"
+      },
+      "changes": {}
+    },
+    {
+      "name": "an accounts API Stripe has not",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "STRIPE_CONNECT_ACCOUNTS_API": "v3"
+      },
+      "refusal": "STRIPE_CONNECT_ACCOUNTS_API must be one of: v1, v2."
+    },
+    {
+      "name": "Stripe on staging without its own secret",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "STRIPE_SECRET_KEY": "sk_test_a",
+        "STRIPE_PUBLISHABLE_KEY": "pk_test_a",
+        "DEPLOYMENT_ENVIRONMENT": "staging",
+        "STRIPE_WEBHOOK_SECRET": "a"
+      },
+      "refusal": "STRIPE_CONNECT_WEBHOOK_SECRET is required when DEPLOYMENT_ENVIRONMENT=staging; staging must use a distinct Connect webhook secret."
+    },
+    {
+      "name": "a secret key that is none",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "STRIPE_SECRET_KEY": "pk_test_a",
+        "STRIPE_PUBLISHABLE_KEY": "pk_test_a"
+      },
+      "refusal": "STRIPE_SECRET_KEY was refused by Stripe key classification (reason=stripe-secret-key-unrecognized, serverKeyMode=unknown, serverKeyClass=unknown, publishableKeyMode=test, deploymentEnvironment=dev)."
+    },
+    {
+      "name": "a public key that is none",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "STRIPE_SECRET_KEY": "sk_test_a",
+        "STRIPE_PUBLISHABLE_KEY": "rk_test_a"
+      },
+      "refusal": "STRIPE_PUBLISHABLE_KEY was refused by Stripe key classification (reason=stripe-publishable-key-unrecognized, serverKeyMode=test, serverKeyClass=standard, publishableKeyMode=unknown, deploymentEnvironment=dev)."
+    },
+    {
+      "name": "a live public key beside a test key",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "STRIPE_SECRET_KEY": "sk_test_a",
+        "STRIPE_PUBLISHABLE_KEY": "pk_live_a"
+      },
+      "refusal": "STRIPE_PUBLISHABLE_KEY was refused by Stripe key classification (reason=stripe-key-mode-mismatch, serverKeyMode=test, serverKeyClass=standard, publishableKeyMode=live, deploymentEnvironment=dev)."
+    },
+    {
+      "name": "live keys in development",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "STRIPE_SECRET_KEY": "sk_live_a",
+        "STRIPE_PUBLISHABLE_KEY": "pk_live_a"
+      },
+      "refusal": "STRIPE_SECRET_KEY was refused by Stripe key classification (reason=stripe-live-key-outside-production, serverKeyMode=live, serverKeyClass=standard, publishableKeyMode=live, deploymentEnvironment=dev)."
+    },
+    {
+      "name": "a live public key in development",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "STRIPE_PUBLISHABLE_KEY": "pk_live_a"
+      },
+      "refusal": "STRIPE_PUBLISHABLE_KEY was refused by Stripe key classification (reason=stripe-live-key-outside-production, serverKeyMode=absent, serverKeyClass=absent, publishableKeyMode=live, deploymentEnvironment=dev)."
+    },
+    {
+      "name": "test keys in production",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_ASSET_S3_BUCKET": "files",
+        "CATALOG_ASSET_S3_REGION": "nyc3",
+        "CATALOG_ASSET_PUBLIC_BASE_URL": "https://files.example",
+        "DEPLOYMENT_ENVIRONMENT": "production",
+        "STRIPE_SECRET_KEY": "sk_test_a",
+        "STRIPE_PUBLISHABLE_KEY": "pk_test_a",
+        "STRIPE_WEBHOOK_SECRET": "a",
+        "STRIPE_CONNECT_WEBHOOK_SECRET": "b",
+        "EASYPOST_API_KEY": "c"
+      },
+      "refusal": "STRIPE_SECRET_KEY was refused by Stripe key classification (reason=stripe-non-live-key-in-production, serverKeyMode=test, serverKeyClass=standard, publishableKeyMode=test, deploymentEnvironment=production)."
+    },
+    {
+      "name": "a restricted key in production",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_ASSET_S3_BUCKET": "files",
+        "CATALOG_ASSET_S3_REGION": "nyc3",
+        "CATALOG_ASSET_PUBLIC_BASE_URL": "https://files.example",
+        "DEPLOYMENT_ENVIRONMENT": "production",
+        "STRIPE_SECRET_KEY": "rk_live_a",
+        "STRIPE_PUBLISHABLE_KEY": "pk_live_a",
+        "STRIPE_WEBHOOK_SECRET": "a",
+        "STRIPE_CONNECT_WEBHOOK_SECRET": "b",
+        "EASYPOST_API_KEY": "c"
+      },
+      "refusal": "STRIPE_SECRET_KEY was refused by Stripe key classification (reason=stripe-restricted-key-in-production, serverKeyMode=live, serverKeyClass=restricted, publishableKeyMode=live, deploymentEnvironment=production)."
+    },
+    {
+      "name": "no Stripe in production",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_ASSET_S3_BUCKET": "files",
+        "CATALOG_ASSET_S3_REGION": "nyc3",
+        "CATALOG_ASSET_PUBLIC_BASE_URL": "https://files.example",
+        "DEPLOYMENT_ENVIRONMENT": "production",
+        "STRIPE_SECRET_KEY": "sk_live_a",
+        "STRIPE_PUBLISHABLE_KEY": "pk_live_a",
+        "STRIPE_WEBHOOK_SECRET": "a",
+        "EASYPOST_API_KEY": "c"
+      },
+      "refusal": "STRIPE_SECRET_KEY, STRIPE_PUBLISHABLE_KEY, STRIPE_WEBHOOK_SECRET, and STRIPE_CONNECT_WEBHOOK_SECRET are required for platform worker payment processing and money movement in production."
+    },
+    {
+      "name": "production",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_ASSET_S3_BUCKET": "files",
+        "CATALOG_ASSET_S3_REGION": "nyc3",
+        "CATALOG_ASSET_PUBLIC_BASE_URL": "https://files.example",
+        "DEPLOYMENT_ENVIRONMENT": "production",
+        "STRIPE_SECRET_KEY": "sk_live_a",
+        "STRIPE_PUBLISHABLE_KEY": "pk_live_a",
+        "STRIPE_WEBHOOK_SECRET": "a",
+        "STRIPE_CONNECT_WEBHOOK_SECRET": "b",
+        "EASYPOST_API_KEY": "c"
+      },
+      "changes": {
+        "catalogAssets.bucket": "files",
+        "catalogAssets.hasPathStyle": false,
+        "catalogAssets.publicBase": "https://files.example",
+        "catalogAssets.region": "nyc3",
+        "catalogAssets.root": null,
+        "deployment": "production",
+        "listingPhotos.bucket": "files",
+        "listingPhotos.hasPathStyle": false,
+        "listingPhotos.publicBase": "https://files.example",
+        "listingPhotos.region": "nyc3",
+        "listingPhotos.root": null,
+        "postage.apiKey": "c",
+        "postage.mode": "test",
+        "stripe.payments.secretKey": "sk_live_a",
+        "stripe.payouts.secretKey": "sk_live_a"
+      }
+    },
+    {
+      "name": "no labels in production",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_ASSET_S3_BUCKET": "files",
+        "CATALOG_ASSET_S3_REGION": "nyc3",
+        "CATALOG_ASSET_PUBLIC_BASE_URL": "https://files.example",
+        "DEPLOYMENT_ENVIRONMENT": "production",
+        "STRIPE_SECRET_KEY": "sk_live_a",
+        "STRIPE_PUBLISHABLE_KEY": "pk_live_a",
+        "STRIPE_WEBHOOK_SECRET": "a",
+        "STRIPE_CONNECT_WEBHOOK_SECRET": "b"
+      },
+      "refusal": "EASYPOST_API_KEY is required for platform worker postage label work in production."
+    },
+    {
+      "name": "labels",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "EASYPOST_API_KEY": "a",
+        "EASYPOST_MODE": "production",
+        "EASYPOST_API_BASE_URL": "http://localhost:2"
+      },
+      "changes": {
+        "postage.apiBase": "http://localhost:2",
+        "postage.apiKey": "a",
+        "postage.mode": "production"
+      }
+    },
+    {
+      "name": "labels in another mode",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "EASYPOST_API_KEY": "a",
+        "EASYPOST_MODE": "live"
+      },
+      "refusal": "EASYPOST_MODE must be one of: test, production."
+    },
+    {
+      "name": "email",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "NOTIFICATION_EMAIL_PROVIDER": "amazon-ses",
+        "SES_AWS_REGION": "us-east-1",
+        "SES_AWS_ACCESS_KEY_ID": "a",
+        "SES_AWS_SECRET_ACCESS_KEY": "b",
+        "SES_FROM_EMAIL": "hello@example.com",
+        "SES_CONFIGURATION_SET_NAME": "c",
+        "SES_SOURCE_ARN": "d"
+      },
+      "changes": {
+        "email.accessKeyId": "a",
+        "email.configurationSet": "c",
+        "email.from": "hello@example.com",
+        "email.region": "us-east-1",
+        "email.secretAccessKey": "b",
+        "email.sourceArn": "d"
+      }
+    },
+    {
+      "name": "email without a sender",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "NOTIFICATION_EMAIL_PROVIDER": "amazon-ses",
+        "SES_AWS_REGION": "us-east-1",
+        "SES_AWS_ACCESS_KEY_ID": "a",
+        "SES_AWS_SECRET_ACCESS_KEY": "b",
+        "SES_CONFIGURATION_SET_NAME": "c",
+        "SES_SOURCE_ARN": "d"
+      },
+      "refusal": "SES_AWS_REGION, SES_AWS_ACCESS_KEY_ID, SES_AWS_SECRET_ACCESS_KEY, SES_FROM_EMAIL, SES_CONFIGURATION_SET_NAME, and SES_SOURCE_ARN are required when NOTIFICATION_EMAIL_PROVIDER=amazon-ses."
+    },
+    {
+      "name": "email that is kept",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "NOTIFICATION_EMAIL_PROVIDER": "local-capture"
+      },
+      "changes": {
+        "email.file": "artifacts/notifications/local-email-capture.jsonl"
+      }
+    },
+    {
+      "name": "email that is kept elsewhere",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "NOTIFICATION_EMAIL_PROVIDER": "local-capture",
+        "LOCAL_EMAIL_CAPTURE_FILE": "mail.jsonl"
+      },
+      "changes": {
+        "email.file": "mail.jsonl"
+      }
+    },
+    {
+      "name": "email that is kept in production",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_ASSET_S3_BUCKET": "files",
+        "CATALOG_ASSET_S3_REGION": "nyc3",
+        "CATALOG_ASSET_PUBLIC_BASE_URL": "https://files.example",
+        "DEPLOYMENT_ENVIRONMENT": "production",
+        "STRIPE_SECRET_KEY": "sk_live_a",
+        "STRIPE_PUBLISHABLE_KEY": "pk_live_a",
+        "STRIPE_WEBHOOK_SECRET": "a",
+        "STRIPE_CONNECT_WEBHOOK_SECRET": "b",
+        "EASYPOST_API_KEY": "c",
+        "NOTIFICATION_EMAIL_PROVIDER": "local-capture"
+      },
+      "refusal": "NOTIFICATION_EMAIL_PROVIDER=local-capture is only allowed outside production."
+    },
+    {
+      "name": "email by somebody else",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "NOTIFICATION_EMAIL_PROVIDER": "smtp"
+      },
+      "refusal": "NOTIFICATION_EMAIL_PROVIDER must be one of: noop, amazon-ses, local-capture."
+    },
+    {
+      "name": "text messages",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "MOBILE_MESSAGING_PROVIDER": "twilio",
+        "TWILIO_ACCOUNT_SID": "a",
+        "TWILIO_AUTH_TOKEN": "b",
+        "TWILIO_MESSAGING_SERVICE_SID": "c"
+      },
+      "changes": {
+        "mobileMessaging": true
+      }
+    },
+    {
+      "name": "text messages without a token",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "MOBILE_MESSAGING_PROVIDER": "twilio",
+        "TWILIO_ACCOUNT_SID": "a",
+        "TWILIO_MESSAGING_SERVICE_SID": "c"
+      },
+      "refusal": "TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_MESSAGING_SERVICE_SID are required when MOBILE_MESSAGING_PROVIDER=twilio."
+    },
+    {
+      "name": "text messages by somebody else",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "MOBILE_MESSAGING_PROVIDER": "smtp"
+      },
+      "refusal": "MOBILE_MESSAGING_PROVIDER must be one of: noop, twilio."
+    },
+    {
+      "name": "folders",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_ASSET_LOCAL_ROOT": "a",
+        "PLATFORM_API_URL": "http://localhost:3/",
+        "MARKETPLACE_LISTING_PHOTO_LOCAL_ROOT": "b",
+        "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL": "http://localhost:4"
+      },
+      "changes": {
+        "catalogAssets.publicBase": "http://localhost:3/catalog-assets",
+        "catalogAssets.root": "a",
+        "listingPhotos.publicBase": "http://localhost:4",
+        "listingPhotos.root": "b"
+      }
+    },
+    {
+      "name": "folders in production",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_ASSET_S3_BUCKET": "files",
+        "CATALOG_ASSET_S3_REGION": "nyc3",
+        "CATALOG_ASSET_PUBLIC_BASE_URL": "https://files.example",
+        "DEPLOYMENT_ENVIRONMENT": "production",
+        "STRIPE_SECRET_KEY": "sk_live_a",
+        "STRIPE_PUBLISHABLE_KEY": "pk_live_a",
+        "STRIPE_WEBHOOK_SECRET": "a",
+        "STRIPE_CONNECT_WEBHOOK_SECRET": "b",
+        "EASYPOST_API_KEY": "c",
+        "CATALOG_ASSET_STORAGE_KIND": "filesystem"
+      },
+      "refusal": "CATALOG_ASSET_STORAGE_KIND=s3 is required for Catalog asset storage in production."
+    },
+    {
+      "name": "a folder for photos in production",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_ASSET_S3_BUCKET": "files",
+        "CATALOG_ASSET_S3_REGION": "nyc3",
+        "CATALOG_ASSET_PUBLIC_BASE_URL": "https://files.example",
+        "DEPLOYMENT_ENVIRONMENT": "production",
+        "STRIPE_SECRET_KEY": "sk_live_a",
+        "STRIPE_PUBLISHABLE_KEY": "pk_live_a",
+        "STRIPE_WEBHOOK_SECRET": "a",
+        "STRIPE_CONNECT_WEBHOOK_SECRET": "b",
+        "EASYPOST_API_KEY": "c",
+        "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND": "filesystem"
+      },
+      "refusal": "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND=s3 is required for Marketplace listing photo storage in production."
+    },
+    {
+      "name": "a bucket for photos in production",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_ASSET_S3_BUCKET": "files",
+        "CATALOG_ASSET_S3_REGION": "nyc3",
+        "CATALOG_ASSET_PUBLIC_BASE_URL": "https://files.example",
+        "DEPLOYMENT_ENVIRONMENT": "production",
+        "STRIPE_SECRET_KEY": "sk_live_a",
+        "STRIPE_PUBLISHABLE_KEY": "pk_live_a",
+        "STRIPE_WEBHOOK_SECRET": "a",
+        "STRIPE_CONNECT_WEBHOOK_SECRET": "b",
+        "EASYPOST_API_KEY": "c",
+        "MARKETPLACE_LISTING_PHOTO_S3_BUCKET": "photos",
+        "MARKETPLACE_LISTING_PHOTO_S3_REGION": "nyc3",
+        "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL": "https://files.example",
+        "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND": "s3"
+      },
+      "changes": {
+        "catalogAssets.bucket": "files",
+        "catalogAssets.hasPathStyle": false,
+        "catalogAssets.publicBase": "https://files.example",
+        "catalogAssets.region": "nyc3",
+        "catalogAssets.root": null,
+        "deployment": "production",
+        "listingPhotos.bucket": "photos",
+        "listingPhotos.hasPathStyle": false,
+        "listingPhotos.publicBase": "https://files.example",
+        "listingPhotos.region": "nyc3",
+        "listingPhotos.root": null,
+        "postage.apiKey": "c",
+        "postage.mode": "test",
+        "stripe.payments.secretKey": "sk_live_a",
+        "stripe.payouts.secretKey": "sk_live_a"
+      }
+    },
+    {
+      "name": "a bucket: CATALOG_ASSET",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_ASSET_STORAGE_KIND": "s3",
+        "CATALOG_ASSET_S3_BUCKET": "files",
+        "CATALOG_ASSET_S3_REGION": "nyc3",
+        "CATALOG_ASSET_PUBLIC_BASE_URL": "https://files.example",
+        "CATALOG_ASSET_S3_ENDPOINT": "https://nyc3.example",
+        "CATALOG_ASSET_S3_ACCESS_KEY_ID": "a",
+        "CATALOG_ASSET_S3_SECRET_ACCESS_KEY": "b",
+        "CATALOG_ASSET_S3_FORCE_PATH_STYLE": "on"
+      },
+      "changes": {
+        "catalogAssets.accessKeyId": "a",
+        "catalogAssets.bucket": "files",
+        "catalogAssets.endpoint": "https://nyc3.example",
+        "catalogAssets.hasPathStyle": true,
+        "catalogAssets.publicBase": "https://files.example",
+        "catalogAssets.region": "nyc3",
+        "catalogAssets.root": null,
+        "catalogAssets.secretAccessKey": "b"
+      }
+    },
+    {
+      "name": "a bucket without a place: CATALOG_ASSET",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_ASSET_STORAGE_KIND": "s3"
+      },
+      "refusal": "CATALOG_ASSET_S3_BUCKET, CATALOG_ASSET_S3_REGION, and CATALOG_ASSET_PUBLIC_BASE_URL are required when CATALOG_ASSET_STORAGE_KIND=s3."
+    },
+    {
+      "name": "half a key: CATALOG_ASSET",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_ASSET_STORAGE_KIND": "s3",
+        "CATALOG_ASSET_S3_BUCKET": "files",
+        "CATALOG_ASSET_S3_REGION": "nyc3",
+        "CATALOG_ASSET_PUBLIC_BASE_URL": "https://files.example",
+        "CATALOG_ASSET_S3_ACCESS_KEY_ID": "a"
+      },
+      "refusal": "CATALOG_ASSET_S3_ACCESS_KEY_ID and CATALOG_ASSET_S3_SECRET_ACCESS_KEY must be configured together."
+    },
+    {
+      "name": "a path style that is none: CATALOG_ASSET",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_ASSET_STORAGE_KIND": "s3",
+        "CATALOG_ASSET_S3_BUCKET": "files",
+        "CATALOG_ASSET_S3_REGION": "nyc3",
+        "CATALOG_ASSET_PUBLIC_BASE_URL": "https://files.example",
+        "CATALOG_ASSET_S3_FORCE_PATH_STYLE": "x"
+      },
+      "refusal": "CATALOG_ASSET_S3_FORCE_PATH_STYLE must be a boolean value: 1, true, yes, on, 0, false, no, off."
+    },
+    {
+      "name": "another store: CATALOG_ASSET",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_ASSET_STORAGE_KIND": "S3"
+      },
+      "refusal": "CATALOG_ASSET_STORAGE_KIND must be filesystem or s3."
+    },
+    {
+      "name": "a bucket: MARKETPLACE_LISTING_PHOTO",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND": "s3",
+        "MARKETPLACE_LISTING_PHOTO_S3_BUCKET": "files",
+        "MARKETPLACE_LISTING_PHOTO_S3_REGION": "nyc3",
+        "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL": "https://files.example",
+        "MARKETPLACE_LISTING_PHOTO_S3_ENDPOINT": "https://nyc3.example",
+        "MARKETPLACE_LISTING_PHOTO_S3_ACCESS_KEY_ID": "a",
+        "MARKETPLACE_LISTING_PHOTO_S3_SECRET_ACCESS_KEY": "b",
+        "MARKETPLACE_LISTING_PHOTO_S3_FORCE_PATH_STYLE": "on"
+      },
+      "changes": {
+        "listingPhotos.accessKeyId": "a",
+        "listingPhotos.bucket": "files",
+        "listingPhotos.endpoint": "https://nyc3.example",
+        "listingPhotos.hasPathStyle": true,
+        "listingPhotos.publicBase": "https://files.example",
+        "listingPhotos.region": "nyc3",
+        "listingPhotos.root": null,
+        "listingPhotos.secretAccessKey": "b"
+      }
+    },
+    {
+      "name": "a bucket without a place: MARKETPLACE_LISTING_PHOTO",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND": "s3"
+      },
+      "refusal": "MARKETPLACE_LISTING_PHOTO_S3_BUCKET, MARKETPLACE_LISTING_PHOTO_S3_REGION, and MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL are required when MARKETPLACE_LISTING_PHOTO_STORAGE_KIND=s3."
+    },
+    {
+      "name": "half a key: MARKETPLACE_LISTING_PHOTO",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND": "s3",
+        "MARKETPLACE_LISTING_PHOTO_S3_BUCKET": "files",
+        "MARKETPLACE_LISTING_PHOTO_S3_REGION": "nyc3",
+        "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL": "https://files.example",
+        "MARKETPLACE_LISTING_PHOTO_S3_ACCESS_KEY_ID": "a"
+      },
+      "refusal": "MARKETPLACE_LISTING_PHOTO_S3_ACCESS_KEY_ID and MARKETPLACE_LISTING_PHOTO_S3_SECRET_ACCESS_KEY must be configured together."
+    },
+    {
+      "name": "a path style that is none: MARKETPLACE_LISTING_PHOTO",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND": "s3",
+        "MARKETPLACE_LISTING_PHOTO_S3_BUCKET": "files",
+        "MARKETPLACE_LISTING_PHOTO_S3_REGION": "nyc3",
+        "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL": "https://files.example",
+        "MARKETPLACE_LISTING_PHOTO_S3_FORCE_PATH_STYLE": "x"
+      },
+      "refusal": "MARKETPLACE_LISTING_PHOTO_S3_FORCE_PATH_STYLE must be a boolean value: 1, true, yes, on, 0, false, no, off."
+    },
+    {
+      "name": "another store: MARKETPLACE_LISTING_PHOTO",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND": "S3"
+      },
+      "refusal": "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND must be filesystem or s3."
+    },
+    {
+      "name": "eBay's sandbox",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "EBAY_APPLICATION_CLIENT_ID": "a",
+        "EBAY_APPLICATION_CLIENT_SECRET": "SBX-b",
+        "EBAY_OAUTH_RUNAME": "c"
+      },
+      "changes": {
+        "ebay.clientId": "a",
+        "ebay.clientSecret": "SBX-b",
+        "ebay.isProduction": false,
+        "ebay.redirectName": "c"
+      }
+    },
+    {
+      "name": "eBay's sandbox with production's secret",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "EBAY_APPLICATION_CLIENT_ID": "a",
+        "EBAY_APPLICATION_CLIENT_SECRET": "PRD-b",
+        "EBAY_OAUTH_RUNAME": "c"
+      },
+      "changes": {}
+    },
+    {
+      "name": "eBay with a line break",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "EBAY_APPLICATION_CLIENT_ID": "a",
+        "EBAY_APPLICATION_CLIENT_SECRET": "SBX-b",
+        "EBAY_OAUTH_RUNAME": "a\nb"
+      },
+      "changes": {}
+    },
+    {
+      "name": "eBay with a long name",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "EBAY_APPLICATION_CLIENT_ID": "a",
+        "EBAY_APPLICATION_CLIENT_SECRET": "SBX-b",
+        "EBAY_OAUTH_RUNAME": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "changes": {}
+    },
+    {
+      "name": "eBay with a blank name",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "EBAY_APPLICATION_CLIENT_ID": "a",
+        "EBAY_APPLICATION_CLIENT_SECRET": "SBX-b",
+        "EBAY_OAUTH_RUNAME": "  "
+      },
+      "changes": {}
+    },
+    {
+      "name": "eBay in production, switched off",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_ASSET_S3_BUCKET": "files",
+        "CATALOG_ASSET_S3_REGION": "nyc3",
+        "CATALOG_ASSET_PUBLIC_BASE_URL": "https://files.example",
+        "DEPLOYMENT_ENVIRONMENT": "production",
+        "STRIPE_SECRET_KEY": "sk_live_a",
+        "STRIPE_PUBLISHABLE_KEY": "pk_live_a",
+        "STRIPE_WEBHOOK_SECRET": "a",
+        "STRIPE_CONNECT_WEBHOOK_SECRET": "b",
+        "EASYPOST_API_KEY": "c",
+        "EBAY_APPLICATION_CLIENT_ID": "a",
+        "EBAY_APPLICATION_CLIENT_SECRET": "SBX-b",
+        "EBAY_OAUTH_RUNAME": "c"
+      },
+      "changes": {
+        "catalogAssets.bucket": "files",
+        "catalogAssets.hasPathStyle": false,
+        "catalogAssets.publicBase": "https://files.example",
+        "catalogAssets.region": "nyc3",
+        "catalogAssets.root": null,
+        "deployment": "production",
+        "listingPhotos.bucket": "files",
+        "listingPhotos.hasPathStyle": false,
+        "listingPhotos.publicBase": "https://files.example",
+        "listingPhotos.region": "nyc3",
+        "listingPhotos.root": null,
+        "postage.apiKey": "c",
+        "postage.mode": "test",
+        "stripe.payments.secretKey": "sk_live_a",
+        "stripe.payouts.secretKey": "sk_live_a"
+      }
+    },
+    {
+      "name": "eBay in production",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_ASSET_S3_BUCKET": "files",
+        "CATALOG_ASSET_S3_REGION": "nyc3",
+        "CATALOG_ASSET_PUBLIC_BASE_URL": "https://files.example",
+        "DEPLOYMENT_ENVIRONMENT": "production",
+        "STRIPE_SECRET_KEY": "sk_live_a",
+        "STRIPE_PUBLISHABLE_KEY": "pk_live_a",
+        "STRIPE_WEBHOOK_SECRET": "a",
+        "STRIPE_CONNECT_WEBHOOK_SECRET": "b",
+        "EASYPOST_API_KEY": "c",
+        "EBAY_APPLICATION_CLIENT_ID": "a",
+        "EBAY_APPLICATION_CLIENT_SECRET": "PRD-b",
+        "EBAY_OAUTH_RUNAME": "c",
+        "EBAY_PRODUCTION_CONNECTION_ENABLED": "true"
+      },
+      "changes": {
+        "catalogAssets.bucket": "files",
+        "catalogAssets.hasPathStyle": false,
+        "catalogAssets.publicBase": "https://files.example",
+        "catalogAssets.region": "nyc3",
+        "catalogAssets.root": null,
+        "deployment": "production",
+        "ebay.clientId": "a",
+        "ebay.clientSecret": "PRD-b",
+        "ebay.isProduction": true,
+        "ebay.redirectName": "c",
+        "listingPhotos.bucket": "files",
+        "listingPhotos.hasPathStyle": false,
+        "listingPhotos.publicBase": "https://files.example",
+        "listingPhotos.region": "nyc3",
+        "listingPhotos.root": null,
+        "postage.apiKey": "c",
+        "postage.mode": "test",
+        "stripe.payments.secretKey": "sk_live_a",
+        "stripe.payouts.secretKey": "sk_live_a"
+      }
+    },
+    {
+      "name": "eBay in production with the sandbox's secret",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_ASSET_S3_BUCKET": "files",
+        "CATALOG_ASSET_S3_REGION": "nyc3",
+        "CATALOG_ASSET_PUBLIC_BASE_URL": "https://files.example",
+        "DEPLOYMENT_ENVIRONMENT": "production",
+        "STRIPE_SECRET_KEY": "sk_live_a",
+        "STRIPE_PUBLISHABLE_KEY": "pk_live_a",
+        "STRIPE_WEBHOOK_SECRET": "a",
+        "STRIPE_CONNECT_WEBHOOK_SECRET": "b",
+        "EASYPOST_API_KEY": "c",
+        "EBAY_APPLICATION_CLIENT_ID": "a",
+        "EBAY_APPLICATION_CLIENT_SECRET": "SBX-b",
+        "EBAY_OAUTH_RUNAME": "c",
+        "EBAY_PRODUCTION_CONNECTION_ENABLED": "true"
+      },
+      "refusal": "ebay_production_connection_configuration_invalid"
+    },
+    {
+      "name": "Google Merchant, dry",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "GOOGLE_MERCHANT_SYNC_ENABLED": "true",
+        "GOOGLE_MERCHANT_ACCOUNT_ID": "1",
+        "GOOGLE_MERCHANT_API_DATA_SOURCE_ID": "2",
+        "GOOGLE_MERCHANT_CREDENTIAL_SECRET_NAME": "GOOGLE_KEY"
+      },
+      "changes": {
+        "googleMerchant.account": "1",
+        "googleMerchant.country": "US",
+        "googleMerchant.credentialName": "GOOGLE_KEY",
+        "googleMerchant.isOn": true,
+        "googleMerchant.label": "US",
+        "googleMerchant.language": "en",
+        "googleMerchant.source": "2"
+      }
+    },
+    {
+      "name": "Google Merchant",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "GOOGLE_MERCHANT_SYNC_ENABLED": "true",
+        "GOOGLE_MERCHANT_ACCOUNT_ID": "1",
+        "GOOGLE_MERCHANT_API_DATA_SOURCE_ID": "2",
+        "GOOGLE_MERCHANT_CREDENTIAL_SECRET_NAME": "GOOGLE_KEY",
+        "GOOGLE_MERCHANT_DRY_RUN": "false",
+        "GOOGLE_MERCHANT_TARGET_COUNTRY": "CA",
+        "GOOGLE_MERCHANT_CONTENT_LANGUAGE": "fr-CA",
+        "GOOGLE_MERCHANT_FEED_LABEL": "a",
+        "GOOGLE_MERCHANT_PRODUCTION_SYNC_APPROVAL_REFERENCE": "record-17"
+      },
+      "changes": {
+        "googleMerchant.account": "1",
+        "googleMerchant.approval": "record-17",
+        "googleMerchant.country": "CA",
+        "googleMerchant.credentialName": "GOOGLE_KEY",
+        "googleMerchant.isDry": false,
+        "googleMerchant.isOn": true,
+        "googleMerchant.label": "a",
+        "googleMerchant.language": "fr-CA",
+        "googleMerchant.source": "2"
+      }
+    },
+    {
+      "name": "Google Merchant in a country alone",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "GOOGLE_MERCHANT_SYNC_ENABLED": "true",
+        "GOOGLE_MERCHANT_ACCOUNT_ID": "1",
+        "GOOGLE_MERCHANT_API_DATA_SOURCE_ID": "2",
+        "GOOGLE_MERCHANT_CREDENTIAL_SECRET_NAME": "GOOGLE_KEY",
+        "GOOGLE_MERCHANT_TARGET_COUNTRY": "CA"
+      },
+      "changes": {
+        "googleMerchant.account": "1",
+        "googleMerchant.country": "CA",
+        "googleMerchant.credentialName": "GOOGLE_KEY",
+        "googleMerchant.isOn": true,
+        "googleMerchant.label": "CA",
+        "googleMerchant.language": "en",
+        "googleMerchant.source": "2"
+      }
+    },
+    {
+      "name": "Google Merchant without an account",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "GOOGLE_MERCHANT_SYNC_ENABLED": "true",
+        "GOOGLE_MERCHANT_API_DATA_SOURCE_ID": "2"
+      },
+      "refusal": "GOOGLE_MERCHANT_ACCOUNT_ID, GOOGLE_MERCHANT_CREDENTIAL_SECRET_NAME are required when GOOGLE_MERCHANT_SYNC_ENABLED=true."
+    },
+    {
+      "name": "Google Merchant in no country",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "GOOGLE_MERCHANT_SYNC_ENABLED": "true",
+        "GOOGLE_MERCHANT_ACCOUNT_ID": "1",
+        "GOOGLE_MERCHANT_API_DATA_SOURCE_ID": "2",
+        "GOOGLE_MERCHANT_CREDENTIAL_SECRET_NAME": "GOOGLE_KEY",
+        "GOOGLE_MERCHANT_TARGET_COUNTRY": "usa"
+      },
+      "refusal": "GOOGLE_MERCHANT_TARGET_COUNTRY must be an ISO 3166-1 alpha-2 country code such as US."
+    },
+    {
+      "name": "Google Merchant in no language",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "GOOGLE_MERCHANT_SYNC_ENABLED": "true",
+        "GOOGLE_MERCHANT_ACCOUNT_ID": "1",
+        "GOOGLE_MERCHANT_API_DATA_SOURCE_ID": "2",
+        "GOOGLE_MERCHANT_CREDENTIAL_SECRET_NAME": "GOOGLE_KEY",
+        "GOOGLE_MERCHANT_CONTENT_LANGUAGE": "en-us"
+      },
+      "refusal": "GOOGLE_MERCHANT_CONTENT_LANGUAGE must be a language code such as en or en-US."
+    },
+    {
+      "name": "Google Merchant without an approval",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "GOOGLE_MERCHANT_SYNC_ENABLED": "true",
+        "GOOGLE_MERCHANT_ACCOUNT_ID": "1",
+        "GOOGLE_MERCHANT_API_DATA_SOURCE_ID": "2",
+        "GOOGLE_MERCHANT_CREDENTIAL_SECRET_NAME": "GOOGLE_KEY",
+        "GOOGLE_MERCHANT_DRY_RUN": "false"
+      },
+      "refusal": "GOOGLE_MERCHANT_PRODUCTION_SYNC_APPROVAL_REFERENCE is required when GOOGLE_MERCHANT_DRY_RUN=false. Run `pnpm run ops google-shopping:launch-readiness-evidence -- --expected-mode live` and record the passing evidence reference before enabling live Merchant writes."
+    },
+    {
+      "name": "Google Merchant with a placeholder",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "GOOGLE_MERCHANT_SYNC_ENABLED": "true",
+        "GOOGLE_MERCHANT_ACCOUNT_ID": "1",
+        "GOOGLE_MERCHANT_API_DATA_SOURCE_ID": "2",
+        "GOOGLE_MERCHANT_CREDENTIAL_SECRET_NAME": "GOOGLE_KEY",
+        "GOOGLE_MERCHANT_PRODUCTION_SYNC_APPROVAL_REFERENCE": "PlaceHolder"
+      },
+      "refusal": "GOOGLE_MERCHANT_PRODUCTION_SYNC_APPROVAL_REFERENCE must point to a real external evidence record, not a placeholder."
+    },
+    {
+      "name": "Google Merchant with a short approval",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "GOOGLE_MERCHANT_SYNC_ENABLED": "true",
+        "GOOGLE_MERCHANT_ACCOUNT_ID": "1",
+        "GOOGLE_MERCHANT_API_DATA_SOURCE_ID": "2",
+        "GOOGLE_MERCHANT_CREDENTIAL_SECRET_NAME": "GOOGLE_KEY",
+        "GOOGLE_MERCHANT_PRODUCTION_SYNC_APPROVAL_REFERENCE": "abc12"
+      },
+      "refusal": "GOOGLE_MERCHANT_PRODUCTION_SYNC_APPROVAL_REFERENCE must point to a real external evidence record, not a placeholder."
+    },
+    {
+      "name": "deployed: production",
+      "env": {
+        "CHASE_SETS_DEPLOYMENT_INSTANCE": "",
+        "CHASE_SETS_IMPLEMENTATION_SHA": "",
+        "SUPPORT_EVIDENCE_CLEANUP_BINDING_JSON": "",
+        "BOOTSTRAP_DATABASE_URL_SETTLEMENT": "postgres://production/BOOTSTRAP_DATABASE_URL_SETTLEMENT",
+        "CATALOG_ASSET_PUBLIC_BASE_URL": "production CATALOG_ASSET_PUBLIC_BASE_URL",
+        "CATALOG_ASSET_S3_ACCESS_KEY_ID": "production CATALOG_ASSET_S3_ACCESS_KEY_ID",
+        "CATALOG_ASSET_S3_BUCKET": "production CATALOG_ASSET_S3_BUCKET",
+        "CATALOG_ASSET_S3_ENDPOINT": "https://nyc3.digitaloceanspaces.com",
+        "CATALOG_ASSET_S3_REGION": "nyc3",
+        "CATALOG_ASSET_S3_SECRET_ACCESS_KEY": "production CATALOG_ASSET_S3_SECRET_ACCESS_KEY",
+        "CATALOG_ASSET_STORAGE_KIND": "s3",
+        "CATALOG_AUTHORING_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "1",
+        "CATALOG_AUTHORING_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
+        "CHASE_SETS_MARKETPLACE_INDEXING": "false",
+        "CHASE_SETS_RUNTIME_PROFILE": "public",
+        "DATABASE_POOL_CONNECTION_TIMEOUT_MS": "10000",
+        "DATABASE_POOL_IDLE_TIMEOUT_MS": "5000",
+        "DATABASE_POOL_MAX": "11",
+        "DATABASE_URL_AUTH": "postgres://production/DATABASE_URL_AUTH",
+        "DATABASE_URL_AUTHENTICITY": "postgres://production/DATABASE_URL_AUTHENTICITY",
+        "DATABASE_URL_CATALOG": "postgres://production/DATABASE_URL_CATALOG",
+        "CHANNELS_CREDENTIAL_KEYRING_JSON": "{keyring}",
+        "DATABASE_URL_CHANNELS": "postgres://production/DATABASE_URL_CHANNELS",
+        "DATABASE_URL_CHECKOUT": "postgres://production/DATABASE_URL_CHECKOUT",
+        "DATABASE_URL_COLLECTIONS": "postgres://production/DATABASE_URL_COLLECTIONS",
+        "DATABASE_URL_COMMERCIAL_TERMS": "postgres://production/DATABASE_URL_COMMERCIAL_TERMS",
+        "DATABASE_URL_CUSTOMER_FEEDBACK": "postgres://production/DATABASE_URL_CUSTOMER_FEEDBACK",
+        "DATABASE_URL_DISCOVERY": "postgres://production/DATABASE_URL_DISCOVERY",
+        "DATABASE_URL_FULFILLMENT": "postgres://production/DATABASE_URL_FULFILLMENT",
+        "DATABASE_URL_IDENTITY": "postgres://production/DATABASE_URL_IDENTITY",
+        "DATABASE_URL_INVENTORY": "postgres://production/DATABASE_URL_INVENTORY",
+        "DATABASE_URL_MARKETPLACE": "postgres://production/DATABASE_URL_MARKETPLACE",
+        "DATABASE_URL_NOTIFICATIONS": "postgres://production/DATABASE_URL_NOTIFICATIONS",
+        "DATABASE_URL_ORDERING": "postgres://production/DATABASE_URL_ORDERING",
+        "DATABASE_URL_PAYMENTS": "postgres://production/DATABASE_URL_PAYMENTS",
+        "DATABASE_URL_PLATFORM_OPERATIONS": "postgres://production/DATABASE_URL_PLATFORM_OPERATIONS",
+        "DATABASE_URL_PRICING": "postgres://production/DATABASE_URL_PRICING",
+        "DATABASE_URL_PUBLIC_PRESENCE": "postgres://production/DATABASE_URL_PUBLIC_PRESENCE",
+        "DATABASE_URL_SETTLEMENT": "postgres://production/DATABASE_URL_SETTLEMENT",
+        "DEPLOYMENT_ENVIRONMENT": "production",
+        "DISCOVERY_SEARCH_EMBEDDINGS": "enabled",
+        "DISCOVERY_SEARCH_RESCUE": "enabled",
+        "EASYPOST_API_BASE_URL": "https://api.easypost.com/v2",
+        "EASYPOST_API_KEY": "production EASYPOST_API_KEY",
+        "EASYPOST_MODE": "test",
+        "INVENTORY_IMPORT_BATCH_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "1",
+        "INVENTORY_IMPORT_BATCH_JOB_MAX_CONCURRENT_RUNNERS": "1",
+        "INVENTORY_IMPORT_BATCH_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
+        "NODE_ENV": "production",
+        "NOTIFICATION_EMAIL_PROVIDER": "noop",
+        "PLATFORM_CONTROL_DATABASE_URL": "postgres://production/PLATFORM_CONTROL_DATABASE_URL",
+        "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED": "true",
+        "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": "public-presence",
+        "PLATFORM_WORK_SIGNAL_DATABASE_URL": "postgres://production/PLATFORM_WORK_SIGNAL_DATABASE_URL",
+        "PORT": "8080",
+        "PRICING_RECOMMENDATION_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "1",
+        "PRICING_RECOMMENDATION_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
+        "SES_AWS_ACCESS_KEY_ID": "production SES_AWS_ACCESS_KEY_ID",
+        "SES_AWS_REGION": "",
+        "SES_AWS_SECRET_ACCESS_KEY": "production SES_AWS_SECRET_ACCESS_KEY",
+        "SES_CONFIGURATION_SET_NAME": "",
+        "SES_FROM_EMAIL": "",
+        "SES_SOURCE_ARN": "production SES_SOURCE_ARN",
+        "SETTLEMENT_PAYOUT_RECONCILIATION_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "1",
+        "SETTLEMENT_PAYOUT_RECONCILIATION_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
+        "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": "2",
+        "SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "2",
+        "SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "2",
+        "SOURCE_OBSERVATION_INTEGRATION_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "1",
+        "SOURCE_OBSERVATION_INTEGRATION_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
+        "STRIPE_API_BASE_URL": "https://api.stripe.com",
+        "STRIPE_CONNECT_ACCOUNTS_API": "v2",
+        "STRIPE_CONNECT_WEBHOOK_SECRET": "production STRIPE_CONNECT_WEBHOOK_SECRET",
+        "STRIPE_PUBLISHABLE_KEY": "pk_live_a",
+        "STRIPE_SECRET_KEY": "sk_live_a",
+        "STRIPE_WEBHOOK_SECRET": "production STRIPE_WEBHOOK_SECRET",
+        "TAX_PROVIDER_BACKED_QUOTES_REQUIRED": "false",
+        "VOYAGE_API_KEY": "production VOYAGE_API_KEY",
+        "WORKER_DISPATCH_MAX_CONCURRENT_RUNNERS": "1",
+        "WORKER_JOB_MAX_CONCURRENT_RUNNERS": "3",
+        "WORKER_LISTENER_DATABASE_URL_CHECKOUT": "postgres://production/WORKER_LISTENER_DATABASE_URL_CHECKOUT",
+        "WORKER_LISTENER_DATABASE_URL_IDENTITY": "postgres://production/WORKER_LISTENER_DATABASE_URL_IDENTITY",
+        "WORKER_LISTENER_DATABASE_URL_INVENTORY": "postgres://production/WORKER_LISTENER_DATABASE_URL_INVENTORY",
+        "WORKER_LISTENER_DATABASE_URL_MARKETPLACE": "postgres://production/WORKER_LISTENER_DATABASE_URL_MARKETPLACE",
+        "WORKER_LISTENER_DATABASE_URL_ORDERING": "postgres://production/WORKER_LISTENER_DATABASE_URL_ORDERING",
+        "WORKER_LISTENER_DATABASE_URL_PAYMENTS": "postgres://production/WORKER_LISTENER_DATABASE_URL_PAYMENTS",
+        "WORKER_LISTENER_DATABASE_URL_PUBLIC_PRESENCE": "postgres://production/WORKER_LISTENER_DATABASE_URL_PUBLIC_PRESENCE",
+        "WORKER_MAX_CONCURRENT_RUNNERS": "5",
+        "WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS": "1",
+        "WORKER_PROJECTION_OPERATION_RUNNER_COUNT": "1",
+        "WORKER_PROJECTION_WAKE_RELAY_ENABLED": "true",
+        "WORKER_SCHEDULED_MAX_CONCURRENT_RUNNERS": "1",
+        "WORKER_WAKE_BULK_LANE_RUNNER_COUNT": "1",
+        "WORKER_WAKE_HOT_LANE_RUNNER_COUNT": "1",
+        "WORKER_WAKE_MAX_CONCURRENT_RUNNERS": "2",
+        "WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT": "1",
+        "WORKER_WAKE_STATEMENT_TIMEOUT_MS": "30000",
+        "EBAY_APPLICATION_CLIENT_ID": "production EBAY_APPLICATION_CLIENT_ID",
+        "EBAY_APPLICATION_CLIENT_SECRET": "production EBAY_APPLICATION_CLIENT_SECRET",
+        "WORKER_DISCOVERY_CATEGORY_HOST": "native",
+        "BOOTSTRAP_DATABASE_URL_CATALOG": "postgres://production/BOOTSTRAP_DATABASE_URL_CATALOG",
+        "BOOTSTRAP_DATABASE_URL_DISCOVERY": "postgres://production/BOOTSTRAP_DATABASE_URL_DISCOVERY",
+        "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL": "postgres://production/BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL",
+        "WORKER_DISCOVERY_SEARCH_HOST": "native",
+        "WORKER_DISCOVERY_PICKER_HOST": "native",
+        "BOOTSTRAP_DATABASE_URL_COLLECTIONS": "postgres://production/BOOTSTRAP_DATABASE_URL_COLLECTIONS",
+        "WORKER_NATIVE_PROJECTION_GROUPS": "policy-pricing",
+        "BOOTSTRAP_DATABASE_URL_INVENTORY": "postgres://production/BOOTSTRAP_DATABASE_URL_INVENTORY",
+        "BOOTSTRAP_DATABASE_URL_IDENTITY": "postgres://production/BOOTSTRAP_DATABASE_URL_IDENTITY",
+        "BOOTSTRAP_DATABASE_URL_AUTH": "postgres://production/BOOTSTRAP_DATABASE_URL_AUTH",
+        "BOOTSTRAP_DATABASE_URL_COMMERCIAL_TERMS": "postgres://production/BOOTSTRAP_DATABASE_URL_COMMERCIAL_TERMS",
+        "BOOTSTRAP_DATABASE_URL_CHECKOUT": "postgres://production/BOOTSTRAP_DATABASE_URL_CHECKOUT",
+        "BOOTSTRAP_DATABASE_URL_MARKETPLACE": "postgres://production/BOOTSTRAP_DATABASE_URL_MARKETPLACE",
+        "BOOTSTRAP_DATABASE_URL_PAYMENTS": "postgres://production/BOOTSTRAP_DATABASE_URL_PAYMENTS",
+        "BOOTSTRAP_DATABASE_URL_CUSTOMER_FEEDBACK": "postgres://production/BOOTSTRAP_DATABASE_URL_CUSTOMER_FEEDBACK",
+        "BOOTSTRAP_DATABASE_URL_ORDERING": "postgres://production/BOOTSTRAP_DATABASE_URL_ORDERING",
+        "BOOTSTRAP_DATABASE_URL_FULFILLMENT": "postgres://production/BOOTSTRAP_DATABASE_URL_FULFILLMENT",
+        "BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS": "postgres://production/BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS",
+        "BOOTSTRAP_DATABASE_URL_AUTHENTICITY": "postgres://production/BOOTSTRAP_DATABASE_URL_AUTHENTICITY",
+        "BOOTSTRAP_DATABASE_URL_PRICING": "postgres://production/BOOTSTRAP_DATABASE_URL_PRICING",
+        "BOOTSTRAP_DATABASE_URL_CHANNELS": "postgres://production/BOOTSTRAP_DATABASE_URL_CHANNELS",
+        "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE": "postgres://production/BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE",
+        "BOOTSTRAP_DATABASE_URL_NOTIFICATIONS": "postgres://production/BOOTSTRAP_DATABASE_URL_NOTIFICATIONS",
+        "WORKER_NATIVE_JOBS": "catalog.product-measure-sweep",
+        "WORKER_NATIVE_IDLE_CHECK": "native",
+        "WORKER_NATIVE_SCHEDULER": "native",
+        "WORKER_NATIVE_TURNS": "small",
+        "EBAY_OAUTH_RUNAME": "production EBAY_OAUTH_RUNAME",
+        "EBAY_PRODUCTION_CONNECTION_ENABLED": "true",
+        "EBAY_LISTING_LABELS_ENABLED": "true",
+        "EBAY_LISTING_STOCK_ENABLED": "true",
+        "EBAY_LISTING_PHOTOS_ENABLED": "true",
+        "SETTLEMENT_PREPAID_BALANCE_ENABLED": "false"
+      },
+      "changes": {
+        "catalogAssets.accessKeyId": "production CATALOG_ASSET_S3_ACCESS_KEY_ID",
+        "catalogAssets.bucket": "production CATALOG_ASSET_S3_BUCKET",
+        "catalogAssets.endpoint": "https://nyc3.digitaloceanspaces.com",
+        "catalogAssets.hasPathStyle": false,
+        "catalogAssets.publicBase": "production CATALOG_ASSET_PUBLIC_BASE_URL",
+        "catalogAssets.region": "nyc3",
+        "catalogAssets.root": null,
+        "catalogAssets.secretAccessKey": "production CATALOG_ASSET_S3_SECRET_ACCESS_KEY",
+        "databases.contexts.auth": "postgres://production/DATABASE_URL_AUTH",
+        "databases.contexts.authenticity": "postgres://production/DATABASE_URL_AUTHENTICITY",
+        "databases.contexts.catalog": "postgres://production/DATABASE_URL_CATALOG",
+        "databases.contexts.channels": "postgres://production/DATABASE_URL_CHANNELS",
+        "databases.contexts.checkout": "postgres://production/DATABASE_URL_CHECKOUT",
+        "databases.contexts.collections": "postgres://production/DATABASE_URL_COLLECTIONS",
+        "databases.contexts.commercial-terms": "postgres://production/DATABASE_URL_COMMERCIAL_TERMS",
+        "databases.contexts.customer-feedback": "postgres://production/DATABASE_URL_CUSTOMER_FEEDBACK",
+        "databases.contexts.discovery": "postgres://production/DATABASE_URL_DISCOVERY",
+        "databases.contexts.fulfillment": "postgres://production/DATABASE_URL_FULFILLMENT",
+        "databases.contexts.identity": "postgres://production/DATABASE_URL_IDENTITY",
+        "databases.contexts.inventory": "postgres://production/DATABASE_URL_INVENTORY",
+        "databases.contexts.marketplace": "postgres://production/DATABASE_URL_MARKETPLACE",
+        "databases.contexts.notifications": "postgres://production/DATABASE_URL_NOTIFICATIONS",
+        "databases.contexts.ordering": "postgres://production/DATABASE_URL_ORDERING",
+        "databases.contexts.payments": "postgres://production/DATABASE_URL_PAYMENTS",
+        "databases.contexts.platform-operations": "postgres://production/DATABASE_URL_PLATFORM_OPERATIONS",
+        "databases.contexts.pricing": "postgres://production/DATABASE_URL_PRICING",
+        "databases.contexts.public-presence": "postgres://production/DATABASE_URL_PUBLIC_PRESENCE",
+        "databases.contexts.settlement": "postgres://production/DATABASE_URL_SETTLEMENT",
+        "databases.control": "postgres://production/PLATFORM_CONTROL_DATABASE_URL",
+        "databases.direct.auth": "postgres://production/BOOTSTRAP_DATABASE_URL_AUTH",
+        "databases.direct.authenticity": "postgres://production/BOOTSTRAP_DATABASE_URL_AUTHENTICITY",
+        "databases.direct.catalog": "postgres://production/BOOTSTRAP_DATABASE_URL_CATALOG",
+        "databases.direct.channels": "postgres://production/BOOTSTRAP_DATABASE_URL_CHANNELS",
+        "databases.direct.checkout": "postgres://production/BOOTSTRAP_DATABASE_URL_CHECKOUT",
+        "databases.direct.collections": "postgres://production/BOOTSTRAP_DATABASE_URL_COLLECTIONS",
+        "databases.direct.commercial-terms": "postgres://production/BOOTSTRAP_DATABASE_URL_COMMERCIAL_TERMS",
+        "databases.direct.customer-feedback": "postgres://production/BOOTSTRAP_DATABASE_URL_CUSTOMER_FEEDBACK",
+        "databases.direct.discovery": "postgres://production/BOOTSTRAP_DATABASE_URL_DISCOVERY",
+        "databases.direct.fulfillment": "postgres://production/BOOTSTRAP_DATABASE_URL_FULFILLMENT",
+        "databases.direct.identity": "postgres://production/BOOTSTRAP_DATABASE_URL_IDENTITY",
+        "databases.direct.inventory": "postgres://production/BOOTSTRAP_DATABASE_URL_INVENTORY",
+        "databases.direct.marketplace": "postgres://production/BOOTSTRAP_DATABASE_URL_MARKETPLACE",
+        "databases.direct.notifications": "postgres://production/BOOTSTRAP_DATABASE_URL_NOTIFICATIONS",
+        "databases.direct.ordering": "postgres://production/BOOTSTRAP_DATABASE_URL_ORDERING",
+        "databases.direct.payments": "postgres://production/BOOTSTRAP_DATABASE_URL_PAYMENTS",
+        "databases.direct.platform-operations": "postgres://production/BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS",
+        "databases.direct.pricing": "postgres://production/BOOTSTRAP_DATABASE_URL_PRICING",
+        "databases.direct.public-presence": "postgres://production/BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE",
+        "databases.direct.settlement": "postgres://production/BOOTSTRAP_DATABASE_URL_SETTLEMENT",
+        "databases.directControl": "postgres://production/BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL",
+        "databases.listeners.checkout": "postgres://production/WORKER_LISTENER_DATABASE_URL_CHECKOUT",
+        "databases.listeners.identity": "postgres://production/WORKER_LISTENER_DATABASE_URL_IDENTITY",
+        "databases.listeners.inventory": "postgres://production/WORKER_LISTENER_DATABASE_URL_INVENTORY",
+        "databases.listeners.marketplace": "postgres://production/WORKER_LISTENER_DATABASE_URL_MARKETPLACE",
+        "databases.listeners.ordering": "postgres://production/WORKER_LISTENER_DATABASE_URL_ORDERING",
+        "databases.listeners.payments": "postgres://production/WORKER_LISTENER_DATABASE_URL_PAYMENTS",
+        "databases.listeners.public-presence": "postgres://production/WORKER_LISTENER_DATABASE_URL_PUBLIC_PRESENCE",
+        "databases.shared": null,
+        "databases.signals": "postgres://production/PLATFORM_WORK_SIGNAL_DATABASE_URL",
+        "decisions.announced": ["public-presence"],
+        "decisions.isIndexed": false,
+        "deployment": "production",
+        "ebay.clientId": "production EBAY_APPLICATION_CLIENT_ID",
+        "ebay.clientSecret": "production EBAY_APPLICATION_CLIENT_SECRET",
+        "ebay.isProduction": true,
+        "ebay.redirectName": "production EBAY_OAUTH_RUNAME",
+        "ebayListings.labels": true,
+        "ebayListings.photos": true,
+        "ebayListings.stock": true,
+        "groups": ["policy-pricing"],
+        "hasChannelKeyring": true,
+        "jobs": ["catalog.product-measure-sweep"],
+        "lanes.SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": 2,
+        "lanes.SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": 2,
+        "lanes.SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": 2,
+        "listingPhotos.accessKeyId": "production CATALOG_ASSET_S3_ACCESS_KEY_ID",
+        "listingPhotos.bucket": "production CATALOG_ASSET_S3_BUCKET",
+        "listingPhotos.endpoint": "https://nyc3.digitaloceanspaces.com",
+        "listingPhotos.hasPathStyle": false,
+        "listingPhotos.publicBase": "production CATALOG_ASSET_PUBLIC_BASE_URL",
+        "listingPhotos.region": "nyc3",
+        "listingPhotos.root": null,
+        "listingPhotos.secretAccessKey": "production CATALOG_ASSET_S3_SECRET_ACCESS_KEY",
+        "operations.runners": 1,
+        "port": 8080,
+        "postage.apiBase": "https://api.easypost.com/v2",
+        "postage.apiKey": "production EASYPOST_API_KEY",
+        "postage.mode": "test",
+        "stripe.payments.apiBase": "https://api.stripe.com",
+        "stripe.payments.secretKey": "sk_live_a",
+        "stripe.payouts.apiBase": "https://api.stripe.com",
+        "stripe.payouts.secretKey": "sk_live_a",
+        "turns": "small",
+        "voyage.apiKey": "production VOYAGE_API_KEY",
+        "voyage.embeds": true,
+        "voyage.rescue": "enabled",
+        "voyage.rollout": "enabled"
+      }
+    },
+    {
+      "name": "deployed: staging",
+      "env": {
+        "CHASE_SETS_DEPLOYMENT_INSTANCE": "",
+        "CHASE_SETS_IMPLEMENTATION_SHA": "",
+        "SUPPORT_EVIDENCE_CLEANUP_BINDING_JSON": "",
+        "BOOTSTRAP_DATABASE_URL_SETTLEMENT": "postgres://staging/BOOTSTRAP_DATABASE_URL_SETTLEMENT",
+        "CATALOG_ASSET_PUBLIC_BASE_URL": "staging CATALOG_ASSET_PUBLIC_BASE_URL",
+        "CATALOG_ASSET_S3_ACCESS_KEY_ID": "staging CATALOG_ASSET_S3_ACCESS_KEY_ID",
+        "CATALOG_ASSET_S3_BUCKET": "staging CATALOG_ASSET_S3_BUCKET",
+        "CATALOG_ASSET_S3_ENDPOINT": "https://nyc3.digitaloceanspaces.com",
+        "CATALOG_ASSET_S3_REGION": "nyc3",
+        "CATALOG_ASSET_S3_SECRET_ACCESS_KEY": "staging CATALOG_ASSET_S3_SECRET_ACCESS_KEY",
+        "CATALOG_ASSET_STORAGE_KIND": "s3",
+        "CATALOG_AUTHORING_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "1",
+        "CATALOG_AUTHORING_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
+        "CHASE_SETS_MARKETPLACE_INDEXING": "false",
+        "CHASE_SETS_RUNTIME_PROFILE": "public",
+        "DATABASE_POOL_CONNECTION_TIMEOUT_MS": "10000",
+        "DATABASE_POOL_IDLE_TIMEOUT_MS": "5000",
+        "DATABASE_POOL_MAX": "15",
+        "DATABASE_URL_AUTH": "postgres://staging/DATABASE_URL_AUTH",
+        "DATABASE_URL_AUTHENTICITY": "postgres://staging/DATABASE_URL_AUTHENTICITY",
+        "DATABASE_URL_CATALOG": "postgres://staging/DATABASE_URL_CATALOG",
+        "CHANNELS_CREDENTIAL_KEYRING_JSON": "{keyring}",
+        "DATABASE_URL_CHANNELS": "postgres://staging/DATABASE_URL_CHANNELS",
+        "DATABASE_URL_CHECKOUT": "postgres://staging/DATABASE_URL_CHECKOUT",
+        "DATABASE_URL_COLLECTIONS": "postgres://staging/DATABASE_URL_COLLECTIONS",
+        "DATABASE_URL_COMMERCIAL_TERMS": "postgres://staging/DATABASE_URL_COMMERCIAL_TERMS",
+        "DATABASE_URL_CUSTOMER_FEEDBACK": "postgres://staging/DATABASE_URL_CUSTOMER_FEEDBACK",
+        "DATABASE_URL_DISCOVERY": "postgres://staging/DATABASE_URL_DISCOVERY",
+        "DATABASE_URL_FULFILLMENT": "postgres://staging/DATABASE_URL_FULFILLMENT",
+        "DATABASE_URL_IDENTITY": "postgres://staging/DATABASE_URL_IDENTITY",
+        "DATABASE_URL_INVENTORY": "postgres://staging/DATABASE_URL_INVENTORY",
+        "DATABASE_URL_MARKETPLACE": "postgres://staging/DATABASE_URL_MARKETPLACE",
+        "DATABASE_URL_NOTIFICATIONS": "postgres://staging/DATABASE_URL_NOTIFICATIONS",
+        "DATABASE_URL_ORDERING": "postgres://staging/DATABASE_URL_ORDERING",
+        "DATABASE_URL_PAYMENTS": "postgres://staging/DATABASE_URL_PAYMENTS",
+        "DATABASE_URL_PLATFORM_OPERATIONS": "postgres://staging/DATABASE_URL_PLATFORM_OPERATIONS",
+        "DATABASE_URL_PRICING": "postgres://staging/DATABASE_URL_PRICING",
+        "DATABASE_URL_PUBLIC_PRESENCE": "postgres://staging/DATABASE_URL_PUBLIC_PRESENCE",
+        "DATABASE_URL_SETTLEMENT": "postgres://staging/DATABASE_URL_SETTLEMENT",
+        "DEPLOYMENT_ENVIRONMENT": "staging",
+        "DISCOVERY_SEARCH_EMBEDDINGS": "enabled",
+        "DISCOVERY_SEARCH_RESCUE": "enabled",
+        "EASYPOST_API_BASE_URL": "https://api.easypost.com/v2",
+        "EASYPOST_API_KEY": "staging EASYPOST_API_KEY",
+        "EASYPOST_MODE": "test",
+        "INVENTORY_IMPORT_BATCH_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "1",
+        "INVENTORY_IMPORT_BATCH_JOB_MAX_CONCURRENT_RUNNERS": "1",
+        "INVENTORY_IMPORT_BATCH_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
+        "NODE_ENV": "production",
+        "NOTIFICATION_EMAIL_PROVIDER": "noop",
+        "PLATFORM_CONTROL_DATABASE_URL": "postgres://staging/PLATFORM_CONTROL_DATABASE_URL",
+        "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED": "true",
+        "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": "*",
+        "PLATFORM_WORK_SIGNAL_DATABASE_URL": "postgres://staging/PLATFORM_WORK_SIGNAL_DATABASE_URL",
+        "PORT": "8080",
+        "PRICING_RECOMMENDATION_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "1",
+        "PRICING_RECOMMENDATION_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
+        "SES_AWS_ACCESS_KEY_ID": "staging SES_AWS_ACCESS_KEY_ID",
+        "SES_AWS_REGION": "",
+        "SES_AWS_SECRET_ACCESS_KEY": "staging SES_AWS_SECRET_ACCESS_KEY",
+        "SES_CONFIGURATION_SET_NAME": "",
+        "SES_FROM_EMAIL": "",
+        "SES_SOURCE_ARN": "staging SES_SOURCE_ARN",
+        "SETTLEMENT_PAYOUT_RECONCILIATION_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "1",
+        "SETTLEMENT_PAYOUT_RECONCILIATION_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
+        "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": "2",
+        "SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "2",
+        "SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "2",
+        "SOURCE_OBSERVATION_INTEGRATION_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "1",
+        "SOURCE_OBSERVATION_INTEGRATION_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
+        "STRIPE_API_BASE_URL": "https://api.stripe.com",
+        "STRIPE_CONNECT_ACCOUNTS_API": "v2",
+        "STRIPE_CONNECT_WEBHOOK_SECRET": "staging STRIPE_CONNECT_WEBHOOK_SECRET",
+        "STRIPE_PUBLISHABLE_KEY": "pk_test_a",
+        "STRIPE_SECRET_KEY": "sk_test_a",
+        "STRIPE_WEBHOOK_SECRET": "staging STRIPE_WEBHOOK_SECRET",
+        "TAX_PROVIDER_BACKED_QUOTES_REQUIRED": "false",
+        "VOYAGE_API_KEY": "staging VOYAGE_API_KEY",
+        "WORKER_DISPATCH_MAX_CONCURRENT_RUNNERS": "1",
+        "WORKER_JOB_MAX_CONCURRENT_RUNNERS": "3",
+        "WORKER_LISTENER_DATABASE_URL_CHECKOUT": "postgres://staging/WORKER_LISTENER_DATABASE_URL_CHECKOUT",
+        "WORKER_LISTENER_DATABASE_URL_IDENTITY": "postgres://staging/WORKER_LISTENER_DATABASE_URL_IDENTITY",
+        "WORKER_LISTENER_DATABASE_URL_INVENTORY": "postgres://staging/WORKER_LISTENER_DATABASE_URL_INVENTORY",
+        "WORKER_LISTENER_DATABASE_URL_MARKETPLACE": "postgres://staging/WORKER_LISTENER_DATABASE_URL_MARKETPLACE",
+        "WORKER_LISTENER_DATABASE_URL_ORDERING": "postgres://staging/WORKER_LISTENER_DATABASE_URL_ORDERING",
+        "WORKER_LISTENER_DATABASE_URL_PAYMENTS": "postgres://staging/WORKER_LISTENER_DATABASE_URL_PAYMENTS",
+        "WORKER_LISTENER_DATABASE_URL_PUBLIC_PRESENCE": "postgres://staging/WORKER_LISTENER_DATABASE_URL_PUBLIC_PRESENCE",
+        "WORKER_MAX_CONCURRENT_RUNNERS": "5",
+        "WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS": "4",
+        "WORKER_PROJECTION_OPERATION_RUNNER_COUNT": "1",
+        "WORKER_PROJECTION_WAKE_RELAY_ENABLED": "true",
+        "WORKER_SCHEDULED_MAX_CONCURRENT_RUNNERS": "1",
+        "WORKER_WAKE_BULK_LANE_RUNNER_COUNT": "1",
+        "WORKER_WAKE_HOT_LANE_RUNNER_COUNT": "1",
+        "WORKER_WAKE_MAX_CONCURRENT_RUNNERS": "3",
+        "WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT": "2",
+        "WORKER_WAKE_STATEMENT_TIMEOUT_MS": "30000",
+        "EBAY_APPLICATION_CLIENT_ID": "staging EBAY_APPLICATION_CLIENT_ID",
+        "EBAY_APPLICATION_CLIENT_SECRET": "staging EBAY_APPLICATION_CLIENT_SECRET",
+        "EBAY_OAUTH_RUNAME": "staging EBAY_OAUTH_RUNAME",
+        "EBAY_LISTING_PHOTOS_ENABLED": "true",
+        "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND": "s3",
+        "MARKETPLACE_LISTING_PHOTO_S3_BUCKET": "chase-sets-staging-catalog-assets",
+        "MARKETPLACE_LISTING_PHOTO_S3_REGION": "nyc3",
+        "MARKETPLACE_LISTING_PHOTO_S3_ENDPOINT": "https://nyc3.digitaloceanspaces.com",
+        "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL": "https://assets.staging.chasesets.com",
+        "MARKETPLACE_LISTING_PHOTO_S3_ACCESS_KEY_ID": "staging MARKETPLACE_LISTING_PHOTO_S3_ACCESS_KEY_ID",
+        "MARKETPLACE_LISTING_PHOTO_S3_SECRET_ACCESS_KEY": "staging MARKETPLACE_LISTING_PHOTO_S3_SECRET_ACCESS_KEY",
+        "SETTLEMENT_PREPAID_BALANCE_ENABLED": "true",
+        "WORKER_DISCOVERY_CATEGORY_HOST": "native",
+        "BOOTSTRAP_DATABASE_URL_CATALOG": "postgres://staging/BOOTSTRAP_DATABASE_URL_CATALOG",
+        "BOOTSTRAP_DATABASE_URL_DISCOVERY": "postgres://staging/BOOTSTRAP_DATABASE_URL_DISCOVERY",
+        "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL": "postgres://staging/BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL",
+        "WORKER_DISCOVERY_SEARCH_HOST": "native",
+        "WORKER_DISCOVERY_PICKER_HOST": "native",
+        "BOOTSTRAP_DATABASE_URL_COLLECTIONS": "postgres://staging/BOOTSTRAP_DATABASE_URL_COLLECTIONS",
+        "WORKER_NATIVE_PROJECTION_GROUPS": "policy-pricing",
+        "BOOTSTRAP_DATABASE_URL_INVENTORY": "postgres://staging/BOOTSTRAP_DATABASE_URL_INVENTORY",
+        "BOOTSTRAP_DATABASE_URL_IDENTITY": "postgres://staging/BOOTSTRAP_DATABASE_URL_IDENTITY",
+        "BOOTSTRAP_DATABASE_URL_AUTH": "postgres://staging/BOOTSTRAP_DATABASE_URL_AUTH",
+        "BOOTSTRAP_DATABASE_URL_COMMERCIAL_TERMS": "postgres://staging/BOOTSTRAP_DATABASE_URL_COMMERCIAL_TERMS",
+        "BOOTSTRAP_DATABASE_URL_CHECKOUT": "postgres://staging/BOOTSTRAP_DATABASE_URL_CHECKOUT",
+        "BOOTSTRAP_DATABASE_URL_MARKETPLACE": "postgres://staging/BOOTSTRAP_DATABASE_URL_MARKETPLACE",
+        "BOOTSTRAP_DATABASE_URL_PAYMENTS": "postgres://staging/BOOTSTRAP_DATABASE_URL_PAYMENTS",
+        "BOOTSTRAP_DATABASE_URL_CUSTOMER_FEEDBACK": "postgres://staging/BOOTSTRAP_DATABASE_URL_CUSTOMER_FEEDBACK",
+        "BOOTSTRAP_DATABASE_URL_ORDERING": "postgres://staging/BOOTSTRAP_DATABASE_URL_ORDERING",
+        "BOOTSTRAP_DATABASE_URL_FULFILLMENT": "postgres://staging/BOOTSTRAP_DATABASE_URL_FULFILLMENT",
+        "BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS": "postgres://staging/BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS",
+        "BOOTSTRAP_DATABASE_URL_AUTHENTICITY": "postgres://staging/BOOTSTRAP_DATABASE_URL_AUTHENTICITY",
+        "BOOTSTRAP_DATABASE_URL_PRICING": "postgres://staging/BOOTSTRAP_DATABASE_URL_PRICING",
+        "BOOTSTRAP_DATABASE_URL_CHANNELS": "postgres://staging/BOOTSTRAP_DATABASE_URL_CHANNELS",
+        "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE": "postgres://staging/BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE",
+        "BOOTSTRAP_DATABASE_URL_NOTIFICATIONS": "postgres://staging/BOOTSTRAP_DATABASE_URL_NOTIFICATIONS",
+        "WORKER_NATIVE_JOBS": "catalog.product-measure-sweep",
+        "WORKER_NATIVE_IDLE_CHECK": "native",
+        "WORKER_NATIVE_SCHEDULER": "native",
+        "WORKER_NATIVE_TURNS": "small",
+        "WORKER_NATIVE_JOB_SCHEDULE": "native",
+        "WORKER_NATIVE_TELEMETRY": "native"
+      },
+      "changes": {
+        "catalogAssets.accessKeyId": "staging CATALOG_ASSET_S3_ACCESS_KEY_ID",
+        "catalogAssets.bucket": "staging CATALOG_ASSET_S3_BUCKET",
+        "catalogAssets.endpoint": "https://nyc3.digitaloceanspaces.com",
+        "catalogAssets.hasPathStyle": false,
+        "catalogAssets.publicBase": "staging CATALOG_ASSET_PUBLIC_BASE_URL",
+        "catalogAssets.region": "nyc3",
+        "catalogAssets.root": null,
+        "catalogAssets.secretAccessKey": "staging CATALOG_ASSET_S3_SECRET_ACCESS_KEY",
+        "databases.contexts.auth": "postgres://staging/DATABASE_URL_AUTH",
+        "databases.contexts.authenticity": "postgres://staging/DATABASE_URL_AUTHENTICITY",
+        "databases.contexts.catalog": "postgres://staging/DATABASE_URL_CATALOG",
+        "databases.contexts.channels": "postgres://staging/DATABASE_URL_CHANNELS",
+        "databases.contexts.checkout": "postgres://staging/DATABASE_URL_CHECKOUT",
+        "databases.contexts.collections": "postgres://staging/DATABASE_URL_COLLECTIONS",
+        "databases.contexts.commercial-terms": "postgres://staging/DATABASE_URL_COMMERCIAL_TERMS",
+        "databases.contexts.customer-feedback": "postgres://staging/DATABASE_URL_CUSTOMER_FEEDBACK",
+        "databases.contexts.discovery": "postgres://staging/DATABASE_URL_DISCOVERY",
+        "databases.contexts.fulfillment": "postgres://staging/DATABASE_URL_FULFILLMENT",
+        "databases.contexts.identity": "postgres://staging/DATABASE_URL_IDENTITY",
+        "databases.contexts.inventory": "postgres://staging/DATABASE_URL_INVENTORY",
+        "databases.contexts.marketplace": "postgres://staging/DATABASE_URL_MARKETPLACE",
+        "databases.contexts.notifications": "postgres://staging/DATABASE_URL_NOTIFICATIONS",
+        "databases.contexts.ordering": "postgres://staging/DATABASE_URL_ORDERING",
+        "databases.contexts.payments": "postgres://staging/DATABASE_URL_PAYMENTS",
+        "databases.contexts.platform-operations": "postgres://staging/DATABASE_URL_PLATFORM_OPERATIONS",
+        "databases.contexts.pricing": "postgres://staging/DATABASE_URL_PRICING",
+        "databases.contexts.public-presence": "postgres://staging/DATABASE_URL_PUBLIC_PRESENCE",
+        "databases.contexts.settlement": "postgres://staging/DATABASE_URL_SETTLEMENT",
+        "databases.control": "postgres://staging/PLATFORM_CONTROL_DATABASE_URL",
+        "databases.direct.auth": "postgres://staging/BOOTSTRAP_DATABASE_URL_AUTH",
+        "databases.direct.authenticity": "postgres://staging/BOOTSTRAP_DATABASE_URL_AUTHENTICITY",
+        "databases.direct.catalog": "postgres://staging/BOOTSTRAP_DATABASE_URL_CATALOG",
+        "databases.direct.channels": "postgres://staging/BOOTSTRAP_DATABASE_URL_CHANNELS",
+        "databases.direct.checkout": "postgres://staging/BOOTSTRAP_DATABASE_URL_CHECKOUT",
+        "databases.direct.collections": "postgres://staging/BOOTSTRAP_DATABASE_URL_COLLECTIONS",
+        "databases.direct.commercial-terms": "postgres://staging/BOOTSTRAP_DATABASE_URL_COMMERCIAL_TERMS",
+        "databases.direct.customer-feedback": "postgres://staging/BOOTSTRAP_DATABASE_URL_CUSTOMER_FEEDBACK",
+        "databases.direct.discovery": "postgres://staging/BOOTSTRAP_DATABASE_URL_DISCOVERY",
+        "databases.direct.fulfillment": "postgres://staging/BOOTSTRAP_DATABASE_URL_FULFILLMENT",
+        "databases.direct.identity": "postgres://staging/BOOTSTRAP_DATABASE_URL_IDENTITY",
+        "databases.direct.inventory": "postgres://staging/BOOTSTRAP_DATABASE_URL_INVENTORY",
+        "databases.direct.marketplace": "postgres://staging/BOOTSTRAP_DATABASE_URL_MARKETPLACE",
+        "databases.direct.notifications": "postgres://staging/BOOTSTRAP_DATABASE_URL_NOTIFICATIONS",
+        "databases.direct.ordering": "postgres://staging/BOOTSTRAP_DATABASE_URL_ORDERING",
+        "databases.direct.payments": "postgres://staging/BOOTSTRAP_DATABASE_URL_PAYMENTS",
+        "databases.direct.platform-operations": "postgres://staging/BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS",
+        "databases.direct.pricing": "postgres://staging/BOOTSTRAP_DATABASE_URL_PRICING",
+        "databases.direct.public-presence": "postgres://staging/BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE",
+        "databases.direct.settlement": "postgres://staging/BOOTSTRAP_DATABASE_URL_SETTLEMENT",
+        "databases.directControl": "postgres://staging/BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL",
+        "databases.listeners.checkout": "postgres://staging/WORKER_LISTENER_DATABASE_URL_CHECKOUT",
+        "databases.listeners.identity": "postgres://staging/WORKER_LISTENER_DATABASE_URL_IDENTITY",
+        "databases.listeners.inventory": "postgres://staging/WORKER_LISTENER_DATABASE_URL_INVENTORY",
+        "databases.listeners.marketplace": "postgres://staging/WORKER_LISTENER_DATABASE_URL_MARKETPLACE",
+        "databases.listeners.ordering": "postgres://staging/WORKER_LISTENER_DATABASE_URL_ORDERING",
+        "databases.listeners.payments": "postgres://staging/WORKER_LISTENER_DATABASE_URL_PAYMENTS",
+        "databases.listeners.public-presence": "postgres://staging/WORKER_LISTENER_DATABASE_URL_PUBLIC_PRESENCE",
+        "databases.shared": null,
+        "databases.signals": "postgres://staging/PLATFORM_WORK_SIGNAL_DATABASE_URL",
+        "decisions.isIndexed": false,
+        "decisions.keepsAddedFunds": true,
+        "deployment": "staging",
+        "ebay.clientId": "staging EBAY_APPLICATION_CLIENT_ID",
+        "ebay.clientSecret": "staging EBAY_APPLICATION_CLIENT_SECRET",
+        "ebay.isProduction": false,
+        "ebay.redirectName": "staging EBAY_OAUTH_RUNAME",
+        "ebayListings.photos": true,
+        "groups": ["policy-pricing"],
+        "hasChannelKeyring": true,
+        "jobs": ["catalog.product-measure-sweep"],
+        "lanes.SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": 2,
+        "lanes.SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": 2,
+        "lanes.SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": 2,
+        "listingPhotos.accessKeyId": "staging MARKETPLACE_LISTING_PHOTO_S3_ACCESS_KEY_ID",
+        "listingPhotos.bucket": "chase-sets-staging-catalog-assets",
+        "listingPhotos.endpoint": "https://nyc3.digitaloceanspaces.com",
+        "listingPhotos.hasPathStyle": false,
+        "listingPhotos.publicBase": "https://assets.staging.chasesets.com",
+        "listingPhotos.region": "nyc3",
+        "listingPhotos.root": null,
+        "listingPhotos.secretAccessKey": "staging MARKETPLACE_LISTING_PHOTO_S3_SECRET_ACCESS_KEY",
+        "operations.runners": 1,
+        "port": 8080,
+        "postage.apiBase": "https://api.easypost.com/v2",
+        "postage.apiKey": "staging EASYPOST_API_KEY",
+        "postage.mode": "test",
+        "stripe.payments.apiBase": "https://api.stripe.com",
+        "stripe.payments.secretKey": "sk_test_a",
+        "stripe.payouts.apiBase": "https://api.stripe.com",
+        "stripe.payouts.secretKey": "sk_test_a",
+        "turns": "small",
+        "voyage.apiKey": "staging VOYAGE_API_KEY",
+        "voyage.embeds": true,
+        "voyage.rescue": "enabled",
+        "voyage.rollout": "enabled",
+        "wakes.atOnce": 3,
+        "wakes.standardRunners": 2
+      }
+    },
+    {
+      "name": "deployed: preview",
+      "env": {
+        "CHASE_SETS_DEPLOYMENT_INSTANCE": "",
+        "CHASE_SETS_IMPLEMENTATION_SHA": "",
+        "SUPPORT_EVIDENCE_CLEANUP_BINDING_JSON": "",
+        "BOOTSTRAP_DATABASE_URL_SETTLEMENT": "postgres://preview/BOOTSTRAP_DATABASE_URL_SETTLEMENT",
+        "CATALOG_ASSET_PUBLIC_BASE_URL": "preview CATALOG_ASSET_PUBLIC_BASE_URL",
+        "CATALOG_ASSET_S3_ACCESS_KEY_ID": "preview CATALOG_ASSET_S3_ACCESS_KEY_ID",
+        "CATALOG_ASSET_S3_BUCKET": "preview CATALOG_ASSET_S3_BUCKET",
+        "CATALOG_ASSET_S3_ENDPOINT": "https://nyc3.digitaloceanspaces.com",
+        "CATALOG_ASSET_S3_REGION": "nyc3",
+        "CATALOG_ASSET_S3_SECRET_ACCESS_KEY": "preview CATALOG_ASSET_S3_SECRET_ACCESS_KEY",
+        "CATALOG_ASSET_STORAGE_KIND": "s3",
+        "CATALOG_AUTHORING_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "1",
+        "CATALOG_AUTHORING_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
+        "CHASE_SETS_MARKETPLACE_INDEXING": "false",
+        "CHASE_SETS_RUNTIME_PROFILE": "public",
+        "DATABASE_POOL_CONNECTION_TIMEOUT_MS": "10000",
+        "DATABASE_POOL_IDLE_TIMEOUT_MS": "5000",
+        "DATABASE_POOL_MAX": "10",
+        "DATABASE_URL_AUTH": "postgres://preview/DATABASE_URL_AUTH",
+        "DATABASE_URL_AUTHENTICITY": "postgres://preview/DATABASE_URL_AUTHENTICITY",
+        "DATABASE_URL_CATALOG": "postgres://preview/DATABASE_URL_CATALOG",
+        "CHANNELS_CREDENTIAL_KEYRING_JSON": "{keyring}",
+        "DATABASE_URL_CHANNELS": "postgres://preview/DATABASE_URL_CHANNELS",
+        "DATABASE_URL_CHECKOUT": "postgres://preview/DATABASE_URL_CHECKOUT",
+        "DATABASE_URL_COLLECTIONS": "postgres://preview/DATABASE_URL_COLLECTIONS",
+        "DATABASE_URL_COMMERCIAL_TERMS": "postgres://preview/DATABASE_URL_COMMERCIAL_TERMS",
+        "DATABASE_URL_CUSTOMER_FEEDBACK": "postgres://preview/DATABASE_URL_CUSTOMER_FEEDBACK",
+        "DATABASE_URL_DISCOVERY": "postgres://preview/DATABASE_URL_DISCOVERY",
+        "DATABASE_URL_FULFILLMENT": "postgres://preview/DATABASE_URL_FULFILLMENT",
+        "DATABASE_URL_IDENTITY": "postgres://preview/DATABASE_URL_IDENTITY",
+        "DATABASE_URL_INVENTORY": "postgres://preview/DATABASE_URL_INVENTORY",
+        "DATABASE_URL_MARKETPLACE": "postgres://preview/DATABASE_URL_MARKETPLACE",
+        "DATABASE_URL_NOTIFICATIONS": "postgres://preview/DATABASE_URL_NOTIFICATIONS",
+        "DATABASE_URL_ORDERING": "postgres://preview/DATABASE_URL_ORDERING",
+        "DATABASE_URL_PAYMENTS": "postgres://preview/DATABASE_URL_PAYMENTS",
+        "DATABASE_URL_PLATFORM_OPERATIONS": "postgres://preview/DATABASE_URL_PLATFORM_OPERATIONS",
+        "DATABASE_URL_PRICING": "postgres://preview/DATABASE_URL_PRICING",
+        "DATABASE_URL_PUBLIC_PRESENCE": "postgres://preview/DATABASE_URL_PUBLIC_PRESENCE",
+        "DATABASE_URL_SETTLEMENT": "postgres://preview/DATABASE_URL_SETTLEMENT",
+        "DEPLOYMENT_ENVIRONMENT": "preview",
+        "DISCOVERY_SEARCH_EMBEDDINGS": "enabled",
+        "DISCOVERY_SEARCH_RESCUE": "enabled",
+        "EASYPOST_API_BASE_URL": "https://api.easypost.com/v2",
+        "EASYPOST_API_KEY": "preview EASYPOST_API_KEY",
+        "EASYPOST_MODE": "test",
+        "INVENTORY_IMPORT_BATCH_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "1",
+        "INVENTORY_IMPORT_BATCH_JOB_MAX_CONCURRENT_RUNNERS": "1",
+        "INVENTORY_IMPORT_BATCH_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
+        "NODE_ENV": "production",
+        "NOTIFICATION_EMAIL_PROVIDER": "noop",
+        "PLATFORM_CONTROL_DATABASE_URL": "postgres://preview/PLATFORM_CONTROL_DATABASE_URL",
+        "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED": "false",
+        "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": "*",
+        "PLATFORM_WORK_SIGNAL_DATABASE_URL": "postgres://preview/PLATFORM_WORK_SIGNAL_DATABASE_URL",
+        "PORT": "8080",
+        "PRICING_RECOMMENDATION_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "1",
+        "PRICING_RECOMMENDATION_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
+        "SES_AWS_ACCESS_KEY_ID": "preview SES_AWS_ACCESS_KEY_ID",
+        "SES_AWS_REGION": "",
+        "SES_AWS_SECRET_ACCESS_KEY": "preview SES_AWS_SECRET_ACCESS_KEY",
+        "SES_CONFIGURATION_SET_NAME": "",
+        "SES_FROM_EMAIL": "",
+        "SES_SOURCE_ARN": "preview SES_SOURCE_ARN",
+        "SETTLEMENT_PAYOUT_RECONCILIATION_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "1",
+        "SETTLEMENT_PAYOUT_RECONCILIATION_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
+        "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": "1",
+        "SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "1",
+        "SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
+        "SOURCE_OBSERVATION_INTEGRATION_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "1",
+        "SOURCE_OBSERVATION_INTEGRATION_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
+        "STRIPE_API_BASE_URL": "https://api.stripe.com",
+        "STRIPE_CONNECT_ACCOUNTS_API": "v2",
+        "STRIPE_CONNECT_WEBHOOK_SECRET": "preview STRIPE_CONNECT_WEBHOOK_SECRET",
+        "STRIPE_PUBLISHABLE_KEY": "pk_test_a",
+        "STRIPE_SECRET_KEY": "sk_test_a",
+        "STRIPE_WEBHOOK_SECRET": "preview STRIPE_WEBHOOK_SECRET",
+        "TAX_PROVIDER_BACKED_QUOTES_REQUIRED": "false",
+        "VOYAGE_API_KEY": "preview VOYAGE_API_KEY",
+        "WORKER_DISPATCH_MAX_CONCURRENT_RUNNERS": "1",
+        "WORKER_JOB_MAX_CONCURRENT_RUNNERS": "1",
+        "WORKER_LISTENER_DATABASE_URL_CHECKOUT": "postgres://preview/WORKER_LISTENER_DATABASE_URL_CHECKOUT",
+        "WORKER_LISTENER_DATABASE_URL_IDENTITY": "postgres://preview/WORKER_LISTENER_DATABASE_URL_IDENTITY",
+        "WORKER_LISTENER_DATABASE_URL_INVENTORY": "postgres://preview/WORKER_LISTENER_DATABASE_URL_INVENTORY",
+        "WORKER_LISTENER_DATABASE_URL_MARKETPLACE": "postgres://preview/WORKER_LISTENER_DATABASE_URL_MARKETPLACE",
+        "WORKER_LISTENER_DATABASE_URL_ORDERING": "postgres://preview/WORKER_LISTENER_DATABASE_URL_ORDERING",
+        "WORKER_LISTENER_DATABASE_URL_PAYMENTS": "postgres://preview/WORKER_LISTENER_DATABASE_URL_PAYMENTS",
+        "WORKER_LISTENER_DATABASE_URL_PUBLIC_PRESENCE": "postgres://preview/WORKER_LISTENER_DATABASE_URL_PUBLIC_PRESENCE",
+        "WORKER_MAX_CONCURRENT_RUNNERS": "5",
+        "WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS": "1",
+        "WORKER_PROJECTION_OPERATION_RUNNER_COUNT": "1",
+        "WORKER_PROJECTION_WAKE_RELAY_ENABLED": "false",
+        "WORKER_SCHEDULED_MAX_CONCURRENT_RUNNERS": "1",
+        "WORKER_WAKE_BULK_LANE_RUNNER_COUNT": "1",
+        "WORKER_WAKE_HOT_LANE_RUNNER_COUNT": "1",
+        "WORKER_WAKE_MAX_CONCURRENT_RUNNERS": "2",
+        "WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT": "1",
+        "WORKER_WAKE_STATEMENT_TIMEOUT_MS": "30000",
+        "EBAY_APPLICATION_CLIENT_ID": "preview EBAY_APPLICATION_CLIENT_ID",
+        "EBAY_APPLICATION_CLIENT_SECRET": "preview EBAY_APPLICATION_CLIENT_SECRET",
+        "WORKER_DISCOVERY_CATEGORY_HOST": "native",
+        "BOOTSTRAP_DATABASE_URL_CATALOG": "postgres://preview/BOOTSTRAP_DATABASE_URL_CATALOG",
+        "BOOTSTRAP_DATABASE_URL_DISCOVERY": "postgres://preview/BOOTSTRAP_DATABASE_URL_DISCOVERY",
+        "BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL": "postgres://preview/BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL",
+        "WORKER_DISCOVERY_SEARCH_HOST": "native"
+      },
+      "changes": {
+        "catalogAssets.accessKeyId": "preview CATALOG_ASSET_S3_ACCESS_KEY_ID",
+        "catalogAssets.bucket": "preview CATALOG_ASSET_S3_BUCKET",
+        "catalogAssets.endpoint": "https://nyc3.digitaloceanspaces.com",
+        "catalogAssets.hasPathStyle": false,
+        "catalogAssets.publicBase": "preview CATALOG_ASSET_PUBLIC_BASE_URL",
+        "catalogAssets.region": "nyc3",
+        "catalogAssets.root": null,
+        "catalogAssets.secretAccessKey": "preview CATALOG_ASSET_S3_SECRET_ACCESS_KEY",
+        "databases.contexts.auth": "postgres://preview/DATABASE_URL_AUTH",
+        "databases.contexts.authenticity": "postgres://preview/DATABASE_URL_AUTHENTICITY",
+        "databases.contexts.catalog": "postgres://preview/DATABASE_URL_CATALOG",
+        "databases.contexts.channels": "postgres://preview/DATABASE_URL_CHANNELS",
+        "databases.contexts.checkout": "postgres://preview/DATABASE_URL_CHECKOUT",
+        "databases.contexts.collections": "postgres://preview/DATABASE_URL_COLLECTIONS",
+        "databases.contexts.commercial-terms": "postgres://preview/DATABASE_URL_COMMERCIAL_TERMS",
+        "databases.contexts.customer-feedback": "postgres://preview/DATABASE_URL_CUSTOMER_FEEDBACK",
+        "databases.contexts.discovery": "postgres://preview/DATABASE_URL_DISCOVERY",
+        "databases.contexts.fulfillment": "postgres://preview/DATABASE_URL_FULFILLMENT",
+        "databases.contexts.identity": "postgres://preview/DATABASE_URL_IDENTITY",
+        "databases.contexts.inventory": "postgres://preview/DATABASE_URL_INVENTORY",
+        "databases.contexts.marketplace": "postgres://preview/DATABASE_URL_MARKETPLACE",
+        "databases.contexts.notifications": "postgres://preview/DATABASE_URL_NOTIFICATIONS",
+        "databases.contexts.ordering": "postgres://preview/DATABASE_URL_ORDERING",
+        "databases.contexts.payments": "postgres://preview/DATABASE_URL_PAYMENTS",
+        "databases.contexts.platform-operations": "postgres://preview/DATABASE_URL_PLATFORM_OPERATIONS",
+        "databases.contexts.pricing": "postgres://preview/DATABASE_URL_PRICING",
+        "databases.contexts.public-presence": "postgres://preview/DATABASE_URL_PUBLIC_PRESENCE",
+        "databases.contexts.settlement": "postgres://preview/DATABASE_URL_SETTLEMENT",
+        "databases.control": "postgres://preview/PLATFORM_CONTROL_DATABASE_URL",
+        "databases.direct.catalog": "postgres://preview/BOOTSTRAP_DATABASE_URL_CATALOG",
+        "databases.direct.discovery": "postgres://preview/BOOTSTRAP_DATABASE_URL_DISCOVERY",
+        "databases.direct.settlement": "postgres://preview/BOOTSTRAP_DATABASE_URL_SETTLEMENT",
+        "databases.directControl": "postgres://preview/BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL",
+        "databases.listeners.checkout": "postgres://preview/WORKER_LISTENER_DATABASE_URL_CHECKOUT",
+        "databases.listeners.identity": "postgres://preview/WORKER_LISTENER_DATABASE_URL_IDENTITY",
+        "databases.listeners.inventory": "postgres://preview/WORKER_LISTENER_DATABASE_URL_INVENTORY",
+        "databases.listeners.marketplace": "postgres://preview/WORKER_LISTENER_DATABASE_URL_MARKETPLACE",
+        "databases.listeners.ordering": "postgres://preview/WORKER_LISTENER_DATABASE_URL_ORDERING",
+        "databases.listeners.payments": "postgres://preview/WORKER_LISTENER_DATABASE_URL_PAYMENTS",
+        "databases.listeners.public-presence": "postgres://preview/WORKER_LISTENER_DATABASE_URL_PUBLIC_PRESENCE",
+        "databases.shared": null,
+        "databases.signals": "postgres://preview/PLATFORM_WORK_SIGNAL_DATABASE_URL",
+        "decisions.announced": [],
+        "decisions.isIndexed": false,
+        "deployment": "preview",
+        "hasChannelKeyring": true,
+        "listingPhotos.publicBase": "http://localhost:8080/marketplace-listing-photos",
+        "operations.runners": 1,
+        "port": 8080,
+        "postage.apiBase": "https://api.easypost.com/v2",
+        "postage.apiKey": "preview EASYPOST_API_KEY",
+        "postage.mode": "test",
+        "relay.isOn": false,
+        "stripe.payments.apiBase": "https://api.stripe.com",
+        "stripe.payments.secretKey": "sk_test_a",
+        "stripe.payouts.apiBase": "https://api.stripe.com",
+        "stripe.payouts.secretKey": "sk_test_a",
+        "voyage.apiKey": "preview VOYAGE_API_KEY",
+        "voyage.embeds": true,
+        "voyage.rescue": "enabled",
+        "voyage.rollout": "enabled"
+      }
+    },
+    {
+      "name": "numbers of their own",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": "2001",
+        "CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS": "2002",
+        "CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS": "2003",
+        "DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS": "2004",
+        "GMV_RECONCILIATION_INTERVAL_MS": "2005",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_BATCH_SIZE": "2006",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": "2007",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_PREVIOUS_ISSUE_CHUNK_SIZE": "2008",
+        "GOOGLE_SHOPPING_MAINTENANCE_BATCH_SIZE": "2009",
+        "GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS": "2010",
+        "GOOGLE_SHOPPING_REFRESH_WINDOW_DAYS": "2011",
+        "LIABILITY_RECONCILIATION_INTERVAL_MS": "2012",
+        "MARKET_ROLLUPS_CLOSER_INTERVAL_MS": "2013",
+        "PAYMENT_DEADLINE_SWEEP_INTERVAL_MS": "2014",
+        "PAYMENT_RECONCILIATION_INTERVAL_MS": "2015",
+        "PAYOUT_RECONCILIATION_INTERVAL_MS": "2016",
+        "REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS": "2017",
+        "REVIEW_WINDOW_SWEEP_INTERVAL_MS": "2018",
+        "SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS": "2019",
+        "SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS": "2020",
+        "SELLER_FUNDS_RELEASE_INTERVAL_MS": "2021",
+        "SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS": "2022",
+        "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": "2023",
+        "SPEND_HOLD_SWEEP_INTERVAL_MS": "2024",
+        "SUPPORT_EVIDENCE_CLEANUP_INTERVAL_MS": "2025",
+        "SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS": "2026",
+        "VOYAGE_EMBEDDING_BATCH_SIZE": "2027",
+        "VOYAGE_EMBEDDING_MAX_ATTEMPTS": "2028",
+        "VOYAGE_EMBEDDING_RETRY_BACKOFF_BASE_MS": "2029",
+        "VOYAGE_EMBEDDING_RETRY_BACKOFF_MAX_MS": "2030",
+        "VOYAGE_EMBEDDING_TIMEOUT_MS": "2031",
+        "WORKER_LEASE_RENEW_INTERVAL_MS": "2032",
+        "WORKER_LEASE_TTL_MS": "2033",
+        "WORKER_POLL_INTERVAL_MS": "2034",
+        "WORKER_PROJECTION_OPERATION_LEASE_ACQUIRE_TIMEOUT_MS": "2035",
+        "WORKER_PROJECTION_OPERATION_MAX_ATTEMPTS": "2036",
+        "WORKER_PROJECTION_OPERATION_REBUILD_TIMEOUT_MS": "2037",
+        "WORKER_PROJECTION_OPERATION_RETRY_BACKOFF_BASE_MS": "2038",
+        "WORKER_PROJECTION_OPERATION_RETRY_BACKOFF_MAX_MS": "2039",
+        "WORKER_PROJECTION_OPERATION_RUNNER_COUNT": "2040",
+        "WORKER_PROJECTION_OPERATION_TIMEOUT_MS": "2041",
+        "WORKER_WAKE_BULK_LANE_RUNNER_COUNT": "2042",
+        "WORKER_WAKE_CLAIM_TTL_MS": "2043",
+        "WORKER_WAKE_HOT_LANE_RUNNER_COUNT": "2044",
+        "WORKER_WAKE_MAX_ATTEMPTS": "2045",
+        "WORKER_WAKE_MAX_CLAIMS_PER_RUN": "2046",
+        "WORKER_WAKE_MAX_CONCURRENT_RUNNERS": "2047",
+        "WORKER_WAKE_POLL_INTERVAL_MS": "2048",
+        "WORKER_WAKE_RELAY_CATCH_UP_BATCH_SIZE": "2049",
+        "WORKER_WAKE_RELAY_FAILURE_BACKOFF_MAX_MS": "2050",
+        "WORKER_WAKE_RELAY_FAILURE_BACKOFF_MS": "2051",
+        "WORKER_WAKE_RELAY_NO_SOURCES_RETRY_MS": "2052",
+        "WORKER_WAKE_RELAY_STANDBY_RETRY_MS": "2053",
+        "WORKER_WAKE_RETRY_BACKOFF_BASE_MS": "2054",
+        "WORKER_WAKE_RETRY_BACKOFF_MAX_MS": "2055",
+        "WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT": "2056",
+        "WORKER_WAKE_STATEMENT_TIMEOUT_MS": "2057",
+        "WORK_SIGNAL_CLEANUP_INTERVAL_MS": "2058"
+      },
+      "changes": {
+        "googleShopping.diagnosticsBatch": 2006,
+        "googleShopping.maintenanceBatch": 2009,
+        "googleShopping.previousIssues": 2008,
+        "googleShopping.refreshDays": 2011,
+        "intervals.CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": 2001,
+        "intervals.CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS": 2002,
+        "intervals.CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS": 2003,
+        "intervals.DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS": 2004,
+        "intervals.GMV_RECONCILIATION_INTERVAL_MS": 2005,
+        "intervals.GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": 2007,
+        "intervals.GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS": 2010,
+        "intervals.LIABILITY_RECONCILIATION_INTERVAL_MS": 2012,
+        "intervals.MARKET_ROLLUPS_CLOSER_INTERVAL_MS": 2013,
+        "intervals.PAYMENT_DEADLINE_SWEEP_INTERVAL_MS": 2014,
+        "intervals.PAYMENT_RECONCILIATION_INTERVAL_MS": 2015,
+        "intervals.PAYOUT_RECONCILIATION_INTERVAL_MS": 2016,
+        "intervals.REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS": 2017,
+        "intervals.REVIEW_WINDOW_SWEEP_INTERVAL_MS": 2018,
+        "intervals.SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS": 2019,
+        "intervals.SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS": 2020,
+        "intervals.SELLER_FUNDS_RELEASE_INTERVAL_MS": 2021,
+        "intervals.SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS": 2022,
+        "intervals.SPEND_HOLD_SWEEP_INTERVAL_MS": 2024,
+        "intervals.SUPPORT_EVIDENCE_CLEANUP_INTERVAL_MS": 2025,
+        "intervals.SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS": 2026,
+        "lanes.SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": 2023,
+        "operations.attempts": 2036,
+        "operations.backoff": 2038,
+        "operations.backoffAtMost": 2039,
+        "operations.leaseWait": 2035,
+        "operations.limit": 2041,
+        "operations.rebuildLimit": 2037,
+        "operations.runners": 2040,
+        "pace.lease": 2033,
+        "pace.poll": 2034,
+        "pace.renewal": 2032,
+        "relay.backoff": 2051,
+        "relay.backoffAtMost": 2050,
+        "relay.batch": 2049,
+        "relay.standby": 2053,
+        "relay.withoutSources": 2052,
+        "voyage.attempts": 2028,
+        "voyage.backoff": 2029,
+        "voyage.backoffAtMost": 2030,
+        "voyage.batch": 2027,
+        "voyage.timeout": 2031,
+        "wakes.atOnce": 2047,
+        "wakes.attempts": 2045,
+        "wakes.backoff": 2054,
+        "wakes.backoffAtMost": 2055,
+        "wakes.bulkRunners": 2042,
+        "wakes.claim": 2043,
+        "wakes.claims": 2046,
+        "wakes.cleanup": 2058,
+        "wakes.hotRunners": 2044,
+        "wakes.poll": 2048,
+        "wakes.standardRunners": 2056,
+        "wakes.statement": 2057
+      }
+    },
+    {
+      "name": "numbers as \"\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": "",
+        "CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS": "",
+        "CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS": "",
+        "DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS": "",
+        "GMV_RECONCILIATION_INTERVAL_MS": "",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_BATCH_SIZE": "",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": "",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_PREVIOUS_ISSUE_CHUNK_SIZE": "",
+        "GOOGLE_SHOPPING_MAINTENANCE_BATCH_SIZE": "",
+        "GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS": "",
+        "GOOGLE_SHOPPING_REFRESH_WINDOW_DAYS": "",
+        "LIABILITY_RECONCILIATION_INTERVAL_MS": "",
+        "MARKET_ROLLUPS_CLOSER_INTERVAL_MS": "",
+        "PAYMENT_DEADLINE_SWEEP_INTERVAL_MS": "",
+        "PAYMENT_RECONCILIATION_INTERVAL_MS": "",
+        "PAYOUT_RECONCILIATION_INTERVAL_MS": "",
+        "REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS": "",
+        "REVIEW_WINDOW_SWEEP_INTERVAL_MS": "",
+        "SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS": "",
+        "SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS": "",
+        "SELLER_FUNDS_RELEASE_INTERVAL_MS": "",
+        "SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS": "",
+        "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": "",
+        "SPEND_HOLD_SWEEP_INTERVAL_MS": "",
+        "SUPPORT_EVIDENCE_CLEANUP_INTERVAL_MS": "",
+        "SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS": "",
+        "VOYAGE_EMBEDDING_BATCH_SIZE": "",
+        "VOYAGE_EMBEDDING_MAX_ATTEMPTS": "",
+        "VOYAGE_EMBEDDING_RETRY_BACKOFF_BASE_MS": "",
+        "VOYAGE_EMBEDDING_RETRY_BACKOFF_MAX_MS": "",
+        "VOYAGE_EMBEDDING_TIMEOUT_MS": "",
+        "WORKER_LEASE_RENEW_INTERVAL_MS": "",
+        "WORKER_LEASE_TTL_MS": "",
+        "WORKER_POLL_INTERVAL_MS": "",
+        "WORKER_PROJECTION_OPERATION_LEASE_ACQUIRE_TIMEOUT_MS": "",
+        "WORKER_PROJECTION_OPERATION_MAX_ATTEMPTS": "",
+        "WORKER_PROJECTION_OPERATION_REBUILD_TIMEOUT_MS": "",
+        "WORKER_PROJECTION_OPERATION_RETRY_BACKOFF_BASE_MS": "",
+        "WORKER_PROJECTION_OPERATION_RETRY_BACKOFF_MAX_MS": "",
+        "WORKER_PROJECTION_OPERATION_RUNNER_COUNT": "",
+        "WORKER_PROJECTION_OPERATION_TIMEOUT_MS": "",
+        "WORKER_WAKE_BULK_LANE_RUNNER_COUNT": "",
+        "WORKER_WAKE_CLAIM_TTL_MS": "",
+        "WORKER_WAKE_HOT_LANE_RUNNER_COUNT": "",
+        "WORKER_WAKE_MAX_ATTEMPTS": "",
+        "WORKER_WAKE_MAX_CLAIMS_PER_RUN": "",
+        "WORKER_WAKE_MAX_CONCURRENT_RUNNERS": "",
+        "WORKER_WAKE_POLL_INTERVAL_MS": "",
+        "WORKER_WAKE_RELAY_CATCH_UP_BATCH_SIZE": "",
+        "WORKER_WAKE_RELAY_FAILURE_BACKOFF_MAX_MS": "",
+        "WORKER_WAKE_RELAY_FAILURE_BACKOFF_MS": "",
+        "WORKER_WAKE_RELAY_NO_SOURCES_RETRY_MS": "",
+        "WORKER_WAKE_RELAY_STANDBY_RETRY_MS": "",
+        "WORKER_WAKE_RETRY_BACKOFF_BASE_MS": "",
+        "WORKER_WAKE_RETRY_BACKOFF_MAX_MS": "",
+        "WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT": "",
+        "WORKER_WAKE_STATEMENT_TIMEOUT_MS": "",
+        "WORK_SIGNAL_CLEANUP_INTERVAL_MS": ""
+      },
+      "changes": {
+        "intervals.CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": null,
+        "intervals.CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS": null,
+        "intervals.CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS": null,
+        "intervals.GMV_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": null,
+        "intervals.GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS": null,
+        "intervals.LIABILITY_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.MARKET_ROLLUPS_CLOSER_INTERVAL_MS": null,
+        "intervals.PAYMENT_DEADLINE_SWEEP_INTERVAL_MS": null,
+        "intervals.PAYMENT_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.PAYOUT_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS": null,
+        "intervals.REVIEW_WINDOW_SWEEP_INTERVAL_MS": null,
+        "intervals.SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS": null,
+        "intervals.SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS": null,
+        "intervals.SELLER_FUNDS_RELEASE_INTERVAL_MS": null,
+        "intervals.SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS": null,
+        "intervals.SPEND_HOLD_SWEEP_INTERVAL_MS": null,
+        "intervals.SUPPORT_EVIDENCE_CLEANUP_INTERVAL_MS": null,
+        "intervals.SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS": null
+      }
+    },
+    {
+      "name": "numbers as \"  \"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": "  ",
+        "CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS": "  ",
+        "CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS": "  ",
+        "DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS": "  ",
+        "GMV_RECONCILIATION_INTERVAL_MS": "  ",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_BATCH_SIZE": "  ",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": "  ",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_PREVIOUS_ISSUE_CHUNK_SIZE": "  ",
+        "GOOGLE_SHOPPING_MAINTENANCE_BATCH_SIZE": "  ",
+        "GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS": "  ",
+        "GOOGLE_SHOPPING_REFRESH_WINDOW_DAYS": "  ",
+        "LIABILITY_RECONCILIATION_INTERVAL_MS": "  ",
+        "MARKET_ROLLUPS_CLOSER_INTERVAL_MS": "  ",
+        "PAYMENT_DEADLINE_SWEEP_INTERVAL_MS": "  ",
+        "PAYMENT_RECONCILIATION_INTERVAL_MS": "  ",
+        "PAYOUT_RECONCILIATION_INTERVAL_MS": "  ",
+        "REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS": "  ",
+        "REVIEW_WINDOW_SWEEP_INTERVAL_MS": "  ",
+        "SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS": "  ",
+        "SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS": "  ",
+        "SELLER_FUNDS_RELEASE_INTERVAL_MS": "  ",
+        "SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS": "  ",
+        "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": "  ",
+        "SPEND_HOLD_SWEEP_INTERVAL_MS": "  ",
+        "SUPPORT_EVIDENCE_CLEANUP_INTERVAL_MS": "  ",
+        "SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS": "  ",
+        "VOYAGE_EMBEDDING_BATCH_SIZE": "  ",
+        "VOYAGE_EMBEDDING_MAX_ATTEMPTS": "  ",
+        "VOYAGE_EMBEDDING_RETRY_BACKOFF_BASE_MS": "  ",
+        "VOYAGE_EMBEDDING_RETRY_BACKOFF_MAX_MS": "  ",
+        "VOYAGE_EMBEDDING_TIMEOUT_MS": "  ",
+        "WORKER_LEASE_RENEW_INTERVAL_MS": "  ",
+        "WORKER_LEASE_TTL_MS": "  ",
+        "WORKER_POLL_INTERVAL_MS": "  ",
+        "WORKER_PROJECTION_OPERATION_LEASE_ACQUIRE_TIMEOUT_MS": "  ",
+        "WORKER_PROJECTION_OPERATION_MAX_ATTEMPTS": "  ",
+        "WORKER_PROJECTION_OPERATION_REBUILD_TIMEOUT_MS": "  ",
+        "WORKER_PROJECTION_OPERATION_RETRY_BACKOFF_BASE_MS": "  ",
+        "WORKER_PROJECTION_OPERATION_RETRY_BACKOFF_MAX_MS": "  ",
+        "WORKER_PROJECTION_OPERATION_RUNNER_COUNT": "  ",
+        "WORKER_PROJECTION_OPERATION_TIMEOUT_MS": "  ",
+        "WORKER_WAKE_BULK_LANE_RUNNER_COUNT": "  ",
+        "WORKER_WAKE_CLAIM_TTL_MS": "  ",
+        "WORKER_WAKE_HOT_LANE_RUNNER_COUNT": "  ",
+        "WORKER_WAKE_MAX_ATTEMPTS": "  ",
+        "WORKER_WAKE_MAX_CLAIMS_PER_RUN": "  ",
+        "WORKER_WAKE_MAX_CONCURRENT_RUNNERS": "  ",
+        "WORKER_WAKE_POLL_INTERVAL_MS": "  ",
+        "WORKER_WAKE_RELAY_CATCH_UP_BATCH_SIZE": "  ",
+        "WORKER_WAKE_RELAY_FAILURE_BACKOFF_MAX_MS": "  ",
+        "WORKER_WAKE_RELAY_FAILURE_BACKOFF_MS": "  ",
+        "WORKER_WAKE_RELAY_NO_SOURCES_RETRY_MS": "  ",
+        "WORKER_WAKE_RELAY_STANDBY_RETRY_MS": "  ",
+        "WORKER_WAKE_RETRY_BACKOFF_BASE_MS": "  ",
+        "WORKER_WAKE_RETRY_BACKOFF_MAX_MS": "  ",
+        "WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT": "  ",
+        "WORKER_WAKE_STATEMENT_TIMEOUT_MS": "  ",
+        "WORK_SIGNAL_CLEANUP_INTERVAL_MS": "  "
+      },
+      "changes": {
+        "intervals.CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": null,
+        "intervals.CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS": null,
+        "intervals.CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS": null,
+        "intervals.GMV_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": null,
+        "intervals.GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS": null,
+        "intervals.LIABILITY_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.MARKET_ROLLUPS_CLOSER_INTERVAL_MS": null,
+        "intervals.PAYMENT_DEADLINE_SWEEP_INTERVAL_MS": null,
+        "intervals.PAYMENT_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.PAYOUT_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS": null,
+        "intervals.REVIEW_WINDOW_SWEEP_INTERVAL_MS": null,
+        "intervals.SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS": null,
+        "intervals.SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS": null,
+        "intervals.SELLER_FUNDS_RELEASE_INTERVAL_MS": null,
+        "intervals.SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS": null,
+        "intervals.SPEND_HOLD_SWEEP_INTERVAL_MS": null,
+        "intervals.SUPPORT_EVIDENCE_CLEANUP_INTERVAL_MS": null,
+        "intervals.SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS": null
+      }
+    },
+    {
+      "name": "numbers as \"0\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": "0",
+        "CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS": "0",
+        "CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS": "0",
+        "DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS": "0",
+        "GMV_RECONCILIATION_INTERVAL_MS": "0",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_BATCH_SIZE": "0",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": "0",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_PREVIOUS_ISSUE_CHUNK_SIZE": "0",
+        "GOOGLE_SHOPPING_MAINTENANCE_BATCH_SIZE": "0",
+        "GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS": "0",
+        "GOOGLE_SHOPPING_REFRESH_WINDOW_DAYS": "0",
+        "LIABILITY_RECONCILIATION_INTERVAL_MS": "0",
+        "MARKET_ROLLUPS_CLOSER_INTERVAL_MS": "0",
+        "PAYMENT_DEADLINE_SWEEP_INTERVAL_MS": "0",
+        "PAYMENT_RECONCILIATION_INTERVAL_MS": "0",
+        "PAYOUT_RECONCILIATION_INTERVAL_MS": "0",
+        "REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS": "0",
+        "REVIEW_WINDOW_SWEEP_INTERVAL_MS": "0",
+        "SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS": "0",
+        "SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS": "0",
+        "SELLER_FUNDS_RELEASE_INTERVAL_MS": "0",
+        "SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS": "0",
+        "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": "0",
+        "SPEND_HOLD_SWEEP_INTERVAL_MS": "0",
+        "SUPPORT_EVIDENCE_CLEANUP_INTERVAL_MS": "0",
+        "SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS": "0",
+        "VOYAGE_EMBEDDING_BATCH_SIZE": "0",
+        "VOYAGE_EMBEDDING_MAX_ATTEMPTS": "0",
+        "VOYAGE_EMBEDDING_RETRY_BACKOFF_BASE_MS": "0",
+        "VOYAGE_EMBEDDING_RETRY_BACKOFF_MAX_MS": "0",
+        "VOYAGE_EMBEDDING_TIMEOUT_MS": "0",
+        "WORKER_LEASE_RENEW_INTERVAL_MS": "0",
+        "WORKER_LEASE_TTL_MS": "0",
+        "WORKER_POLL_INTERVAL_MS": "0",
+        "WORKER_PROJECTION_OPERATION_LEASE_ACQUIRE_TIMEOUT_MS": "0",
+        "WORKER_PROJECTION_OPERATION_MAX_ATTEMPTS": "0",
+        "WORKER_PROJECTION_OPERATION_REBUILD_TIMEOUT_MS": "0",
+        "WORKER_PROJECTION_OPERATION_RETRY_BACKOFF_BASE_MS": "0",
+        "WORKER_PROJECTION_OPERATION_RETRY_BACKOFF_MAX_MS": "0",
+        "WORKER_PROJECTION_OPERATION_RUNNER_COUNT": "0",
+        "WORKER_PROJECTION_OPERATION_TIMEOUT_MS": "0",
+        "WORKER_WAKE_BULK_LANE_RUNNER_COUNT": "0",
+        "WORKER_WAKE_CLAIM_TTL_MS": "0",
+        "WORKER_WAKE_HOT_LANE_RUNNER_COUNT": "0",
+        "WORKER_WAKE_MAX_ATTEMPTS": "0",
+        "WORKER_WAKE_MAX_CLAIMS_PER_RUN": "0",
+        "WORKER_WAKE_MAX_CONCURRENT_RUNNERS": "0",
+        "WORKER_WAKE_POLL_INTERVAL_MS": "0",
+        "WORKER_WAKE_RELAY_CATCH_UP_BATCH_SIZE": "0",
+        "WORKER_WAKE_RELAY_FAILURE_BACKOFF_MAX_MS": "0",
+        "WORKER_WAKE_RELAY_FAILURE_BACKOFF_MS": "0",
+        "WORKER_WAKE_RELAY_NO_SOURCES_RETRY_MS": "0",
+        "WORKER_WAKE_RELAY_STANDBY_RETRY_MS": "0",
+        "WORKER_WAKE_RETRY_BACKOFF_BASE_MS": "0",
+        "WORKER_WAKE_RETRY_BACKOFF_MAX_MS": "0",
+        "WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT": "0",
+        "WORKER_WAKE_STATEMENT_TIMEOUT_MS": "0",
+        "WORK_SIGNAL_CLEANUP_INTERVAL_MS": "0"
+      },
+      "changes": {
+        "intervals.CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": null,
+        "intervals.CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS": null,
+        "intervals.CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS": null,
+        "intervals.GMV_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": null,
+        "intervals.GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS": null,
+        "intervals.LIABILITY_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.MARKET_ROLLUPS_CLOSER_INTERVAL_MS": null,
+        "intervals.PAYMENT_DEADLINE_SWEEP_INTERVAL_MS": null,
+        "intervals.PAYMENT_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.PAYOUT_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS": null,
+        "intervals.REVIEW_WINDOW_SWEEP_INTERVAL_MS": null,
+        "intervals.SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS": null,
+        "intervals.SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS": null,
+        "intervals.SELLER_FUNDS_RELEASE_INTERVAL_MS": null,
+        "intervals.SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS": null,
+        "intervals.SPEND_HOLD_SWEEP_INTERVAL_MS": null,
+        "intervals.SUPPORT_EVIDENCE_CLEANUP_INTERVAL_MS": null,
+        "intervals.SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS": null,
+        "wakes.bulkRunners": 0,
+        "wakes.hotRunners": 0,
+        "wakes.standardRunners": 0
+      }
+    },
+    {
+      "name": "numbers as \"-1\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": "-1",
+        "CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS": "-1",
+        "CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS": "-1",
+        "DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS": "-1",
+        "GMV_RECONCILIATION_INTERVAL_MS": "-1",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_BATCH_SIZE": "-1",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": "-1",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_PREVIOUS_ISSUE_CHUNK_SIZE": "-1",
+        "GOOGLE_SHOPPING_MAINTENANCE_BATCH_SIZE": "-1",
+        "GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS": "-1",
+        "GOOGLE_SHOPPING_REFRESH_WINDOW_DAYS": "-1",
+        "LIABILITY_RECONCILIATION_INTERVAL_MS": "-1",
+        "MARKET_ROLLUPS_CLOSER_INTERVAL_MS": "-1",
+        "PAYMENT_DEADLINE_SWEEP_INTERVAL_MS": "-1",
+        "PAYMENT_RECONCILIATION_INTERVAL_MS": "-1",
+        "PAYOUT_RECONCILIATION_INTERVAL_MS": "-1",
+        "REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS": "-1",
+        "REVIEW_WINDOW_SWEEP_INTERVAL_MS": "-1",
+        "SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS": "-1",
+        "SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS": "-1",
+        "SELLER_FUNDS_RELEASE_INTERVAL_MS": "-1",
+        "SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS": "-1",
+        "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": "-1",
+        "SPEND_HOLD_SWEEP_INTERVAL_MS": "-1",
+        "SUPPORT_EVIDENCE_CLEANUP_INTERVAL_MS": "-1",
+        "SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS": "-1",
+        "VOYAGE_EMBEDDING_BATCH_SIZE": "-1",
+        "VOYAGE_EMBEDDING_MAX_ATTEMPTS": "-1",
+        "VOYAGE_EMBEDDING_RETRY_BACKOFF_BASE_MS": "-1",
+        "VOYAGE_EMBEDDING_RETRY_BACKOFF_MAX_MS": "-1",
+        "VOYAGE_EMBEDDING_TIMEOUT_MS": "-1",
+        "WORKER_LEASE_RENEW_INTERVAL_MS": "-1",
+        "WORKER_LEASE_TTL_MS": "-1",
+        "WORKER_POLL_INTERVAL_MS": "-1",
+        "WORKER_PROJECTION_OPERATION_LEASE_ACQUIRE_TIMEOUT_MS": "-1",
+        "WORKER_PROJECTION_OPERATION_MAX_ATTEMPTS": "-1",
+        "WORKER_PROJECTION_OPERATION_REBUILD_TIMEOUT_MS": "-1",
+        "WORKER_PROJECTION_OPERATION_RETRY_BACKOFF_BASE_MS": "-1",
+        "WORKER_PROJECTION_OPERATION_RETRY_BACKOFF_MAX_MS": "-1",
+        "WORKER_PROJECTION_OPERATION_RUNNER_COUNT": "-1",
+        "WORKER_PROJECTION_OPERATION_TIMEOUT_MS": "-1",
+        "WORKER_WAKE_BULK_LANE_RUNNER_COUNT": "-1",
+        "WORKER_WAKE_CLAIM_TTL_MS": "-1",
+        "WORKER_WAKE_HOT_LANE_RUNNER_COUNT": "-1",
+        "WORKER_WAKE_MAX_ATTEMPTS": "-1",
+        "WORKER_WAKE_MAX_CLAIMS_PER_RUN": "-1",
+        "WORKER_WAKE_MAX_CONCURRENT_RUNNERS": "-1",
+        "WORKER_WAKE_POLL_INTERVAL_MS": "-1",
+        "WORKER_WAKE_RELAY_CATCH_UP_BATCH_SIZE": "-1",
+        "WORKER_WAKE_RELAY_FAILURE_BACKOFF_MAX_MS": "-1",
+        "WORKER_WAKE_RELAY_FAILURE_BACKOFF_MS": "-1",
+        "WORKER_WAKE_RELAY_NO_SOURCES_RETRY_MS": "-1",
+        "WORKER_WAKE_RELAY_STANDBY_RETRY_MS": "-1",
+        "WORKER_WAKE_RETRY_BACKOFF_BASE_MS": "-1",
+        "WORKER_WAKE_RETRY_BACKOFF_MAX_MS": "-1",
+        "WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT": "-1",
+        "WORKER_WAKE_STATEMENT_TIMEOUT_MS": "-1",
+        "WORK_SIGNAL_CLEANUP_INTERVAL_MS": "-1"
+      },
+      "changes": {
+        "intervals.CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": null,
+        "intervals.CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS": null,
+        "intervals.CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS": null,
+        "intervals.GMV_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": null,
+        "intervals.GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS": null,
+        "intervals.LIABILITY_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.MARKET_ROLLUPS_CLOSER_INTERVAL_MS": null,
+        "intervals.PAYMENT_DEADLINE_SWEEP_INTERVAL_MS": null,
+        "intervals.PAYMENT_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.PAYOUT_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS": null,
+        "intervals.REVIEW_WINDOW_SWEEP_INTERVAL_MS": null,
+        "intervals.SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS": null,
+        "intervals.SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS": null,
+        "intervals.SELLER_FUNDS_RELEASE_INTERVAL_MS": null,
+        "intervals.SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS": null,
+        "intervals.SPEND_HOLD_SWEEP_INTERVAL_MS": null,
+        "intervals.SUPPORT_EVIDENCE_CLEANUP_INTERVAL_MS": null,
+        "intervals.SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS": null
+      }
+    },
+    {
+      "name": "numbers as \"2.5\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": "2.5",
+        "CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS": "2.5",
+        "CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS": "2.5",
+        "DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS": "2.5",
+        "GMV_RECONCILIATION_INTERVAL_MS": "2.5",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_BATCH_SIZE": "2.5",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": "2.5",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_PREVIOUS_ISSUE_CHUNK_SIZE": "2.5",
+        "GOOGLE_SHOPPING_MAINTENANCE_BATCH_SIZE": "2.5",
+        "GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS": "2.5",
+        "GOOGLE_SHOPPING_REFRESH_WINDOW_DAYS": "2.5",
+        "LIABILITY_RECONCILIATION_INTERVAL_MS": "2.5",
+        "MARKET_ROLLUPS_CLOSER_INTERVAL_MS": "2.5",
+        "PAYMENT_DEADLINE_SWEEP_INTERVAL_MS": "2.5",
+        "PAYMENT_RECONCILIATION_INTERVAL_MS": "2.5",
+        "PAYOUT_RECONCILIATION_INTERVAL_MS": "2.5",
+        "REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS": "2.5",
+        "REVIEW_WINDOW_SWEEP_INTERVAL_MS": "2.5",
+        "SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS": "2.5",
+        "SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS": "2.5",
+        "SELLER_FUNDS_RELEASE_INTERVAL_MS": "2.5",
+        "SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS": "2.5",
+        "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": "2.5",
+        "SPEND_HOLD_SWEEP_INTERVAL_MS": "2.5",
+        "SUPPORT_EVIDENCE_CLEANUP_INTERVAL_MS": "2.5",
+        "SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS": "2.5",
+        "VOYAGE_EMBEDDING_BATCH_SIZE": "2.5",
+        "VOYAGE_EMBEDDING_MAX_ATTEMPTS": "2.5",
+        "VOYAGE_EMBEDDING_RETRY_BACKOFF_BASE_MS": "2.5",
+        "VOYAGE_EMBEDDING_RETRY_BACKOFF_MAX_MS": "2.5",
+        "VOYAGE_EMBEDDING_TIMEOUT_MS": "2.5",
+        "WORKER_LEASE_RENEW_INTERVAL_MS": "2.5",
+        "WORKER_LEASE_TTL_MS": "2.5",
+        "WORKER_POLL_INTERVAL_MS": "2.5",
+        "WORKER_PROJECTION_OPERATION_LEASE_ACQUIRE_TIMEOUT_MS": "2.5",
+        "WORKER_PROJECTION_OPERATION_MAX_ATTEMPTS": "2.5",
+        "WORKER_PROJECTION_OPERATION_REBUILD_TIMEOUT_MS": "2.5",
+        "WORKER_PROJECTION_OPERATION_RETRY_BACKOFF_BASE_MS": "2.5",
+        "WORKER_PROJECTION_OPERATION_RETRY_BACKOFF_MAX_MS": "2.5",
+        "WORKER_PROJECTION_OPERATION_RUNNER_COUNT": "2.5",
+        "WORKER_PROJECTION_OPERATION_TIMEOUT_MS": "2.5",
+        "WORKER_WAKE_BULK_LANE_RUNNER_COUNT": "2.5",
+        "WORKER_WAKE_CLAIM_TTL_MS": "2.5",
+        "WORKER_WAKE_HOT_LANE_RUNNER_COUNT": "2.5",
+        "WORKER_WAKE_MAX_ATTEMPTS": "2.5",
+        "WORKER_WAKE_MAX_CLAIMS_PER_RUN": "2.5",
+        "WORKER_WAKE_MAX_CONCURRENT_RUNNERS": "2.5",
+        "WORKER_WAKE_POLL_INTERVAL_MS": "2.5",
+        "WORKER_WAKE_RELAY_CATCH_UP_BATCH_SIZE": "2.5",
+        "WORKER_WAKE_RELAY_FAILURE_BACKOFF_MAX_MS": "2.5",
+        "WORKER_WAKE_RELAY_FAILURE_BACKOFF_MS": "2.5",
+        "WORKER_WAKE_RELAY_NO_SOURCES_RETRY_MS": "2.5",
+        "WORKER_WAKE_RELAY_STANDBY_RETRY_MS": "2.5",
+        "WORKER_WAKE_RETRY_BACKOFF_BASE_MS": "2.5",
+        "WORKER_WAKE_RETRY_BACKOFF_MAX_MS": "2.5",
+        "WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT": "2.5",
+        "WORKER_WAKE_STATEMENT_TIMEOUT_MS": "2.5",
+        "WORK_SIGNAL_CLEANUP_INTERVAL_MS": "2.5"
+      },
+      "changes": {
+        "googleShopping.diagnosticsBatch": 2.5,
+        "googleShopping.maintenanceBatch": 2.5,
+        "googleShopping.previousIssues": 2.5,
+        "googleShopping.refreshDays": 2.5,
+        "intervals.CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": 2.5,
+        "intervals.CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS": 2.5,
+        "intervals.CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS": 2.5,
+        "intervals.DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS": 2.5,
+        "intervals.GMV_RECONCILIATION_INTERVAL_MS": 2.5,
+        "intervals.GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": 2.5,
+        "intervals.GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS": 2.5,
+        "intervals.LIABILITY_RECONCILIATION_INTERVAL_MS": 2.5,
+        "intervals.MARKET_ROLLUPS_CLOSER_INTERVAL_MS": 2.5,
+        "intervals.PAYMENT_DEADLINE_SWEEP_INTERVAL_MS": 2.5,
+        "intervals.PAYMENT_RECONCILIATION_INTERVAL_MS": 2.5,
+        "intervals.PAYOUT_RECONCILIATION_INTERVAL_MS": 2.5,
+        "intervals.REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS": 2.5,
+        "intervals.REVIEW_WINDOW_SWEEP_INTERVAL_MS": 2.5,
+        "intervals.SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS": 2.5,
+        "intervals.SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS": 2.5,
+        "intervals.SELLER_FUNDS_RELEASE_INTERVAL_MS": 2.5,
+        "intervals.SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS": 2.5,
+        "intervals.SPEND_HOLD_SWEEP_INTERVAL_MS": 2.5,
+        "intervals.SUPPORT_EVIDENCE_CLEANUP_INTERVAL_MS": 2.5,
+        "intervals.SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS": 2.5,
+        "lanes.SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": 2.5,
+        "operations.attempts": 2.5,
+        "operations.backoff": 2.5,
+        "operations.backoffAtMost": 2.5,
+        "operations.leaseWait": 2.5,
+        "operations.limit": 2.5,
+        "operations.rebuildLimit": 2.5,
+        "operations.runners": 2.5,
+        "pace.lease": 2.5,
+        "pace.poll": 2.5,
+        "pace.renewal": 2.5,
+        "relay.backoff": 2.5,
+        "relay.backoffAtMost": 2.5,
+        "relay.batch": 2.5,
+        "relay.standby": 2.5,
+        "relay.withoutSources": 2.5,
+        "voyage.attempts": 2.5,
+        "voyage.backoff": 2.5,
+        "voyage.backoffAtMost": 2.5,
+        "voyage.batch": 2.5,
+        "voyage.timeout": 2.5,
+        "wakes.atOnce": 2.5,
+        "wakes.attempts": 2.5,
+        "wakes.backoff": 2.5,
+        "wakes.backoffAtMost": 2.5,
+        "wakes.bulkRunners": 2,
+        "wakes.claim": 2.5,
+        "wakes.claims": 2.5,
+        "wakes.cleanup": 1000,
+        "wakes.hotRunners": 2,
+        "wakes.poll": 2.5,
+        "wakes.standardRunners": 2,
+        "wakes.statement": 2.5
+      }
+    },
+    {
+      "name": "numbers as \" 0x20 \"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": " 0x20 ",
+        "CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS": " 0x20 ",
+        "CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS": " 0x20 ",
+        "DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS": " 0x20 ",
+        "GMV_RECONCILIATION_INTERVAL_MS": " 0x20 ",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_BATCH_SIZE": " 0x20 ",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": " 0x20 ",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_PREVIOUS_ISSUE_CHUNK_SIZE": " 0x20 ",
+        "GOOGLE_SHOPPING_MAINTENANCE_BATCH_SIZE": " 0x20 ",
+        "GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS": " 0x20 ",
+        "GOOGLE_SHOPPING_REFRESH_WINDOW_DAYS": " 0x20 ",
+        "LIABILITY_RECONCILIATION_INTERVAL_MS": " 0x20 ",
+        "MARKET_ROLLUPS_CLOSER_INTERVAL_MS": " 0x20 ",
+        "PAYMENT_DEADLINE_SWEEP_INTERVAL_MS": " 0x20 ",
+        "PAYMENT_RECONCILIATION_INTERVAL_MS": " 0x20 ",
+        "PAYOUT_RECONCILIATION_INTERVAL_MS": " 0x20 ",
+        "REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS": " 0x20 ",
+        "REVIEW_WINDOW_SWEEP_INTERVAL_MS": " 0x20 ",
+        "SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS": " 0x20 ",
+        "SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS": " 0x20 ",
+        "SELLER_FUNDS_RELEASE_INTERVAL_MS": " 0x20 ",
+        "SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS": " 0x20 ",
+        "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": " 0x20 ",
+        "SPEND_HOLD_SWEEP_INTERVAL_MS": " 0x20 ",
+        "SUPPORT_EVIDENCE_CLEANUP_INTERVAL_MS": " 0x20 ",
+        "SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS": " 0x20 ",
+        "VOYAGE_EMBEDDING_BATCH_SIZE": " 0x20 ",
+        "VOYAGE_EMBEDDING_MAX_ATTEMPTS": " 0x20 ",
+        "VOYAGE_EMBEDDING_RETRY_BACKOFF_BASE_MS": " 0x20 ",
+        "VOYAGE_EMBEDDING_RETRY_BACKOFF_MAX_MS": " 0x20 ",
+        "VOYAGE_EMBEDDING_TIMEOUT_MS": " 0x20 ",
+        "WORKER_LEASE_RENEW_INTERVAL_MS": " 0x20 ",
+        "WORKER_LEASE_TTL_MS": " 0x20 ",
+        "WORKER_POLL_INTERVAL_MS": " 0x20 ",
+        "WORKER_PROJECTION_OPERATION_LEASE_ACQUIRE_TIMEOUT_MS": " 0x20 ",
+        "WORKER_PROJECTION_OPERATION_MAX_ATTEMPTS": " 0x20 ",
+        "WORKER_PROJECTION_OPERATION_REBUILD_TIMEOUT_MS": " 0x20 ",
+        "WORKER_PROJECTION_OPERATION_RETRY_BACKOFF_BASE_MS": " 0x20 ",
+        "WORKER_PROJECTION_OPERATION_RETRY_BACKOFF_MAX_MS": " 0x20 ",
+        "WORKER_PROJECTION_OPERATION_RUNNER_COUNT": " 0x20 ",
+        "WORKER_PROJECTION_OPERATION_TIMEOUT_MS": " 0x20 ",
+        "WORKER_WAKE_BULK_LANE_RUNNER_COUNT": " 0x20 ",
+        "WORKER_WAKE_CLAIM_TTL_MS": " 0x20 ",
+        "WORKER_WAKE_HOT_LANE_RUNNER_COUNT": " 0x20 ",
+        "WORKER_WAKE_MAX_ATTEMPTS": " 0x20 ",
+        "WORKER_WAKE_MAX_CLAIMS_PER_RUN": " 0x20 ",
+        "WORKER_WAKE_MAX_CONCURRENT_RUNNERS": " 0x20 ",
+        "WORKER_WAKE_POLL_INTERVAL_MS": " 0x20 ",
+        "WORKER_WAKE_RELAY_CATCH_UP_BATCH_SIZE": " 0x20 ",
+        "WORKER_WAKE_RELAY_FAILURE_BACKOFF_MAX_MS": " 0x20 ",
+        "WORKER_WAKE_RELAY_FAILURE_BACKOFF_MS": " 0x20 ",
+        "WORKER_WAKE_RELAY_NO_SOURCES_RETRY_MS": " 0x20 ",
+        "WORKER_WAKE_RELAY_STANDBY_RETRY_MS": " 0x20 ",
+        "WORKER_WAKE_RETRY_BACKOFF_BASE_MS": " 0x20 ",
+        "WORKER_WAKE_RETRY_BACKOFF_MAX_MS": " 0x20 ",
+        "WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT": " 0x20 ",
+        "WORKER_WAKE_STATEMENT_TIMEOUT_MS": " 0x20 ",
+        "WORK_SIGNAL_CLEANUP_INTERVAL_MS": " 0x20 "
+      },
+      "changes": {
+        "googleShopping.diagnosticsBatch": 32,
+        "googleShopping.maintenanceBatch": 32,
+        "googleShopping.previousIssues": 32,
+        "googleShopping.refreshDays": 32,
+        "intervals.CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": 32,
+        "intervals.CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS": 32,
+        "intervals.CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS": 32,
+        "intervals.DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS": 32,
+        "intervals.GMV_RECONCILIATION_INTERVAL_MS": 32,
+        "intervals.GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": 32,
+        "intervals.GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS": 32,
+        "intervals.LIABILITY_RECONCILIATION_INTERVAL_MS": 32,
+        "intervals.MARKET_ROLLUPS_CLOSER_INTERVAL_MS": 32,
+        "intervals.PAYMENT_DEADLINE_SWEEP_INTERVAL_MS": 32,
+        "intervals.PAYMENT_RECONCILIATION_INTERVAL_MS": 32,
+        "intervals.PAYOUT_RECONCILIATION_INTERVAL_MS": 32,
+        "intervals.REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS": 32,
+        "intervals.REVIEW_WINDOW_SWEEP_INTERVAL_MS": 32,
+        "intervals.SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS": 32,
+        "intervals.SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS": 32,
+        "intervals.SELLER_FUNDS_RELEASE_INTERVAL_MS": 32,
+        "intervals.SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS": 32,
+        "intervals.SPEND_HOLD_SWEEP_INTERVAL_MS": 32,
+        "intervals.SUPPORT_EVIDENCE_CLEANUP_INTERVAL_MS": 32,
+        "intervals.SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS": 32,
+        "lanes.SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": 32,
+        "operations.attempts": 32,
+        "operations.backoff": 32,
+        "operations.backoffAtMost": 32,
+        "operations.leaseWait": 32,
+        "operations.limit": 32,
+        "operations.rebuildLimit": 32,
+        "operations.runners": 32,
+        "pace.lease": 32,
+        "pace.poll": 32,
+        "pace.renewal": 32,
+        "relay.backoff": 32,
+        "relay.backoffAtMost": 32,
+        "relay.batch": 32,
+        "relay.standby": 32,
+        "relay.withoutSources": 32,
+        "voyage.attempts": 32,
+        "voyage.backoff": 32,
+        "voyage.backoffAtMost": 32,
+        "voyage.batch": 32,
+        "voyage.timeout": 32,
+        "wakes.atOnce": 32,
+        "wakes.attempts": 32,
+        "wakes.backoff": 32,
+        "wakes.backoffAtMost": 32,
+        "wakes.bulkRunners": 32,
+        "wakes.claim": 32,
+        "wakes.claims": 32,
+        "wakes.cleanup": 1000,
+        "wakes.hotRunners": 32,
+        "wakes.poll": 32,
+        "wakes.standardRunners": 32,
+        "wakes.statement": 32
+      }
+    },
+    {
+      "name": "numbers as \"3e3\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": "3e3",
+        "CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS": "3e3",
+        "CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS": "3e3",
+        "DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS": "3e3",
+        "GMV_RECONCILIATION_INTERVAL_MS": "3e3",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_BATCH_SIZE": "3e3",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": "3e3",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_PREVIOUS_ISSUE_CHUNK_SIZE": "3e3",
+        "GOOGLE_SHOPPING_MAINTENANCE_BATCH_SIZE": "3e3",
+        "GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS": "3e3",
+        "GOOGLE_SHOPPING_REFRESH_WINDOW_DAYS": "3e3",
+        "LIABILITY_RECONCILIATION_INTERVAL_MS": "3e3",
+        "MARKET_ROLLUPS_CLOSER_INTERVAL_MS": "3e3",
+        "PAYMENT_DEADLINE_SWEEP_INTERVAL_MS": "3e3",
+        "PAYMENT_RECONCILIATION_INTERVAL_MS": "3e3",
+        "PAYOUT_RECONCILIATION_INTERVAL_MS": "3e3",
+        "REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS": "3e3",
+        "REVIEW_WINDOW_SWEEP_INTERVAL_MS": "3e3",
+        "SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS": "3e3",
+        "SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS": "3e3",
+        "SELLER_FUNDS_RELEASE_INTERVAL_MS": "3e3",
+        "SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS": "3e3",
+        "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": "3e3",
+        "SPEND_HOLD_SWEEP_INTERVAL_MS": "3e3",
+        "SUPPORT_EVIDENCE_CLEANUP_INTERVAL_MS": "3e3",
+        "SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS": "3e3",
+        "VOYAGE_EMBEDDING_BATCH_SIZE": "3e3",
+        "VOYAGE_EMBEDDING_MAX_ATTEMPTS": "3e3",
+        "VOYAGE_EMBEDDING_RETRY_BACKOFF_BASE_MS": "3e3",
+        "VOYAGE_EMBEDDING_RETRY_BACKOFF_MAX_MS": "3e3",
+        "VOYAGE_EMBEDDING_TIMEOUT_MS": "3e3",
+        "WORKER_LEASE_RENEW_INTERVAL_MS": "3e3",
+        "WORKER_LEASE_TTL_MS": "3e3",
+        "WORKER_POLL_INTERVAL_MS": "3e3",
+        "WORKER_PROJECTION_OPERATION_LEASE_ACQUIRE_TIMEOUT_MS": "3e3",
+        "WORKER_PROJECTION_OPERATION_MAX_ATTEMPTS": "3e3",
+        "WORKER_PROJECTION_OPERATION_REBUILD_TIMEOUT_MS": "3e3",
+        "WORKER_PROJECTION_OPERATION_RETRY_BACKOFF_BASE_MS": "3e3",
+        "WORKER_PROJECTION_OPERATION_RETRY_BACKOFF_MAX_MS": "3e3",
+        "WORKER_PROJECTION_OPERATION_RUNNER_COUNT": "3e3",
+        "WORKER_PROJECTION_OPERATION_TIMEOUT_MS": "3e3",
+        "WORKER_WAKE_BULK_LANE_RUNNER_COUNT": "3e3",
+        "WORKER_WAKE_CLAIM_TTL_MS": "3e3",
+        "WORKER_WAKE_HOT_LANE_RUNNER_COUNT": "3e3",
+        "WORKER_WAKE_MAX_ATTEMPTS": "3e3",
+        "WORKER_WAKE_MAX_CLAIMS_PER_RUN": "3e3",
+        "WORKER_WAKE_MAX_CONCURRENT_RUNNERS": "3e3",
+        "WORKER_WAKE_POLL_INTERVAL_MS": "3e3",
+        "WORKER_WAKE_RELAY_CATCH_UP_BATCH_SIZE": "3e3",
+        "WORKER_WAKE_RELAY_FAILURE_BACKOFF_MAX_MS": "3e3",
+        "WORKER_WAKE_RELAY_FAILURE_BACKOFF_MS": "3e3",
+        "WORKER_WAKE_RELAY_NO_SOURCES_RETRY_MS": "3e3",
+        "WORKER_WAKE_RELAY_STANDBY_RETRY_MS": "3e3",
+        "WORKER_WAKE_RETRY_BACKOFF_BASE_MS": "3e3",
+        "WORKER_WAKE_RETRY_BACKOFF_MAX_MS": "3e3",
+        "WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT": "3e3",
+        "WORKER_WAKE_STATEMENT_TIMEOUT_MS": "3e3",
+        "WORK_SIGNAL_CLEANUP_INTERVAL_MS": "3e3"
+      },
+      "changes": {
+        "googleShopping.diagnosticsBatch": 3000,
+        "googleShopping.maintenanceBatch": 3000,
+        "googleShopping.previousIssues": 3000,
+        "googleShopping.refreshDays": 3000,
+        "intervals.CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": 3000,
+        "intervals.CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS": 3000,
+        "intervals.CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS": 3000,
+        "intervals.DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS": 3000,
+        "intervals.GMV_RECONCILIATION_INTERVAL_MS": 3000,
+        "intervals.GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": 3000,
+        "intervals.GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS": 3000,
+        "intervals.LIABILITY_RECONCILIATION_INTERVAL_MS": 3000,
+        "intervals.MARKET_ROLLUPS_CLOSER_INTERVAL_MS": 3000,
+        "intervals.PAYMENT_DEADLINE_SWEEP_INTERVAL_MS": 3000,
+        "intervals.PAYMENT_RECONCILIATION_INTERVAL_MS": 3000,
+        "intervals.PAYOUT_RECONCILIATION_INTERVAL_MS": 3000,
+        "intervals.REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS": 3000,
+        "intervals.REVIEW_WINDOW_SWEEP_INTERVAL_MS": 3000,
+        "intervals.SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS": 3000,
+        "intervals.SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS": 3000,
+        "intervals.SELLER_FUNDS_RELEASE_INTERVAL_MS": 3000,
+        "intervals.SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS": 3000,
+        "intervals.SPEND_HOLD_SWEEP_INTERVAL_MS": 3000,
+        "intervals.SUPPORT_EVIDENCE_CLEANUP_INTERVAL_MS": 3000,
+        "intervals.SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS": 3000,
+        "lanes.SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": 3000,
+        "operations.attempts": 3000,
+        "operations.backoff": 3000,
+        "operations.backoffAtMost": 3000,
+        "operations.leaseWait": 3000,
+        "operations.limit": 3000,
+        "operations.rebuildLimit": 3000,
+        "operations.runners": 3000,
+        "pace.lease": 3000,
+        "pace.poll": 3000,
+        "pace.renewal": 3000,
+        "relay.backoff": 3000,
+        "relay.backoffAtMost": 3000,
+        "relay.batch": 3000,
+        "relay.standby": 3000,
+        "relay.withoutSources": 3000,
+        "voyage.attempts": 3000,
+        "voyage.backoff": 3000,
+        "voyage.backoffAtMost": 3000,
+        "voyage.batch": 3000,
+        "voyage.timeout": 3000,
+        "wakes.atOnce": 3000,
+        "wakes.attempts": 3000,
+        "wakes.backoff": 3000,
+        "wakes.backoffAtMost": 3000,
+        "wakes.bulkRunners": 3000,
+        "wakes.claim": 3000,
+        "wakes.claims": 3000,
+        "wakes.cleanup": 3000,
+        "wakes.hotRunners": 3000,
+        "wakes.poll": 3000,
+        "wakes.standardRunners": 3000,
+        "wakes.statement": 3000
+      }
+    },
+    {
+      "name": "numbers as \"1_000\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": "1_000",
+        "CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS": "1_000",
+        "CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS": "1_000",
+        "DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS": "1_000",
+        "GMV_RECONCILIATION_INTERVAL_MS": "1_000",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_BATCH_SIZE": "1_000",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": "1_000",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_PREVIOUS_ISSUE_CHUNK_SIZE": "1_000",
+        "GOOGLE_SHOPPING_MAINTENANCE_BATCH_SIZE": "1_000",
+        "GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS": "1_000",
+        "GOOGLE_SHOPPING_REFRESH_WINDOW_DAYS": "1_000",
+        "LIABILITY_RECONCILIATION_INTERVAL_MS": "1_000",
+        "MARKET_ROLLUPS_CLOSER_INTERVAL_MS": "1_000",
+        "PAYMENT_DEADLINE_SWEEP_INTERVAL_MS": "1_000",
+        "PAYMENT_RECONCILIATION_INTERVAL_MS": "1_000",
+        "PAYOUT_RECONCILIATION_INTERVAL_MS": "1_000",
+        "REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS": "1_000",
+        "REVIEW_WINDOW_SWEEP_INTERVAL_MS": "1_000",
+        "SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS": "1_000",
+        "SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS": "1_000",
+        "SELLER_FUNDS_RELEASE_INTERVAL_MS": "1_000",
+        "SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS": "1_000",
+        "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": "1_000",
+        "SPEND_HOLD_SWEEP_INTERVAL_MS": "1_000",
+        "SUPPORT_EVIDENCE_CLEANUP_INTERVAL_MS": "1_000",
+        "SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS": "1_000",
+        "VOYAGE_EMBEDDING_BATCH_SIZE": "1_000",
+        "VOYAGE_EMBEDDING_MAX_ATTEMPTS": "1_000",
+        "VOYAGE_EMBEDDING_RETRY_BACKOFF_BASE_MS": "1_000",
+        "VOYAGE_EMBEDDING_RETRY_BACKOFF_MAX_MS": "1_000",
+        "VOYAGE_EMBEDDING_TIMEOUT_MS": "1_000",
+        "WORKER_LEASE_RENEW_INTERVAL_MS": "1_000",
+        "WORKER_LEASE_TTL_MS": "1_000",
+        "WORKER_POLL_INTERVAL_MS": "1_000",
+        "WORKER_PROJECTION_OPERATION_LEASE_ACQUIRE_TIMEOUT_MS": "1_000",
+        "WORKER_PROJECTION_OPERATION_MAX_ATTEMPTS": "1_000",
+        "WORKER_PROJECTION_OPERATION_REBUILD_TIMEOUT_MS": "1_000",
+        "WORKER_PROJECTION_OPERATION_RETRY_BACKOFF_BASE_MS": "1_000",
+        "WORKER_PROJECTION_OPERATION_RETRY_BACKOFF_MAX_MS": "1_000",
+        "WORKER_PROJECTION_OPERATION_RUNNER_COUNT": "1_000",
+        "WORKER_PROJECTION_OPERATION_TIMEOUT_MS": "1_000",
+        "WORKER_WAKE_BULK_LANE_RUNNER_COUNT": "1_000",
+        "WORKER_WAKE_CLAIM_TTL_MS": "1_000",
+        "WORKER_WAKE_HOT_LANE_RUNNER_COUNT": "1_000",
+        "WORKER_WAKE_MAX_ATTEMPTS": "1_000",
+        "WORKER_WAKE_MAX_CLAIMS_PER_RUN": "1_000",
+        "WORKER_WAKE_MAX_CONCURRENT_RUNNERS": "1_000",
+        "WORKER_WAKE_POLL_INTERVAL_MS": "1_000",
+        "WORKER_WAKE_RELAY_CATCH_UP_BATCH_SIZE": "1_000",
+        "WORKER_WAKE_RELAY_FAILURE_BACKOFF_MAX_MS": "1_000",
+        "WORKER_WAKE_RELAY_FAILURE_BACKOFF_MS": "1_000",
+        "WORKER_WAKE_RELAY_NO_SOURCES_RETRY_MS": "1_000",
+        "WORKER_WAKE_RELAY_STANDBY_RETRY_MS": "1_000",
+        "WORKER_WAKE_RETRY_BACKOFF_BASE_MS": "1_000",
+        "WORKER_WAKE_RETRY_BACKOFF_MAX_MS": "1_000",
+        "WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT": "1_000",
+        "WORKER_WAKE_STATEMENT_TIMEOUT_MS": "1_000",
+        "WORK_SIGNAL_CLEANUP_INTERVAL_MS": "1_000"
+      },
+      "changes": {
+        "intervals.CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": null,
+        "intervals.CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS": null,
+        "intervals.CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS": null,
+        "intervals.GMV_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": null,
+        "intervals.GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS": null,
+        "intervals.LIABILITY_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.MARKET_ROLLUPS_CLOSER_INTERVAL_MS": null,
+        "intervals.PAYMENT_DEADLINE_SWEEP_INTERVAL_MS": null,
+        "intervals.PAYMENT_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.PAYOUT_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS": null,
+        "intervals.REVIEW_WINDOW_SWEEP_INTERVAL_MS": null,
+        "intervals.SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS": null,
+        "intervals.SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS": null,
+        "intervals.SELLER_FUNDS_RELEASE_INTERVAL_MS": null,
+        "intervals.SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS": null,
+        "intervals.SPEND_HOLD_SWEEP_INTERVAL_MS": null,
+        "intervals.SUPPORT_EVIDENCE_CLEANUP_INTERVAL_MS": null,
+        "intervals.SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS": null
+      }
+    },
+    {
+      "name": "numbers as \"Infinity\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": "Infinity",
+        "CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS": "Infinity",
+        "CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS": "Infinity",
+        "DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS": "Infinity",
+        "GMV_RECONCILIATION_INTERVAL_MS": "Infinity",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_BATCH_SIZE": "Infinity",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": "Infinity",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_PREVIOUS_ISSUE_CHUNK_SIZE": "Infinity",
+        "GOOGLE_SHOPPING_MAINTENANCE_BATCH_SIZE": "Infinity",
+        "GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS": "Infinity",
+        "GOOGLE_SHOPPING_REFRESH_WINDOW_DAYS": "Infinity",
+        "LIABILITY_RECONCILIATION_INTERVAL_MS": "Infinity",
+        "MARKET_ROLLUPS_CLOSER_INTERVAL_MS": "Infinity",
+        "PAYMENT_DEADLINE_SWEEP_INTERVAL_MS": "Infinity",
+        "PAYMENT_RECONCILIATION_INTERVAL_MS": "Infinity",
+        "PAYOUT_RECONCILIATION_INTERVAL_MS": "Infinity",
+        "REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS": "Infinity",
+        "REVIEW_WINDOW_SWEEP_INTERVAL_MS": "Infinity",
+        "SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS": "Infinity",
+        "SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS": "Infinity",
+        "SELLER_FUNDS_RELEASE_INTERVAL_MS": "Infinity",
+        "SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS": "Infinity",
+        "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": "Infinity",
+        "SPEND_HOLD_SWEEP_INTERVAL_MS": "Infinity",
+        "SUPPORT_EVIDENCE_CLEANUP_INTERVAL_MS": "Infinity",
+        "SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS": "Infinity",
+        "VOYAGE_EMBEDDING_BATCH_SIZE": "Infinity",
+        "VOYAGE_EMBEDDING_MAX_ATTEMPTS": "Infinity",
+        "VOYAGE_EMBEDDING_RETRY_BACKOFF_BASE_MS": "Infinity",
+        "VOYAGE_EMBEDDING_RETRY_BACKOFF_MAX_MS": "Infinity",
+        "VOYAGE_EMBEDDING_TIMEOUT_MS": "Infinity",
+        "WORKER_LEASE_RENEW_INTERVAL_MS": "Infinity",
+        "WORKER_LEASE_TTL_MS": "Infinity",
+        "WORKER_POLL_INTERVAL_MS": "Infinity",
+        "WORKER_PROJECTION_OPERATION_LEASE_ACQUIRE_TIMEOUT_MS": "Infinity",
+        "WORKER_PROJECTION_OPERATION_MAX_ATTEMPTS": "Infinity",
+        "WORKER_PROJECTION_OPERATION_REBUILD_TIMEOUT_MS": "Infinity",
+        "WORKER_PROJECTION_OPERATION_RETRY_BACKOFF_BASE_MS": "Infinity",
+        "WORKER_PROJECTION_OPERATION_RETRY_BACKOFF_MAX_MS": "Infinity",
+        "WORKER_PROJECTION_OPERATION_RUNNER_COUNT": "Infinity",
+        "WORKER_PROJECTION_OPERATION_TIMEOUT_MS": "Infinity",
+        "WORKER_WAKE_BULK_LANE_RUNNER_COUNT": "Infinity",
+        "WORKER_WAKE_CLAIM_TTL_MS": "Infinity",
+        "WORKER_WAKE_HOT_LANE_RUNNER_COUNT": "Infinity",
+        "WORKER_WAKE_MAX_ATTEMPTS": "Infinity",
+        "WORKER_WAKE_MAX_CLAIMS_PER_RUN": "Infinity",
+        "WORKER_WAKE_MAX_CONCURRENT_RUNNERS": "Infinity",
+        "WORKER_WAKE_POLL_INTERVAL_MS": "Infinity",
+        "WORKER_WAKE_RELAY_CATCH_UP_BATCH_SIZE": "Infinity",
+        "WORKER_WAKE_RELAY_FAILURE_BACKOFF_MAX_MS": "Infinity",
+        "WORKER_WAKE_RELAY_FAILURE_BACKOFF_MS": "Infinity",
+        "WORKER_WAKE_RELAY_NO_SOURCES_RETRY_MS": "Infinity",
+        "WORKER_WAKE_RELAY_STANDBY_RETRY_MS": "Infinity",
+        "WORKER_WAKE_RETRY_BACKOFF_BASE_MS": "Infinity",
+        "WORKER_WAKE_RETRY_BACKOFF_MAX_MS": "Infinity",
+        "WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT": "Infinity",
+        "WORKER_WAKE_STATEMENT_TIMEOUT_MS": "Infinity",
+        "WORK_SIGNAL_CLEANUP_INTERVAL_MS": "Infinity"
+      },
+      "changes": {
+        "intervals.CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": null,
+        "intervals.CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS": null,
+        "intervals.CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS": null,
+        "intervals.GMV_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": null,
+        "intervals.GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS": null,
+        "intervals.LIABILITY_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.MARKET_ROLLUPS_CLOSER_INTERVAL_MS": null,
+        "intervals.PAYMENT_DEADLINE_SWEEP_INTERVAL_MS": null,
+        "intervals.PAYMENT_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.PAYOUT_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS": null,
+        "intervals.REVIEW_WINDOW_SWEEP_INTERVAL_MS": null,
+        "intervals.SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS": null,
+        "intervals.SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS": null,
+        "intervals.SELLER_FUNDS_RELEASE_INTERVAL_MS": null,
+        "intervals.SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS": null,
+        "intervals.SPEND_HOLD_SWEEP_INTERVAL_MS": null,
+        "intervals.SUPPORT_EVIDENCE_CLEANUP_INTERVAL_MS": null,
+        "intervals.SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS": null
+      }
+    },
+    {
+      "name": "numbers as \"x\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": "x",
+        "CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS": "x",
+        "CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS": "x",
+        "DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS": "x",
+        "GMV_RECONCILIATION_INTERVAL_MS": "x",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_BATCH_SIZE": "x",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": "x",
+        "GOOGLE_SHOPPING_DIAGNOSTICS_PREVIOUS_ISSUE_CHUNK_SIZE": "x",
+        "GOOGLE_SHOPPING_MAINTENANCE_BATCH_SIZE": "x",
+        "GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS": "x",
+        "GOOGLE_SHOPPING_REFRESH_WINDOW_DAYS": "x",
+        "LIABILITY_RECONCILIATION_INTERVAL_MS": "x",
+        "MARKET_ROLLUPS_CLOSER_INTERVAL_MS": "x",
+        "PAYMENT_DEADLINE_SWEEP_INTERVAL_MS": "x",
+        "PAYMENT_RECONCILIATION_INTERVAL_MS": "x",
+        "PAYOUT_RECONCILIATION_INTERVAL_MS": "x",
+        "REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS": "x",
+        "REVIEW_WINDOW_SWEEP_INTERVAL_MS": "x",
+        "SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS": "x",
+        "SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS": "x",
+        "SELLER_FUNDS_RELEASE_INTERVAL_MS": "x",
+        "SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS": "x",
+        "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": "x",
+        "SPEND_HOLD_SWEEP_INTERVAL_MS": "x",
+        "SUPPORT_EVIDENCE_CLEANUP_INTERVAL_MS": "x",
+        "SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS": "x",
+        "VOYAGE_EMBEDDING_BATCH_SIZE": "x",
+        "VOYAGE_EMBEDDING_MAX_ATTEMPTS": "x",
+        "VOYAGE_EMBEDDING_RETRY_BACKOFF_BASE_MS": "x",
+        "VOYAGE_EMBEDDING_RETRY_BACKOFF_MAX_MS": "x",
+        "VOYAGE_EMBEDDING_TIMEOUT_MS": "x",
+        "WORKER_LEASE_RENEW_INTERVAL_MS": "x",
+        "WORKER_LEASE_TTL_MS": "x",
+        "WORKER_POLL_INTERVAL_MS": "x",
+        "WORKER_PROJECTION_OPERATION_LEASE_ACQUIRE_TIMEOUT_MS": "x",
+        "WORKER_PROJECTION_OPERATION_MAX_ATTEMPTS": "x",
+        "WORKER_PROJECTION_OPERATION_REBUILD_TIMEOUT_MS": "x",
+        "WORKER_PROJECTION_OPERATION_RETRY_BACKOFF_BASE_MS": "x",
+        "WORKER_PROJECTION_OPERATION_RETRY_BACKOFF_MAX_MS": "x",
+        "WORKER_PROJECTION_OPERATION_RUNNER_COUNT": "x",
+        "WORKER_PROJECTION_OPERATION_TIMEOUT_MS": "x",
+        "WORKER_WAKE_BULK_LANE_RUNNER_COUNT": "x",
+        "WORKER_WAKE_CLAIM_TTL_MS": "x",
+        "WORKER_WAKE_HOT_LANE_RUNNER_COUNT": "x",
+        "WORKER_WAKE_MAX_ATTEMPTS": "x",
+        "WORKER_WAKE_MAX_CLAIMS_PER_RUN": "x",
+        "WORKER_WAKE_MAX_CONCURRENT_RUNNERS": "x",
+        "WORKER_WAKE_POLL_INTERVAL_MS": "x",
+        "WORKER_WAKE_RELAY_CATCH_UP_BATCH_SIZE": "x",
+        "WORKER_WAKE_RELAY_FAILURE_BACKOFF_MAX_MS": "x",
+        "WORKER_WAKE_RELAY_FAILURE_BACKOFF_MS": "x",
+        "WORKER_WAKE_RELAY_NO_SOURCES_RETRY_MS": "x",
+        "WORKER_WAKE_RELAY_STANDBY_RETRY_MS": "x",
+        "WORKER_WAKE_RETRY_BACKOFF_BASE_MS": "x",
+        "WORKER_WAKE_RETRY_BACKOFF_MAX_MS": "x",
+        "WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT": "x",
+        "WORKER_WAKE_STATEMENT_TIMEOUT_MS": "x",
+        "WORK_SIGNAL_CLEANUP_INTERVAL_MS": "x"
+      },
+      "changes": {
+        "intervals.CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS": null,
+        "intervals.CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS": null,
+        "intervals.CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS": null,
+        "intervals.GMV_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.GOOGLE_SHOPPING_DIAGNOSTICS_INTERVAL_MS": null,
+        "intervals.GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS": null,
+        "intervals.LIABILITY_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.MARKET_ROLLUPS_CLOSER_INTERVAL_MS": null,
+        "intervals.PAYMENT_DEADLINE_SWEEP_INTERVAL_MS": null,
+        "intervals.PAYMENT_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.PAYOUT_RECONCILIATION_INTERVAL_MS": null,
+        "intervals.REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS": null,
+        "intervals.REVIEW_WINDOW_SWEEP_INTERVAL_MS": null,
+        "intervals.SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS": null,
+        "intervals.SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS": null,
+        "intervals.SELLER_FUNDS_RELEASE_INTERVAL_MS": null,
+        "intervals.SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS": null,
+        "intervals.SPEND_HOLD_SWEEP_INTERVAL_MS": null,
+        "intervals.SUPPORT_EVIDENCE_CLEANUP_INTERVAL_MS": null,
+        "intervals.SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS": null
+      }
+    },
+    {
+      "name": "CATALOG_DISPLAY_IDENTITY_RECOMPUTE_ENABLED the other way",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_DISPLAY_IDENTITY_RECOMPUTE_ENABLED": "yes"
+      },
+      "changes": {
+        "recomputesDisplayIdentities": true
+      }
+    },
+    {
+      "name": "CATALOG_DISPLAY_IDENTITY_RECOMPUTE_ENABLED with no answer",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CATALOG_DISPLAY_IDENTITY_RECOMPUTE_ENABLED": "maybe"
+      },
+      "refusal": "CATALOG_DISPLAY_IDENTITY_RECOMPUTE_ENABLED must be a boolean value: 1, true, yes, on, 0, false, no, off."
+    },
+    {
+      "name": "CHANNEL_LISTING_RECHECK_ENABLED the other way",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CHANNEL_LISTING_RECHECK_ENABLED": "yes"
+      },
+      "changes": {
+        "rechecksChannelListings": true
+      }
+    },
+    {
+      "name": "CHANNEL_LISTING_RECHECK_ENABLED with no answer",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CHANNEL_LISTING_RECHECK_ENABLED": "maybe"
+      },
+      "refusal": "CHANNEL_LISTING_RECHECK_ENABLED must be a boolean value: 1, true, yes, on, 0, false, no, off."
+    },
+    {
+      "name": "EBAY_LISTING_COMPARISON_ENABLED the other way",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "EBAY_LISTING_COMPARISON_ENABLED": "yes"
+      },
+      "changes": {
+        "ebayListings.comparison": true
+      }
+    },
+    {
+      "name": "EBAY_LISTING_COMPARISON_ENABLED with no answer",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "EBAY_LISTING_COMPARISON_ENABLED": "maybe"
+      },
+      "refusal": "EBAY_LISTING_COMPARISON_ENABLED must be a boolean value: 1, true, yes, on, 0, false, no, off."
+    },
+    {
+      "name": "EBAY_LISTING_LABELS_ENABLED the other way",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "EBAY_LISTING_LABELS_ENABLED": "yes"
+      },
+      "changes": {
+        "ebayListings.labels": true
+      }
+    },
+    {
+      "name": "EBAY_LISTING_LABELS_ENABLED with no answer",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "EBAY_LISTING_LABELS_ENABLED": "maybe"
+      },
+      "refusal": "EBAY_LISTING_LABELS_ENABLED must be a boolean value: 1, true, yes, on, 0, false, no, off."
+    },
+    {
+      "name": "EBAY_LISTING_PHOTOS_ENABLED the other way",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "EBAY_LISTING_PHOTOS_ENABLED": "yes"
+      },
+      "changes": {
+        "ebayListings.photos": true
+      }
+    },
+    {
+      "name": "EBAY_LISTING_PHOTOS_ENABLED with no answer",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "EBAY_LISTING_PHOTOS_ENABLED": "maybe"
+      },
+      "refusal": "EBAY_LISTING_PHOTOS_ENABLED must be a boolean value: 1, true, yes, on, 0, false, no, off."
+    },
+    {
+      "name": "EBAY_LISTING_STOCK_ENABLED the other way",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "EBAY_LISTING_STOCK_ENABLED": "yes"
+      },
+      "changes": {
+        "ebayListings.stock": true
+      }
+    },
+    {
+      "name": "EBAY_LISTING_STOCK_ENABLED with no answer",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "EBAY_LISTING_STOCK_ENABLED": "maybe"
+      },
+      "refusal": "EBAY_LISTING_STOCK_ENABLED must be a boolean value: 1, true, yes, on, 0, false, no, off."
+    },
+    {
+      "name": "EBAY_PRODUCTION_CONNECTION_ENABLED the other way",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "EBAY_PRODUCTION_CONNECTION_ENABLED": "Off"
+      },
+      "changes": {}
+    },
+    {
+      "name": "EBAY_PRODUCTION_CONNECTION_ENABLED with no answer",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "EBAY_PRODUCTION_CONNECTION_ENABLED": "maybe"
+      },
+      "refusal": "EBAY_PRODUCTION_CONNECTION_ENABLED must be a boolean value: 1, true, yes, on, 0, false, no, off."
+    },
+    {
+      "name": "GOOGLE_MERCHANT_DRY_RUN the other way",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "GOOGLE_MERCHANT_DRY_RUN": "Off"
+      },
+      "changes": {
+        "googleMerchant.isDry": false
+      }
+    },
+    {
+      "name": "GOOGLE_MERCHANT_DRY_RUN with no answer",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "GOOGLE_MERCHANT_DRY_RUN": "maybe"
+      },
+      "refusal": "GOOGLE_MERCHANT_DRY_RUN must be a boolean value: 1, true, yes, on, 0, false, no, off."
+    },
+    {
+      "name": "GOOGLE_MERCHANT_SYNC_ENABLED the other way",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "GOOGLE_MERCHANT_SYNC_ENABLED": "yes",
+        "GOOGLE_MERCHANT_ACCOUNT_ID": "1",
+        "GOOGLE_MERCHANT_API_DATA_SOURCE_ID": "2",
+        "GOOGLE_MERCHANT_CREDENTIAL_SECRET_NAME": "GOOGLE_KEY"
+      },
+      "changes": {
+        "googleMerchant.account": "1",
+        "googleMerchant.country": "US",
+        "googleMerchant.credentialName": "GOOGLE_KEY",
+        "googleMerchant.isOn": true,
+        "googleMerchant.label": "US",
+        "googleMerchant.language": "en",
+        "googleMerchant.source": "2"
+      }
+    },
+    {
+      "name": "GOOGLE_MERCHANT_SYNC_ENABLED with no answer",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "GOOGLE_MERCHANT_SYNC_ENABLED": "maybe",
+        "GOOGLE_MERCHANT_ACCOUNT_ID": "1",
+        "GOOGLE_MERCHANT_API_DATA_SOURCE_ID": "2",
+        "GOOGLE_MERCHANT_CREDENTIAL_SECRET_NAME": "GOOGLE_KEY"
+      },
+      "refusal": "GOOGLE_MERCHANT_SYNC_ENABLED must be a boolean value: 1, true, yes, on, 0, false, no, off."
+    },
+    {
+      "name": "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED the other way",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED": "Off"
+      },
+      "changes": {
+        "decisions.announced": []
+      }
+    },
+    {
+      "name": "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED with no answer",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED": "maybe"
+      },
+      "changes": {
+        "decisions.announced": []
+      }
+    },
+    {
+      "name": "SETTLEMENT_PREPAID_BALANCE_ENABLED the other way",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "SETTLEMENT_PREPAID_BALANCE_ENABLED": "Off"
+      },
+      "changes": {}
+    },
+    {
+      "name": "SETTLEMENT_PREPAID_BALANCE_ENABLED with no answer",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "SETTLEMENT_PREPAID_BALANCE_ENABLED": "maybe"
+      },
+      "changes": {}
+    },
+    {
+      "name": "TAX_PROVIDER_BACKED_QUOTES_REQUIRED the other way",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "TAX_PROVIDER_BACKED_QUOTES_REQUIRED": "yes"
+      },
+      "changes": {
+        "quotesTaxesWithAProvider": true
+      }
+    },
+    {
+      "name": "TAX_PROVIDER_BACKED_QUOTES_REQUIRED with no answer",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "TAX_PROVIDER_BACKED_QUOTES_REQUIRED": "maybe"
+      },
+      "refusal": "TAX_PROVIDER_BACKED_QUOTES_REQUIRED must be a boolean value: 1, true, yes, on, 0, false, no, off."
+    },
+    {
+      "name": "WORKER_PROJECTION_WAKE_RELAY_ENABLED the other way",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "WORKER_PROJECTION_WAKE_RELAY_ENABLED": "Off"
+      },
+      "changes": {
+        "relay.isOn": false
+      }
+    },
+    {
+      "name": "WORKER_PROJECTION_WAKE_RELAY_ENABLED with no answer",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "WORKER_PROJECTION_WAKE_RELAY_ENABLED": "maybe"
+      },
+      "refusal": "WORKER_PROJECTION_WAKE_RELAY_ENABLED must be a boolean value: 1, true, yes, on, 0, false, no, off."
+    },
+    {
+      "name": "WORKER_PROJECTION_WAKE_SCHEDULER_ENABLED the other way",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "WORKER_PROJECTION_WAKE_SCHEDULER_ENABLED": "Off"
+      },
+      "changes": {
+        "wakes.areTaken": false
+      }
+    },
+    {
+      "name": "WORKER_PROJECTION_WAKE_SCHEDULER_ENABLED with no answer",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "WORKER_PROJECTION_WAKE_SCHEDULER_ENABLED": "maybe"
+      },
+      "refusal": "WORKER_PROJECTION_WAKE_SCHEDULER_ENABLED must be a boolean value: 1, true, yes, on, 0, false, no, off."
+    },
+    {
+      "name": "WORKER_WAKE_PUSH_DISPATCH_ENABLED the other way",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "WORKER_WAKE_PUSH_DISPATCH_ENABLED": "Off"
+      },
+      "changes": {
+        "wakes.arePushed": false
+      }
+    },
+    {
+      "name": "WORKER_WAKE_PUSH_DISPATCH_ENABLED with no answer",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "WORKER_WAKE_PUSH_DISPATCH_ENABLED": "maybe"
+      },
+      "refusal": "WORKER_WAKE_PUSH_DISPATCH_ENABLED must be a boolean value: 1, true, yes, on, 0, false, no, off."
+    }
+  ]
+}

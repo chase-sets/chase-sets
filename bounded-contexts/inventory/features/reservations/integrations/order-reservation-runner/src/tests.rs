@@ -264,7 +264,13 @@ fn the_rules_are_the_incumbent_text() {
             "function requireCreatedInventoryItem(",
             0xa81a_394f_eb4d_e990,
         ),
-        (history, "", "", 0x29c5_c78a_3c2a_c46e),
+        (history, "", "", 0x522e_f506_ca6b_1f0c),
+        (
+            include_str!("../../../../inventory-items/api/corrected-item.ts"),
+            "",
+            "",
+            0x60c5_b359_5fcc_a9da,
+        ),
         (
             snapshot,
             "export async function loadAuthoritativeInventoryStockSnapshot(",
@@ -1178,4 +1184,44 @@ fn a_consumption_lowers_the_item_and_ends_the_hold_as_one_pair() {
     };
     assert_eq!(item.metadata, pair("inventory.hold-hld_1", 4));
     assert_eq!(hold.metadata, pair("inventory.item-itm_1", 8));
+}
+
+/// The cases of `slab-correction.db.test.ts` and those a history can hold besides.
+#[test]
+fn an_empty_item_whose_card_was_corrected_names_the_later_one() {
+    let created = |total: i64| ("inventory.item.created", json!({ "totalQuantity": total }));
+    let moved = |delta: i64| ("inventory.item.adjusted", json!({ "quantityDelta": delta }));
+    let left = |later: Value| {
+        let left = json!({ "quantityDelta": -1, "correctedToItemId": later });
+        ("inventory.item.adjusted", left)
+    };
+    let claimed = (
+        "inventory.item.stock-authority-claimed",
+        json!({ "quantity": 1 }),
+    );
+    let to = |later: &str| left(later.into());
+    for (events, later) in [
+        (vec![created(1), to("itm_2")], Some("itm_2")),
+        (vec![created(1), to("itm_2"), claimed], Some("itm_2")),
+        (vec![created(2), moved(-1), to("itm_2")], Some("itm_2")),
+        // A card that stayed is sold as this item.
+        (vec![created(2), to("itm_2")], None),
+        (vec![created(1), to("itm_2"), moved(1)], None),
+        // What left since then was no correction.
+        (vec![created(1), to("itm_2"), moved(1), moved(-1)], None),
+        (
+            vec![created(1), to("itm_2"), moved(1), to("itm_3")],
+            Some("itm_3"),
+        ),
+        (vec![created(1), moved(-1)], None),
+        (vec![created(1), left(json!(null))], None),
+        (vec![created(1), left(json!(7))], None),
+        (vec![], None),
+    ] {
+        let events = stored("inventory.item-itm_1", &events);
+        assert_eq!(stock::corrected_to(&events), later, "{events:?}");
+    }
+    let most = include_str!("../../../../inventory-items/api/corrected-item.ts");
+    let said = format!("maximumCorrectedItems = {};", stock::MOST_CORRECTED);
+    assert!(most.contains(&said));
 }

@@ -10,7 +10,9 @@ The smaller `runs` feature has only how the changes for a sync run are taken and
 and its operations end, without eBay's client. Channels' API composes and ends a seller's own
 run with it, and settles what a seller's extension reports of its work and, where it uploaded
 some, of the run of that (`postgres/reports.rs`). That happens on the API's transaction, which
-holds the connection, and a report that is not taken whole is rolled back there.
+holds the connection, and a report that is not taken whole is rolled back there. A change the
+extension found already made is done without an upload once the newest Live export shows it
+(`postgres/in_place.rs`).
 
 This crate selects nothing. The worker's native host runs the lane when `WORKER_NATIVE_JOBS`
 lists it, which is empty by default. The host calls `chase_sets_channels_ebay::keep` with the
@@ -71,8 +73,6 @@ completed. The others still have their turn.
 
 ## Where it differs from the incumbent
 
-- It has one lane. A deployment that sets `CHANNELS_OUTBOUND_OPERATION_LANE_COUNT` higher keeps
-  the others on TypeScript.
 - Attempts are settled one by one, not first together at the end of a claim, so
   `channel_provider_rate_state.revision` counts differently. The numbers it guards are the same.
 - A host with a commit wake context is told of this lane's Channels events. The incumbent
@@ -81,8 +81,9 @@ completed. The others still have their turn.
 - Of the settlement of a sync run's members, it has only what an expired claim, a seller's word on
   a run of their own and an extension's word on what it uploaded can end as.
 - Scheduling order pulls is left out, because no deployment has the authority it needs.
-- eBay's own words for a refusal are not logged. The incumbent logs them
-  (`../../../ebay-publication/api/refusal-log.ts`), so this has to be added before the cutover.
+- What eBay refused is logged in the incumbent's words (`src/refusal.rs`), and so is a change
+  for which no answer came at all, which the incumbent does not log. The lines are in the
+  worker's log as `native-host.noted`, cut at 2,000 characters.
 - Requests to eBay have the incumbent's method, address, credentials and body, without the
   headers Node adds. They use no proxy.
 
@@ -128,9 +129,8 @@ needs SELECT, INSERT, UPDATE and DELETE on `platform_control_leases` and
 `platform_control_lease_fencing_tokens`, and SELECT, INSERT and UPDATE on
 `platform_scheduled_runners`.
 
-Before the cutover, confirm that the worker's pods reach eBay directly, that the host has the
-application, keyring and environment the TypeScript worker has, and that
-`CHANNELS_OUTBOUND_OPERATION_LANE_COUNT` is 1. Look for listings that already wait for
+Before the cutover, confirm that the worker's pods reach eBay directly and that the host has the
+application, keyring and environment the TypeScript worker has. Look for listings that already wait for
 somebody (`channel_outbound_lanes.blocked_operation_id`), so that new ones stand out. A lane
 can be handed back at any time: a claim that is left behind lapses, and the other runtime
 clears it up.

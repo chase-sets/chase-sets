@@ -1,3 +1,4 @@
+import { carryPgCommitOutcome, withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { describe, expect, it } from "vitest";
 import { isInternalFailure, loggableFailure } from "./internal-failure";
 
@@ -42,6 +43,43 @@ describe("internal failures", () => {
     ["words that are not an error", "Try again."],
     ["nothing", undefined],
   ])("leaves %s to the caller", (_name, error) => {
+    expect(isInternalFailure(error)).toBe(false);
+  });
+
+  /** The error of a transaction whose COMMIT ended this way. */
+  const commitEndingIn = async (ending: Error) => {
+    const client = {
+      query: async (sql: string) => {
+        if (sql === "COMMIT") throw ending;
+        return { rows: [] };
+      },
+      release: () => undefined,
+    };
+    const pool = { connect: async () => client } as unknown as PgTransactionalPool;
+    return withPgTransaction(pool, async () => undefined).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+  };
+
+  it("recognizes a COMMIT without an answer, whatever the error became", async () => {
+    const lost = await commitEndingIn(coded("participation query timed out", "concurrency_conflict"));
+    const conflict = carryPgCommitOutcome(lost, coded("Retryable Postgres conflict.", "concurrency_conflict"));
+    const wrapped = Object.assign(new Error("Quantity could not be changed.", { cause: conflict }), {
+      name: "InventoryDomainError",
+    });
+    for (const error of [lost, conflict, wrapped]) expect(isInternalFailure(error)).toBe(true);
+  });
+
+  it("leaves a COMMIT that PostgreSQL refused as it was", async () => {
+    const refused = await commitEndingIn(coded("deferred check failed", "23514"));
+    const conflict = carryPgCommitOutcome(refused, coded("Expected version mismatch.", "concurrency_conflict"));
+    expect(isInternalFailure(conflict)).toBe(false);
+  });
+
+  it("ends at a cause that leads back to itself", () => {
+    const error = new Error("accountId is required.");
+    error.cause = new Error("again", { cause: error });
     expect(isInternalFailure(error)).toBe(false);
   });
 

@@ -3,6 +3,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { t } from "../ui/localization/translator";
 import {
   ScopeSyncBatchBlockedPreviewError,
+  ScopeSyncBatchOverlapError,
   ScopeSyncBatchStalePreviewError,
   type ScopeSyncBatchBudget,
   type ScopeSyncBatchSelection,
@@ -43,6 +44,8 @@ export function scopeSyncBatchRoutes(services: ScopeSyncBatchServices) {
       return c.json({ error: { code: error.code, message: error.message, decision: error.decision } }, 409);
     if (error instanceof CountAcquisitionRefused)
       return c.json({ error: { code: error.code, message: error.message } }, 409);
+    if (error instanceof ScopeSyncBatchOverlapError)
+      return c.json({ error: { code: error.code, message: error.message, batchId: error.batchId } }, 409);
     if (error instanceof z.ZodError) return c.json({ error: { code: "invalid-count-request" } }, 400);
     throw error;
   });

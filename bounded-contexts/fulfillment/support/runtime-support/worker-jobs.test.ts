@@ -31,6 +31,34 @@ describe("postage label void reconciliation", () => {
     expect(await runner!.runOnce()).toMatchObject({ processed: 2 });
     expect(settleVoids).toHaveBeenCalledOnce();
   });
+
+  it("follows the refunds of shipment labels too, and names each one that needs attention", async () => {
+    const problem = {
+      operationId: "pop_1",
+      shipmentId: "shp_1",
+      since: "2026-12-01T12:00:00.000Z",
+      problem: "undecided",
+    };
+    const counts = { checked: 3, settled: 2, waiting: 1, failed: 0 };
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    const [runner] = createFulfillmentPostageLabelVoidReconciliationRunners({
+      services: {
+        fulfillment: {
+          channelFulfillment: { postage: { settleVoids: async () => ({ checked: 2, failed: 0 }) } },
+          shipments: { settleUndecidedLabelRefunds: async () => ({ ...counts, problems: [problem] }) },
+        },
+      },
+      controlPlane: {
+        claimScheduledRunner: async () => true,
+        recordScheduledRunnerCompleted: async () => undefined,
+      },
+      logger,
+    } as unknown as Input);
+    expect(await runner!.runOnce()).toMatchObject({ processed: 5 });
+    const type = "fulfillment.postage-label-void-reconciliation";
+    expect(logger.warn.mock.calls).toEqual([["A shipment label's refund needs attention.", { type, ...problem }]]);
+    expect(logger.info).toHaveBeenCalledWith("Undecided shipment label refunds followed up.", { type, result: counts });
+  });
 });
 
 describe("channel label purchase reconciliation", () => {

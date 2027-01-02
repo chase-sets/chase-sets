@@ -12,7 +12,17 @@ export const path = "/sale-earnings";
 
 const item = (n: number) => id("inv", 1_000 + n);
 /** What a seller has, by how much is known of what it cost. */
-const items = { known: 1, estimated: 2, unknown: 3, corrected: 4, strangers: 5, foreign: 6, own: 7 } as const;
+const items = {
+  known: 1,
+  estimated: 2,
+  unknown: 3,
+  corrected: 4,
+  strangers: 5,
+  foreign: 6,
+  own: 7,
+  emptied: 8,
+  became: 9,
+} as const;
 
 /** What moved the stock of each item, in turn: how many came with which receipt, or went. */
 type Move = readonly [event: number, quantity: number, receipt?: Row];
@@ -61,6 +71,15 @@ const moves: Readonly<Record<keyof typeof items, readonly Move[]>> = {
     [71, -2],
     [72, -1],
   ],
+  // A card whose details were corrected is another item from then on.
+  emptied: [
+    [90, 1, receipt("known", [[1, "11"]])],
+    [91, -1],
+  ],
+  became: [
+    [92, 1, receipt("known", [[1, "700"]])],
+    [93, -1],
+  ],
 };
 const event = (n: number) => id("evt", 1_000 + n);
 
@@ -96,6 +115,8 @@ export const facts: Readonly<Record<number, Row>> = {
   24: { ...lines(one), refund: 100 },
   27: { ...lines({ ...one, quantity: 20 }), gross: 4_999 },
   28: { status: "shipped", ...lines(two, { ...one, skuId: null }) },
+  32: lines(one),
+  33: lines(one),
 };
 let recorded = 0;
 const line = (order: number, { productId, skuId }: typeof one, sale: Row, connection: number = selling) => {
@@ -159,6 +180,9 @@ export const rows: Readonly<Record<string, readonly Row[]>> = {
     line(11, one, { appliedQuantity: 1, requestedQuantity: 1 }),
     line(18, one, took("strangers", 51)),
     line(24, one, took("foreign", 61)),
+    // The sale names the item the card was, and the stock left the one it is.
+    line(32, one, took("emptied", 93)),
+    line(33, one, took("emptied", 51)),
   ],
   channels_ebay_order_lines: [
     onEbay(1, 1, 1, { ...totals(2_000, 260, 0, 2), ...sale(took("known", 11)) }),
@@ -531,7 +555,7 @@ const known: Readonly<
   [number(27)]: ["stamp", null],
   [number(28)]: ["stamp", null],
   [number(29)]: [null, null],
-  [number(32)]: ["stamp", null],
+  [number(32)]: ["stamp", "7.00"],
   [number(33)]: ["stamp", null],
   "12-1": ["stamp", "5.33"],
   "12-2": [null, null],

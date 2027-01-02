@@ -66,8 +66,9 @@ struct State {
     coming: BTreeMap<String, u64>,
     /// Who waits now, by place and then by arrival.
     waiting: BTreeMap<(u64, u64), Asked>,
-    /// What the schedule's groups need that may run beside another now.
-    shares: BTreeMap<String, Share>,
+    /// The groups whose turn the schedule asks for now, and what each needs beside another, if
+    /// it may run beside one.
+    asks: BTreeMap<String, Option<Share>>,
     /// Who runs, by arrival: one, or two that share.
     running: BTreeMap<u64, Option<Share>>,
     /// Those that run let another in beside them.
@@ -155,15 +156,13 @@ impl Places {
         place
     }
 
-    /// What the group needs beside another, if it may run beside one until its turn is
-    /// `over`. Only the schedule says so: a job, or a pass that the worker asks for, may be
-    /// long and use any database.
-    pub fn share(&self, group: &str, share: Option<&Share>) {
-        let shares = &mut self.state.borrow_mut().shares;
-        match share {
-            Some(share) => shares.insert(group.to_owned(), share.clone()),
-            None => shares.remove(group),
-        };
+    /// From now until the group's turn is `over`, whoever asks for it is the schedule. The worker
+    /// may ask for the same group, but not meanwhile. `share`: what it needs beside another, if it
+    /// may run beside one. A job, or a pass that the worker asks for, may be long and use any
+    /// database.
+    pub fn asks(&self, group: &str, share: Option<&Share>) {
+        let asks = &mut self.state.borrow_mut().asks;
+        asks.insert(group.to_owned(), share.cloned());
     }
 
     /// Whether others may come in beside those that run. It ends with the last of them.
@@ -177,7 +176,7 @@ impl Places {
     pub fn over(&self, group: &str, waits: bool) {
         let mut state = self.state.borrow_mut();
         state.coming.remove(group);
-        state.shares.remove(group);
+        state.asks.remove(group);
         if !waits {
             state.kept.remove(group);
         }
@@ -224,7 +223,8 @@ impl Places {
 
     fn join(&self, asker: &str) -> Waiter<'_> {
         let mut state = self.state.borrow_mut();
-        let asked = if state.coming.remove(asker).is_some() {
+        state.coming.remove(asker);
+        let asked = if state.asks.contains_key(asker) {
             Asked::Schedule
         } else if asker.starts_with(JOB) {
             Asked::Job
@@ -233,7 +233,7 @@ impl Places {
         };
         let at = (state.place(asker), state.arrive());
         state.waiting.insert(at, asked);
-        let share = state.shares.get(asker).cloned();
+        let share = state.asks.get(asker).cloned().flatten();
         self.changed.notify_waiters();
         Waiter {
             places: self,

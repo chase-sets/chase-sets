@@ -1,4 +1,3 @@
-import { retainProviderSendJobBinding, runProviderSendJob } from "./providers/provider-send-runtime";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   createDurableJobExecutionContext,
@@ -13,6 +12,7 @@ import { stoppedByWorker } from "@chase-sets/platform-runtime/worker-stop";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
+import { isPaidImportCancelled } from "../../scope-sync-batches/read-model/import-credits";
 import { listSourceObservationIdsForReapply, type SourceObservationFilterScope } from "../read-model/queries";
 import { assertProductCoordinateImportAllowed } from "./providers/product-coordinate-import-guard";
 import {
@@ -42,6 +42,7 @@ import type {
   SourceObservationIntegrationDurableJobRecord,
   IntegrationJobServices,
   SourceObservationIntegrationJobStore,
+  StoreImportWithin,
   SourceObservationIntegrationJobActiveSnapshot,
   SourceObservationIntegrationWorkUnitStore,
 } from "./source-observation-runtime-contracts";
@@ -90,10 +91,16 @@ import {
   snapshotCatalogProfileVersion,
   snapshotCatalogReapplyProfileVersion,
 } from "./source-observation-promotion-execution";
-import type { CatalogScopeSyncStateRuntime } from "./source-observation-catalog-sync-run-runtime";
+import {
+  CatalogSyncCreditLimitRequiredError,
+  type CatalogScopeSyncStateRuntime,
+} from "./source-observation-catalog-sync-run-runtime";
 import type { SourceObservationProviderImportRuntime } from "./source-observation-provider-import-runtime";
 import type { SourceObservationPromotionReapplyRuntime } from "./source-observation-promotion-reapply-runtime";
-import { catalogSetNamesProductLineId } from "./providers/catalog-sync-scope-planner";
+import {
+  catalogSetNamesProductLineId,
+  catalogSyncProviderConsumesCredits,
+} from "./providers/catalog-sync-scope-planner";
 import {
   sealedRequestJobKind,
   setNameRequestJobKind,
@@ -166,6 +173,7 @@ export type SourceObservationIntegrationJobRuntimeDeps = Readonly<{
   profileVersions: CatalogProviderIntegrationProfileVersionReader;
   rolloutControlPolicy: CatalogIntegrationRolloutControlPolicy;
   integrationJobStore: SourceObservationIntegrationJobStore;
+  integrationJobStoreIn: (db: PgQueryable) => SourceObservationIntegrationJobStore;
   integrationWorkUnitStore: SourceObservationIntegrationWorkUnitStore;
   promotionReapply: Pick<SourceObservationPromotionReapplyRuntime, "reapplyObservationIds">;
   scopeSyncState: Pick<CatalogScopeSyncStateRuntime, "recordCatalogScopeSyncStateForChildJob">;
@@ -183,6 +191,7 @@ export function createSourceObservationIntegrationJobRuntime({
   profileVersions,
   rolloutControlPolicy,
   integrationJobStore,
+  integrationJobStoreIn,
   integrationWorkUnitStore,
   promotionReapply,
   scopeSyncState,
@@ -337,7 +346,7 @@ export function createSourceObservationIntegrationJobRuntime({
     syncRunId?: string | null;
     reapplyProfileMode?: SourceObservationReapplyProfileMode | null;
     context: EventStoreContext;
-    assertMayStart?: () => Promise<void>;
+    storeWithin?: StoreImportWithin;
   }): Promise<SourceObservationIntegrationJob> {
     const scope = normalizeIntegrationJobScope(input.scope);
     if (input.action === "import") {
@@ -368,6 +377,9 @@ export function createSourceObservationIntegrationJobRuntime({
     if (importProfileVersion) {
       assertCatalogIntegrationProfileUnitAllowed(rolloutControlPolicy, "import", importProfileVersion);
       assertProductCoordinateImportAllowed(scope, importProfileVersion);
+      // Only a sync checks what an import spends, and says so by what it has to ask first.
+      if (!input.storeWithin && catalogSyncProviderConsumesCredits(importProfileVersion.profile.providerKey))
+        throw new CatalogSyncCreditLimitRequiredError();
     }
     if (reapplyActiveProfileVersion) {
       assertCatalogIntegrationProfileUnitAllowed(rolloutControlPolicy, "reapply", reapplyActiveProfileVersion);
@@ -393,8 +405,6 @@ export function createSourceObservationIntegrationJobRuntime({
     if (existingJob) {
       return existingJob;
     }
-    await input.assertMayStart?.();
-
     const jobId = createId("job");
     const unitObservationIds =
       input.action === "reapply"
@@ -405,20 +415,24 @@ export function createSourceObservationIntegrationJobRuntime({
         : [];
     const progress = bulkProgress(0, unitObservationIds.length, null, null, "queued");
 
-    await retainProviderSendJobBinding(deps, jobId);
-    const job = await integrationJobStore.enqueue({
-      jobId,
-      jobKind: input.action,
-      payload: {
-        action: input.action,
-        scope,
-        syncRunId: normalizeOptionalKey(input.syncRunId),
-        profileSnapshot,
-        reapplyProfileMode,
-      },
-      progress,
-      eventContext: input.context,
-    });
+    const enqueue = async (db: PgQueryable, jobStore: Pick<typeof integrationJobStore, "enqueue">) => {
+      return jobStore.enqueue({
+        jobId,
+        jobKind: input.action,
+        payload: {
+          action: input.action,
+          scope,
+          syncRunId: normalizeOptionalKey(input.syncRunId),
+          profileSnapshot,
+          reapplyProfileMode,
+        },
+        progress,
+        eventContext: input.context,
+      });
+    };
+    const job = input.storeWithin
+      ? await input.storeWithin((tx) => enqueue(tx, integrationJobStoreIn(tx)))
+      : await enqueue(deps.db, integrationJobStore);
     if (input.action === "reapply") {
       await integrationWorkUnitStore.enqueue({
         jobId,
@@ -455,6 +469,7 @@ export function createSourceObservationIntegrationJobRuntime({
       );
     }
 
+    refusePaidRequeue(job);
     const retryResult = retryableIntegrationJobResult(job.result, job.progress.total);
     const requeued = await integrationJobStore.requeue({
       jobId: job.jobId,
@@ -489,6 +504,15 @@ export function createSourceObservationIntegrationJobRuntime({
     return retriedJob;
   }
 
+  // A requeue asks the provider again and forgets the attempts before it, which a batch's credit limit counts. The set is
+  // tried again through its batch. An import whose worker was lost is taken up by the next one without a requeue.
+  function refusePaidRequeue(job: SourceObservationIntegrationDurableJobRecord): void {
+    // The profile says whom the import asks. Its scope may leave the provider out.
+    const providers = [job.payload.scope?.provider, job.payload.profileSnapshot?.providerKey];
+    if (providers.some((provider) => catalogSyncProviderConsumesCredits((provider ?? "").trim())))
+      throw new CatalogSyncCreditLimitRequiredError();
+  }
+
   async function resumeIntegrationJob(input: {
     jobId: string;
     context: EventStoreContext;
@@ -510,6 +534,7 @@ export function createSourceObservationIntegrationJobRuntime({
       return toSourceObservationIntegrationJob(job);
     }
 
+    refusePaidRequeue(job);
     const requeued = await integrationJobStore.requeue({
       jobId: job.jobId,
       progress: {
@@ -687,19 +712,11 @@ export function createSourceObservationIntegrationJobRuntime({
         });
         return 1;
       }
-      const turnResult = await runProviderSendJob(deps, claimed.jobId, async () =>
+      const turn = { job: activeJob, claimTtlMs: input.claimTtlMs, context: input };
+      const turnResult =
         claimed.action === "import"
-          ? await processIntegrationImportJobTurn({
-              job: activeJob,
-              claimTtlMs: input.claimTtlMs,
-              context: input,
-            })
-          : await processIntegrationReapplyJobTurn({
-              job: activeJob,
-              claimTtlMs: input.claimTtlMs,
-              context: input,
-            }),
-      );
+          ? await processIntegrationImportJobTurn(turn)
+          : await processIntegrationReapplyJobTurn(turn);
 
       throwIfJobRunCancelled(input);
       if (turnResult.complete) {
@@ -825,18 +842,16 @@ export function createSourceObservationIntegrationJobRuntime({
         claimTtlMs: input.claimTtlMs,
         claimedAtMs,
       });
-      const itemResult = await runProviderSendJob(deps, job.jobId, () =>
-        reapplyObservationIds({
-          observationIds: [claim.unit.payload.observationId],
-          context,
-          runReapplyObservation,
-          reapplyProfileMode: requireIntegrationJobReapplyProfileMode(
-            claim.unit.payload.reapplyProfileMode ?? job.reapplyProfileMode,
-            job.jobId,
-          ),
-          profileSnapshot: claim.unit.payload.profileSnapshot ?? job.profileSnapshot,
-        }),
-      );
+      const itemResult = await reapplyObservationIds({
+        observationIds: [claim.unit.payload.observationId],
+        context,
+        runReapplyObservation,
+        reapplyProfileMode: requireIntegrationJobReapplyProfileMode(
+          claim.unit.payload.reapplyProfileMode ?? job.reapplyProfileMode,
+          job.jobId,
+        ),
+        profileSnapshot: claim.unit.payload.profileSnapshot ?? job.profileSnapshot,
+      });
       const outcome = integrationReapplyOutcomeFromBulkOutcome(
         job,
         claim.unit.payload.observationId,
@@ -1153,6 +1168,14 @@ export function createSourceObservationIntegrationJobRuntime({
           await jobContext.renew();
           lastRecordRenewedAt = Date.now();
         }
+      },
+      // A cancelled import asks for no further page, nor does one whose batch was cancelled. The claim is renewed last:
+      // an import that was cancelled meanwhile no longer shows as one of its batch, and its claim is gone.
+      beforeProviderRequest: async () => {
+        if (await isPaidImportCancelled(deps.db, input.job.jobId))
+          throw new Error("The batch of this import was cancelled.");
+        throwIfJobRunCancelled(input.context);
+        await jobContext.renew();
       },
       runImportSideEffect: createSourceObservationSideEffectRunner(jobContext),
       onProgress: async (targetProgress) => {

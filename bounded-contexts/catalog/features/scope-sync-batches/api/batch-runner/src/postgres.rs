@@ -8,7 +8,7 @@ use catalog_source_observation_run_status::{
     },
 };
 use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::{self, Rollout, Work};
-use chase_sets_catalog_integration_jobs_runner::postgres::WINDOWS;
+use chase_sets_catalog_integration_jobs_runner::postgres::{Reads, texts};
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
 use chase_sets_projection_runner::{
     js,
@@ -20,18 +20,29 @@ use chase_sets_projection_runner::{
     },
 };
 use serde_json::{Value, json};
-use std::{cell::RefCell, collections::HashMap, num::NonZeroU32, time::Duration};
+use std::{cell::RefCell, collections::HashMap, num::NonZeroU32, sync::OnceLock, time::Duration};
 
+pub mod counts;
 mod paid;
 pub mod planned;
 mod requests;
 mod start;
+#[cfg(test)]
+pub(crate) use paid::ASKED_ALREADY;
 use paid::Purse;
-use start::{Start, Started, at, start};
+use requests::{Advanced, advance};
+pub use requests::{
+    Closed, answered,
+    current::{Current, current},
+};
+use start::at;
+pub use start::{Start, Started, start};
 
 const CATALOG: &str = "catalog";
-/// No scope is taken later in a pass than this.
-const STARTING: Duration = Duration::from_secs(10);
+const TCGPLAYER: &str = "tcgplayer";
+/// No scope is taken later in a pass than this. The import lane, which has its pass begin with this,
+/// takes no job after 5 seconds.
+const STARTING: Duration = Duration::from_secs(3);
 /// On this attempt and any later one a scope that the database did not let start has failed.
 const ATTEMPTS: i32 = 5;
 
@@ -92,17 +103,24 @@ const LEAVE: &str = "UPDATE catalog_scope_sync_batch_units
          attempt_count = attempt_count + $4, updated_at = now()
      WHERE batch_id = $1 AND scope_record_id = $2 AND state IN ('queued', 'running')";
 
-/// `claimCandidate`: the running scope that nobody has seen to for the longest time.
-pub(crate) const LOOK: &str = since!(
+/// `claimCandidate`: the running scopes that nobody has seen to for the longest time.
+const UNSEEN: &str = "SELECT u.batch_id, u.scope_record_id
+     FROM catalog_scope_sync_batch_units u
+     JOIN catalog_scope_sync_batches b ON b.batch_id = u.batch_id
+     WHERE u.state = 'running' AND b.status IN ('queued', 'running')
+       AND (u.claimed_until IS NULL OR u.claimed_until < now())
+     ORDER BY u.updated_at ASC, b.created_at ASC, u.ordinal ASC
+     LIMIT 10";
+/// Takes one of them, unless somebody else has it or saw to it meanwhile.
+const LOOK: &str = since!(
     "WITH candidate AS (
        SELECT u.batch_id, u.scope_record_id
        FROM catalog_scope_sync_batch_units u
        JOIN catalog_scope_sync_batches b ON b.batch_id = u.batch_id
-       WHERE u.state = 'running' AND b.status IN ('queued', 'running')
+       WHERE u.batch_id = $2 AND u.scope_record_id = $3
+         AND u.state = 'running' AND b.status IN ('queued', 'running')
          AND (u.claimed_until IS NULL OR u.claimed_until < now())
-       ORDER BY u.updated_at ASC, b.created_at ASC, u.ordinal ASC
        FOR UPDATE OF u SKIP LOCKED
-       LIMIT 1
      )
      UPDATE catalog_scope_sync_batch_units u
      SET claim_owner_id = $1,
@@ -115,8 +133,15 @@ pub(crate) const LOOK: &str = since!(
             u.plan->'scope', u.attempt_count, u.state = 'queued', ",
     ", u.plan->'participationPreview'->'units'"
 );
-/// Whoever takes this row before ending a scope finds the batch's other scopes as they are.
+/// Whoever has this row finds the batch's scopes as they are, and changes what it stands at in turn.
 const HOLD: &str = "SELECT FROM catalog_scope_sync_batches WHERE batch_id = $1 FOR UPDATE";
+/// Has a scope that still stands as this worker read it: on the same attempt, with the same run.
+const STANDS: &str = "SELECT FROM catalog_scope_sync_batch_units u
+     JOIN catalog_scope_sync_batches b ON b.batch_id = u.batch_id
+     WHERE u.batch_id = $1 AND u.scope_record_id = $2 AND u.state IN ('queued', 'running')
+       AND b.status IN ('queued', 'running')
+       AND u.attempt_count = $3 AND u.sync_run_id IS NOT DISTINCT FROM $4
+     FOR UPDATE OF u";
 /// `recordTerminal`
 const END: &str = "UPDATE catalog_scope_sync_batch_units
      SET state = $3, error_message = $4, claim_owner_id = NULL, claimed_until = NULL,
@@ -134,6 +159,22 @@ pub(crate) const NOT_FOUND: &str = "Scope Sync Run was not found while reconcili
 const UNREADABLE: &str = "Scope Sync Run could not be read.";
 pub(crate) const NOT_ADVANCED: &str = "Scope Sync Run could not be advanced.";
 
+/// Every variable that `Settings::read` asks for.
+pub const SETTINGS: [&str; rollout::IMPORT_SETTINGS.len() + 3] = {
+    let own = [rollout::WORKER_MODE, rollout::ENVIRONMENT, "NODE_ENV"];
+    let mut all = [""; rollout::IMPORT_SETTINGS.len() + 3];
+    let mut at = 0;
+    while at < all.len() {
+        all[at] = if at < own.len() {
+            own[at]
+        } else {
+            rollout::IMPORT_SETTINGS[at - own.len()]
+        };
+        at += 1;
+    }
+    all
+};
+
 /// What the worker is set up with.
 #[derive(Debug, Clone)]
 pub struct Settings {
@@ -145,12 +186,8 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// Reads the variables the incumbent reads. An error names one that cannot be read, or the one
-    /// that says a provider send window may be armed: an import asked for here belongs to none.
+    /// Reads the variables the incumbent reads. An error names one that cannot be read.
     pub fn read(variable: impl Fn(&str) -> Option<String>) -> Result<Self, &'static str> {
-        if variable(WINDOWS).is_some_and(|value| value != "false") {
-            return Err(WINDOWS);
-        }
         let may_advance = rollout::may_work(&variable)?;
         let environment = paid::environment(&variable);
         let imports = Rollout::read(Work::Import, variable)?;
@@ -162,11 +199,25 @@ impl Settings {
     }
 }
 
-/// Public so the host's registry reads its schedule.
-pub struct Batches;
+static SET_UP: OnceLock<Settings> = OnceLock::new();
+
+/// Names the settings once, before the first pass. False if they were named already.
+pub fn set_up(settings: Settings) -> bool {
+    SET_UP.set(settings).is_ok()
+}
+
+/// What the import lane sees to before its jobs, in its own pass, after the host has named the
+/// settings.
+pub async fn see_to(steps: &mut Steps<'_>, owner: &str) -> Result<Done, Error> {
+    let settings = SET_UP.get().ok_or(Error::Session)?;
+    pass(steps, owner, settings).await
+}
+
+/// A pass of its own, for the parity fixture.
+struct Batches;
 
 impl Batches {
-    pub const SCHEDULE: Schedule = Schedule {
+    const SCHEDULE: Schedule = Schedule {
         name: "catalog.scope-sync-batches",
         target: CATALOG,
         statement_seconds: NonZeroU32::new(15).unwrap(),
@@ -175,8 +226,7 @@ impl Batches {
     };
 }
 
-/// One leased pass for the parity fixture. No host has the job before the import lane serves what
-/// it asks for.
+/// One leased pass without the import lane, for the parity fixture.
 pub async fn run_served(
     interval_ms: i32,
     target: Endpoint<'_>,
@@ -201,11 +251,11 @@ pub async fn run_served(
 async fn pass(steps: &mut Steps<'_>, owner: &str, settings: &Settings) -> Result<Done, Error> {
     let (mut seen, mut left, mut ended, mut failed) = (0_u32, 0_u32, 0, Vec::new());
     let mut moved = 0_u64;
-    let advance = async |handler: &mut Handler<'_>| requests::advance(handler).await;
+    let advance = async |handler: &mut Handler<'_>| advance(handler).await;
     while settings.may_advance && moved < 2 && steps.active() {
         match steps.on(CATALOG, advance).await {
-            Ok(true) => moved += 1,
-            Ok(false) => break,
+            Ok(Advanced::Nothing) => break,
+            Ok(Advanced::Opened | Advanced::Closed(_)) => moved += 1,
             // The scopes have their turn all the same, and an operator sees that it did not work.
             Err(Error::Database | Error::Handler | Error::State) => {
                 failed.push(Failed {
@@ -225,8 +275,9 @@ async fn pass(steps: &mut Steps<'_>, owner: &str, settings: &Settings) -> Result
             // The next pass takes another, and an operator sees which one this was.
             (Err(Error::Database | Error::Handler | Error::State), Some(scope)) => {
                 let item = format!("{}/{}", scope.batch, scope.id);
-                let leave =
-                    async |handler: &mut Handler<'_>| hindered(handler, owner, &scope).await;
+                let leave = async |handler: &mut Handler<'_>| {
+                    hindered(handler, owner, settings, &scope).await
+                };
                 ended += u64::from(steps.on(CATALOG, leave).await?);
                 seen += 1;
                 failed.push(Failed {
@@ -295,16 +346,17 @@ enum Begun {
 }
 
 /// `claimNext` and `processClaim` in one transaction, so a scope has always told its batch how it
-/// stands, and a worker that dies leaves it as it was.
+/// stands, and a worker that dies leaves it as it was. An operator who stops the batch, or takes up one
+/// with the same sets, comes before the turn or after it.
 async fn turn(
     handler: &mut Handler<'_>,
     owner: &str,
     settings: &Settings,
     taken: &RefCell<Option<Scope>>,
 ) -> Result<Option<Turned>, Error> {
-    let scope = match queued(handler).await? {
+    let scope = match queued(handler, settings).await? {
         Some(scope) => scope,
-        None => match read(&handler.rows(LOOK, &[&owner]).await?)? {
+        None => match unseen(handler, owner, settings).await? {
             Some(scope) => scope,
             None => return Ok(None),
         },
@@ -324,8 +376,31 @@ async fn turn(
     }))
 }
 
+/// What a turn takes before a scope: the ledger of what is paid for, and the batch. Everybody takes them
+/// in this order, and the scope last.
+async fn hold(handler: &Handler<'_>, settings: &Settings, batch: &str) -> Result<(), Error> {
+    paid::hold(handler, settings).await?;
+    handler.rows(HOLD, &[&batch]).await.map(drop)
+}
+
+/// The running scope whose turn it is to be looked at.
+async fn unseen(
+    handler: &Handler<'_>,
+    owner: &str,
+    settings: &Settings,
+) -> Result<Option<Scope>, Error> {
+    for row in handler.rows(UNSEEN, &[]).await? {
+        let (batch, id): (String, String) = (at(&row, 0)?, at(&row, 1)?);
+        hold(handler, settings, &batch).await?;
+        if let Some(scope) = read(&handler.rows(LOOK, &[&owner, &batch, &id]).await?)? {
+            return Ok(Some(scope));
+        }
+    }
+    Ok(None)
+}
+
 /// The first queued scope whose providers have room, and whose batch may go on.
-async fn queued(handler: &Handler<'_>) -> Result<Option<Scope>, Error> {
+async fn queued(handler: &Handler<'_>, settings: &Settings) -> Result<Option<Scope>, Error> {
     let candidates = handler.rows(QUEUED, &[]).await?;
     if candidates.is_empty() {
         return Ok(None);
@@ -359,6 +434,7 @@ async fn queued(handler: &Handler<'_>) -> Result<Option<Scope>, Error> {
         {
             continue;
         }
+        hold(handler, settings, &batch).await?;
         if let Some(scope) = read(&handler.rows(TAKE, &[&batch, &id]).await?)? {
             return Ok(Some(scope));
         }
@@ -397,12 +473,12 @@ async fn begin(
         scope: &scope.scope,
         context: &scope.context,
         since: scope.since.as_deref(),
-        dispatch: &js::stringify(&json!([scope.batch, scope.id, attempt])),
-        purse: Purse {
+        dispatch: Some(&js::stringify(&json!([scope.batch, scope.id, attempt]))),
+        purse: Some(Purse {
             batch: &scope.batch,
             budget: &scope.budget,
             confirmed: &scope.confirmed,
-        },
+        }),
     };
     match start(handler, settings, &asked).await? {
         Started::Run(run) => {
@@ -429,6 +505,8 @@ async fn begin(
                 .await?;
             Ok(Begun::Left)
         }
+        // A batch has a limit, if only of none, and tells nothing of the account.
+        Started::NeedsLimit | Started::Elsewhere => Err(Error::State),
     }
 }
 
@@ -444,8 +522,20 @@ async fn started(handler: &Handler<'_>, scope: &Scope, run: Option<&str>) -> Res
 }
 
 /// Leaves a scope whose turn the database did not take, and whether it has failed with that. It had
-/// its attempts if it never started; one whose run goes on is only looked at again.
-async fn hindered(handler: &mut Handler<'_>, owner: &str, scope: &Scope) -> Result<bool, Error> {
+/// its attempts if it never started; one whose run goes on is only looked at again. What somebody else
+/// has made of it since stays.
+async fn hindered(
+    handler: &mut Handler<'_>,
+    owner: &str,
+    settings: &Settings,
+    scope: &Scope,
+) -> Result<bool, Error> {
+    hold(handler, settings, &scope.batch).await?;
+    let stands: [&(dyn tokio_postgres::types::ToSql + Sync); 4] =
+        [&scope.batch, &scope.id, &scope.attempts, &scope.run];
+    if handler.rows(STANDS, &stands).await?.is_empty() {
+        return Ok(false);
+    }
     let is_new = scope.run.is_none();
     if is_new && scope.attempts + 1 >= ATTEMPTS {
         started(handler, scope, None).await?;
@@ -486,7 +576,7 @@ enum Observed {
 }
 
 /// `getCatalogSyncRun`, and what the worker makes of its status.
-async fn observed(handler: &Handler<'_>, run: &str, context: &Value) -> Result<Observed, Error> {
+async fn observed(db: &impl Reads, run: &str, context: &Value) -> Result<Observed, Error> {
     let of = |at: &str| {
         context
             .pointer(at)
@@ -498,12 +588,10 @@ async fn observed(handler: &Handler<'_>, run: &str, context: &Value) -> Result<O
         of("/audit/forAccountId"),
         of("/audit/performedByUserId"),
     );
-    let read = handler.prepare(LINKED_RUN_SQL).await?;
     let keys = [run, tenant, account, user, CANCELLED];
     let [run_, tenant_, account_, user_, cancelled_] = &keys;
-    let rows = handler
-        .query(&read, &[run_, tenant_, account_, user_, cancelled_])
-        .await?;
+    let binds = texts([run_, tenant_, account_, user_, cancelled_]);
+    let rows = db.read(LINKED_RUN_SQL, &binds).await?;
     let row = match rows.first() {
         Some(row) => match linked(row) {
             Some(row) => Some(row),
@@ -557,7 +645,7 @@ impl LinkedRunRead for Answer<'_> {
     }
 }
 
-/// `recordTerminal`
+/// `recordTerminal`, for who has the batch and the scope.
 async fn finish(
     handler: &mut Handler<'_>,
     batch: &str,
@@ -565,8 +653,6 @@ async fn finish(
     state: &str,
     words: Option<&str>,
 ) -> Result<(), Error> {
-    let hold = handler.prepare(HOLD).await?;
-    handler.query(&hold, &[&batch]).await?;
     let end = handler.prepare(END).await?;
     if handler
         .execute(&end, &[&batch, &scope, &state, &words])

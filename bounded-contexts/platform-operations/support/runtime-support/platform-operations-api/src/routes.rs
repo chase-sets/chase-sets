@@ -2,7 +2,9 @@
 //! route files it mounts.
 
 use crate::{
-    NAME, alerts, attention, comparisons,
+    NAME, alerts,
+    attachments::{self, Files},
+    attention, comparisons,
     doc_reviews::{self, Cited},
     evidence, feedback,
     moderation::{self, Target},
@@ -15,12 +17,13 @@ use crate::{
     whole,
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
-    Rule, Subscription, Waits, coerce,
+    Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Granted, Hosted, Mount,
+    Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
 };
 use chase_sets_event_store::{Pool, room::changes_only_databases};
 use chase_sets_policy_documents::{self as documents, reads};
 use chase_sets_settlement_payout_review_hold::Decider;
+use chase_sets_support_evidence_pictures::{Able, BUCKET_SETTINGS, PICTURE_SETTINGS};
 use http::Method;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -66,6 +69,10 @@ const OPS_DECISION: &str = "/api/marketplace/support-requests/ops/{id}/return-de
 const ATTEMPT: &str = "/api/marketplace/support-requests/{id}/participant-attempts/{attemptId}";
 const OPEN_CASE: &str = "/api/marketplace/support-requests";
 const OPENING: &str = "/api/marketplace/support-requests/participant-attempts/{attemptId}";
+const INTAKE: &str =
+    "/api/marketplace/support-requests/participant-attempts/{attemptId}/attachments";
+const PHOTOS: &str = "/api/marketplace/support-requests/{id}/attachments";
+const PHOTO: &str = "/api/marketplace/support-requests/{id}/attachments/{attachmentId}";
 const PROOF: &str = "/api/marketplace/support-requests/{id}/evidence";
 const RESPOND: &str = "/api/marketplace/support-requests/{id}/responses";
 const ACCEPT: &str = "/api/marketplace/support-requests/{id}/offers/{offerId}/accept";
@@ -206,8 +213,8 @@ const fn by_support(path: &'static str) -> Rule {
     post(path, DEADLINES_MANAGE, OF_CASES)
 }
 
-/// The same where somebody without the permission is refused only once it is known that the request is not one
-/// for the TypeScript API, which keeps a record of it.
+/// The same where who may is asked by the handler: a record is kept of whoever may not look at the pictures of
+/// a case or add some, and the TypeScript API keeps that of evidence which names any.
 const fn by_anyone(path: &'static str) -> Rule {
     post(path, Access::Optional, OF_CASES)
 }
@@ -277,7 +284,10 @@ pub static CONTEXT: Context = Context {
             of_one_case(OPS_CASE, "support.platform.view"),
             of_one_case(OPS_DECISION, "support.platform.view"),
             of_one_case(DECISION, "support.view"),
+            read(PHOTO, Access::Optional, OF_CASES, Waits::All),
             by_party(OPEN_CASE),
+            by_party(INTAKE),
+            by_anyone(PHOTOS),
             by_anyone(PROOF),
             by_party(RESPOND),
             by_party(ACCEPT),
@@ -309,9 +319,33 @@ pub static CONTEXT: Context = Context {
         projections: PROJECTIONS,
     },
     reads: &[IDENTITY, SETTLEMENT],
-    settings: &[],
+    settings: &SETTINGS,
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
+
+/// Where the pictures of a case are, and what draws them. Without them the TypeScript API answers.
+const SETTINGS: [Setting; 9] = {
+    let [kind, bucket, region, endpoint, key, secret, style] = BUCKET_SETTINGS;
+    let [maker, library] = PICTURE_SETTINGS;
+    [
+        optional(kind),
+        optional(bucket),
+        optional(region),
+        optional(endpoint),
+        optional(key),
+        optional(secret),
+        optional(style),
+        optional(maker),
+        optional(library),
+    ]
+};
+
+const fn optional(name: &'static str) -> Setting {
+    Setting {
+        name,
+        is_needed: false,
+    }
+}
 
 const fn projection(name: &'static str, subscriptions: &'static [Subscription]) -> Projection {
     Projection {
@@ -323,6 +357,21 @@ const fn projection(name: &'static str, subscriptions: &'static [Subscription]) 
 
 const fn from(source: &'static str, checkpoint: &'static str) -> Subscription {
     Subscription { source, checkpoint }
+}
+
+/// The routes of photos that a host with these settings leaves to the TypeScript API: all without a bucket, and
+/// those that take some without the program that draws them.
+pub fn photos_left(
+    setting: impl Fn(&str) -> Option<String>,
+) -> impl Iterator<Item = (Method, &'static str)> {
+    let able = Able::of(setting);
+    let routes = [
+        (able.shows, Method::GET, PHOTO),
+        (able.draws, Method::POST, PHOTOS),
+        (able.draws, Method::POST, INTAKE),
+    ];
+    let left = routes.into_iter().filter(|(is_able, ..)| !is_able);
+    left.map(|(_, method, path)| (method, path))
 }
 
 /// In the order the TypeScript API runs them, which is how it names those that are behind.
@@ -496,6 +545,7 @@ struct Routes {
     db: Pool,
     identity: Pool,
     settlement: Pool,
+    files: Files,
 }
 
 impl Routes {
@@ -504,6 +554,7 @@ impl Routes {
             db: hosted.database(NAME),
             identity: hosted.database(IDENTITY),
             settlement: hosted.database(SETTLEMENT),
+            files: Files::new(hosted),
         }
     }
 }
@@ -511,6 +562,42 @@ impl Routes {
 impl Answers for Routes {
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
         Box::pin(async move { self.handle(rule, call).await })
+    }
+
+    /// Who looked at a picture is recorded.
+    fn stores(&self, rule: &Rule) -> bool {
+        rule.path == PHOTO
+    }
+
+    fn is_slow(&self, rule: &Rule) -> bool {
+        [PHOTOS, INTAKE].contains(&rule.path)
+    }
+
+    fn asks_grants(&self, rule: &Rule) -> bool {
+        match rule.path {
+            PHOTO => self.files.shows(),
+            PHOTOS => self.files.draws(),
+            _ => false,
+        }
+    }
+
+    fn answer_granted(
+        self: Arc<Self>,
+        rule: &'static Rule,
+        call: Call,
+        acting: Option<Acting>,
+        granted: Vec<Granted>,
+    ) -> Answering {
+        Box::pin(async move {
+            let of = acting.map_or_else(String::new, |acting| acting.membership_id);
+            let Self { db, files, .. } = &*self;
+            let done = match rule.path {
+                PHOTO => attachments::show(db, files, call, &of, &granted).await,
+                PHOTOS => attachments::upload(db, files, call, &of, &granted).await,
+                _ => return self.handle(rule, call).await,
+            };
+            Ok(attachments::answered(done))
+        })
     }
 }
 
@@ -521,6 +608,7 @@ impl Routes {
             LIMITS | LIMIT => return self.set(Policy::Limits, rule, call).await,
             DEADLINES | DEADLINE => return self.set(Policy::Deadlines, rule, call).await,
             OPEN_CASE => return self.open(call).await,
+            INTAKE => return Ok(participants::intake::answer(&self.db, &self.files, call).await),
             PROOF | OPS_PROOF => return self.prove(rule, call).await,
             _ => return self.change(rule, call).await,
         }
@@ -859,6 +947,18 @@ mod tests {
         body: String,
         may: Option<&[&'static str]>,
     ) -> Result<Answer, Failed> {
+        called_in("sup_1", false, rule, query, body, may).await
+    }
+
+    /// The same for one case, where the host has a bucket or none. Nothing is asked of it.
+    async fn called_in(
+        case: &str,
+        has_bucket: bool,
+        rule: &'static Rule,
+        query: &str,
+        body: String,
+        may: Option<&[&'static str]>,
+    ) -> Result<Answer, Failed> {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
             idle: Duration::ZERO,
@@ -866,9 +966,18 @@ mod tests {
             idle_transaction: None,
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
+        let settings = BUCKET_SETTINGS.map(|name| {
+            let value = match name.rsplit('_').next() {
+                Some("KIND") => "s3",
+                Some("ENDPOINT") => "http://127.0.0.1:9",
+                Some("STYLE") => "true",
+                _ => "any",
+            };
+            (name, value.to_owned())
+        });
         let hosted = Hosted::new(
             HashMap::from([NAME, IDENTITY, SETTLEMENT].map(|name| (name, pool.clone()))),
-            HashMap::new(),
+            settings.into_iter().filter(|_| has_bucket).collect(),
             Arc::new(Limits::new(pool)),
         );
         let caller = may.map(|may| Caller {
@@ -881,8 +990,9 @@ mod tests {
         let path = path.replace("{remedyId}", "rmd_1");
         let path = path.replace("{orderId}", "ord_1");
         let path = path.replace("{attemptId}", "0123456789-0123456789_");
+        let path = path.replace("{attachmentId}", "sea_1");
         let path = match path.contains("/support-requests/") {
-            true => path.replace("{id}", "sup_1"),
+            true => path.replace("{id}", case),
             false => path,
         };
         let key = match rule.path {
@@ -903,7 +1013,8 @@ mod tests {
             trace: None,
             commits: Commits::default(),
         };
-        (CONTEXT.answers)(&hosted).answer(rule, call).await
+        let routes = (CONTEXT.answers)(&hosted);
+        routes.answer_granted(rule, call, None, Vec::new()).await
     }
 
     #[tokio::test]
@@ -916,6 +1027,11 @@ mod tests {
                 _ => "workflow=offer-submit".into(),
             };
             let told = answered(rule, &query).await;
+            if [PHOTO, PHOTOS, INTAKE].contains(&rule.path) {
+                // Without a bucket, or what draws, they are for the TypeScript API.
+                assert!(told.unwrap().is_relayed(), "{}", rule.path);
+                continue;
+            }
             if [OPENING, ATTEMPT].contains(&rule.path) {
                 let reason = json!({ "outcome": "unknown", "reason": "authority-unavailable" });
                 assert_eq!(told.unwrap().body, reason, "{}", rule.path);
@@ -960,6 +1076,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_picture_is_of_a_case_and_for_somebody() {
+        let named = |path: &str| {
+            let mut rules = CONTEXT.mount.rules.iter();
+            rules.find(|rule| rule.path == path).unwrap()
+        };
+        let all = &["support.view", "support.manage"][..];
+        for (path, case, may, status, code) in [
+            (PHOTO, "ord_1", None, 404, "not_found"),
+            (PHOTOS, "ord_1", Some(all), 404, "not_found"),
+            (PHOTO, "sup_1", None, 401, "authentication_required"),
+            (PHOTOS, "sup_1", None, 401, "authentication_required"),
+            (PHOTO, "sup_1", Some(all), 503, "evidence_unavailable"),
+            (
+                PHOTO,
+                "sup_1",
+                Some(&[][..]),
+                403,
+                "authorization_forbidden",
+            ),
+        ] {
+            let told = called_in(case, true, named(path), "", String::new(), may).await;
+            let told = told.unwrap();
+            assert_eq!(told.status.as_u16(), status, "{path} {case}");
+            assert_eq!(told.body["error"]["code"], code, "{path} {case}");
+            let private = HeaderValue::from_static("private, no-store");
+            assert_eq!(told.headers, [(http::header::CACHE_CONTROL, private)]);
+        }
+    }
+
+    #[tokio::test]
     async fn evidence_with_files_is_left_whoever_sends_it() {
         let files = r#"{"attachments":["one"]}"#;
         for path in [PROOF, OPS_PROOF] {
@@ -995,7 +1141,7 @@ mod tests {
             if rule.method == Method::GET
                 || matches!(
                     rule.path,
-                    REVIEW | ARCHIVE | TAKE | DOC_REVIEWED | OPS_CLOSE | RETURN
+                    REVIEW | ARCHIVE | TAKE | DOC_REVIEWED | OPS_CLOSE | RETURN | PHOTOS | INTAKE
                 )
             {
                 continue;

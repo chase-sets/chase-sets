@@ -109,7 +109,8 @@ describe("representative commerce state seed helpers", () => {
       }),
     ]);
     expect(candidates[0]?.productMeasureSnapshots).toHaveLength(1);
-    expect(String(queries[0]?.[0])).toContain("JOIN catalog_resolved_product_measures measure");
+    expect(String(queries[0]?.[0])).toContain("JOIN catalog_item_product_measures kept");
+    expect(String(queries[0]?.[0])).not.toContain("catalog_resolved_product_measures");
     expect(String(queries[0]?.[0])).toContain("item.status = 'active'");
     expect(queries[0]?.[1]).toEqual([25]);
   });
@@ -149,7 +150,8 @@ describe("representative commerce state seed helpers", () => {
     expect(queries[0]?.[1]).toEqual([50]);
     expect(String(queries[0]?.[0])).toContain("WHERE item.status = 'active'");
     expect(String(queries[0]?.[0])).toContain("NOT EXISTS");
-    expect(String(queries[0]?.[0])).toContain("catalog_resolved_product_measures");
+    expect(String(queries[0]?.[0])).toContain("catalog_item_product_measures");
+    expect(String(queries[0]?.[0])).not.toContain("catalog_resolved_product_measures");
   });
 
   it("fails when a required Product Contents candidate cannot be prepared", async () => {

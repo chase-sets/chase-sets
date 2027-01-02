@@ -4,7 +4,7 @@
 //! `backfillAppliedCandidateItem`.
 use super::{
     super::{
-        Correction, Entry, Refusal, alike,
+        By, Correction, Entry, Refusal, alike,
         approval::Candidate,
         author::{self, Author, VARIANT_KINDS},
         facts,
@@ -13,11 +13,11 @@ use super::{
         list,
         mapping::Mapping,
         operator,
-        pictures::{self, Made, Order},
+        pictures::{self, Made, Order, Why},
         plan::{self, Mode, card_back, localized},
         profile::{Pinned, known, same},
         reference::{Hierarchy, is_unresolvable},
-        session::{Session, Write},
+        session::Session,
         snapshot, source, target, text,
     },
     Expected, Failed, Fault, Member, Rest, Step, Store, Told, Unit, acquired, allowed, authors_of,
@@ -31,8 +31,6 @@ mod finish;
 pub(super) mod rarity;
 
 const COMPLETE: &str = "Catalog Merge Candidate application is already complete.";
-const UNPICTURED: &str =
-    "Catalog Merge Candidate application is already complete; its picture could not be prepared.";
 /// `correctableFactKeys`: the facts a record may state better than when it was approved.
 const CORRECTABLE: [&str; 4] = [NAME, "rarity", "productForm", "releaseYear"];
 /// Corrected only while the Item goes by a name nobody can read or that TCGdex had before: see `Naming`.
@@ -132,6 +130,11 @@ struct Past<'a> {
 
 fn complete(candidate: &str) -> Told {
     skipped(candidate, COMPLETE)
+}
+
+fn unpictured(why: Why) -> String {
+    let complete = COMPLETE.trim_end_matches('.');
+    format!("{complete}; its picture could not be prepared: {why}.")
 }
 
 /// `isCandidateAssetReplayRefusal`: what leaves an Item as it is without failing the unit.
@@ -258,7 +261,7 @@ async fn look<S: Store>(
     if is_alone && (is_settled || !item.is_open()) {
         return Ok(None);
     }
-    let members = members(store, &snapshot, |_| false).await?;
+    let members = members(store, &snapshot, pictures::may_be_worked_out).await?;
     let refinished = match &finish_field {
         Some(field) => {
             let is_corrected = past.wrote_last(&history, field);
@@ -303,15 +306,22 @@ async fn look<S: Store>(
     };
     let is_filled = |author: &&Author| pictures::fills_later(author.kind());
     let has_picture = |author: &&Author| pictures::evidence_of(author).is_some();
+    // An address that Catalog worked out gave the Item nothing so far, or it would not need one.
+    let is_named =
+        |author: &&Author| has_picture(author) && !pictures::is_worked_out(&author.revision);
     let of_approved: Vec<&Author> = authors.iter().filter(is_filled).collect();
     let late;
     let pictured: Vec<&Author> = if !needs_picture {
         Vec::new()
-    } else if of_approved.iter().any(has_picture) {
+    } else if of_approved.iter().any(is_named) {
         of_approved
     } else {
         late = current_authors(store, unit, &describing).await?;
-        late.iter().filter(is_filled).collect()
+        let of_late: Vec<&Author> = late.iter().filter(is_filled).collect();
+        match of_late.iter().any(has_picture) {
+            true => of_late,
+            false => of_approved,
+        }
     };
     let approved_variant = variant_field
         .as_ref()
@@ -345,7 +355,7 @@ async fn look<S: Store>(
         reuse: &[],
         blueprint: blueprint.unwrap_or_default(),
     };
-    let session = acquired(store, wanted, &pins).await?;
+    let session = acquired(store, wanted).await?;
     let target = held(&session)?;
     if target.blueprint() != blueprint || !target::same_language(target, language) {
         return Ok(None);
@@ -434,6 +444,8 @@ async fn added<S: Store>(
     let baseline = session.evidence.item_history(&session.target).to_vec();
     let mut commands = Vec::new();
     let mut assets = Value::Null;
+    let why = made.as_ref().and_then(|made| made.as_ref().err());
+    let why = why.map(|unmade| unmade.why).unwrap_or_default();
     match order.as_ref().zip(made.as_ref()) {
         Some((Order::Recut { current, .. }, Ok(Some(set)))) => {
             commands.extend(pictures::replaced(&target, current, set));
@@ -505,34 +517,16 @@ async fn added<S: Store>(
         if assets["diagnosticCode"].is_null() {
             return Ok(complete(unit.candidate));
         }
-        let mut told = skipped(unit.candidate, UNPICTURED);
+        let mut told = skipped(unit.candidate, &unpictured(why));
         told.value["diagnosticCode"] = pictures::DIAGNOSTIC.into();
         return Ok(told);
     }
-    let stream = session.item_stream();
-    let first = Write {
-        stream: stream.clone(),
-        expected: baseline.len(),
-        events,
-    };
-    let expected = baseline.len() + first.events.len();
-    let corrected = Write {
-        stream,
-        expected,
-        events: corrected,
-    };
-    super::sized(&corrected)?;
+    let by = || By::Candidate(Correction::of(unit.candidate));
+    events.extend(corrected.into_iter().map(|event| event.by(by())));
+    let writes = session.append(events)?;
     // A profile may have been withdrawn while the picture was made.
     allowed(store, &profiles).await?;
-    let writes = session.fenced(vec![first])?;
     must::<S>(stored(store, &writes).await?)?;
-    if !corrected.events.is_empty() {
-        must::<S>(
-            store
-                .correct(&corrected, &Correction::of(unit.candidate))
-                .await?,
-        )?;
-    }
     let none = Value::Null;
     let application = candidate.application.as_ref().unwrap_or(&none);
     Ok(promoted(&candidate, application, &assets))
@@ -755,7 +749,7 @@ impl Past<'_> {
     /// `isCorrectedBy`: whether a correction of this candidate wrote the field last.
     fn wrote_last(&self, history: &[Entry], field: &str) -> bool {
         let last = history.iter().rev().find(|entry| sets(entry, field));
-        let own = last.and_then(|entry| entry.corrects.as_ref());
+        let own = last.and_then(Entry::corrects);
         own.is_some_and(|own| own.candidate == self.unit.candidate)
     }
 

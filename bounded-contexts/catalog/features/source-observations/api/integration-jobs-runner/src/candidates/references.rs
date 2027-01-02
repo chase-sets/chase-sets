@@ -150,7 +150,7 @@ impl InFinish {
     }
 
     fn is_ours(&self, entry: &Entry) -> bool {
-        let corrects = entry.corrects.as_ref();
+        let corrects = entry.corrects();
         corrects.is_some_and(|corrects| corrects.candidate == self.candidate)
     }
 

@@ -3,6 +3,10 @@ import { refreshProjectionGroupStatuses } from "@chase-sets/bounded-context-runt
 import { createDurableJobLaneRunners } from "@chase-sets/platform-runtime/worker-jobs";
 import { createScheduledJobRunner, type WorkerJobInput } from "@chase-sets/platform-runtime/worker-jobs";
 import type { AliasRecomputeHealth } from "../../features/alias-equivalence/read-model/alias-recompute";
+import {
+  createPromotionReaderWait,
+  type ReadPromotionReaderLag,
+} from "../../features/source-observations/api/promotion/promotion-reader-wait";
 import { DISPLAY_IDENTITY_SOURCE_PROJECTIONS } from "../../features/catalog-items/read-model/display-identity";
 import type { CatalogServices } from "../authoring-support/services";
 
@@ -282,7 +286,7 @@ export function createCatalogProductMeasureSweepRunners({
     createScheduledJobRunner(type, 60_000, controlPlane, async () => {
       let held: string | null = null;
       const result = await productMeasures.sweepProductMeasures(SYSTEM_CONTEXT, {
-        maxDurationMs: 5_000,
+        maxDurationMs: 10_000,
         sourcesAreCurrent: async () => {
           held = await readSourceHoldReason(runtime, [
             "catalog-item-projection",
@@ -311,10 +315,8 @@ type CreateCatalogBulkJobRunnersConfig = Readonly<{
   leaseTtlMs: number;
   sourceObservationBulkJobWorkflowMaxActiveClaims: number;
   sourceObservationBulkJobMaxActiveClaimsPerJob: number;
-  sourceObservationIntegrationJobLaneCount: number;
   sourceObservationIntegrationJobWorkflowMaxActiveClaims: number;
   sourceObservationIntegrationJobMaxActiveClaimsPerJob: number;
-  catalogAuthoringBulkJobLaneCount: number;
   catalogAuthoringBulkJobWorkflowMaxActiveClaims: number;
   catalogAuthoringBulkJobMaxActiveClaimsPerJob: number;
 }>;
@@ -323,7 +325,12 @@ const SOURCE_OBSERVATION_BULK_PASS_MS = 2_000;
 export function createCatalogBulkJobRunners({
   services,
   config: input,
-}: Pick<WorkerJobInput<CreateCatalogBulkJobRunnersConfig>, "services" | "config">): readonly WorkerRunner[] {
+  ports,
+  logger,
+}: Pick<
+  WorkerJobInput<CreateCatalogBulkJobRunnersConfig>,
+  "services" | "config" | "ports" | "logger"
+>): readonly WorkerRunner[] {
   const catalog = services.catalog as CatalogServices | undefined;
   const processNextBulkReviewJob = catalog?.sourceObservations?.processNextBulkReviewJob;
   const processNextIntegrationJob = catalog?.sourceObservations?.processNextIntegrationJob;
@@ -336,6 +343,12 @@ export function createCatalogBulkJobRunners({
   const runners: WorkerRunner[] = [];
 
   if (processNextBulkReviewJob) {
+    // One for all lanes of this process. The host says how far the readers are behind, since
+    // search and the item pages are another context's.
+    const readReaderLag = ports?.readCatalogPromotionReaderLag as ReadPromotionReaderLag | undefined;
+    const promotionReaderWait = readReaderLag
+      ? createPromotionReaderWait({ readLag: readReaderLag, logger })
+      : undefined;
     runners.push(
       ...createDurableJobLaneRunners({
         workflowName: "catalog.source-observation-bulk-jobs",
@@ -355,6 +368,7 @@ export function createCatalogBulkJobRunners({
               workflowMaxActiveClaims: input.sourceObservationBulkJobWorkflowMaxActiveClaims,
               jobMaxActiveClaims: input.sourceObservationBulkJobMaxActiveClaimsPerJob,
               laneName: lane.laneName,
+              promotionReaderWait,
               signal,
               throwIfLeaseLost: lane.runnerContext?.throwIfLeaseLost,
             });
@@ -370,7 +384,7 @@ export function createCatalogBulkJobRunners({
     runners.push(
       ...createDurableJobLaneRunners({
         workflowName: "catalog.source-observation-integration-jobs",
-        laneCount: input.sourceObservationIntegrationJobLaneCount,
+        laneCount: 1,
         runLane: async (lane) => ({
           processed: await processNextIntegrationJob({
             claimOwnerId: `${input.workerId}:${lane.laneName}`,
@@ -391,7 +405,7 @@ export function createCatalogBulkJobRunners({
     runners.push(
       ...createDurableJobLaneRunners({
         workflowName: "catalog.authoring-bulk-jobs",
-        laneCount: input.catalogAuthoringBulkJobLaneCount,
+        laneCount: 1,
         runLane: async (lane) => ({
           processed: (await processNextAuthoringBulkJob({
             claimOwnerId: `${input.workerId}:${lane.laneName}`,

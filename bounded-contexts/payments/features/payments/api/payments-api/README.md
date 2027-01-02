@@ -1,7 +1,7 @@
 # Payments API
 
 Thirteen reads of what an account pays, [the start of a payment](#starting-a-payment), five changes of its saved methods
-and three of [the money it adds by card](#money-added-by-card), under `/api/marketplace/account`,
+and three of [the money it adds to its balance](#money-added-to-the-balance), under `/api/marketplace/account`,
 [a refund that was set aside](#a-refund-that-was-set-aside), what [Stripe reports](#what-stripe-reports) of
 payments and [how the platform is set up with it](#how-stripe-is-set-up), for the [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `payments`. Both use the same tables and events, so
@@ -40,6 +40,26 @@ that has a key for it.
 
 The host relays the rest: every other write, [some of what Stripe reports](#what-stripe-reports) and, unless the host
 has a key for it, [what asks Stripe](#what-asks-stripe).
+
+An agent also reads a payment at `/mcp`. The two tools and the address of a payment are in `agents.rs`, after
+`mcp.ts`, and the host has seen who asks
+([What agents find](../../../../../../deployables/platform-api/native/README.md#what-agents-find)). They tell a payment as
+it is recorded, with what happened to it, and never ask Stripe. So they are answered here while the timeline is,
+also on a host without a key for it. One that waits for its buyer to confirm it has a `payment_page_url` as well, the
+page of the marketplace where the buyer does that (`CHASE_SETS_MARKETPLACE_ORIGIN`). An address that leaves a place empty
+is refused in words, but after one that names another account.
+
+Two more tools save another way to pay. The first has Stripe show a page of its own, where the owner enters it, and
+the second says what came of that. They need what the two routes for a setup need, and are answered here while those are.
+
+1. The key of the call is the id of the attempt, so the routes and the tool never use one id for two changes. The same
+   call again tells the page that was made, and Stripe is not asked. Once that page was filled in, has expired or is
+   23 hours old, the call is refused in words, and another page needs a new key.
+2. A page that Stripe did not name with an `https` address is refused in words. The setup is stored all the same.
+3. Whatever fails while a page is made is told as not confirmed. Where Stripe fails later, or its answer cannot be
+   read, the agent is told that the setup could not be confirmed and that nothing was charged. Any other failure is
+   told as an internal error. The log has its kind, without what Stripe said.
+4. The agent is told how the method is shown and whether it can be used, and nothing that Stripe calls it.
 
 ## Who may read what
 
@@ -103,7 +123,10 @@ succeed. A payment is a stream of its own, `payments.payment-<id>`. The worker's
 8. When it is not known what Stripe made of it, or it was paid or canceled with another amount or currency, the answer
    is 409 `payment_creation_in_progress`, or `payment_start_ambiguous` for a new card. The payment stays on record as it
    is, and its orders stay reserved.
-9. No part is paid from a balance: see [what it refuses](#what-it-refuses-and-what-it-keeps).
+9. No part is paid from a balance here. A start or a recovery that asks for it is sent on to the TypeScript API, before
+   anything is looked at or stored, when the person who pays agreed in the account to the Terms of Service in force. So
+   it is when nobody can say whether they did. For anybody else none of the balance may be used, and all is paid by the
+   method.
 10. When Stripe fails before it is asked for the payment, which is while it makes the buyer's customer, the answer is
     400 `validation_failed`, and the orders are free. What else fails without a rule of its own is 500. With a new card
     both are 409 `payment_start_ambiguous`. Why is only logged. No log has a card, a token or what Stripe said.
@@ -141,24 +164,26 @@ succeed. A payment is a stream of its own, `payments.payment-<id>`. The worker's
     Each `occurred_at` is when it was stored, a moment after its `publishedAt`. The TypeScript writes the
     same time into both.
 
-## Money added by card
+## Money added to the balance
 
-A card payment that adds money to the balance of an account is a stream of its own, `payments.wallet-funding-<id>`.
+A payment that adds money to the balance of an account, by card or as a debit of a US bank account, is a stream of its
+own, `payments.wallet-funding-<id>`. The policy `payments.wallet-funding-limits` says which of the two may be used.
 Every step here is decided from its events and appended at the version that was read, up to six times. The worker's
 [reconciliation](../../../wallet-funding/api/wallet-funding-reconciliation-runner/README.md) makes the same decisions.
 `funding/reviewed.rs` is what operators do about refunds that wait for a person. The
 [Settlement API](../../../../../settlement/features/payouts/api/settlement-api/README.md) has those routes and says what
 they refuse.
 
-1. `POST /account/wallet-fundings` without a `quoteFingerprint` only quotes: the fee, what the card is charged and an
-   id. Nothing is stored. With the fingerprint and the id it starts that payment. A quote whose fee has changed is 409
-   with the new one.
+1. `POST /account/wallet-fundings` without a `quoteFingerprint` only quotes: the fee, what is charged and an id.
+   Nothing is stored. With the fingerprint and the id it starts that payment. A quote whose fee has changed is 409 with
+   the new one.
 2. An id whose payment was started answers with that payment, before the limits or the account are looked at. It has to
-   be for the same account, amount, currency, card and quote, or it is 400 `funding_identity_conflict`.
+   be for the same account, amount, currency, method, saved method and quote, or it is 400 `funding_identity_conflict`.
 3. From the moment it is reserved the amount counts against the limit of 30 days, and against the most an account may
    hold of added money, beside what its wallet has left of it. A new account has lower limits for one payment and for 30
    days. All of an account take turns for the reservation, so requests at once stay within the limits together. It no
-   longer counts once it is sure that no payment came of it.
+   longer counts once it is sure that no payment came of it. A debit counts for as long as it takes, also after 30 days,
+   and counts again when the bank turns out to be working on one that had been given up.
 4. Only the request that recorded first that it would asks Stripe to create the payment, under the key
    `payments:wallet-funding:<id>:create`. Before that it looks at the wallet once more, because money may have come back
    to it. When the amount does not fit any more, the payment ends and Stripe is not asked. So it does, with 400
@@ -166,12 +191,14 @@ they refuse.
    reservation is gone, and when the request recorded more than a minute ago that it would ask. When Stripe does not
    confirm it, the answer is 201 with the outcome `reconciliation-required`, and the reconciliation finds out. Nothing
    here asks Stripe to create it again.
-5. `POST …/check` asks Stripe how the payment stands and records it. It has what the card form goes on with only while
-   the account may still pay. When Stripe does not answer, the state is `unknown`.
+5. `POST …/check` asks Stripe how the payment stands and records it. It has what Stripe's form goes on with only while
+   the account may still pay, and never for a debit that failed. Such a debit is cancelled at Stripe first, which would
+   let it be tried again, and until that is confirmed the state is `unknown`. So it is when Stripe does not answer.
 6. `POST …/refunds` has part or all of a payment paid back. The caller names each refund, and the same name again never
    asks for more. Settlement first sets the money aside in the account's wallet. Then the refund is claimed, and only
    the request that claimed it asks Stripe, under the key that was recorded with the claim. Then Settlement takes the
-   money, or frees it when Stripe refused.
+   money, or frees it when Stripe refused. A debit takes no new refund from 180 days after its quote on, which is 400
+   `funding_bank_refund_expired`; its `refundBefore` says when that is.
 7. An answer of Stripe's that leaves it open whether a refund was made stays open here. Stripe is then asked for its
    refunds, and never again to make this one. 202 tells how the refund stands, and 409 that it was refused.
 8. No database connection is held while Stripe is asked. A rule that is not met is 400 with its code. Whatever else
@@ -198,7 +225,7 @@ with. Nothing is sent from here. It is due at once for whoever sends refunds, an
 
 ## What asks Stripe
 
-`GET /account/payments/{id}?readProcessorStatus=1`, the start of a payment, the three changes of money added by card, a
+`GET /account/payments/{id}?readProcessorStatus=1`, the start of a payment, the three changes of added money, a
 refund that is put back in line and every change of saved methods but the choice of one are answered here only with a
 secret key for the platform's account, `NATIVE_STRIPE_SECRET_KEY`. Without one they stay with the TypeScript API, and
 the same read without the question is native either way. The [host's README](../../../../../../deployables/platform-api/native/README.md) says which keys it
@@ -233,7 +260,8 @@ Without either it leaves every report to the TypeScript API.
       knows, it is asked for the payment intent (item 8).
    2. A capture is recorded whatever was reported before it, unless all of its money went back already. After a
       capture, a failure or a cancellation nothing else of the payment is. One that was canceled no longer counts
-      against its account's limit. A capture or a cancellation of another amount or currency than was asked for is not
+      against its account's limit. A debit that failed is recorded with one of three reasons and cancelled at Stripe once
+      the report is on record. A capture or a cancellation of another amount or currency than was asked for is not
       recorded, and the reconciliation reports it.
    3. A dispute is recorded once for each way it goes, and one that ended stays as it ended. A fraud warning is
       recorded once and gives nothing back.
@@ -320,9 +348,10 @@ runs `reconciliation.rs` of this crate, with the feature `native-postgres`.
 5. `CHASE_SETS_TRUST_FORWARDED_HEADERS`: `true` where the proxy in front says which site a browser asked for.
 6. `SETTLEMENT_PREPAID_BALANCE_ENABLED`, `NODE_ENV`, `PRODUCTION_WALLET_FUNDING_APPROVED`,
    `PRODUCTION_WALLET_FUNDING_REFERENCE` and `PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST`: whether money can
-   be added by card at all, as the TypeScript API is told it. Nobody can while the first is not `true`; unlike this
-   host, the TypeScript API takes no spaces around it. No host in production is given the last three yet, and
-   without them it refuses everybody there, whatever was approved. The render script has to name them first.
+   be added at all, as the TypeScript API is told it. Nobody can while the first is not `true`; unlike this
+   host, the TypeScript API takes no spaces around it. The last three count in production only, where nobody
+   can add money without the approval and its reference. Production's values give them to both hosts from one
+   list, and an empty list of accounts stands for every account.
 
 ## Database access
 
@@ -366,16 +395,19 @@ For the other changes of saved methods it needs, besides what the choice needs:
 To start a payment it needs, besides what the reports need, `INSERT` on `payments_payment_creation_reservations` and
 `payments_provider_customers`, and `SELECT` on `payments_account_risk_sources`.
 
-For money added by card it needs, besides what the choice of a method needs, `INSERT` and `UPDATE` on
+For money added to the balance it needs, besides what the choice of a method needs, `INSERT` and `UPDATE` on
 `payments_wallet_funding_creation_reservations`, and in
 Settlement `INSERT` on `event_store_events`, `SELECT`, `INSERT` and `UPDATE` on `event_store_streams` and `USAGE` on the
 sequence `event_store_events_global_position_seq`.
 
 In Commercial Terms it needs `SELECT` on `platform_policy_documents`, in Settlement on
 `settlement_wallet_pages`, `settlement_wallet_spend_holds` and `event_store_events`, in Identity on
-`identity_accounts` and `event_store_events`, and in Ordering and Fulfillment on
+`identity_accounts`, `identity_consents`, `identity_consent_current_states` and `event_store_events`, and in Ordering and
+Fulfillment on
 `event_store_events`, which only the waits read, to tell which events of a change Payments handles. For
-them it needs `USAGE` on `event_store_events_global_position_seq` in each.
+them it needs `USAGE` on `event_store_events_global_position_seq` in each. The reads of what a
+checkout costs and of whether money can be added also wait for what Identity's database has of what was agreed to, so
+there it needs `SELECT` on the tables of point 3 above too.
 
 ## What it refuses and what it keeps
 
@@ -387,18 +419,20 @@ them it needs `USAGE` on `event_store_events_global_position_seq` in each.
    `order_input_not_ready`.
 3. A timeline is in the order things happened.
 4. Without a fee policy in force the answer is the launch policy.
-5. A read that names the writes it must see waits for the projections in `routes.rs`, which are all
-   Payments'. One payment, and what the orders of a checkout cost, wait for the projection behind them
-   alone. The TypeScript API waits for the
-   same ones, unless `Chase-Sets-Read-Target-Context` names another context: then it waits for that
-   context's.
+5. A read that names the writes it must see waits for the projections of Payments in `routes.rs`. One payment waits
+   for the projection behind it alone. What a checkout costs waits for Identity's of what a person agreed to, and for
+   that of the orders where it has any. What can be paid again waits for that of the payments too. Whether money can
+   be added waits for that of the money added before, and for Identity's of accounts and of what each agreed to
+   last. The TypeScript API waits for the same ones, unless `Chase-Sets-Read-Target-Context` names another
+   context: then it waits for that context's.
 6. What is stored and cannot be read is 500, and the answer does not say why: a history that no payment
    has, a fee policy, an order's photos. The TypeScript routes answer 400, except for an order's photos
    and for an event of a payment or a wallet that they do not know.
-7. What a checkout costs never has a part paid from the balance. That needs the buyer's agreement to
-   the current Terms of Service, and the ones that are published cannot be agreed to yet. A buyer who
-   asks for it and has a balance is told so. So `checkout/status` does not wait for what buyers agreed
-   to, as the TypeScript API does. `incumbent_tests.rs` fails once they can be agreed to.
+7. What a checkout costs has a part paid from the balance when the buyer asks for it: no more than the orders cost and
+   than the account can spend now. The fee is for the rest, and where nothing is left there is none. It takes that
+   the person who pays agreed in that account to the Terms of Service in force and did not take it back. Who did not is
+   told so where there is a balance, and all of it is left to pay. An agent pays for the person it acts for, and a guest
+   can agree to nothing.
 8. A `HEAD` of the wallet fundings or of one needs what its `GET` needs. The TypeScript routes ask for
    `orders.manage` and refuse an agent.
 9. One wallet funding is read from its own events, not from the page behind the list. Events that make no
@@ -408,9 +442,9 @@ Whether money can be added is told with the first reason why it cannot:
 
 1. The settings, in the order above, and in production the approval and the accounts it is for.
 2. The account is not in good standing in Identity.
-3. The Payments Terms, by the events of their activation. While they are in force nobody can add money, because
-   nobody can agree to the ones that are published; `incumbent_tests.rs` fails once they can be agreed to. In
-   production nobody can while they are not in force either.
+3. The Payments Terms, by the events of their activation. While they are in force, somebody has to have agreed to them
+   for the account: `funding_payments_terms_required`, with a sentence that says where. In production nobody can add
+   money while they are not in force.
 4. The limits in force, or those of the launch. Those of an account (the most it may hold, and the lower ones of a
    new account) are `funding_account_limits_invalid` when they cannot be read, and those of every payment
    `funding_limits_invalid`. The TypeScript API keeps the latter for up to a second.
@@ -434,7 +468,7 @@ each stores as well. A host dies or loses a right while it stores one, and Strip
 are asked for many times at once, wait for each other and are cut short, and Stripe is asked for each no more than once.
 `native-payments-resume-parity.test.ts` does it for refunds that were set aside. It also changes what is on record while
 Stripe is asked, and compares what is stored of the refund, its operation, its claim and the decision.
-`native-payments-funding-parity.test.ts` does it for money added by card, and compares the wallets at Settlement as
+`native-payments-funding-parity.test.ts` does it for money added to the balance, and compares the wallets at Settlement as
 well. A host dies at each step of a payment and of a refund, and neither is asked of Stripe twice.
 `native-payments-funding-told-parity.test.ts` does it for what Stripe reports of that money.
 `native-payments-start-parity.test.ts` does it for payments of orders: every way to pay, whatever Stripe says to it, many

@@ -172,7 +172,7 @@ it("runtime image inventory includes generated origins but not the host authorit
   const runtime = readFileSync(path.join(root, "Dockerfile"), "utf8").split(" AS runtime")[1];
   expect(runtime).toContain("COPY --chown=node:node infrastructure ./infrastructure");
   expect(runtime).not.toContain("COPY --chown=node:node scripts/environment-hosts.json");
-  expect(runtime).toContain("Only the population command may ship under scripts");
+  expect(runtime).not.toMatch(/^COPY (?!.*--from=).* (?:\.\/)?scripts(?:[/ ]|$)/mu);
   expect(readFileSync(path.join(root, deriveLinkIntentOrigins(root).path), "utf8").replaceAll("\r\n", "\n")).toBe(
     deriveLinkIntentOrigins(root).source,
   );
@@ -211,7 +211,7 @@ afterAll(() => {
 it("link-intent-action-producer-inventory", () => {
   expect(rows.length).toBeGreaterThan(30);
   expect(rows.find((row) => row.function === "mapWaitlistAdmissionToTransactionalEmail").fields).toContainEqual(
-    expect.objectContaining({ field: "registrationPath" }),
+    expect.objectContaining({ field: "unsubscribeLink" }),
   );
   expect(verifyActionProducers(rows)).toEqual([]);
   expect(verifyActionProducers(rows.slice(1))).not.toEqual([]);

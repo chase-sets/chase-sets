@@ -330,6 +330,11 @@ export interface PostageLabelProvider {
    */
   refundUspsShipment?(request: Readonly<{ providerShipmentId: string }>): Promise<UspsShipmentRefund>;
   /**
+   * Reads how a label's refund stands and never asks for one. Null when the provider has no refund for
+   * it. Throws while the answer is not known.
+   */
+  readUspsShipmentRefund?(request: Readonly<{ providerShipmentId: string }>): Promise<UspsShipmentRefund | null>;
+  /**
    * The document of a label this provider sold, as a PDF or image, read from where the provider
    * keeps it. Reading buys nothing. Refuses a location the provider does not serve documents from.
    */

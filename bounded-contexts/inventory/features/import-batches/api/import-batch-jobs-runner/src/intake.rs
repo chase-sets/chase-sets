@@ -2,7 +2,7 @@
 //! hashed as `snapshot` checks it when an import job reads it again (`prepareInventoryImportSnapshot`
 //! of api/safe-snapshot.ts).
 use crate::{
-    adapters::{Columns, normalize},
+    adapters::{self, Columns, normalize},
     conflicts::{self, Conflicts},
     csv::{self, Row, Sheet},
     selection::plain,
@@ -52,14 +52,6 @@ pub struct Given {
     pub columns: Vec<(String, String)>,
 }
 
-impl Given {
-    fn is_large(&self) -> bool {
-        let columns = self.columns.iter();
-        let bytes: usize = columns.map(|(name, text)| name.len() + text.len()).sum();
-        self.columns.len() > csv::MOST_COLUMNS || bytes > csv::MOST_BYTES
-    }
-}
-
 /// The rows of a file, which can be gone through more than once.
 #[derive(Debug)]
 enum Rows {
@@ -79,6 +71,7 @@ impl Rows {
                     columns: columns
                         .map(|(name, text)| (&**name, text.as_str().into()))
                         .collect(),
+                    refusal: csv::too_large(row.number, &row.columns),
                 }
             })),
         }
@@ -105,14 +98,10 @@ impl Sent {
     }
 
     /// About how much memory [`prepare`] and storing its rows take beyond what was sent. For a file
-    /// that is too large to be read here it is more than there is.
+    /// of more rows than are read here it is more than there is.
     pub fn needs(&self) -> usize {
-        let is_large = match &self.file {
-            File::Text(sheet) => matches!(sheet, Err(csv::Unread::Large)),
-            File::Rows(rows) => rows.iter().any(Given::is_large),
-        };
         let count = self.file.count();
-        if is_large || count > MOST_ROWS {
+        if count > MOST_ROWS {
             return BEYOND;
         }
         let is_compared = self.source() == EBAY;
@@ -130,6 +119,10 @@ pub enum Refused {
     /// It has no row.
     Empty,
     Conflicts(Conflicts),
+    /// A Live export is taken by itself, and only to replace what there is.
+    Live,
+    /// A row is none of its source, in these words.
+    Row(String),
     Invalid,
 }
 
@@ -148,13 +141,39 @@ struct Reading {
 
 impl Reading {
     fn read(&self, row: &Row<'_>) -> Result<SourceRow, Invalid> {
+        self.told(row).map_err(|_| Invalid)
+    }
+
+    /// The same, or what its source says of a row that is none of it. Nothing is said of what is no row at all.
+    fn told(&self, row: &Row<'_>) -> Result<SourceRow, Option<String>> {
         let columns = row.columns.iter();
         let columns: Vec<_> = columns.map(|(name, text)| (*name, &**text)).collect();
         if row.number < 1 || columns.iter().any(|(_, text)| text.contains(is_control)) {
-            return Err(Invalid);
+            return Err(None);
         }
-        let number = i32::try_from(row.number).map_err(|_| Invalid)?;
-        normalize(&self.source, number, &columns, self.location.as_deref()).map_err(|_| Invalid)
+        let number = i32::try_from(row.number).map_err(|_| None)?;
+        if let Some(why) = &row.refusal {
+            return Ok(adapters::refused(&self.source, number, &columns, why));
+        }
+        let read = normalize(&self.source, number, &columns, self.location.as_deref());
+        read.map_err(|unread| match unread {
+            adapters::Unread::Row(words) => Some(words),
+            adapters::Unread::Source => None,
+        })
+    }
+
+    /// Why rows are refused of which one could not be kept. What is no row at all counts before what its source says of
+    /// another, wherever they are.
+    fn refusal(&self, rows: &Rows) -> Refused {
+        let mut said = None;
+        for row in rows.each() {
+            match self.told(&row) {
+                Err(None) => return Refused::Invalid,
+                Err(words) if said.is_none() => said = words,
+                _ => {}
+            }
+        }
+        said.map_or(Refused::Invalid, Refused::Row)
     }
 
     /// A row as it is kept, and whether it is one of a Live export. Of that only its stock is read, and
@@ -166,7 +185,8 @@ impl Reading {
             let columns = values.iter().map(|(name, text)| (&**name, &**text));
             return Ok((keep(&columns.collect::<Vec<_>>(), row)?, true));
         }
-        let columns = sent.columns.iter();
+        // Of a row that is refused nothing is kept but why.
+        let columns = sent.columns.iter().filter(|_| sent.refusal.is_none());
         let columns: Vec<_> = columns.map(|(name, text)| (*name, &**text)).collect();
         Ok((keep(&columns, row)?, false))
     }
@@ -295,14 +315,15 @@ pub fn prepare(sent: Sent) -> Result<Snapshot, Refused> {
     let mut leaves = Vec::with_capacity(count);
     let (mut from_live, mut all_live) = (false, true);
     for sent in rows.each() {
-        let (row, of_live) = reading.keep(&sent)?;
+        let kept = reading.keep(&sent);
+        let (row, of_live) = kept.map_err(|Invalid| reading.refusal(&rows))?;
         from_live |= of_live;
         all_live &= is_live(&row);
         leaves.push(bytes(&leaf(&row)));
     }
     let mode = mode.unwrap_or(if from_live { Mode::Replace } else { Mode::Add });
     if from_live && (mode != Mode::Replace || !all_live) {
-        return Err(Refused::Invalid);
+        return Err(Refused::Live);
     }
     let said = |text: &str| safe(text).map(str::to_owned).ok_or(Invalid);
     let location = reading.location.as_deref().map(said).transpose()?;

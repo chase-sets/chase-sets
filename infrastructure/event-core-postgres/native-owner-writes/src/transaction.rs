@@ -21,11 +21,14 @@ pub async fn begin(pool: &Pool) -> Result<Session, Failure> {
     Ok(session)
 }
 
-/// Commits what was done, or rolls back what was not.
+/// Commits what was done, or rolls back what was not. After [`Step::Commit`] it is not known which.
 pub async fn finish<T, E: From<Failure>>(mut session: Session, done: Result<T, E>) -> Result<T, E> {
     match done {
         Ok(done) => {
-            within(session.commit()).await?;
+            let committed = tokio::time::timeout(LIMIT, session.commit()).await;
+            committed
+                .map_err(|_| Failure::TimedOut(Step::Commit))
+                .and_then(answered)?;
             Ok(done)
         }
         Err(error) => {
@@ -82,10 +85,16 @@ pub(crate) async fn execute(
 
 /// The server's limit is the same as this one, so either may be first.
 async fn within<T>(step: impl Future<Output = Result<T, DbError>>) -> Result<T, Failure> {
-    let late = Failure::TimedOut(Step::Query);
-    match tokio::time::timeout(LIMIT, step).await {
-        Err(_) => Err(late),
-        Ok(Err(DbError::Refused(code))) if code == "57014" || code == "55P03" => Err(late),
-        Ok(done) => done.map_err(Failure::Db),
-    }
+    let done = tokio::time::timeout(LIMIT, step).await;
+    done.map_err(|_| Failure::TimedOut(Step::Query))
+        .and_then(answered)
+}
+
+fn answered<T>(done: Result<T, DbError>) -> Result<T, Failure> {
+    done.map_err(|error| match error {
+        DbError::Refused(code) if code == "57014" || code == "55P03" => {
+            Failure::TimedOut(Step::Query)
+        }
+        error => Failure::Db(error),
+    })
 }

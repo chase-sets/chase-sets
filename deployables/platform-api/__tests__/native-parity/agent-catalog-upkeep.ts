@@ -266,6 +266,13 @@ export async function providers(bench: Bench) {
   const one = await proposed({}, 1);
   await proposed({ providerKey: " TCGdex ", unitKey: "AGENTS", autoAccept: false }, 0);
   const sure = await proposed({ unitKey: "sure", confidence: "high", autoAccept: true, reason: ` ${words} ` }, 2);
+  const another = { unitKey: "sure", coordinates: { setId: "base2", setName: "Base 2" } };
+  const inUse = "This provider unit has a mapping that is already accepted. Accept the new one at once to replace it.";
+  const onlyProposed = "This Scope Record is only proposed. Accept its proposal first, then map the Scope Record.";
+  await carry(bench, propose, { ...mapped, ...another }, inUse);
+  await carry(bench, propose, { ...mapped, scopeRecordId: "proposed-scope-agents", autoAccept: true }, onlyProposed);
+  await proposed({ ...another, autoAccept: true }, 2);
+  await proposed({ ...another, autoAccept: true }, 0);
   const decide = (intent: string, mappingIds: readonly string[], says: string | null, added = 0, reason = "a") =>
     carry(bench, review, { intent, mappingIds, reason }, says, added);
   for (const intent of ["", "ACCEPT", "drop"]) await decide(intent, [one], "refused");
@@ -278,8 +285,8 @@ export async function providers(bench: Bench) {
   await decide("reject", [one], null);
   await decide("accept", [one, sure], null, 1);
   await decide("revoke", [one], null, 1);
-  await sameKept(bench, "what was kept of providers", 50);
-  await sameKeys(bench, "the keys of providers", 25);
+  await sameKept(bench, "what was kept of providers", 58);
+  await sameKeys(bench, "the keys of providers", 29);
 }
 
 /** The rows of one operator are those of the one who asks here, and the other way round. */
@@ -307,6 +314,8 @@ export async function works(bench: Bench) {
     "catalog.retry-scope-sync-unit",
   ] as const;
   const missing = "Scope Sync Batch not found.";
+  const held =
+    "Scope Sync Batch job_batch_p_holder is still importing one of these sets from Scrydex. Wait until it has finished, or cancel it first.";
   const batch = (name: string) => ({ batchId: ` job_batch_${name}` });
   const set = (name: string, n: number) => ({ ...batch(name), scopeRecordId: `csr_${n} ` });
   for (const [tool, given, says] of [
@@ -323,6 +332,9 @@ export async function works(bench: Bench) {
     [resumed, batch("done"), null],
     [resumed, batch("failed"), null],
     [retry, set("text", 1), null],
+    [resumed, batch("p_beside"), held],
+    [retry, set("p_beside", 50), held],
+    [retry, set("p_beside", 51), null],
     [cancel, batch("of_user"), missing],
     [resumed, batch("of_account"), missing],
     [retry, set("of_account", 1), missing],

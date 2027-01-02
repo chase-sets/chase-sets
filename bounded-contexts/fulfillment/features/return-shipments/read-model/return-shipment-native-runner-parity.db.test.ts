@@ -706,7 +706,7 @@ it.skipIf(!config)(
         console.info("g: operator rebuild");
 
         // PostgreSQL rejects a missing member, a time, count or weight that is
-        // not one, a second package in one bin and a correction of an intake
+        // not one and a correction of an intake
         // whose discrepancies are not a list. The handler throws over a missing
         // destination, address, metadata, intake or correction. Each
         // quarantines its stream on both sides with nothing written, and later
@@ -728,7 +728,7 @@ it.skipIf(!config)(
         await requested("rsh_qb");
         await received("rsh_qb", { discrepancies: "none" });
         await corrected("rsh_qb");
-        await recorded("urp_q1", { custodyIdentifier: "bin-urp_a" });
+        await recorded("urp_q1", { receivedAt: "soon" });
         await recorded("urp_q2", { measuredWeightOunces: "heavy" });
         await requested("rsh_g");
         note("d", await probe());

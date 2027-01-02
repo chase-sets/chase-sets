@@ -121,10 +121,11 @@ impl Brought {
             })?),
         };
         let payload = sent.get("payload")?;
+        let kept = js::stringify(payload);
         let records = match kind {
             // What is stored has no NUL, so its reader does not look for one.
             EXPORT => {
-                Snapshot::read(payload, limits)?;
+                Snapshot::read(&kept, limits)?;
                 has_no_nul(payload).then_some(&[][..])?
             }
             _ => records(payload, limits.records)?,
@@ -138,7 +139,7 @@ impl Brought {
         Some(Self {
             kind,
             reference: reference.to_owned(),
-            payload: js::stringify(payload),
+            payload: kept,
             is_canary: reservation.is_some() || records.iter().any(is_pull),
         })
     }

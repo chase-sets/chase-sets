@@ -1,5 +1,5 @@
 use crate::{
-    Decision, Event, Outcome, UNBOUND, Unread,
+    Decision, Event, Outcome, Unread,
     candidate::{self, Actor, State},
     job::{self, CANCELLED, Served, Settled},
     observation::{self, Review, Row, status},
@@ -14,13 +14,15 @@ const PROGRESS: &str = include_str!("../../source-observation-bulk-review-progre
 const RETRIES: &str = include_str!("../../bulk-review-retry.ts");
 const REVIEWS: &str = include_str!("../../source-observation-promotion-reapply-runtime.ts");
 const CONTRACTS: &str = include_str!("../../source-observation-runtime-contracts.ts");
+const READER_WAIT: &str = include_str!("../../promotion/promotion-reader-wait.ts");
 const SERIALIZED: &str = include_str!("../../source-observation-job-serialization.ts");
 const IDENTITY: &str = include_str!("../../source-observation-stream-identity.ts");
 const DOMAIN: &str = include_str!("../../../domain/domain.ts");
 const CANDIDATES: &str = include_str!("../../../domain/catalog-merge-candidate.ts");
 const CANDIDATE_REVIEWS: &str = include_str!("../../source-observation-merge-candidate-runtime.ts");
-const WINDOWS: &str = include_str!("../../providers/provider-send-runtime.ts");
-const ADMISSION: &str = include_str!("../../providers/provider-send-admission.ts");
+const COUNTS: &str = include_str!("../../providers/provider-option-queries.ts");
+const EVENTS: &str = include_str!("../../governance/catalog-integration-observability.ts");
+const METRICS: &str = include_str!("../../../../../../../infrastructure/observability/index.ts");
 
 const NOW: &str = "2026-12-24T10:00:00.000Z";
 const ACTOR: Actor<'static> = Actor {
@@ -119,14 +121,6 @@ fn says_what_the_incumbent_says() {
     for jobs in [JOBS, CANDIDATE_JOBS] {
         assert!(jobs.contains("const missingWorkUnitGraceMs = 5 * 60_000;"));
     }
-    let stopped = "`Catalog provider-send window stopped (${code}).`";
-    assert!(ADMISSION.contains(stopped));
-    assert_eq!(
-        UNBOUND,
-        stopped
-            .trim_matches('`')
-            .replace("${code}", "stale-binding")
-    );
     quotes(CANDIDATE_JOBS, "Catalog Merge Candidate was not found.");
     assert!(CANDIDATE_JOBS.contains("`Catalog Merge Candidate is ${state.status}.`"));
     assert!(CANDIDATE_JOBS.contains("return `(bulk job ${jobId})`;"));
@@ -762,7 +756,7 @@ fn the_rules_are_the_incumbent_text() {
             JOBS,
             "  async function processNextBulkReviewJob(",
             "\n  }\n",
-            0xb023_8a3b_e6fc_b54c,
+            0xa934_4ac3_6bec_55aa,
         ),
         (
             JOBS,
@@ -792,7 +786,7 @@ fn the_rules_are_the_incumbent_text() {
             CANDIDATE_JOBS,
             "  async function processNextCatalogMergeCandidateBulkJob(",
             "\n  }\n",
-            0x613f_45d9_4192_b8bd,
+            0x22de_9aae_baae_de0f,
         ),
         (
             CANDIDATE_JOBS,
@@ -912,7 +906,19 @@ fn the_rules_are_the_incumbent_text() {
             RETRIES,
             "\nasync function claimableJobs(",
             "\n}\n",
-            0x25a9_db3b_b4af_b325,
+            0x6d90_73c4_61df_b763,
+        ),
+        (
+            READER_WAIT,
+            "export function createPromotionReaderWait(",
+            "\n}\n",
+            0x2f9f_b55a_2fe2_1e98,
+        ),
+        (
+            READER_WAIT,
+            "\nfunction describe(",
+            "\n}\n",
+            0x62da_6250_6c11_08f9,
         ),
         (
             SERIALIZED,
@@ -1095,10 +1101,40 @@ fn the_rules_are_the_incumbent_text() {
             0xf1db_4759_2487_0256,
         ),
         (
-            WINDOWS,
-            "export async function runProviderSendJob<",
+            COUNTS,
+            "export function recordBulkReviewControlPlaneTelemetry(",
             "\n}\n",
-            0x6a68_b33d_9543_740c,
+            0x0dc6_95dd_3bca_6d6e,
+        ),
+        (
+            COUNTS,
+            "export function promotionScopeTelemetryRef(",
+            "\n}\n",
+            0xba5c_2234_79ef_8ba8,
+        ),
+        (
+            EVENTS,
+            "export function normalizeCatalogControlPlaneTelemetryEvent(",
+            "\n}\n",
+            0x889d_e66b_0520_b7c8,
+        ),
+        (
+            EVENTS,
+            "function safeTelemetryDimension(",
+            "\n}\n",
+            0xa54c_19bd_08fe_6296,
+        ),
+        (
+            METRICS,
+            "export function catalogIntegrationJobAttributes(",
+            "\n}\n",
+            0x6450_9de4_298f_86af,
+        ),
+        (
+            METRICS,
+            "export function catalogControlPlaneEventAttributes(",
+            "\n}\n",
+            0x5ea9_cc23_1ad5_a91d,
         ),
     ];
     assert_eq!(moved(&pins), Vec::<String>::new());

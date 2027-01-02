@@ -13,7 +13,7 @@ import { createPublicPresenceServices } from "./support/runtime-support/services
 import { publicPresenceSchemaSql } from "./support/runtime-support/schema";
 import { platformPolicySchemaMigrations } from "@chase-sets/platform-policy/schema";
 import { publicPresenceUnloggedProjectionSchemaMigrations } from "./support/runtime-support/unlogged-projection-migrations";
-import { seedBetaWavePolicyIfMissing } from "./features/waitlist/api/seed";
+import { seedFirstBetaWavePolicy } from "./features/waitlist/api/seed";
 
 export const module = defineBoundedContextModule<
   PublicPresenceServices,
@@ -52,12 +52,14 @@ export const module = defineBoundedContextModule<
           buildWaitlistTransactionalEmailProjectionHandlers(
             services.db,
             services.notificationOutbox,
+            services.publicOrigin,
             subscription.projectionName,
           ),
         "identity.public-presence-waitlist-transactional-email-projection": (subscription) =>
           buildWaitlistTransactionalEmailProjectionHandlers(
             services.db,
             services.notificationOutbox,
+            services.publicOrigin,
             subscription.projectionName,
           ),
       },
@@ -65,7 +67,7 @@ export const module = defineBoundedContextModule<
   seedProfiles: ["critical-bootstrap", "scenario-seed"],
   seed: async (pool, services, options) => {
     const publicPresenceServices = services ?? createPublicPresenceServices(pool);
-    await seedBetaWavePolicyIfMissing(publicPresenceServices);
+    await seedFirstBetaWavePolicy(publicPresenceServices);
     await seedPublicPresencePromoBarMessages(publicPresenceServices.db, options);
   },
 });

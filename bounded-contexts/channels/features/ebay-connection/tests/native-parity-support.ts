@@ -128,7 +128,7 @@ export const usd = (value: string) => ({ value, currency: "USD" });
 
 type Row = Readonly<Record<string, unknown>>;
 export type Elsewhere = Readonly<{ listingId: string; listing: Row | null }>;
-export type Made = Readonly<{ sku?: string | null; epid?: string | null; quantity?: number; price?: string }>;
+export type Made = Readonly<{ sku?: string | null; epid?: string | null; quantity?: number | null; price?: string }>;
 export const madeItem = ({ sku = null, epid = null, quantity = 1, price = "15.00" }: Made) => ({
   sku,
   itemSellerProduct: { productIdentifiers: { ebayProduct: epid === null ? null : { productId: epid } } },
@@ -213,7 +213,8 @@ export function requestText({ about, headers, body }: EbayAsked) {
 export type Pass = readonly [start: number, end: number];
 /** How far from a pass a time lies that it writes, however long after it began. A fixture moves some back as far. */
 export const distances = [
-  0, 10, 20, 40, 60, 80, 120, 160, 180, 240, 300, 320, 600, 900, 1200, 3600, 7200, 14400, 18000, 20700, 21600, 86400,
+  0, 10, 20, 40, 60, 80, 120, 160, 180, 240, 300, 320, 480, 600, 900, 960, 1200, 1920, 3600, 7200, 10800, 14400, 18000,
+  20700, 21600, 86400,
 ].map((seconds) => seconds * second);
 const instants = /\d{4}-\d\d-\d\dT\d\d(?::|%3A)\d\d(?::|%3A)\d\d(?:\.\d{1,6})?(?:Z|\+00:00)/gu;
 /** A text without the times in it, which keep their form where a runtime wrote them, and those times. */

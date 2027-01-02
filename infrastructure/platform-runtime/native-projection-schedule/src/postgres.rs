@@ -22,6 +22,10 @@ use tokio::time::timeout;
 use tokio_postgres::types::{FromSql, ToSql, Type};
 use tokio_postgres::{Client, Row};
 
+pub mod operations;
+pub mod upkeep;
+pub mod wakes;
+
 /// What the read of a whole context may take, with the wait for its connection. The server
 /// gets the same limit for each statement: one whose caller has gone would otherwise run or
 /// wait on there, for as long as it takes, with every lock it has.
@@ -118,6 +122,31 @@ impl<'a> Pooled<'a> {
     }
 }
 
+/// A connection for what no turn waits for, such as what a status page shows. It is kept between uses
+/// and shares nothing with those that hold leases.
+pub struct Reader<'a> {
+    pooled: Pooled<'a>,
+}
+
+impl<'a> Reader<'a> {
+    pub fn new(address: Address<'a>) -> Self {
+        let pooled = Pooled::new(address);
+        Self { pooled }
+    }
+
+    pub async fn rows(&self, sql: &'static str) -> Result<Vec<Row>, Failure> {
+        let read = async |db: &Session<'_>| query(db, sql, &[]).await;
+        self.pooled.with(TICK_LIMIT, read).await
+    }
+
+    /// A write whose parameters are all texts. The rows it wrote.
+    pub async fn run(&self, sql: &'static str, of: &[&str]) -> Result<u64, Failure> {
+        let params: Vec<Param<'_>> = of.iter().map(|of| (of as _, Type::TEXT)).collect();
+        let write = async |db: &Session<'_>| db.alone(db.client.execute_typed(sql, &params)).await;
+        self.pooled.with(TICK_LIMIT, write).await
+    }
+}
+
 /// A database that cannot be reached may answer later. One that the bindings do not fit
 /// never does.
 fn cause(error: &ConnectionError) -> Cause {
@@ -201,6 +230,12 @@ fn cell<'r, T: FromSql<'r>>(row: &'r Row, i: usize) -> Result<T, Failure> {
     row.try_get(i).map_err(|_| Cause::Refused.into())
 }
 
+/// Whether a schema's name can be written into a statement as it is.
+fn is_plain(schema: &str) -> bool {
+    let is_plain = |b: u8| b == b'_' || b.is_ascii_lowercase() || b.is_ascii_digit();
+    !schema.is_empty() && schema.bytes().all(is_plain)
+}
+
 /// What one read of a context found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContextRows {
@@ -226,11 +261,7 @@ impl<'a> Context<'a> {
     /// None when the schema cannot be written into a statement.
     pub fn new(name: &'static str, address: Address<'a>) -> Option<Self> {
         let schema = address.schema;
-        let plain = !schema.is_empty()
-            && schema
-                .bytes()
-                .all(|b| b == b'_' || b.is_ascii_lowercase() || b.is_ascii_digit());
-        plain.then(|| Self {
+        is_plain(schema).then(|| Self {
             name,
             statement: rows_statement(schema),
             events: format!("\"{schema}\".event_store_events"),
@@ -769,11 +800,9 @@ impl<'a> Control<'a> {
                     .await
                     .map(drop)
                     .map_err(|error| match error.cause {
-                        At::Begin(e)
-                        | At::Upsert(e)
-                        | At::SatisfyWaiters(e)
-                        | At::Notify(e)
-                        | At::CommitUnconfirmed(e) => e,
+                        At::Begin(e) | At::Upsert(e) | At::Notify(e) | At::CommitUnconfirmed(e) => {
+                            e
+                        }
                         _ => Cause::Refused.into(),
                     })
             })

@@ -83,9 +83,12 @@ pub fn is_whole(row: &Row) -> Result<bool, Failed> {
         && row["result_hash"] == fingerprint(result))
 }
 
+/// What a fingerprint is taken of begins with this.
+pub const INTENT: &str = "inventory-intent/v1\n";
+
 /// `inventoryMutationFingerprint`
 pub fn fingerprint(value: &Value) -> String {
-    digest(&format!("inventory-intent/v1\n{}", js::identity(value)))
+    digest(&format!("{INTENT}{}", js::identity(value)))
 }
 
 fn told(row: &Row) -> Result<Option<Value>, Failed> {

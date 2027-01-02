@@ -1,26 +1,33 @@
 //! The TypeScript this crate follows. When one of the pinned parts changes, carry the change over, or
 //! see that nothing here depends on it, and then take the hash the failure names.
 
-use crate::{CONTEXT, grants, turn};
+use crate::{CONTEXT, grants, observer, requests, set_names, turn};
+use chase_sets_catalog_provider_scope_refresh_runner::postgres::extension::LINES;
+use chase_sets_catalog_scope_sync_batch_runner::postgres::answered;
 
 const ROUTE: &str = include_str!("../../route.ts");
 const REQUEST: &str = include_str!("../../request.ts");
 const GRANTS: &str = include_str!("../../grants.ts");
 const OPERATION: &str = include_str!("../../operation.ts");
+const REQUESTS: &str = include_str!("../../market-observations.ts");
+const SETS: &str = include_str!("../../set-name-observations.ts");
+const CONTRACT: &str = include_str!("../../../domain/extension/set-names/contract.ts");
+const ASKED: &str = include_str!("../../../domain/extension/set-names/request.ts");
+const ANSWERS: &str =
+    include_str!("../../../../source-observations/api/source-observation-set-name-requests.ts");
+const DISCOVERY: &str = include_str!("../../../../provider-scope-discovery/api/runtime.ts");
+const SEALED: &str =
+    include_str!("../../../../source-observations/api/providers/tcgplayer/adapter.ts");
+const PROTOCOL: &str = include_str!("../../../domain/extension/protocol.ts");
 const MODULE: &str = include_str!("../../../../../index.ts");
 const API: &str = include_str!("../../../../../support/authoring-support/api.ts");
 const PERMISSIONS: &str =
     include_str!("../../../../../support/request-support/permission-middleware.ts");
 const APP: &str = include_str!("../../../../../../../deployables/platform-api/src/app.ts");
 
-/// What the extension sends and asks for with its grant, which the TypeScript API still answers.
-const LEFT: [&str; 5] = [
-    "GET /api/public/catalog/operator-session/observation-requests/current",
-    "PUT /api/public/catalog/operator-session/observation-batches/{batchId}/parts/{partIndex}",
-    "POST /api/public/catalog/operator-session/observation-batches/{batchId}/complete",
-    "POST /api/public/catalog/operator-session/scope-observations/tcgplayer-set-names",
-    "POST /api/public/catalog/operator-session/catalog-observations/tcgplayer-sealed-products",
-];
+/// What the extension sends with its grant, which the TypeScript API still answers.
+const LEFT: [&str; 1] =
+    ["POST /api/public/catalog/operator-session/catalog-observations/tcgplayer-sealed-products"];
 
 /// From the one place where a source says `from` to where it next says `to`.
 fn part(source: &str, from: &str, to: &str) -> String {
@@ -87,6 +94,70 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             part(
+                GRANTS,
+                "  async function authorizeObservationGrant(",
+                "\n  }\n",
+            ),
+            0x9070_0e00_2d8d_b29e,
+        ),
+        (
+            part(REQUESTS, "  async function currentObservation(", "\n  }\n"),
+            0xe3d9_0b06_9725_d1b4,
+        ),
+        (
+            part(REQUESTS, "  async function currentRequest(", "\n  }\n"),
+            0xb4ce_b736_18d7_d128,
+        ),
+        (
+            part(SETS, "export function operatorExtensionContext(", "\n}\n"),
+            0x75af_189c_63eb_7e16,
+        ),
+        (
+            part(
+                SETS,
+                "export function createTcgplayerSetNameObservationPost(",
+                "\n}\n",
+            ),
+            0xcf87_7071_bcd7_a545,
+        ),
+        (
+            part(
+                CONTRACT,
+                "export const tcgplayerSetNameObservationLimits =",
+                "\n});",
+            ),
+            0xa3fb_4542_2c26_81de,
+        ),
+        (
+            part(CONTRACT, "const postKeys = [", "function isClockTime("),
+            0x4b28_d131_3ca9_1086,
+        ),
+        (
+            part(CONTRACT, "function isClockTime(", "\n}\n"),
+            0x530e_3e0c_4441_f846,
+        ),
+        (
+            part(
+                ANSWERS,
+                "  async function assertLiveGrant(",
+                "  async function settleSealed(",
+            ),
+            0x0e00_de81_88a4_ac02,
+        ),
+        (
+            part(
+                DISCOVERY,
+                "    async recordExtensionScopeObservations(",
+                "    async processScheduledRefresh(",
+            ),
+            0xb9cc_1a0b_9219_7b12,
+        ),
+        (
+            part(DISCOVERY, "function extensionSetNameTarget(", "\n}\n"),
+            0xb006_1aab_4e12_30ec,
+        ),
+        (
+            part(
                 OPERATION,
                 "export async function withOperatorSessionBackend<T>(",
                 "\n}\n",
@@ -126,17 +197,74 @@ fn the_statements_are_the_same() {
         grants::UNENDED,
         grants::FIND,
         grants::END_ONE,
+        observer::WHOSE,
+        observer::LOSE,
+        observer::RENEW,
     ] {
         let ours = one_line(&ours.replace("::uuid", "").replace("::text", ""));
         assert!(theirs.contains(&format!("`{ours}`")), "{ours}");
     }
     assert!(theirs.contains("OperatorSessionRequestError(\"authority-unavailable\", 503);"));
     assert!(OPERATION.contains("const grantLockId = \"84518450\";"));
+    assert!(OPERATION.contains("export const observationWriteLockId = \"84518451\";"));
     assert!(OPERATION.contains("\"SELECT pg_try_advisory_xact_lock($1::bigint) AS locked\""));
+    for (ours, lock) in [(turn::GRANTS, "84518450"), (turn::WRITES, "84518451")] {
+        let theirs = format!("SELECT pg_try_advisory_xact_lock({lock}::bigint) AS locked");
+        assert_eq!(ours, theirs);
+    }
+}
+
+/// An operator's pages are where the extension looks for them.
+#[test]
+fn the_environments_are_the_same() {
+    let theirs = part(PROTOCOL, "export const operatorOrigins = {", "\n}");
+    let ours = requests::ENVIRONMENTS.map(|(at, name)| format!("\n  {name}: \"{at}\","));
     assert_eq!(
-        turn::LOCK,
-        "SELECT pg_try_advisory_xact_lock(84518450::bigint) AS locked"
+        theirs,
+        format!("export const operatorOrigins = {{{}", ours.concat())
     );
+    assert!(PROTOCOL.contains("export const observationPollVersion = \"2\";"));
+    assert!(REQUESTS.contains("json({ code: \"observation-store-unavailable\" }, 503)"));
+}
+
+/// The header that names a request, what may be said in place of sets, and the units of each line.
+#[test]
+fn what_the_extension_sends_is_the_same() {
+    let header = part(ASKED, "export const setNameRequestHeader = \"", "\";");
+    assert!(header.to_lowercase().ends_with(set_names::REQUEST));
+    let theirs = part(ASKED, "export const setNameAnswerFailures = [", "\n]");
+    let ours = answered::FAILURES.map(|code| format!("\n  \"{code}\","));
+    let start = "export const setNameAnswerFailures = [";
+    assert_eq!(theirs, format!("{start}{}", ours.concat()));
+
+    let theirs = part(CONTRACT, "export const tcgplayerSetNameUnits:", "\n]);");
+    let units: Vec<&str> = theirs.split("\n  Object.freeze(").skip(1).collect();
+    let ours = LINES
+        .map(|(line, (unit, _), _)| format!("{{ unitKey: \"{unit}\", productLineId: {line} }}),"));
+    assert_eq!(units, ours);
+    let theirs = part(
+        SEALED,
+        "export const tcgplayerExtensionSealedProductUnitKeys = Object.freeze([",
+        "\n]",
+    );
+    let games: Vec<&str> = theirs
+        .lines()
+        .skip(1)
+        .map(|name| {
+            let named = format!(
+                "export const {} = unit(\"",
+                name.trim().trim_end_matches(',')
+            );
+            let game = part(SEALED, &named, "\", \"sealed-product\");");
+            LINES
+                .iter()
+                .filter_map(|(_, _, sealed)| sealed.map(|(unit, _)| unit))
+                .find(|unit| unit.split(':').nth(1) == game.strip_prefix(&named))
+                .unwrap_or_else(|| panic!("{game}"))
+        })
+        .collect();
+    let sealed = LINES.iter().filter(|(_, _, sealed)| sealed.is_some());
+    assert_eq!(games.len(), sealed.count());
 }
 
 /// The routes a function registers itself.

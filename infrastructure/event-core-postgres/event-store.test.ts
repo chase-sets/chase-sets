@@ -15,7 +15,7 @@ import {
   serializeEventStoreWakeNotificationEnvelope,
   type EventStoreWakeNotificationEnvelope,
 } from "./event-store";
-import { withPgTransaction, type PgTransactionalPool } from "./types";
+import { isPgCommitOutcomeUnknown, withPgTransaction, type PgTransactionalPool } from "./types";
 
 const NOW = "2026-06-10T12:00:00.000Z" as const;
 
@@ -457,6 +457,41 @@ describe("postgres event store", () => {
     );
   });
 
+  it.each(["appendToStream", "appendToStreams", "appendToStreamsIndependently"] as const)(
+    "says that %s may have been stored when its COMMIT got no answer",
+    async (method) => {
+      const failAt = async (statement: string, code: string) => {
+        const { pool } = createAppendPool();
+        const failing = {
+          ...pool,
+          connect: async () => {
+            const client = await pool.connect();
+            return {
+              ...client,
+              query: async (sql: string, values?: readonly unknown[]) => {
+                if (sql.includes(statement)) throw Object.assign(new Error("synthetic"), { code });
+                return client.query(sql, values);
+              },
+            };
+          },
+        } as PgTransactionalPool;
+        const store = createPostgresEventStore({ pool: failing });
+        const appended =
+          method === "appendToStream" ? store.appendToStream(appendInput()) : store[method]!([appendInput()]);
+        return (appended as Promise<unknown>).then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+      };
+
+      const lost = await failAt("COMMIT", "ECONNRESET");
+      expect(lost).toMatchObject({ code: "concurrency_conflict" });
+      expect(isPgCommitOutcomeUnknown(lost)).toBe(true);
+      const refused = await failAt("COMMIT", "40001");
+      expect(refused).toMatchObject({ code: "concurrency_conflict" });
+      expect(isPgCommitOutcomeUnknown(refused)).toBe(false);
+    },
+  );
   it("rejects an oversized payload anywhere in a multi-stream append before persisting any stream", async () => {
     const { pool, calls } = createAppendPool();
     const store = createPostgresEventStore({ pool });

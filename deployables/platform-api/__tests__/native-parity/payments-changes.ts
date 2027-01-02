@@ -187,47 +187,40 @@ export async function readAfterWrite(bench: Bench) {
     methods,
     timeline(pages.cancelled),
     walletFundings,
-    canFund,
-    preview,
-    `${recovery}?orderId=${orderId(inputs.plain)}`,
   ];
   const cost = `${status}?orderId=${orderId(inputs.plain)}`;
+  const again = `${recovery}?orderId=${orderId(inputs.plain)}`;
 
   const stored = { payments: noted.payments };
-  await compare.same("what orders cost does not wait for payments", 200, after(cost, stored));
-  for (const path of [one, ...all]) await compare.same(`${path} before it began`, 503, after(path, stored));
+  for (const path of [cost, preview])
+    await compare.same(`${path} does not wait for payments`, 200, after(path, stored));
+  for (const path of [one, again, canFund, ...all])
+    await compare.same(`${path} before it began`, 503, after(path, stored));
   await applied("payments", noted.payments - 1, [pagesProjection]);
   await compare.same("one event behind", 503, after(one, stored));
   await compare.same("up to the event before", 200, after(one, { payments: noted.payments - 1 }));
   await applied("payments", noted.payments, [pagesProjection]);
-  await compare.same("one payment waits for its own projection alone", 200, after(one, stored));
+  for (const path of [one, again]) await compare.same(`${path} waits for the payments alone`, 200, after(path, stored));
+  await compare.same("whether money can be added waits for what was added", 503, after(canFund, stored));
   await compare.same("a payment nobody made", 404, after(single(9_999), stored));
   const [last, ...others] = rest.payments;
   await applied("payments", noted.payments, others);
+  await compare.same("whether money can be added with what was added", 200, after(canFund, stored));
   for (const path of all) await compare.same(`${path} waits for the last of them`, 503, after(path, stored));
   await applied("payments", noted.payments, [last]);
   for (const path of all) await compare.same(`${path} when all is there`, 200, after(path, stored));
 
   for (const source of ["ordering", "fulfillment", "settlement", "platform-operations"] as const) {
     const named = { [source]: noted[source] };
-    await compare.same(`one payment does not wait for ${source}`, 200, after(one, named));
+    for (const path of [one, preview, canFund])
+      await compare.same(`${path} does not wait for ${source}`, 200, after(path, named));
     for (const path of all) await compare.same(`${path} after a change in ${source}`, 503, after(path, named));
     await applied(source, noted[source], rest[source]);
     if (source === "ordering") {
       await compare.same("orders wait for their own projection", 503, after(all[0]!, named));
-      type Late = Readonly<{ error: Readonly<{ dependencies: readonly Readonly<{ targetContextName: string }>[] }> }>;
-      const late = await compare.ask(after(cost, named));
-      const own = ({ error }: Late) => ({
-        ...error,
-        dependencies: error.dependencies.filter((one) => one.targetContextName !== "identity"),
-      });
-      const [left, right] = sides.map((side) => `${late[side].status} ${JSON.stringify(own(late[side].json<Late>()))}`);
-      compare.note(
-        "what orders cost waits for the orders",
-        left === right && left?.startsWith("503") ? null : `${left} is ${right}`,
-      );
+      for (const path of [cost, again]) await compare.same(`${path} waits for the orders`, 503, after(path, named));
       await applied(source, noted[source], [inputsProjection]);
-      await compare.same("what orders cost with the change", 200, after(cost, named));
+      for (const path of [cost, again]) await compare.same(`${path} with the change`, 200, after(path, named));
     }
     for (const path of all) await compare.same(`${path} with the change in ${source}`, 200, after(path, named));
   }
@@ -240,10 +233,25 @@ export async function readAfterWrite(bench: Bench) {
         after(path, { [source]: 99 }),
       );
 
-  // What buyers agreed to has no part in the native answer yet.
-  const agreed = after(cost, { identity: 99 });
-  await compare.alone("what orders cost after an agreement", "typescript", agreed, "front", 503);
-  await compare.alone("what orders cost after an agreement", "native", agreed, "front", 200);
+  // What was agreed to is waited for in Identity's own database, and so is an account.
+  const consents: Subscribed = ["identity-consent-projection", 1];
+  const account: Subscribed = ["identity-account-projection", 1];
+  const current: Subscribed = ["identity-consent-current-state-projection", 1];
+  const agreed = { identity: 99 };
+  const inIdentity = (position: number, one: Subscribed) =>
+    fresh.applied(bench, "identity", "identity", position, [one]);
+  const costs = [cost, preview, again];
+  for (const path of [...costs, canFund]) await compare.same(`${path} after an agreement`, 503, after(path, agreed));
+  await inIdentity(98, consents);
+  for (const path of costs) await compare.same(`${path} one event before an agreement`, 503, after(path, agreed));
+  await inIdentity(99, consents);
+  for (const path of costs) await compare.same(`${path} with an agreement`, 200, after(path, agreed));
+  await inIdentity(99, account);
+  await compare.same("whether money can be added with the account alone", 503, after(canFund, agreed));
+  await inIdentity(98, current);
+  await compare.same("whether money can be added one event before an agreement", 503, after(canFund, agreed));
+  await inIdentity(99, current);
+  await compare.same("whether money can be added with the agreement", 200, after(canFund, agreed));
 
   // The TypeScript API waits for whichever context is named, and the native host for the one it reads.
   const another = after(methods, { payments: noted.payments }, "ordering");

@@ -1,6 +1,4 @@
 import { isDeepStrictEqual } from "node:util";
-import { bindProviderAdapter } from "./providers/provider-send-runtime";
-import { ProviderSendStoppedError } from "./providers/provider-send-admission";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { isDurableJobHandoffError } from "@chase-sets/platform-runtime/durable-job-store";
 import { toJsonValue, type JsonValue } from "@chase-sets/primitives/json";
@@ -454,6 +452,7 @@ export function createSourceObservationProviderImportRuntime({
     context: EventStoreContext;
     onProgress?: (progress: ProviderAdapterImportProgress) => void | Promise<void>;
     beforeRecordObservation?: () => Promise<void>;
+    beforeProviderRequest?: () => Promise<void>;
     runImportSideEffect?: DurableSideEffectRunner;
     adapterOverride?: ProviderAdapter;
     observedAtForEnvelope?: (envelope: ProviderPayloadEnvelope) => string;
@@ -487,6 +486,7 @@ export function createSourceObservationProviderImportRuntime({
             total: progress.total,
           }),
         onIncomplete: (reason) => leftOut.push(reason),
+        beforeRequest: input.beforeProviderRequest,
       })) {
         const observedAt = input.observedAtForEnvelope?.(envelope) ?? importObservedAt;
         const providerRequestKey = envelope.provenance.sourceUrl?.trim();
@@ -627,11 +627,7 @@ export function createSourceObservationProviderImportRuntime({
         providerUsageEvidence: providerUsageEvidenceFromImportPlan(plan, providerUsageRequestKeys),
       };
     } catch (error) {
-      if (
-        error instanceof ProviderSendStoppedError ||
-        error instanceof SourceObservationJobCancelledError ||
-        isDurableJobHandoffError(error)
-      ) {
+      if (error instanceof SourceObservationJobCancelledError || isDurableJobHandoffError(error)) {
         throw error;
       }
 
@@ -658,15 +654,13 @@ export function createSourceObservationProviderImportRuntime({
     }
 
     if (profileVersion.profile.connector.kind === "tcgdex-json") {
-      return bindProviderAdapter(createTcgdexProviderAdapter({ loadActiveProfileVersion: async () => profileVersion }));
+      return createTcgdexProviderAdapter({ loadActiveProfileVersion: async () => profileVersion });
     }
 
     if (profileVersion.providerKey === "tcgplayer") {
-      return bindProviderAdapter(
-        createTcgplayerProviderAdapter({
-          loadProfileVersions: async () => [profileVersion],
-        }),
-      );
+      return createTcgplayerProviderAdapter({
+        loadProfileVersions: async () => [profileVersion],
+      });
     }
 
     return providerAdapterRegistry.require(profileVersion.providerKey);

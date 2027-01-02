@@ -1,9 +1,9 @@
-//! Catalog's Product Measure facts into `discovery_market_product_measures`
-//! and the listings' measure snapshots: the incumbent's
+//! Catalog's Product Measure facts into the listings' measure snapshots: the
+//! incumbent's
 //! `buildProductMeasurePublicationHandlers` staging (the shared runner's
 //! `postgres::measures`, under the subscription's checkpoint key) around its
 //! replacement handler.
-use super::bind::{Bind, execute, ids, query};
+use super::bind::{Bind, ids, query};
 use super::market::{emit_listing_patch, refresh_feed_row};
 use crate::decode::field;
 use crate::{CATALOG, CATALOG_ORDER};
@@ -16,27 +16,6 @@ use chase_sets_projection_runner::{
     },
 };
 use serde_json::Value;
-
-const DELETE_MEASURES: &str = "DELETE FROM discovery_market_product_measures
-         WHERE catalog_item_id = $1
-           AND product_id NOT IN (
-             SELECT measure->>'productId'
-             FROM jsonb_array_elements($2::jsonb) AS product(measure)
-             WHERE COALESCE(measure->>'productId', '') <> ''
-           )";
-
-const UPSERT_MEASURES: &str = "INSERT INTO discovery_market_product_measures (
-           catalog_item_id,
-           product_id,
-           measure_snapshot,
-           updated_at
-         )
-         SELECT $1, measure->>'productId', measure, $3
-         FROM jsonb_array_elements($2::jsonb) AS product(measure)
-         WHERE COALESCE(measure->>'productId', '') <> ''
-         ON CONFLICT (catalog_item_id, product_id) DO UPDATE SET
-           measure_snapshot = EXCLUDED.measure_snapshot,
-           updated_at = EXCLUDED.updated_at";
 
 const UPDATE_LISTINGS: &str = "WITH resolved_products AS (
            SELECT measure
@@ -58,8 +37,8 @@ pub struct Catalog {
 }
 
 impl Catalog {
-    /// The incumbent's replacement: the item's measures become exactly the
-    /// products given, and its listings take each product's snapshot.
+    /// The incumbent's replacement: each of the item's listings takes its
+    /// product's snapshot, or SQL NULL when the products given have none.
     async fn replace(
         &self,
         handler: &mut Handler<'_>,
@@ -72,13 +51,6 @@ impl Catalog {
             _ => "[]".to_owned(),
         });
         let recorded = Bind::text(&row.recorded_at);
-        execute(handler, DELETE_MEASURES, &[item.clone(), products.clone()]).await?;
-        execute(
-            handler,
-            UPSERT_MEASURES,
-            &[item.clone(), products.clone(), recorded.clone()],
-        )
-        .await?;
         let listings = ids(&query(handler, UPDATE_LISTINGS, &[item, products, recorded]).await?)?;
         for listing in &listings {
             refresh_feed_row(handler, row, listing, "catalog", self.indexing).await?;
@@ -109,5 +81,8 @@ impl Projection for Catalog {
             }
             None => Err(Error::State),
         }
+    }
+    fn leaves(&self, event: &Fact, next: &Fact) -> bool {
+        measures::leaves(event, next)
     }
 }

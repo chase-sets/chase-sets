@@ -1037,6 +1037,12 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
             refundReference: "synthetic_refund",
           }),
         ),
+        readUspsShipmentRefund: vi.fn(
+          async (_request: Readonly<{ providerShipmentId: string }>): Promise<UspsShipmentRefund | null> => ({
+            status: "submitted",
+            refundReference: "synthetic_refund",
+          }),
+        ),
       };
       const runtime = createFulfillmentShipmentRuntime({
         eventStore: harness.eventStore,
@@ -2230,6 +2236,170 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
         expect(await seen()).toMatchObject({ void: { status: "effect-applied", refund: "submitted" } });
       });
 
+      describe("once the carrier accepted it", () => {
+        const refunded = { status: "refunded", refundReference: "synthetic_refund" } as const;
+        const nothing = { checked: 0, settled: 0, waiting: 0, failed: 0, problems: [] };
+        const settled = { ...nothing, checked: 1, settled: 1 };
+        const waiting = { ...nothing, checked: 1, waiting: 1 };
+
+        async function acceptedVoid() {
+          const harness = await labelledShipment();
+          await harness.runtime.voidLabel(
+            { shipmentId, sellerAccountId: "acc_seller", mutationAttemptId: "00000000-0000-4000-8000-000000000008" },
+            context,
+          );
+          await pool.query(
+            "UPDATE fulfillment_shipment_pages SET label_status = 'void-requested' WHERE shipment_id = $1",
+            [shipmentId],
+          );
+          const { rows } = await pool.query<{ operation_id: string }>(
+            "SELECT operation_id FROM fulfillment_postage_label_operations WHERE operation_kind = 'void-label'",
+          );
+          const voidId = rows[0]!.operation_id;
+          /** Looks at it as if it had been accepted this many days ago and was last looked at a day ago. */
+          const lookAfter = async (days: number, runtime = harness.runtime) => {
+            await pool.query(
+              `UPDATE fulfillment_postage_label_operations
+               SET completed_at = now() - make_interval(days => $2), claim_expires_at = now() - interval '1 second'
+               WHERE operation_id = $1`,
+              [voidId, days],
+            );
+            return runtime.settleUndecidedLabelRefunds(context);
+          };
+          const decisions = async () =>
+            (await harness.repository.load(`fulfillment.shipment-${shipmentId}`)).storedEvents.filter(
+              (event) => event.eventType === "fulfillment.shipment.label-refund-status-recorded",
+            ).length;
+          return { ...harness, voidId, lookAfter, decisions };
+        }
+
+        it("is looked at after three days, once a day, and settled as the carrier's own message would", async () => {
+          const { eventStore, provider, runtime, seen, lookAfter, decisions } = await acceptedVoid();
+          expect(await lookAfter(2)).toEqual(nothing);
+          expect(provider.readUspsShipmentRefund).not.toHaveBeenCalled();
+
+          expect(await lookAfter(4)).toEqual(waiting);
+          expect(await runtime.settleUndecidedLabelRefunds(context)).toEqual(nothing);
+          expect(provider.readUspsShipmentRefund.mock.calls).toEqual([
+            [{ providerShipmentId: label.providerShipmentId }],
+          ]);
+
+          provider.readUspsShipmentRefund.mockResolvedValueOnce(refunded);
+          expect(await lookAfter(5)).toEqual(settled);
+          const after = {
+            shipment: ["awaiting-label", "voided", "refunded"],
+            void: { status: "effect-applied", closed_reason: null, refund: "refunded" },
+          };
+          expect(await seen()).toEqual(after);
+
+          // The message that was late changes nothing, and nobody asks any more.
+          expect(await refundWebhooks(eventStore, "refunded")()).toBe("terminal-refund-status-ignored");
+          expect(await lookAfter(40)).toEqual(nothing);
+          expect(await seen()).toEqual(after);
+          expect(await decisions()).toBe(1);
+          expect(provider.refundUspsShipment).not.toHaveBeenCalled();
+        });
+
+        it("counts one decision when the carrier's message comes during the look", async () => {
+          const { eventStore, provider, seen, lookAfter, decisions } = await acceptedVoid();
+          provider.readUspsShipmentRefund.mockImplementationOnce(async () => {
+            expect(await refundWebhooks(eventStore, "refunded")()).toBe("refund-refunded");
+            return refunded;
+          });
+          expect(await lookAfter(4)).toEqual(settled);
+          expect(await seen()).toMatchObject({ shipment: ["awaiting-label", "voided", "refunded"] });
+          expect(await decisions()).toBe(1);
+        });
+
+        it("gives the label back when the carrier refused", async () => {
+          const { provider, seen, lookAfter } = await acceptedVoid();
+          provider.readUspsShipmentRefund.mockResolvedValueOnce({ status: "rejected", refundReference: null });
+          expect(await lookAfter(4)).toEqual(settled);
+          expect(await seen()).toMatchObject({
+            shipment: ["label-attached", "void-rejected", "rejected"],
+            void: { status: "failed-safe", closed_reason: "provider-refund-rejected", refund: "rejected" },
+          });
+        });
+
+        it("is named once it has waited for 30 days", async () => {
+          const { eventStore, provider, voidId, lookAfter } = await acceptedVoid();
+          const named = { operationId: voidId, shipmentId, since: expect.any(String) };
+          expect(await lookAfter(29)).toEqual(waiting);
+          expect(await lookAfter(31)).toEqual({ ...waiting, problems: [{ ...named, problem: "undecided" }] });
+          provider.readUspsShipmentRefund.mockResolvedValueOnce(null);
+          expect(await lookAfter(31)).toEqual({
+            ...waiting,
+            problems: [{ ...named, problem: "no-refund-at-carrier" }],
+          });
+
+          provider.readUspsShipmentRefund.mockClear();
+          const live = createFulfillmentShipmentRuntime({
+            eventStore,
+            checkpointStore: {} as never,
+            db: pool,
+            postageLabelProvider: { ...provider, providerMode: "production" } as unknown as PostageLabelProvider,
+          });
+          expect(await lookAfter(4, live)).toEqual(waiting);
+          expect(await lookAfter(31, live)).toEqual({
+            ...waiting,
+            problems: [{ ...named, problem: "other-postage-account" }],
+          });
+          expect(provider.readUspsShipmentRefund).not.toHaveBeenCalled();
+        });
+
+        it("stays open when the carrier cannot be asked, without the error's text", async () => {
+          const { provider, runtime, voidId, seen, lookAfter } = await acceptedVoid();
+          provider.readUspsShipmentRefund.mockRejectedValueOnce(new TypeError("fetch failed for 1 Example Street"));
+          expect(await lookAfter(4)).toEqual({
+            ...nothing,
+            checked: 1,
+            failed: 1,
+            problems: [
+              { operationId: voidId, shipmentId, since: expect.any(String), problem: "failed", detail: "TypeError" },
+            ],
+          });
+          expect(await runtime.settleUndecidedLabelRefunds(context)).toEqual(nothing);
+          expect(await seen()).toMatchObject({ void: { status: "effect-applied", refund: "submitted" } });
+        });
+
+        it.each(["the voided label", "another label"])(
+          "settles a void that names no tenant while the shipment shows %s, and is then left alone",
+          async (shows) => {
+            const { provider, run, voidId, lookAfter, decisions, repository } = await acceptedVoid();
+            await pool.query(
+              `UPDATE fulfillment_postage_label_operations
+               SET tenant_id = NULL, seller_account_id = NULL, provider_result_json = NULL WHERE operation_id = $1`,
+              [voidId],
+            );
+            if (shows === "another label") {
+              await run({
+                ...attach,
+                labelReference: "another_label",
+                trackingIdentifier: "another_tracking",
+                postageProviderLabelId: "another_label",
+                postageProviderShipmentId: "another_shipment",
+              });
+              await pool.query(
+                `UPDATE fulfillment_shipment_pages
+                 SET status = 'label-attached', label_status = 'purchased', tracking_identifier = 'another_tracking',
+                     postage_provider_shipment_id = 'another_shipment', postage_provider_label_id = 'another_label'
+                 WHERE shipment_id = $1`,
+                [shipmentId],
+              );
+            }
+            provider.readUspsShipmentRefund.mockResolvedValue(refunded);
+            expect(await lookAfter(200)).toEqual(settled);
+            expect(await decisions()).toBe(1);
+            expect((await repository.load(`fulfillment.shipment-${shipmentId}`)).state).toMatchObject(
+              shows === "another label"
+                ? { labelStatus: "purchased", postageProviderLabelId: "another_label" }
+                : { labelRefundStatus: "refunded" },
+            );
+            expect(await lookAfter(201)).toEqual(nothing);
+            expect(provider.readUspsShipmentRefund).toHaveBeenCalledOnce();
+          },
+        );
+      });
       it("gives a repeated void its first answer after the postage account changed, and starts no new one", async () => {
         const { eventStore, provider, runtime } = await labelledShipment();
         const request = {

@@ -27,6 +27,39 @@ export const WORKER = "integration-jobs-worker";
 export const JOBS = "catalog_source_observation_integration_durable_jobs";
 export const JOB_EVENTS = "catalog_source_observation_integration_job_events";
 export const UNITS = "catalog_source_observation_integration_work_units";
+/** The checks of an account that is paid, and the lists that were read with it. */
+export const PAID = [
+  "catalog_scope_sync_count_history",
+  "catalog_scope_sync_count_usage_authority",
+  "catalog_provider_option_query_cache",
+] as const;
+/** What the worker asks before it takes the host for a pass, as its registry of native jobs has it. */
+export const PENDING =
+  "SELECT 1 WHERE EXISTS (SELECT 1 FROM catalog_source_observation_integration_durable_jobs WHERE job_kind IN" +
+  " ('import') AND ((status = 'running' AND claim_owner_id IN" +
+  " ('parked:job:catalog.source-observation-integration-jobs.lane-1'," +
+  " 'parked:job:catalog.source-observation-integration-jobs.lane-1~last')) OR ((status = 'queued' OR (status =" +
+  " 'running' AND claimed_until <= now())) AND next_eligible_at <= now()))) OR EXISTS (SELECT 1 FROM" +
+  " catalog_source_observation_integration_work_units AS unit JOIN" +
+  " catalog_source_observation_integration_durable_jobs AS job ON job.job_id = unit.job_id WHERE job.status IN" +
+  " ('queued', 'running') AND job.job_kind IN ('reapply') AND ((unit.state = 'running' AND unit.claim_owner_id =" +
+  " 'parked:job:catalog.source-observation-integration-jobs.lane-1') OR ((unit.state = 'queued' OR (unit.state =" +
+  " 'running' AND unit.claimed_until <= now())) AND (job.status = 'queued' OR unit.job_id NOT IN (SELECT job_id" +
+  " FROM catalog_source_observation_integration_work_units WHERE state = 'queued' AND attempt_count > 0 AND" +
+  " updated_at > now() - LEAST(60000, 1000 * power(2, LEAST(attempt_count - 1, 10))) * interval '1" +
+  " millisecond'))))) OR EXISTS (SELECT 1 FROM catalog_source_observation_integration_durable_jobs AS job WHERE" +
+  " job.status IN ('queued', 'running') AND job.job_kind IN ('reapply') AND (job.claimed_until IS NULL OR" +
+  " job.claimed_until <= now()) AND (job.status <> 'queued' OR coalesce(job.progress->>'total', '') = '0' OR" +
+  " job.created_at <= now() - interval '5 minutes') AND NOT EXISTS (SELECT 1 FROM" +
+  " catalog_source_observation_integration_work_units AS unit WHERE unit.job_id = job.job_id AND unit.state NOT IN" +
+  " ('completed', 'failed', 'skipped'))) OR EXISTS (SELECT 1 FROM catalog_scope_sync_batch_units AS unit JOIN" +
+  " catalog_scope_sync_batches AS batch ON batch.batch_id = unit.batch_id WHERE unit.state IN ('queued', 'running')" +
+  " AND batch.status IN ('queued', 'running') AND (unit.claimed_until IS NULL OR unit.claimed_until < now())) OR" +
+  " EXISTS (SELECT 1 FROM catalog_set_name_requests AS request WHERE request.closed_at IS NULL AND CASE WHEN" +
+  " request.deadline IS NULL THEN NOT EXISTS (SELECT 1 FROM catalog_set_name_requests AS opened WHERE" +
+  " opened.closed_at IS NULL AND opened.deadline IS NOT NULL) ELSE request.deadline <= clock_timestamp() OR" +
+  " (request.attempt_until <= clock_timestamp() AND (request.attempts = 2 OR EXISTS (SELECT 1 FROM" +
+  " catalog_sealed_request_parts AS part WHERE part.request_id = request.request_id))) END)";
 export const roles = [
   "integration_jobs_target_writer",
   "integration_jobs_lease_writer",
@@ -44,7 +77,8 @@ export const schemas = [
 export const RUN = "run_imported";
 export const UNIT = "scryfall:mtg:single-card:reference-data";
 export const PICTURES = "scryfall:mtg:single-card:image-evidence";
-const SCRYFALL = "https://api.scryfall.com/";
+/** To these the incumbent says who asks. */
+const INTRODUCED = ["https://api.scryfall.com/", "https://db.ygoprodeck.com/"];
 export const SET = "https://api.scryfall.com/cards/search?q=set%3Atsp&unique=prints";
 export const CARD = "https://api.scryfall.com/cards/";
 
@@ -185,6 +219,9 @@ export async function setup(raw: PgTransactionalPool, marker: string, major: num
           event_projection_recovery_markers,event_projection_group_generations,event_projection_blocked_streams TO ${roles[0]};
         GRANT SELECT,INSERT,UPDATE,DELETE ON catalog_sync_fanout_leases,catalog_source_observation_alias_candidates TO ${roles[0]};
         GRANT SELECT,INSERT ON ${JOB_EVENTS},event_store_events TO ${roles[0]};
+        GRANT SELECT ON catalog_scope_sync_batches,catalog_scope_sync_batch_units TO ${roles[0]};
+        GRANT SELECT,INSERT ON ${PAID[0]} TO ${roles[0]};
+        GRANT SELECT,INSERT,UPDATE ON ${PAID[1]},${PAID[2]} TO ${roles[0]};
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO ${roles[0]}`);
   await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO ${roles[1]};
         GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO ${roles[1]}`);
@@ -208,6 +245,8 @@ export type Reply = Readonly<{
   before?: readonly Reply[];
 }>;
 export type World = Readonly<Record<string, Reply>>;
+/** An answer that ends before its stated length. */
+export const cutShort = (body: string): Reply => ({ body, cutShort: true });
 export const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Stands in for every provider on this machine, at `<base>/host/path` for `https://host/path`. */
@@ -216,9 +255,11 @@ export async function startProvider() {
   const heard: string[] = [];
   const server = createServer((request, response) => {
     const address = "https:/" + (request.url ?? "");
-    // Only to Scryfall does the incumbent say who asks.
-    const says = address.startsWith(SCRYFALL) ? `${request.headers["user-agent"]} ${request.headers.accept} ` : "";
-    const said = says + address;
+    const isIntroduced = INTRODUCED.some((host) => address.startsWith(host));
+    const says = isIntroduced ? `${request.headers["user-agent"]} ${request.headers.accept} ` : "";
+    const { accept, "x-api-key": key, "x-team-id": team } = request.headers;
+    const shows = address.startsWith("https://api.scrydex.com/") ? `${key} ${team} ${accept} ` : "";
+    const said = says + shows + address;
     const earlier = heard.filter((one) => one === said).length;
     heard.push(said);
     const known = world[address];
@@ -256,6 +297,8 @@ export type ProbeInput = Readonly<{
   owner?: string;
   /** How many passes it makes one after another. */
   passes?: number;
+  /** How many milliseconds it waits between two of them. */
+  rest?: number;
   settings?: Settings;
   pictures?: Readonly<Record<string, string>>;
 }>;
@@ -409,6 +452,27 @@ export const decisions = async (db: PgQueryable) => {
     });
     return { ...row, payload: JSON.stringify(said) };
   });
+};
+/** All of what `PAID` holds. A time of the lane's own is only said to be one, and how long a list counts is told. */
+export const paidFor = async (db: PgQueryable) => {
+  const rows = await all(
+    db,
+    `SELECT 1 AS part,to_jsonb(h)::text AS kept FROM ${PAID[0]} h UNION ALL SELECT 2,to_jsonb(u)::text FROM ${PAID[1]} u
+      UNION ALL SELECT 3,(to_jsonb(c)||jsonb_build_object('expires_at',(expires_at-fetched_at)::text,
+        'stale_until',(stale_until-fetched_at)::text))::text FROM ${PAID[2]} c`,
+  );
+  const own = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
+  const lines = rows.map(({ part, kept }) => {
+    const isNew = (time: string) => Math.abs(Date.now() - Date.parse(time)) < 180_000;
+    const said: unknown = JSON.parse(String(kept), (key, value: unknown) => {
+      if (typeof value !== "string") return value;
+      if (key === "event_id") return own.test(value) ? "its own" : value;
+      if (!/^\d{4}-\d\d-\d\dT[\d:.]+(?:Z|\+00:00)$/u.test(value) || !isNew(value)) return value;
+      return value.endsWith("Z") ? `then in ${value.length}` : "then";
+    });
+    return `${String(part)} ${JSON.stringify(said)}`;
+  });
+  return lines.sort();
 };
 export const scopes = (db: PgQueryable) =>
   all(

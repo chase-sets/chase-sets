@@ -1,3 +1,4 @@
+/** Nothing reads or writes these any more. They stay until no release that did can come back. */
 export const providerSendSchemaSql = [
   `CREATE TABLE IF NOT EXISTS catalog_provider_send_windows (
     window_id text PRIMARY KEY,

@@ -75,6 +75,21 @@ function mutationResult(id: string, result: { version: number; state: Readonly<{
   return { id, version: result.version, status: result.state.status };
 }
 
+/** What was just stored, so that Auth reads it before it is asked to send the link. */
+function commitOf({ storedEvents }: Awaited<ReturnType<InvitationServices["commandHandler"]>>) {
+  const last = storedEvents.at(-1);
+  if (!last) return null;
+  return {
+    commitPositions: [
+      {
+        sourceContextName: "identity",
+        maxGlobalPosition: String(last.globalPosition),
+        eventIds: storedEvents.map((event) => String(event.eventId)),
+      },
+    ],
+  };
+}
+
 export function createInvitationMcpHandlers(
   services: InvitationServices,
   accounts: Pick<AccountServices, "getAccountForRead">,
@@ -136,7 +151,7 @@ export function createInvitationMcpHandlers(
       },
       context: createActorEventStoreContext(scopedActor),
     });
-    await requestInvitationAcceptanceLink(request, invitationId, result);
+    await requestInvitationAcceptanceLink(request, invitationId, commitOf(result));
     return mutationResult(invitationId, result);
   };
 
@@ -168,7 +183,7 @@ export function createInvitationMcpHandlers(
       command: { type: "ResendInvitation", expiresAt: readExpiry(args) },
       context: createActorEventStoreContext(scopedActor),
     });
-    await requestInvitationAcceptanceLink(request, invitationId, result);
+    await requestInvitationAcceptanceLink(request, invitationId, commitOf(result));
     return mutationResult(invitationId, result);
   };
 

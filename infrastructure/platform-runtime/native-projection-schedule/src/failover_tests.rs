@@ -113,6 +113,7 @@ impl Store for Storm<'_> {
 
 impl Host for Storm<'_> {
     async fn run(&self, i: usize) -> RunReply {
+        self.admission.places().asks(self.groups[i].name, None);
         let work = sleep(Duration::from_millis(10));
         match self.admission.pass(self.groups[i].name, work).await {
             Admitted::Ran(()) => RunReply::Ran(Ran {
@@ -129,6 +130,7 @@ impl Host for Storm<'_> {
     }
     async fn recover(&self, i: usize) -> StepReply {
         let group = &self.groups[i];
+        self.admission.places().asks(group.name, None);
         let ran = self.admission.pass(group.name, sleep(group.takes)).await;
         if ran != Admitted::Ran(()) {
             return StepReply::Contended;
@@ -241,7 +243,14 @@ async fn every_group_rebuilds_in_turn_beside_jobs_that_are_always_due() {
     let groups: Vec<Scheduled> = storm.groups.iter().map(scheduled).collect();
     let gates: Vec<Gate> = groups.iter().map(|_| Gate::default()).collect();
     let gates: Vec<&Gate> = gates.iter().collect();
-    let schedule = Schedule::new(&groups, &gates, &storm, &storm, Duration::from_secs(1));
+    let schedule = Schedule::new(
+        &groups,
+        &gates,
+        &storm,
+        &storm,
+        Duration::from_secs(1),
+        Beside::None,
+    );
     let served: [Cell<u32>; 3] = Default::default();
     let job = async |i: usize| -> () {
         loop {
@@ -296,7 +305,14 @@ async fn a_step_that_never_has_the_time_starves_nobody_though_the_host_is_starte
         let storm = storm(&rebuilds, &stop);
         let gates: Vec<Gate> = groups.iter().map(|_| Gate::default()).collect();
         let gates: Vec<&Gate> = gates.iter().collect();
-        let schedule = Schedule::new(&groups, &gates, &storm, &storm, Duration::from_secs(1));
+        let schedule = Schedule::new(
+            &groups,
+            &gates,
+            &storm,
+            &storm,
+            Duration::from_secs(1),
+            Beside::None,
+        );
         tokio::select! {
             biased;
             () = sleep(Duration::from_secs(life)) => {}

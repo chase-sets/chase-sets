@@ -14,6 +14,7 @@ mod differences;
 mod drift;
 mod earnings;
 mod ebay;
+mod governed;
 mod history;
 mod holds;
 mod inbound;
@@ -28,8 +29,15 @@ mod routes;
 mod sale_changes;
 mod sales;
 
+/// How a connection to eBay is changed by who has its seller's answers: the transaction in which every grant
+/// that rests on it has ended.
+pub mod for_ebay {
+    pub use crate::closing::{Fence, Stop, stream};
+}
+
 pub use attention::of_account as attention_of;
-pub use routes::CONTEXT;
+pub use governed::GOVERNED as POLICIES;
+pub use routes::{CONTEXT, PROJECTIONS};
 
 use chase_sets_api_mounts::{Answer, Body, Caller, Failed, coerce, rows};
 use chase_sets_event_store::{Context, Param, Session, Trace};

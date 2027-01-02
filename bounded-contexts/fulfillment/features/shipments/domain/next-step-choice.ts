@@ -1,6 +1,7 @@
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import {
   assertCompleteHistoryTenant,
   FulfillmentMutationConflictError,
@@ -91,7 +92,7 @@ export async function chooseNextShipmentStep(
     });
     return action;
   } catch (error) {
-    if ((error as { code?: unknown })?.code !== "concurrency_conflict") throw error;
+    if (!isStoreConflict(error)) throw error;
   }
   // The same request, sent twice at once, chose first.
   const other = await chosen();

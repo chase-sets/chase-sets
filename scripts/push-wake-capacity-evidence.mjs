@@ -15,6 +15,7 @@ import {
   buildPlatformHelmValues,
   doksStagingApiOverrides,
   doksStagingWorkerAutoscaling,
+  doksProductionWorkerEnvOverrides,
   doksStagingWorkerEnvOverrides,
 } from "./render-platform-helm-values.mjs";
 
@@ -39,13 +40,13 @@ const PLATFORM_WORKER_DATABASE_POOLS_PATH = "deployables/platform-worker/src/dat
  */
 export const KEDA_POSTGRES_TRIGGER_SESSIONS = 2;
 /**
- * The direct sessions of production's native host: 8 for its widest admitted pass and 6 for the widest
+ * The direct sessions of production's native host: 10 for its widest admitted pass and 7 for the widest
  * long job it lists, which runs beside that pass. The budgets below cover
  * the runtime's own pools and leave the host out, but a new listener has to fit beside it, so
  * every expansion figure counts it. staging-connection-envelope.mjs derives the number from the
  * rendered groups and jobs, and its test pins this one to it.
  */
-export const NATIVE_HOST_PASS_SESSIONS = 14;
+export const NATIVE_HOST_PASS_SESSIONS = 17;
 /**
  * The only exception to the 80% rolling-deploy trigger: staging may exceed it
  * by the Auth Pending Registration lock pool's direct backends alone. Non-lock
@@ -259,11 +260,13 @@ export function loadPushWakeCapacityInputs(repoRoot = process.cwd()) {
       bootstrapDatabasePoolMax: runtimeEnvValue(bootstrap, "DATABASE_POOL_MAX"),
       workerComponentCount: 1,
       stagingWorkerDatabasePoolMax: Number(doksStagingWorkerEnvOverrides.DATABASE_POOL_MAX),
-      productionWorkerDatabasePoolMax: runtimeEnvValue(worker, "DATABASE_POOL_MAX"),
+      baseWorkerDatabasePoolMax: runtimeEnvValue(worker, "DATABASE_POOL_MAX"),
+      productionWorkerDatabasePoolMax: Number(doksProductionWorkerEnvOverrides.DATABASE_POOL_MAX),
       doksStagingWorkerDatabasePoolMax: Number(doksStagingWorkerEnvOverrides.DATABASE_POOL_MAX),
       doksStagingProjectionMaxConcurrentRunners: Number(
         doksStagingWorkerEnvOverrides.WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS ?? 1,
       ),
+      doksStagingJobMaxConcurrentRunners: Number(doksStagingWorkerEnvOverrides.WORKER_JOB_MAX_CONCURRENT_RUNNERS),
       doksStagingWakeMaxConcurrentRunners: Number(doksStagingWorkerEnvOverrides.WORKER_WAKE_MAX_CONCURRENT_RUNNERS),
       doksStagingWakeStandardLaneRunnerCount: Number(
         doksStagingWorkerEnvOverrides.WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT,
@@ -379,6 +382,9 @@ export function buildPushWakeCapacityEvidence(input) {
     allowance: stagingAllowance,
   });
 
+  // apiPoolDemand and workerPoolDemand, here and for DOKS staging below, are the maximum of one query pool summed
+  // over the processes counted. A process keeps such a pool for each database URL (context-pools.ts), so they are
+  // a ceiling of clients per database at the pooler, not a total, and no budget here adds them up.
   const productionApiPoolDemand =
     input.defaults.apiDatabasePoolMax * input.defaults.apiComponentCount * input.defaults.productionApiInstances;
   const productionWorkerPoolDemand =
@@ -426,9 +432,10 @@ export function buildPushWakeCapacityEvidence(input) {
     workerPoolDemand: input.defaults.doksStagingWorkerDatabasePoolMax * input.defaults.workerComponentCount,
     workerCapacity: {
       databasePoolMax: input.defaults.doksStagingWorkerDatabasePoolMax,
-      previousDatabasePoolMax: input.defaults.productionWorkerDatabasePoolMax,
+      previousDatabasePoolMax: input.defaults.baseWorkerDatabasePoolMax,
       configuredRunnerConcurrency:
         input.defaults.doksStagingProjectionMaxConcurrentRunners +
+        input.defaults.doksStagingJobMaxConcurrentRunners +
         1 +
         1 +
         1 +

@@ -5,6 +5,7 @@
 
 mod activation;
 mod admission;
+pub mod agents;
 mod detach;
 mod evidence;
 #[cfg(test)]
@@ -13,6 +14,7 @@ pub mod options;
 mod preview;
 mod reapply;
 mod routes;
+mod starts;
 mod store;
 mod token;
 
@@ -20,6 +22,7 @@ pub use admission::is_open;
 pub use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::Work;
 pub use preview::previewed;
 pub use routes::{ACTIVATED, ADMITTED, CONTEXT, REAPPLY};
+pub use starts::{QUEUED, SYNCED};
 
 /// As `PLATFORM_API_NATIVE_CONTEXTS` names these routes. They have no database of their own.
 pub const NAME: &str = "catalog-promotions";

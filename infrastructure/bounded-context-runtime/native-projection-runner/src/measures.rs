@@ -7,6 +7,7 @@
 use crate::js;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
+use std::borrow::Borrow;
 
 /// `ProductMeasurePublicationError`.
 #[derive(Debug, PartialEq, Eq)]
@@ -165,24 +166,24 @@ pub fn identity(stream: &str, version: i64, catalog_item_id: &str) -> Result<(),
 
 /// `assembleProductMeasurePublication` over the staged `(version, payload)`
 /// parts.
-pub fn assemble(
+pub fn assemble<V: Borrow<Value>>(
     stream: &str,
     version: i64,
     data: &Value,
-    parts: &[(i64, Value)],
+    parts: &[(i64, V)],
 ) -> Result<Vec<Value>, Invalid> {
     let completion = completion(data)?;
     identity(stream, version, completion.catalog_item_id)?;
     if parts.len() as i64 != completion.part_count || version <= completion.part_count {
         return Err(Invalid);
     }
-    let mut ordered: Vec<&(i64, Value)> = parts.iter().collect();
+    let mut ordered: Vec<&(i64, V)> = parts.iter().collect();
     ordered.sort_by_key(|(part_version, _)| *part_version);
     let mut products = Vec::new();
     let mut ids = std::collections::HashSet::new();
     for (index, (part_version, payload)) in ordered.into_iter().enumerate() {
         identity(stream, *part_version, completion.catalog_item_id)?;
-        let part = part(payload)?;
+        let part = part(payload.borrow())?;
         if part.catalog_item_id != completion.catalog_item_id {
             return Err(Invalid);
         }

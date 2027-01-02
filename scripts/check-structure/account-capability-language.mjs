@@ -10,7 +10,8 @@ export const accountCapabilityLanguageGuardExtensions = new Set([
 ]);
 
 export const accountCapabilityLanguageGuards = [
-  { label: "/buyer route namespace", pattern: /\/buyer(?:\/|["'`]|$)/ },
+  // A property of a JSON schema, `#/properties/buyer`, is no route.
+  { label: "/buyer route namespace", pattern: /(?<!#\/properties)\/buyer(?:\/|["'`]|$)/ },
   { label: "/seller route namespace", pattern: /\/seller(?:\/|["'`]|$)/ },
   { label: "client.buyer", pattern: /\bclient\.buyer\b/ },
   { label: "client.seller", pattern: /\bclient\.seller\b/ },

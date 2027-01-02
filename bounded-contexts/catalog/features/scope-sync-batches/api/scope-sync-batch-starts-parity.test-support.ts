@@ -15,7 +15,11 @@ import {
   under,
   until,
 } from "../../source-observations/api/bulk-review-jobs-native-runner-parity.test-support";
-import { scopes } from "../../source-observations/api/integration-jobs-native-runner-parity.test-support";
+import {
+  PENDING,
+  scopes,
+  startProvider,
+} from "../../source-observations/api/integration-jobs-native-runner-parity.test-support";
 import { HISTORY, USAGE, paidOf } from "./scope-sync-batch-paid-parity.test-support";
 import { requestsOf } from "./scope-sync-batch-requests-parity.test-support";
 
@@ -46,7 +50,10 @@ export const BUDGET = {
 };
 
 export type Pass = Readonly<{ receipt: () => Promise<string>; crash: () => Promise<void> }>;
-export type Start = (input?: Readonly<{ owner?: string; variables?: Readonly<Record<string, string>> }>) => Pass;
+/** With `lane`, where a stand-in for the providers is, the pass is the import lane's and begins with a batch's. */
+export type Start = (
+  input?: Readonly<{ owner?: string; variables?: Readonly<Record<string, string>>; lane?: string }>,
+) => Pass;
 
 const SET = "mtgjson:mtg:set:reference-data";
 const PRINTS = "mtgjson:mtg:single-card:reference-data";
@@ -149,7 +156,8 @@ export async function startsOf({ raw, native, control, inc, schemas, role, start
         db,
         `SELECT (to_jsonb(e)-'created_at'-'snapshot')::text AS event,
             (e.snapshot-ARRAY['createdAt','updatedAt','startedAt','completedAt'])::text AS snapshot,
-            ${told("createdAt", "created_at")} AS created,${told("updatedAt", "updated_at")} AS updated,
+            ${told("createdAt", "created_at")} AS created,
+            CASE WHEN e.snapshot->>'status'=j.status THEN ${told("updatedAt", "updated_at")} END AS updated,
             ${told("startedAt", "started_at")} AS started,${told("completedAt", "completed_at")} AS ended,
             e.snapshot->>'updatedAt'=e.snapshot->>'createdAt' AS is_first,e.created_at=j.created_at AS at_once
           FROM ${JOB_EVENTS} e JOIN ${JOBS} j USING (job_id) ORDER BY j.created_at,e.job_id,e.sequence`,
@@ -510,7 +518,7 @@ export async function startsOf({ raw, native, control, inc, schemas, role, start
     note(label, `${receipt} | ${await runs(native)}`);
     for (const { batch_id: id } of batches) note(`${label}-${String(id)}`, name(await said(native, String(id))));
   };
-  await paidOf({ inc, turned, gone, placed, batch, scopeOf });
+  const paying = await paidOf({ inc, turned, gone, placed, batch, scopeOf });
 
   // A scope that says nothing is refused in words for the operator.
   await batch("empty", [{ of: {} }]);
@@ -623,5 +631,47 @@ export async function startsOf({ raw, native, control, inc, schemas, role, start
     "z-cancelled",
     starting.then(async (receipt) => (await cancelled, receipt)),
   );
+  // And it imports nothing that is paid for, also what it asked for just before.
+  await paying("one");
+  await copy();
+  const asking = start().receipt();
+  await until("a paid scope is being started", asleep);
+  const stopped = servicesOf(native).scopeSyncBatches.cancel({ batchId: "one", context: asked });
+  await alone(
+    "z-cancelled-paid",
+    asking.then(async (receipt) => (await stopped, receipt)),
+  );
+  for (const { says } of await all(
+    native,
+    `SELECT concat_ws(' ',status,error_message) AS says FROM ${JOBS} WHERE job_kind='import'`,
+  ))
+    note("z-cancelled-paid-import", String(says));
   await unhinder();
+
+  // The import lane sees to the batches before its jobs, so it takes the import that a scope just asked for. One that
+  // may take none still does the first.
+  const provider = await startProvider();
+  try {
+    for (const [label, variables] of Object.entries<Readonly<Record<string, string>>>({
+      "q-lane": {},
+      "q-lane-disabled": { CATALOG_INTEGRATION_WORKER_MODE: "disabled" },
+    })) {
+      await gone();
+      await magic("scope_tsp");
+      await batch("one", [{ of: cardsOnly }]);
+      await copy();
+      provider.heard();
+      await alone(label, start({ variables, lane: provider.base }).receipt());
+      const asked = provider.heard().length;
+      for (const { says } of await all(
+        native,
+        `SELECT concat_ws(' ',status,attempt_count,error_message) AS says FROM ${JOBS} WHERE job_kind='import'`,
+      ))
+        note(label + "-import", `${String(says)} | asked ${asked}`);
+      // Nothing is left that the lane would be asked for before the scope is looked at again.
+      expect(await all(native, PENDING), label).toHaveLength(label === "q-lane" ? 0 : 1);
+    }
+  } finally {
+    await provider.close();
+  }
 }

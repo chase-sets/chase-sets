@@ -29,11 +29,22 @@ FROM inventory_storage_locations
 WHERE storage_location_id = ANY($1)
   AND account_id = $2";
 
-/// `listResolvedProductMeasuresByProductIds`
+/// `listResolvedProductMeasuresByProductIds`: each product from its item's one row, whose id is what the
+/// product's id has before its first `::`. A product the row does not list has no measure.
 const MEASURES: &str = "\
-SELECT product_id AS id, measure_snapshot AS value
-FROM catalog_resolved_product_measures
-WHERE product_id = ANY($1)";
+SELECT
+  requested.product_id AS id,
+  CASE WHEN jsonb_typeof(shared.measure) = 'object'
+    THEN shared.measure
+      || jsonb_build_object('productId', requested.product_id, 'selectedOptions', listed.product -> 1)
+    ELSE nullif(shared.measure, 'null'::jsonb)
+  END AS value
+FROM (SELECT DISTINCT unnest($1::text[]) AS product_id) AS requested
+JOIN catalog_item_product_measures AS kept
+  ON kept.catalog_item_id = split_part(requested.product_id, '::', 1)
+CROSS JOIN LATERAL (SELECT kept.products -> requested.product_id AS product OFFSET 0) AS listed
+CROSS JOIN LATERAL (SELECT kept.measures -> (listed.product ->> 0)::int AS measure OFFSET 0) AS shared
+WHERE listed.product IS NOT NULL";
 
 /// An order as its record has it: `ChannelRecordEntry`.
 pub struct Order {

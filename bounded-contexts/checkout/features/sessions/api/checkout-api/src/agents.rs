@@ -1,16 +1,22 @@
 //! What agents are told of a checkout. [`TOOLS`] is what they call of a cart at `/mcp`. The rest is what one
-//! that shops reads of a session: `get_checkout` of `checkout/support/ucp-support/checkout.ts`.
+//! that shops reads of a session and does with it: `checkout/support/ucp-support/checkout.ts`.
 //! What its orders are, and what it would come to now, are Ordering's to say, so the host asks that context
-//! between [`AgentCheckouts::find`] and [`AgentCheckouts::told`].
+//! before it asks for what is [told](AgentCheckouts::told).
 
+mod changes;
+pub(crate) mod session_tools;
 pub(crate) mod tools;
 
+pub use changes::{Begin, said_of};
+pub use session_tools::SESSION_TOOLS;
 pub use tools::TOOLS;
 
 use crate::{
     NAME, Row,
+    others::Others,
     payments::SUMMARY,
     routes::GUEST,
+    session_change::{OVERTAKEN, TOO_LARGE},
     session_state::{Stop, says},
     sessions,
 };
@@ -53,6 +59,16 @@ pub type Purchase = (Map<String, Value>, Vec<Map<String, Value>>);
 pub struct AgentCheckouts {
     db: Pool,
     checkout: Checkout,
+    others: Others,
+}
+
+/// Why an agent is told of no checkout.
+#[derive(Debug)]
+pub enum Untold {
+    /// What it is told instead.
+    Refused(Value),
+    /// Something failed here. Nobody knows whether what it changed was stored.
+    Failed(Failed),
 }
 
 /// A checkout that its buyer's agent asked for, at the moment it did.
@@ -64,6 +80,14 @@ pub struct Found {
 }
 
 impl Found {
+    fn now(session: Row, buyer: &str) -> Self {
+        Self {
+            session,
+            buyer: buyer.to_owned(),
+            now: now(),
+        }
+    }
+
     pub fn buyer(&self) -> &str {
         &self.buyer
     }
@@ -96,9 +120,8 @@ impl Found {
         is_past && self.orders().is_empty()
     }
 
-    /// What Ordering is asked it would come to now, while nothing has come of it. It is asked as a purchase
-    /// of the first line, whatever the checkout is of.
-    pub fn asks(&self) -> Option<Value> {
+    /// It is asked as a purchase of the first line, whatever the checkout is of.
+    fn asks(&self) -> Option<Value> {
         if !self.orders().is_empty() || self.is_cancelled() || self.is_expired() {
             return None;
         }
@@ -130,7 +153,7 @@ impl Found {
     }
 }
 
-/// What an agent is told instead of a checkout. The reason goes to the log alone.
+/// What an agent is told instead of a checkout it reads. The reason goes to the log alone.
 pub fn failed(why: &Failed) -> Value {
     tracing::warn!(
         r#type = "checkout.agent.read-failed",
@@ -149,10 +172,36 @@ fn refused_as(code: &'static str) -> Value {
     error(Message::error(code, REFUSED))
 }
 
-fn stopped(stop: Stop) -> Value {
-    match stop {
-        Stop::Refused { code, .. } => refused_as(code),
-        Stop::Failed(why) => failed(&why),
+impl From<Stop> for Untold {
+    /// Only what is refused in Checkout's own words has a code of its own.
+    fn from(stop: Stop) -> Self {
+        match stop {
+            Stop::Refused {
+                code: OVERTAKEN, ..
+            } => Self::Refused(refused()),
+            Stop::Refused {
+                code: TOO_LARGE,
+                message,
+            } => Self::Failed(Failed(message.into())),
+            Stop::Refused { code, .. } => Self::Refused(refused_as(code)),
+            Stop::Failed(why) => Self::Failed(why),
+        }
+    }
+}
+
+impl From<Failed> for Untold {
+    fn from(why: Failed) -> Self {
+        Self::Failed(why)
+    }
+}
+
+impl Untold {
+    /// What somebody is told who only reads.
+    pub fn told(self) -> Value {
+        match self {
+            Self::Refused(told) => told,
+            Self::Failed(why) => failed(&why),
+        }
     }
 }
 
@@ -174,54 +223,48 @@ impl AgentCheckouts {
         Self {
             db: hosted.database(NAME),
             checkout: Checkout::told(hosted.setting(CLOSED)),
+            others: Others::new(hosted),
         }
     }
 
-    /// The checkout, or what its agent is told instead of it.
-    pub async fn find(&self, id: &str, caller: Option<&Caller>) -> Result<Found, Value> {
-        let Some(caller) = caller else {
-            return Err(error(Message::error("authentication_required", SIGNED_OUT)));
-        };
-        if !caller.may("orders.view") && !caller.may(GUEST) {
-            return Err(error(Message::error("authorization_forbidden", FORBIDDEN)));
-        }
+    /// `get_checkout`, up to what the host asks Ordering.
+    pub async fn find(&self, id: &str, caller: Option<&Caller>) -> Result<Found, Untold> {
+        let caller = let_in(caller, "orders.view")?;
+        self.load(id, caller).await
+    }
+
+    /// `loadSession`
+    async fn load(&self, id: &str, caller: &Caller) -> Result<Found, Untold> {
         if !is_checkout(id) {
-            return Err(refused_as("invalid_request"));
+            return Err(Untold::Refused(refused_as("invalid_request")));
         }
-        let buyer = &caller.account_id;
-        let session = sessions::read(&self.db, buyer, id).await.map_err(stopped)?;
-        let found = Found {
-            session: session.ok_or_else(|| refused_as("not_found"))?,
-            buyer: buyer.clone(),
-            now: now(),
-        };
-        // Nobody works out what a checkout comes to that nobody may begin.
-        if self.checkout == Checkout::Closed && found.asks().is_some() {
-            return Err(refused());
+        self.session(id, &caller.account_id).await
+    }
+
+    async fn session(&self, id: &str, buyer: &str) -> Result<Found, Untold> {
+        let session = sessions::read(&self.db, buyer, id).await?;
+        let session = session.ok_or_else(|| Untold::Refused(refused_as("not_found")))?;
+        Ok(Found::now(session, buyer))
+    }
+
+    /// What Ordering is asked a checkout would come to now, while nothing has come of it. Nobody works that
+    /// out while nobody may begin one.
+    pub fn asks(&self, found: &Found) -> Result<Option<Value>, Untold> {
+        match found.asks() {
+            Some(_) if self.checkout == Checkout::Closed => Err(Untold::Refused(refused())),
+            asks => Ok(asks),
         }
-        Ok(found)
     }
 
     /// `payload`. `purchases` are those of its orders that there are, and `preview` is what Ordering answered
-    /// to what it [asks](Found::asks). `own` is the origin the caller used.
+    /// to what it [asks](Self::asks). `own` is the origin the caller used.
     pub async fn told(
         &self,
         found: &Found,
         purchases: &[Purchase],
         preview: Option<&Value>,
         own: &str,
-    ) -> Value {
-        let told = self.resource(found, purchases, preview, own).await;
-        told.unwrap_or_else(stopped)
-    }
-
-    async fn resource(
-        &self,
-        found: &Found,
-        purchases: &[Purchase],
-        preview: Option<&Value>,
-        own: &str,
-    ) -> Result<Value, Stop> {
+    ) -> Result<Value, Untold> {
         let mut payment = None;
         if let Some(id) = found.text("payment_id") {
             let of = [Bind::Text(id), Bind::Text(&found.buyer)];
@@ -253,8 +296,20 @@ impl AgentCheckouts {
             }
             (None, None) => Quote::Bought(purchases),
         };
-        let told = resource(found, &state, &quote, purchases, payment, own)?;
-        Ok(checkout(told))
+        // An amount nobody can tell exactly is no failure that leaves anything open.
+        let told = resource(found, &state, &quote, purchases, payment, own);
+        Ok(told.map_or_else(|why| failed(&why), checkout))
+    }
+}
+
+/// `requireCheckoutAccess`
+fn let_in<'a>(caller: Option<&'a Caller>, permission: &str) -> Result<&'a Caller, Untold> {
+    let refused = |code, words| Untold::Refused(error(Message::error(code, words)));
+    let caller = caller.ok_or_else(|| refused("authentication_required", SIGNED_OUT))?;
+    if caller.may(permission) || caller.may(GUEST) {
+        Ok(caller)
+    } else {
+        Err(refused("authorization_forbidden", FORBIDDEN))
     }
 }
 

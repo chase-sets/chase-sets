@@ -64,10 +64,11 @@ export function namesSealedSet(mapping: CatalogSyncAcceptedScopeMapping): boolea
   return namesSetOf(sealedRequestProductLine(mapping.unitKey), mapping);
 }
 
+// A mapping an operator typed names the set alone: its unit already says which game it is.
 function namesSetOf(line: number | null, mapping: CatalogSyncAcceptedScopeMapping): boolean {
   return (
     line !== null &&
-    mapping.productLineId === String(line) &&
+    (!mapping.productLineId || mapping.productLineId === String(line)) &&
     (!mapping.languageCode || mapping.languageCode === "en") &&
     ["accepted", "auto-accepted"].includes(mapping.reviewStatus) &&
     Boolean(mapping.setName || mapping.setId)
@@ -78,16 +79,17 @@ export function sealedCoordinates(
   mapping: CatalogSyncAcceptedScopeMapping,
   sets: readonly SetNameRow[],
 ): SealedRequestCoordinates | null {
+  const line = setProductsRequestLine(mapping.unitKey);
   const named = sets.filter(
     (set) =>
       set.unit_key === mapping.unitKey &&
-      set.product_line_id === mapping.productLineId &&
+      set.product_line_id === String(line) &&
       (!mapping.setName || set.external_id === mapping.setName || set.label === mapping.setName) &&
       (!mapping.setId || set.set_name_id === mapping.setId),
   );
-  if (named.length !== 1 || !/^[1-9]\d{0,9}$/.test(named[0]!.set_name_id)) return null;
+  if (line === null || named.length !== 1 || !/^[1-9]\d{0,9}$/.test(named[0]!.set_name_id)) return null;
   const coordinates = {
-    productLineId: Number(mapping.productLineId),
+    productLineId: line,
     setNameId: Number(named[0]!.set_name_id),
     searchName: named[0]!.label,
   };

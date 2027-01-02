@@ -50,6 +50,7 @@ import type {
   CatalogSyncRunChildJob,
   IntegrationJobServices,
   SourceObservationIntegrationJobStore,
+  StoreImportWithin,
   CatalogSyncRunJobStore,
   CatalogSyncRunPayload,
   SourceObservationIntegrationDurableJobRecord,
@@ -119,11 +120,17 @@ function catalogSyncUnitNeedsCreditLimit(
   return !fastForwardJobId && catalogSyncProviderConsumesCredits(unit.providerKey);
 }
 
+function isSetScopeKind(kind: string): boolean {
+  return kind === "set" || kind === "expansion";
+}
+
 async function isActiveExtensionScope(db: PgQueryable, scope: CatalogSyncScope, lock = false) {
   const record = await getCatalogScopeRecord(db, scope.reference.scopeRecordId, lock);
   return (
     record?.lifecycle_status === "active" &&
-    record.scope_kind === scope.reference.kind &&
+    // An admin page names a set as an expansion, so the two are one kind here.
+    (record.scope_kind === scope.reference.kind ||
+      (isSetScopeKind(record.scope_kind) && isSetScopeKind(scope.reference.kind))) &&
     normalizeCatalogScopeProductDomain(record.product_domain) ===
       normalizeCatalogScopeProductDomain(scope.productDomain)
   );
@@ -196,6 +203,7 @@ export function createCatalogScopeSyncStateRuntime({
     scope: CatalogSyncScope;
     context: EventStoreContext;
     includeOperationalGates?: boolean;
+    offerExtensionCards?: boolean;
     acceptedScopeMappings?: readonly CatalogSyncAcceptedScopeMapping[];
   }): Promise<CatalogSyncProviderParticipationPreview> {
     void input.context;
@@ -204,8 +212,7 @@ export function createCatalogScopeSyncStateRuntime({
     // Provider Scope Mappings. The scope-sync batch planner has already loaded
     // them and passes them through; the interactive path resolves them here.
     const mappings = input.acceptedScopeMappings ?? (await resolveAcceptedScopeMappingsForScope(input.scope));
-    const isSet = input.scope.reference.kind === "set" || input.scope.reference.kind === "expansion";
-    const acceptedScopeMappings = isSet
+    const acceptedScopeMappings = isSetScopeKind(input.scope.reference.kind)
       ? await Promise.all(
           mappings.map(async (mapping) =>
             mapping.scopeRecordId === input.scope.reference.scopeRecordId &&
@@ -222,6 +229,7 @@ export function createCatalogScopeSyncStateRuntime({
       providerAdapterRegistry,
       rolloutControlPolicy,
       includeOperationalGates: input.includeOperationalGates,
+      offerExtensionCards: input.offerExtensionCards,
     });
   }
 
@@ -544,6 +552,11 @@ export function createCatalogScopeSyncStateRuntime({
         // Settled reuse carries completion on the link, not access to another actor's job.
         const jobSnapshot =
           childJob && jobMatchesContext(childJob, context) ? toSourceObservationIntegrationJob(childJob) : null;
+        // Runs from before each unit had its own browser request may name one job for two units.
+        const askedUnitKey = jobSnapshot?.scope.ingestionUnitKey;
+        if (askedUnitKey && askedUnitKey !== link.unitKey) {
+          return { ...link, errorMessage: "This unit was not asked for. Sync it again.", status: "failed", job: null };
+        }
         return {
           ...link,
           status: catalogSyncRunChildStatus(link, jobSnapshot),
@@ -606,12 +619,17 @@ type FanoutOperations = Readonly<{
   catalogSyncRunStore: CatalogSyncRunJobStore;
   scopeSyncState: Omit<CatalogScopeSyncStateRuntime, "services" | "recordCatalogScopeSyncStateForChildJob">;
   enqueueIntegrationJob: IntegrationJobServices["enqueueIntegrationJob"];
-  /** Why a batch may not ask a paid provider for one more import, or null when it may. */
-  batchImportRefusal?: (input: {
-    batchId: string;
-    scopeRecordId: string;
-    unit: CatalogSyncProviderParticipationPreview["units"][number];
-  }) => Promise<string | null>;
+  /** Stores one more paid import of a batch, or throws why the batch may not ask for it. */
+  storeBatchImport?: <T>(
+    input: {
+      batchId: string;
+      scopeRecordId: string;
+      attempt?: number;
+      syncRunId: string;
+      unit: CatalogSyncProviderParticipationPreview["units"][number];
+    },
+    store: (tx: PgQueryable) => Promise<T>,
+  ) => Promise<T>;
   enqueueSetNames?: (input: {
     scope: CatalogSyncRunSelectedUnitSnapshot["childExecutionScope"];
     syncRunId: string;
@@ -650,6 +668,7 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
     dispatchKey?: string;
     importAgainSince?: string;
     creditLimitBatchId?: string;
+    creditLimitAttempt?: number;
   }): Promise<CatalogSyncRun> {
     const preview = await deps.scopeSyncState.previewCatalogSyncScope(input);
     if (!preview.startAllowed) {
@@ -726,18 +745,13 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
   }
 
   async function fanout(
-    {
-      catalogSyncRunStore,
-      scopeSyncState,
-      enqueueIntegrationJob,
-      batchImportRefusal,
-      enqueueSetNames,
-    }: FanoutOperations,
+    { catalogSyncRunStore, scopeSyncState, enqueueIntegrationJob, storeBatchImport, enqueueSetNames }: FanoutOperations,
     input: {
       context: EventStoreContext;
       dispatchKey?: string;
       importAgainSince?: string;
       creditLimitBatchId?: string;
+      creditLimitAttempt?: number;
     },
     preview: CatalogSyncProviderParticipationPreview,
     selectedUnits: readonly CatalogSyncRunSelectedUnitSnapshot[],
@@ -795,6 +809,7 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
             scope: preview.scope,
             selectedUnits,
             preview,
+            ...(input.creditLimitBatchId && { batchId: input.creditLimitBatchId }),
           },
           progress: catalogSyncRunFanoutProgress(0, selectedUnits.length, null, null, "processing"),
           eventContext: input.context,
@@ -809,16 +824,23 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
     }
 
     // The limits held when the operator confirmed the batch. The cost and the month's use may have grown since.
-    async function assertWithinCreditLimits(unit: CatalogSyncRunSelectedUnitSnapshot) {
-      if (!input.creditLimitBatchId || !catalogSyncProviderConsumesCredits(unit.providerKey)) return;
-      const planned = preview.units.find((candidate) => candidate.unitKey === unit.unitKey);
-      if (!batchImportRefusal || !planned) throw new Error("The credit limits of this batch could not be checked.");
-      const refusal = await batchImportRefusal({
-        batchId: input.creditLimitBatchId,
-        scopeRecordId: preview.scope.reference.scopeRecordId,
-        unit: planned,
-      });
-      if (refusal) throw new Error(refusal);
+    function withinCreditLimits(unit: CatalogSyncRunSelectedUnitSnapshot): StoreImportWithin | undefined {
+      const batchId = input.creditLimitBatchId;
+      if (!batchId || !catalogSyncProviderConsumesCredits(unit.providerKey)) return undefined;
+      return async (store) => {
+        const planned = preview.units.find((candidate) => candidate.unitKey === unit.unitKey);
+        if (!storeBatchImport || !planned) throw new Error("The credit limits of this batch could not be checked.");
+        return storeBatchImport(
+          {
+            batchId,
+            scopeRecordId: preview.scope.reference.scopeRecordId,
+            attempt: input.creditLimitAttempt,
+            syncRunId,
+            unit: planned,
+          },
+          store,
+        );
+      };
     }
 
     const childJobs: CatalogSyncRunChildJobLink[] = [];
@@ -846,7 +868,7 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
               scope: unit.childExecutionScope,
               syncRunId,
               context: input.context,
-              assertMayStart: () => assertWithinCreditLimits(unit),
+              storeWithin: withinCreditLimits(unit),
             });
         childJobs.push({
           providerKey: unit.providerKey,

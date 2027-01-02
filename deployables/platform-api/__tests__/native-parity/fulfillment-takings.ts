@@ -1,7 +1,18 @@
 import type { Bench } from "./bench";
 import { id } from "./callers";
 import type { Ask } from "./compare";
-import { after, evidence, fine, keepPictures, large, pictureOf, record, take, type Said } from "./fulfillment-evidence";
+import {
+  after,
+  custodyOf,
+  evidence,
+  fine,
+  keepPictures,
+  large,
+  pictureOf,
+  record,
+  take,
+  type Said,
+} from "./fulfillment-evidence";
 import { correct, refused, stored } from "./fulfillment-intake";
 import { base, facilities, fresh, unnamed } from "./fulfillment-returns";
 import * as held from "./identity-attempts";
@@ -46,6 +57,7 @@ const unread: readonly (readonly [name: string, change: Said | string])[] = [
   ["a picture the bucket refuses", { evidence: [evidence.denied] }],
   ["a picture whose time is missing", { evidence: [{ ...evidence.front, uploadedAt: undefined }] }],
   ["a station that cannot be stored", { stationId: "a\0b" }],
+  ["a custody identifier that cannot be stored", { custodyIdentifier: "a\0b" }],
 ];
 const damaged: Said = { ...fine, type: "damaged", evidenceAttachmentIds: [" rie_front "] };
 
@@ -236,6 +248,33 @@ export async function strays(bench: Bench) {
     const { native } = await compare.same(`a stray: ${name}`, 201, record(bench, of, change), { door });
     compare.note(`a stray: ${name}`, native.text.includes('"version":1') ? null : native.text);
   }
+
+  // A custody identifier is one parcel's, whichever facility has it.
+  const own = custodyOf(n);
+  const has = (of: number, custody: string) =>
+    `Package ${id("urp", of)} already has the custody identifier ${custody}. Give this package another one.`;
+  const kept = await stored(bench);
+  for (const [name, change, words] of [
+    ["another one's custody identifier", { custodyIdentifier: `\t${own}\u00a0` }, has(n, own)],
+    [
+      "it at another facility",
+      { custodyIdentifier: own, facilityId: facilities.open, evidence: [evidence.open] },
+      has(n, own),
+    ],
+    [
+      "one from long ago",
+      { custodyIdentifier: `custody-${unnamed.done}` },
+      has(unnamed.done, `custody-${unnamed.done}`),
+    ],
+    ["it and no owner", { custodyIdentifier: own, owner: "" }, "requires an owner"],
+  ] as const)
+    await refused(bench, `a stray with ${name}`, 400, unrecorded, words, record(bench, 44, change));
+  compare.note("a custody identifier twice", (await stored(bench)) === kept ? null : "was stored");
+  await compare.same(
+    "a custody identifier in other letters",
+    201,
+    record(bench, 44, { custodyIdentifier: own.toUpperCase() }),
+  );
 }
 
 /** The pictures of what a facility took in. */

@@ -68,12 +68,25 @@ impl Most {
     }
 }
 
+/// Where a call arrives. Each has places of its own for a caller, and all of them share those there are.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Door {
+    /// `/mcp`
+    #[default]
+    Own,
+    /// `/ucp/mcp`
+    Shop,
+}
+
 /// Whom a call is counted for. None for what is not known.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Principal<'a> {
+    pub door: Door,
     pub account: Option<&'a str>,
     pub actor: Option<&'a str>,
     pub grant: Option<&'a str>,
+    /// The profile of the agent's platform.
+    pub platform: Option<&'a str>,
     pub address: Option<&'a str>,
 }
 
@@ -83,6 +96,7 @@ fn key(kind: Kind, of: Principal<'_>) -> String {
         ("account", of.account),
         ("actor", of.actor),
         ("grant", of.grant),
+        ("agent", of.platform),
         ("client", of.address),
     ];
     let parts = parts.into_iter().filter_map(|(name, id)| {
@@ -94,7 +108,11 @@ fn key(kind: Kind, of: Principal<'_>) -> String {
         who = "anonymous".into();
     }
     let hash = URL_SAFE_NO_PAD.encode(Sha256::digest(who));
-    format!("mcp-tool:native-mcp:{}:{hash}", kind.name())
+    let door = match of.door {
+        Door::Own => "native-mcp",
+        Door::Shop => "ucp-mcp",
+    };
+    format!("mcp-tool:{door}:{}:{hash}", kind.name())
 }
 
 pub struct Places {
@@ -149,6 +167,7 @@ mod tests {
             actor: Some("usr_1"),
             grant: Some(""),
             address: Some("192.0.2.1"),
+            ..Principal::default()
         };
         let told = key(Kind::Provider, known);
         let expected =
@@ -156,6 +175,19 @@ mod tests {
         assert_eq!(
             told,
             format!("mcp-tool:native-mcp:external-provider:{expected}")
+        );
+        let shops = Principal {
+            door: Door::Shop,
+            grant: Some("grt_1"),
+            platform: Some("https://agent.example"),
+            ..known
+        };
+        let named =
+            "account:acc_1|actor:usr_1|grant:grt_1|agent:https://agent.example|client:192.0.2.1";
+        let expected = URL_SAFE_NO_PAD.encode(Sha256::digest(named));
+        assert_eq!(
+            key(Kind::Write, shops),
+            format!("mcp-tool:ucp-mcp:write:{expected}")
         );
     }
 

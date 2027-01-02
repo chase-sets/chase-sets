@@ -1,6 +1,6 @@
 use super::*;
 use crate::promotion::{
-    Entry,
+    By, Entry,
     binding::Execution,
     discovery::{Reads, discover, shared},
     item::{
@@ -67,7 +67,7 @@ impl Store {
                 write.expected
             );
             let events = write.events.iter().cloned();
-            let events = events.map(|Written { kind, payload }| entry(kind.into_owned(), payload));
+            let events = events.map(Written::stored);
             self.add(write.stream.clone(), events);
         }
     }
@@ -77,7 +77,7 @@ fn entry(kind: String, payload: Value) -> Entry {
     Entry {
         kind,
         payload,
-        corrects: None,
+        by: None,
         at: None,
     }
 }
@@ -113,14 +113,10 @@ fn selected(store: &Store, wanted: Wanted<'_>) -> Result<String, String> {
     wanted.select(&evidence).map_err(|refusal| refusal.words)
 }
 
-fn held(store: &mut Store, wanted: Wanted<'_>) -> Session {
+fn held(store: &Store, wanted: Wanted<'_>) -> Session {
     let evidence = found(store, wanted).unwrap();
     let target = wanted.select(&evidence).unwrap();
-    let (mut session, writes) = Session::open(evidence, target, "op".into()).unwrap();
-    let writes = session.fenced(writes).unwrap();
-    store.store(&writes);
-    session.stored(&writes);
-    session
+    Session::open(evidence, target, "op".into()).unwrap()
 }
 
 fn own() -> String {
@@ -133,7 +129,7 @@ fn a_new_card_becomes_an_item_of_its_own() {
     store.record("o", "1", "Card-1");
     let snapshot = snapshot(&["o"], "card-1");
     assert_eq!(selected(&store, wanted(&snapshot)), Ok(own()));
-    let session = held(&mut store, wanted(&snapshot));
+    let session = held(&store, wanted(&snapshot));
     assert_eq!(session.target, own());
     // The record, what its provider calls it, and the card.
     assert_eq!(session.evidence.keys.len(), 3);
@@ -147,10 +143,14 @@ fn a_new_card_becomes_an_item_of_its_own() {
             .map(|(_, history)| history.len())
             .collect::<Vec<_>>()
     };
+    assert_eq!(bindings(&store), Vec::<usize>::new());
+    store.store(&session.append(Vec::new()).unwrap());
     assert_eq!(bindings(&store), [1, 1, 1]);
-    // Once more it is the same target, and what is written follows what is there.
-    held(&mut store, wanted(&snapshot));
-    assert_eq!(bindings(&store), [2, 2, 2]);
+    // Once more it is the same target, and its keys are bound already.
+    let session = held(&store, wanted(&snapshot));
+    assert_eq!(session.target, own());
+    store.store(&session.append(Vec::new()).unwrap());
+    assert_eq!(bindings(&store), [1, 1, 1]);
     // A binding that leads nowhere yet is another candidate's.
     let other = Wanted {
         candidate: "d",
@@ -260,7 +260,7 @@ fn a_plan_goes_on_after_what_it_wrote() {
     let (id, hash) = (own(), "a".repeat(64));
     let all = commands(&id);
     let stream = format!("{}{id}", item::STREAM);
-    let mut session = held(&mut store, wanted(&snapshot));
+    let mut session = held(&store, wanted(&snapshot));
     assert_eq!(
         session.command(&all[0], &[]).unwrap_err().words,
         "promotion-target-plan-not-bound"
@@ -283,14 +283,14 @@ fn a_plan_goes_on_after_what_it_wrote() {
         bound: Some(&id),
         ..wanted(&snapshot)
     };
-    let mut session = held(&mut store, bound);
+    let mut session = held(&store, bound);
     let history = store.0[&stream].clone();
     let (completed, writes) = session.prepare(plan(&id, &all, &hash), &history).unwrap();
     assert_eq!(completed, 3);
     let execution = writes[0].events[0].payload["execution"].clone();
     assert_eq!(execution["batches"].as_array().unwrap().len(), all.len());
     let other = "b".repeat(64);
-    let mut session = held(&mut store, bound);
+    let mut session = held(&store, bound);
     let refused = session.prepare(plan(&id, &all, &other), &history);
     assert_eq!(
         refused.unwrap_err().words,
@@ -298,7 +298,7 @@ fn a_plan_goes_on_after_what_it_wrote() {
     );
     let mut foreign = history.clone();
     foreign.push(history[2].clone());
-    let mut session = held(&mut store, bound);
+    let mut session = held(&store, bound);
     let refused = session.prepare(plan(&id, &all, &hash), &foreign);
     assert_eq!(
         refused.unwrap_err().words,
@@ -312,11 +312,158 @@ fn a_plan_goes_on_after_what_it_wrote() {
 }
 
 #[test]
+fn only_a_plan_that_nothing_keeps_is_bound_with_the_keys_of_a_new_item() {
+    let mut store = Store::default();
+    store.record("o", "1", "card-1");
+    let snapshot = snapshot(&["o"], "card-1");
+    let (id, hash) = (own(), "a".repeat(64));
+    let all = commands(&id);
+    let bindings = |writes: &[Write]| -> Vec<Value> {
+        let writes = writes.iter();
+        let of_keys = writes.filter(|write| write.stream.starts_with(keys::STREAM));
+        let events = of_keys.flat_map(|write| &write.events);
+        events.map(|event| event.payload.clone()).collect()
+    };
+    // Its keys were bound without a plan, as a correction of an Item binds them.
+    let without = held(&store, wanted(&snapshot)).append(Vec::new()).unwrap();
+    assert!(
+        bindings(&without)
+            .iter()
+            .all(|of| of.get("execution").is_none())
+    );
+    // A candidate keeps the plan that makes the Item, so the keys it binds do not say it again.
+    let kept = Write {
+        stream: "catalog.merge-candidate-c".into(),
+        expected: 3,
+        events: Vec::new(),
+    };
+    let mut session = held(&store, wanted(&snapshot));
+    let writes = session
+        .apply(plan(&id, &all, &hash), Some(kept.clone()))
+        .unwrap();
+    let bound = bindings(&writes);
+    assert!(bound.len() == 3 && bound.iter().all(|of| of.get("execution").is_none()));
+    assert!(writes.contains(&kept));
+
+    store.store(&without);
+    let mut session = held(&store, wanted(&snapshot));
+    let writes = session.apply(plan(&id, &all, &hash), None).unwrap();
+    let bound = bindings(&writes);
+    assert_eq!(bound.len(), 3);
+    for of in &bound {
+        assert_eq!(
+            (&of["generation"], &of["execution"]["planFingerprint"]),
+            (&json!(2), &json!(hash))
+        );
+    }
+    store.store(&writes);
+    assert!(
+        store.0[&format!("{}{id}", item::STREAM)]
+            .iter()
+            .all(|entry| entry.by.is_none())
+    );
+
+    // A new record of the same card brings a key of its own, and a refresh binds only that.
+    store.record("o2", "1", "card-1");
+    let both = self::snapshot(&["o", "o2"], "card-1");
+    let mut session = held(&store, wanted(&both));
+    let another = "b".repeat(64);
+    let refresh = Plan {
+        mode: "refresh",
+        ..plan(&id, &all[2..3], &another)
+    };
+    let writes = session.apply(refresh, None).unwrap();
+    let bound = bindings(&writes);
+    assert!(!bound.is_empty() && bound.len() < session.evidence.keys.len());
+    assert!(
+        bound
+            .iter()
+            .all(|of| of["generation"] == 1 && of.get("execution").is_none())
+    );
+}
+
+/// Who wrote each event that this Item gets, and its kind.
+fn written(writes: &[Write], id: &str) -> Vec<(String, Option<By>)> {
+    let stream = format!("{}{id}", item::STREAM);
+    let own = writes.iter().find(|write| write.stream == stream).unwrap();
+    let told = own.events.iter();
+    told.map(|event| {
+        (
+            event.kind.rsplit('.').next().unwrap().to_owned(),
+            event.by.clone(),
+        )
+    })
+    .collect()
+}
+
+#[test]
+fn an_observation_repeats_only_what_somebody_else_said_last() {
+    let mut store = Store::default();
+    store.record("o", "1", "card-1");
+    let snapshot = snapshot(&["o"], "card-1");
+    let (id, hash) = (own(), "a".repeat(64));
+    let all = commands(&id);
+    let own = || By::Observation("o".into());
+    let mut session = held(&store, wanted(&snapshot)).of("o");
+    let writes = session.apply(plan(&id, &all, &hash), None).unwrap();
+    assert!(
+        written(&writes, &id)
+            .iter()
+            .all(|(_, by)| *by == Some(own()))
+    );
+    store.store(&writes);
+
+    let hash = "b".repeat(64);
+    let asked = |store: &Store, commands: &[Value], observation: &str| {
+        let mut session = held(store, wanted(&snapshot)).of(observation);
+        let plan = Plan {
+            mode: "refresh",
+            ..plan(&id, commands, &hash)
+        };
+        written(&session.apply(plan, None).unwrap(), &id)
+    };
+    let again = [&all[2..3], &all[4..6]].concat();
+    assert_eq!(asked(&store, &again, "o"), []);
+    // Another observation did not say any of it yet.
+    let kinds = |told: Vec<(String, Option<By>)>| -> Vec<String> {
+        told.into_iter().map(|(kind, _)| kind).collect()
+    };
+    let whole = [
+        "field-value-set",
+        "image-urls-set",
+        "product-asset-sets-set",
+    ];
+    assert_eq!(kinds(asked(&store, &again, "other")), whole);
+    // A picture is written with its address and its sizes, whichever of them changes.
+    let mut resized = again.clone();
+    resized[2]["productAssetSets"] = json!([{ "a": 2 }]);
+    assert_eq!(kinds(asked(&store, &resized, "o")), whole[1..]);
+    // The texts an Item is made with are those a revision replaces.
+    let mut revised = all[0].clone();
+    revised["type"] = "ReviseCatalogItemMetadata".into();
+    assert_eq!(asked(&store, &[revised.clone()], "o"), []);
+    assert_eq!(
+        kinds(asked(&store, &[revised], "other")),
+        ["metadata-revised"]
+    );
+    // An operator, a candidate or a correction says the same: so does the observation, once more.
+    let same = json!({ "fieldId": "fld_1", "value": "Rare" });
+    store.add(
+        format!("{}{id}", item::STREAM),
+        [entry(item::FIELD_SET.into(), same)],
+    );
+    assert_eq!(
+        asked(&store, &again, "o"),
+        [("field-value-set".to_owned(), Some(own()))]
+    );
+}
+
+#[test]
 fn a_version_that_moved_and_a_stream_that_was_not_read_are_refused() {
     let mut store = Store::default();
     store.record("o", "1", "card-1");
     let snapshot = snapshot(&["o"], "card-1");
-    let mut session = held(&mut store, wanted(&snapshot));
+    let mut session = held(&store, wanted(&snapshot));
     let record = format!("{}o", source::STREAM);
     session.guard(&record, 1).unwrap();
     assert_eq!(

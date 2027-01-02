@@ -2,8 +2,11 @@
 
 #[cfg(unix)]
 use chase_sets_platform_api::caller::bound;
-use chase_sets_platform_api::{CONTEXTS, config::Config, schema_look, seed, started};
-use std::{env, io, process::ExitCode};
+use chase_sets_platform_api::{
+    CONTEXTS, agent_grant_revocation, config::Config, preview_databases, release_bootstrap,
+    release_start, schema_apply, schema_look, seed, session_capability, started, workers_stopped,
+};
+use std::{collections::BTreeMap, env, ffi::OsString, io, process::ExitCode};
 
 /// The TypeScript API's own default. `PORT` overrides it.
 const DEFAULT_PORT: u16 = 6_182;
@@ -34,6 +37,14 @@ fn raise_open_files() {
     }
 }
 
+/// All that are text.
+fn settings() -> BTreeMap<String, String> {
+    let text = |(name, value): (OsString, OsString)| {
+        Some((name.into_string().ok()?, value.into_string().ok()?))
+    };
+    env::vars_os().filter_map(text).collect()
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let arguments: Vec<_> = env::args().skip(1).collect();
@@ -48,7 +59,34 @@ async fn main() -> ExitCode {
         Some((schema_look::COMMAND, arguments)) => {
             Some(schema_look::run(arguments, setting, say).await)
         }
+        Some((preview_databases::COMMAND, [])) => {
+            Some(preview_databases::run(settings(), say).await)
+        }
+        Some((release_bootstrap::COMMAND, arguments)) => {
+            Some(release_bootstrap::run(arguments, settings(), say).await)
+        }
+        Some((release_start::COMMAND, [])) => Some(release_start::run(setting, say).await),
+        Some((agent_grant_revocation::COMMAND, arguments)) => {
+            let complain = |line: String| eprintln!("{line}");
+            Some(agent_grant_revocation::run(arguments, setting, say, complain).await)
+        }
+        Some((session_capability::COMMAND, arguments)) => {
+            let complain = |line: String| eprintln!("{line}");
+            Some(session_capability::run(arguments, setting, say, complain))
+        }
+        Some((schema_apply::COMMAND, arguments)) => {
+            Some(schema_apply::run(arguments, setting, say).await)
+        }
         Some((seed::COMMAND, [])) => Some(seed::run(setting, say).await),
+        Some((workers_stopped::COMMAND, arguments)) => {
+            let Ok(stop) = workers_stopped::Stop::from_signals() else {
+                eprintln!("The signals that end this cannot be heard, so nothing was done.");
+                return ExitCode::FAILURE;
+            };
+            return workers_stopped::run(arguments, setting, stop, say)
+                .await
+                .into();
+        }
         // A command that was meant must not become a host.
         Some(_) => {
             eprintln!("The arguments name no command.");

@@ -363,7 +363,7 @@ fn an_item_that_moves_is_read_again_three_times_at_most() {
         let note = Entry {
             kind: crate::promotion::item::FIELD_SET.into(),
             payload: json!({ "fieldId": "note", "value": "x" }),
-            corrects: None,
+            by: None,
             at: None,
         };
         let candidate = crate::promotion::tests::done(super::super::loaded(&mut world, "c1"));

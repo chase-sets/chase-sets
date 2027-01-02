@@ -1,0 +1,28 @@
+[package]
+name = "chase-sets-worker-front"
+description = "What the platform worker shows of itself without Node: its probes, its status, its heartbeat and how it stops."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chase-sets-platform-runtime = { path = "../native" }
+chase-sets-projection-runner = { path = "../../bounded-context-runtime/native-projection-runner", features = ["native-postgres"] }
+chase-sets-projection-schedule = { path = "../native-projection-schedule" }
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["async-await", "std"] }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-std", "io-util", "test-util"] }
+
+# As the native worker: a password sign-in hashes 4,096 rounds.
+[profile.dev.package.postgres-protocol]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3

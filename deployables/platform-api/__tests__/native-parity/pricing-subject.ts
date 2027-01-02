@@ -51,6 +51,7 @@ export const pricing: Subject = {
       `SELECT ON pricing_recommendation_feed, pricing_recommendation_pages, pricing_recommendation_jobs,
         pricing_daily_product_rollups, pricing_market_state_snapshots, pricing_product_market_aggregates,
         pricing_inventory_hold_inputs`,
+      "SELECT ON pricing_buyer_offer_inputs, pricing_order_signal_lines, pricing_fulfillment_signal_lines",
       `SELECT ON pricing_forecast_grades, pricing_demand_curve_versions, pricing_demand_curve_points,
         pricing_inventory_acquisition_lots`,
       `SELECT ON event_projection_blocked_streams, event_projection_poison_events,

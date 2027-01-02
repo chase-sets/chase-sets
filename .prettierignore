@@ -57,3 +57,4 @@ infrastructure/helm/*/templates/*.yaml
 bounded-contexts/catalog/features/source-observations/read-model/workbench-native/src/words.json
 bounded-contexts/catalog/features/source-observations/read-model/workbench-native/src/cases/*.json
 bounded-contexts/catalog/support/authoring-support/catalog-api/src/authoring/**/*.json
+bounded-contexts/catalog/support/authoring-support/catalog-api/src/first/*.json

@@ -1,4 +1,4 @@
-import type { ProviderSendWindowReadout } from "./providers/provider-send-runtime";
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { PreparedProductAssetSource } from "./seeding/product-asset-normalization";
 import type { ProductContentsEvidenceLabelRows } from "./admin/source-observation-evidence-read";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
@@ -75,6 +75,7 @@ import type {
   CatalogAdminReplayReapplyImpactSummaryReadModel,
   CatalogAdminRollbackRetirementImpactSummaryReadModel,
 } from "./admin/admin-control-plane-read-model-contracts";
+import type { PromotionReaderWait } from "./promotion/promotion-reader-wait";
 import { ProviderAdapterRegistry } from "./provider-adapters/registry";
 import type {
   ProviderAdapter,
@@ -503,6 +504,8 @@ export type CatalogSyncRunPayload = Readonly<{
   scope: CatalogSyncScope;
   selectedUnits: readonly CatalogSyncRunSelectedUnitSnapshot[];
   preview: CatalogSyncProviderParticipationPreview;
+  /** The Scope Sync Batch that started the run. Runs from before this was stored do not say. */
+  batchId?: string;
 }>;
 
 export type CatalogSyncRunFanoutProgress = Readonly<{
@@ -1063,6 +1066,8 @@ export type BulkReviewJobServices = Readonly<{
       workflowMaxActiveClaims?: number;
       jobMaxActiveClaims?: number;
       laneName?: string | null;
+      /** Leaves a set's bulk promotion unclaimed while the pages that show its cards are far behind. */
+      promotionReaderWait?: PromotionReaderWait;
     } & SourceObservationJobRunContext,
   ) => Promise<number>;
   getBulkReviewWorkUnitSummary: (input?: { jobId?: string | null }) => Promise<DurableJobWorkUnitSummary>;
@@ -1136,11 +1141,15 @@ export type CatalogScopeSyncUnitStateReadModel = Readonly<{
   updatedAt: string;
 }>;
 
+/** Stores a job in the transaction that checked whether it may start. */
+export type StoreImportWithin = <T>(store: (tx: PgQueryable) => Promise<T>) => Promise<T>;
+
 export type IntegrationJobServices = Readonly<{
   previewCatalogSyncScope: (input: {
     scope: CatalogSyncScope;
     context: EventStoreContext;
     includeOperationalGates?: boolean;
+    offerExtensionCards?: boolean;
     acceptedScopeMappings?: readonly CatalogSyncAcceptedScopeMapping[];
   }) => Promise<CatalogSyncProviderParticipationPreview>;
   /** The preview's selected units that `enqueueCatalogSyncRun` refuses unless a batch applied its credit limit. */
@@ -1155,6 +1164,8 @@ export type IntegrationJobServices = Readonly<{
     importAgainSince?: string;
     /** Set by a batch, whose confirmed plan held the credits against its limit. Without it, a sync that would spend them is refused. */
     creditLimitBatchId?: string;
+    /** The batch's claim of the set that this starts. A later claim of the set takes its place. */
+    creditLimitAttempt?: number;
   }) => Promise<CatalogSyncRun>;
   getCatalogSyncRun: (input: { syncRunId: string; context: EventStoreContext }) => Promise<CatalogSyncRun | null>;
   getCatalogScopeSyncState: (input: {
@@ -1171,8 +1182,8 @@ export type IntegrationJobServices = Readonly<{
     syncRunId?: string | null;
     reapplyProfileMode?: SourceObservationReapplyProfileMode | null;
     context: EventStoreContext;
-    /** Throws to refuse a new job. Not called when a job under way answers, because that costs nothing more. */
-    assertMayStart?: () => Promise<void>;
+    /** Stores the new job, or throws to refuse it. Not called when a job under way answers, which costs nothing more. */
+    storeWithin?: StoreImportWithin;
   }) => Promise<SourceObservationIntegrationJob>;
   retryIntegrationJob: (input: {
     jobId: string;
@@ -1330,6 +1341,8 @@ export type CatalogScopePromotionResponse = Readonly<{
   promotion: CatalogScopePromotion | null;
   /** The promoted cards an import changed since the last finished promotion, or for which that one failed. */
   newerCards: number;
+  /** An import of the set is queued or running, so its promotion is refused until that has ended. */
+  importing: boolean;
 }>;
 
 export type CatalogScopePromotionServices = Readonly<{
@@ -1337,12 +1350,10 @@ export type CatalogScopePromotionServices = Readonly<{
     input: Readonly<{ scopeRecordId: string; context: EventStoreContext }>,
   ) => Promise<CatalogScopePromotion | null>;
   countNewerPromotedCards: (scopeRecordId: string) => Promise<number>;
+  isCatalogSetBeingImported: (scopeRecordId: string) => Promise<boolean>;
 }>;
 
-export type ProviderSendWindowServices = Readonly<{ getProviderSendWindow: () => Promise<ProviderSendWindowReadout> }>;
-
-export type SourceObservationServices = ProviderSendWindowServices &
-  SourceObservationCommandServices &
+export type SourceObservationServices = SourceObservationCommandServices &
   ProviderAdapterServices &
   ProviderOptionQueryServices &
   ProviderProfileAdminServices &

@@ -2,18 +2,20 @@
 //! `domain.ts`, `facility-intake.ts` and `unidentified-package.ts` of `return-shipments`.
 
 use crate::{
-    evidence,
+    Row, evidence,
     intake::{
-        ANOTHER_REMEDY, NOT_ASKED_FOR, NOT_EXPECTED, RECORDED, Stop, Unnamed, append, asked,
-        command_key, metadata, said_of, stream_of, thrown, version,
+        ANOTHER_REMEDY, NOT_ASKED_FOR, NOT_EXPECTED, RECORDED, Stop, Unnamed, add, append, asked,
+        command_key, metadata, said_of, stream_of, thrown, told, version,
     },
     recovery::stored,
     returns::{self, Return, Stage},
     setup::acting_for,
     text,
 };
-use chase_sets_api_mounts::{Answer, Call, Failed, coerce, instant};
-use chase_sets_event_store::{NewEvent, Pool, create_id, is_id, now};
+use chase_sets_api_mounts::{Answer, Call, Commits, Failed, coerce, instant};
+use chase_sets_event_store::{
+    Context, NewEvent, Param, Pool, Session, Stored, Type, column, create_id, is_id, now,
+};
 use chase_sets_object_storage::Bucket;
 use chase_sets_projection_runner::{
     js,
@@ -256,7 +258,7 @@ struct Parcel {
 }
 
 /// `Array.isArray(body[name]) ? body[name] : []`
-fn list(body: &Value, name: &str) -> Vec<Value> {
+pub(crate) fn list(body: &Value, name: &str) -> Vec<Value> {
     let list = body.get(name).and_then(Value::as_array);
     list.cloned().unwrap_or_default()
 }
@@ -306,7 +308,7 @@ impl Parcel {
 
 /// A parcel somebody waited for, as its facility found it.
 #[derive(Debug)]
-struct Arrival {
+pub(crate) struct Arrival {
     parcel: Parcel,
     discrepancies: Vec<Value>,
     disposition: String,
@@ -316,6 +318,24 @@ struct Arrival {
 }
 
 impl Arrival {
+    /// What a body or a call says of it. Its pictures were looked at.
+    pub fn read(
+        facility: &str,
+        user: &str,
+        evidence: Vec<Value>,
+        key: String,
+        body: &Value,
+    ) -> Result<Self, Failed> {
+        let completed = now();
+        Ok(Self {
+            parcel: Parcel::read(body, facility.to_owned(), user, evidence, &completed)?,
+            discrepancies: list(body, "discrepancies"),
+            disposition: said_of(body, "disposition")?,
+            key,
+            completed,
+        })
+    }
+
     /// `normalizeReturnShipmentFacilityIntake`
     fn intake(&self) -> Result<Value, Stop> {
         let parcel = &self.parcel;
@@ -432,58 +452,61 @@ pub async fn complete(db: &Pool, bucket: Option<&Bucket>, call: Call) -> Result<
         return Ok(Answer::error(status, "not_found", NOT_EXPECTED));
     }
     let page = found.remove(0);
-    let (id, remedy) = (
-        text(&page, "return_shipment_id")?,
-        text(&page, "remedy_id")?,
-    );
     let key = match command_key(body.get("idempotencyKey"), KEY_WORDS) {
         Ok(key) => key,
         Err(words) => return Ok(returns::invalid(words)),
     };
-    let stream = returns::stream(id);
     let made = async {
         let evidence = list(&body, "evidence");
         evidence::verify(bucket, facility, &evidence).await?;
         let user = &context.performed_by_user_id;
-        let completed = now();
-        let arrival = Arrival {
-            parcel: Parcel::read(&body, facility.to_owned(), user, evidence, &completed)?,
-            discrepancies: list(&body, "discrepancies"),
-            disposition: said_of(&body, "disposition")?,
-            key,
-            completed,
-        };
-        let mut seen = version(&body);
-        let mut is_again = false;
-        loop {
-            let of = Return::of(&stored(db, &stream).await?)?;
-            // Somebody else changed it first. It is seen again only where that took it in.
-            if is_again && of.intake.is_none() {
-                return Err(Stop::Overtaken);
-            }
-            let (events, intake) = arrival.decide(&of, remedy)?;
-            let expected = seen.take().unwrap_or(of.version);
-            match append(db, &call.commits, &context, &stream, expected, &events).await {
-                Err(Stop::Overtaken) if !is_again => is_again = true,
-                Err(stop) => return Err(stop),
-                Ok(version) => return Ok((version, intake, events[0].kind == SEEN_AGAIN)),
-            }
-        }
+        let arrival = Arrival::read(facility, user, evidence, key, &body)?;
+        taken_in(db, &call.commits, &context, &page, &arrival, version(&body)).await
     };
     match made.await {
-        Ok((version, intake, is_known)) => Ok(Answer::ok(json!({
-            "returnShipmentId": id,
-            "version": version,
-            "intake": intake,
-            "duplicate": is_known,
-        }))),
+        Ok(made) => Ok(Answer::ok(made)),
         Err(stop) => stop.answer("intake_failed", StatusCode::BAD_REQUEST),
+    }
+}
+
+/// Takes in the return of this page, which its sender saw as `seen` if they say so.
+pub(crate) async fn taken_in(
+    db: &Pool,
+    commits: &Commits,
+    context: &Context,
+    page: &Row,
+    arrival: &Arrival,
+    mut seen: Option<i64>,
+) -> Result<Value, Stop> {
+    let (id, remedy) = (text(page, "return_shipment_id")?, text(page, "remedy_id")?);
+    let stream = returns::stream(id);
+    let mut is_again = false;
+    loop {
+        let of = Return::of(&stored(db, &stream).await?)?;
+        // Somebody else changed it first. It is seen again only where that took it in.
+        if is_again && of.intake.is_none() {
+            return Err(Stop::Overtaken);
+        }
+        let (events, intake) = arrival.decide(&of, remedy)?;
+        let expected = seen.take().unwrap_or(of.version);
+        match append(db, commits, context, &stream, expected, &events).await {
+            Err(Stop::Overtaken) if !is_again => is_again = true,
+            Err(stop) => return Err(stop),
+            Ok(version) => {
+                return Ok(json!({
+                    "returnShipmentId": id,
+                    "version": version,
+                    "intake": intake,
+                    "duplicate": events[0].kind == SEEN_AGAIN,
+                }));
+            }
+        }
     }
 }
 
 /// A parcel nobody could name, as its facility found it.
 #[derive(Debug)]
-struct Stray {
+pub(crate) struct Stray {
     id: String,
     parcel: Parcel,
     notes: String,
@@ -493,6 +516,25 @@ struct Stray {
 }
 
 impl Stray {
+    /// What a body or a call says of it. Its pictures were looked at.
+    pub fn read(
+        id: String,
+        facility: String,
+        user: &str,
+        evidence: Vec<Value>,
+        body: &Value,
+    ) -> Result<Self, Failed> {
+        let recorded = now();
+        Ok(Self {
+            id,
+            parcel: Parcel::read(body, facility, user, evidence, &recorded)?,
+            notes: said_of(body, "notes")?,
+            owner: said_of(body, "owner")?,
+            next: said_of(body, "nextAction")?,
+            recorded,
+        })
+    }
+
     /// `RecordUnidentifiedReturnPackage`. None where it was recorded before.
     fn decide(&self, of: &Unnamed) -> Result<Option<NewEvent>, Stop> {
         let parcel = &self.parcel;
@@ -531,6 +573,75 @@ impl Stray {
     }
 }
 
+/// Held until a parcel is stored, by either host: of two that are recorded at once the second finds the
+/// first.
+pub const CUSTODY: &str = "\
+SELECT pg_advisory_xact_lock(hashtextextended('return_custody_identifier:' || $1::text, 0))";
+/// The first other parcel with this custody identifier. The pages can be behind, so the stored events say.
+pub const HOLDER: &str = "\
+SELECT payload->>'unidentifiedPackageId' AS package_id
+FROM event_store_events
+WHERE event_type = $1
+AND payload->>'custodyIdentifier' = $2
+AND payload->>'unidentifiedPackageId' <> $3
+ORDER BY global_position
+LIMIT 1";
+
+/// `requireUnusedCustodyIdentifier`, of a parcel that is about to be stored.
+async fn ask_custody(session: &mut Session, parcel: &Value) -> Result<(), Stop> {
+    let (id, custody) = (
+        &parcel["unidentifiedPackageId"],
+        &parcel["custodyIdentifier"],
+    );
+    let (id, custody) = (
+        id.as_str().ok_or_else(thrown)?,
+        custody.as_str().ok_or_else(thrown)?,
+    );
+    session.query(CUSTODY, &[(&custody, Type::TEXT)]).await?;
+    let of: [Param<'_>; 3] = [
+        (&RECORDED, Type::TEXT),
+        (&custody, Type::TEXT),
+        (&id, Type::TEXT),
+    ];
+    match session.query(HOLDER, &of).await?.first() {
+        None => Ok(()),
+        Some(holder) => Err(Stop::Named(taken(column(holder, 0)?, custody))),
+    }
+}
+
+fn taken(holder: &str, custody: &str) -> String {
+    format!(
+        "Package {holder} already has the custody identifier {custody}. Give this package another one."
+    )
+}
+
+/// Stores a parcel nobody could name, unless another one has its custody identifier.
+async fn keep(
+    db: &Pool,
+    context: &Context,
+    stream: &str,
+    expected: i64,
+    event: NewEvent,
+) -> Result<Vec<Stored>, Stop> {
+    let mut session = db.session().await?;
+    session.begin().await?;
+    let stored = async {
+        ask_custody(&mut session, &event.payload).await?;
+        add(&mut session, context, stream, expected, &[event]).await
+    };
+    match stored.await {
+        Ok(stored) => {
+            session.commit().await?;
+            Ok(stored)
+        }
+        Err(stop) => {
+            // A connection that cannot roll back is closed, which does.
+            let _ = session.rollback().await;
+            Err(stop)
+        }
+    }
+}
+
 /// `readUnidentifiedPackageId`
 fn package_id(body: &Value) -> Option<String> {
     match body.get("unidentifiedPackageId") {
@@ -555,47 +666,45 @@ pub async fn record(db: &Pool, bucket: Option<&Bucket>, call: Call) -> Result<An
     let Some(id) = package_id(&body) else {
         return Ok(returns::invalid(NO_PACKAGE_ID));
     };
-    let stream = stream_of(&id);
     let made = async {
         let facility = said_of(&body, "facilityId")?;
         let evidence = list(&body, "evidence");
         evidence::verify(bucket, &facility, &evidence).await?;
-        let user = &context.performed_by_user_id;
-        let recorded = now();
-        let stray = Stray {
-            id: id.clone(),
-            parcel: Parcel::read(&body, facility, user, evidence, &recorded)?,
-            notes: said_of(&body, "notes")?,
-            owner: said_of(&body, "owner")?,
-            next: said_of(&body, "nextAction")?,
-            recorded,
-        };
-        let mut is_again = false;
-        loop {
-            let of = Unnamed::of(&stored(db, &stream).await?)?;
-            let Some(event) = stray.decide(&of)? else {
-                return Ok(of.version);
-            };
-            // Two sends of one form can arrive together: the later one then finds the first's record.
-            match append(db, &call.commits, &context, &stream, of.version, &[event]).await {
-                Err(Stop::Overtaken) if !is_again => is_again = true,
-                made => return made,
-            }
+        let stray = Stray::read(id, facility, &context.performed_by_user_id, evidence, &body)?;
+        // Two sends of one form can arrive together: the later one then finds the first's record.
+        match recorded(db, &call.commits, &context, &stray).await {
+            Err(Stop::Overtaken) => recorded(db, &call.commits, &context, &stray).await,
+            made => made,
         }
     };
     match made.await {
-        Ok(version) => Ok(Answer::new(
-            StatusCode::CREATED,
-            json!({ "unidentifiedPackageId": id, "version": version }),
-        )),
+        Ok(made) => Ok(Answer::new(StatusCode::CREATED, made)),
         Err(stop) => stop.answer("unidentified_package_failed", StatusCode::BAD_REQUEST),
     }
+}
+
+/// Writes it down. One that is written down already is left as it is.
+pub(crate) async fn recorded(
+    db: &Pool,
+    commits: &Commits,
+    context: &Context,
+    stray: &Stray,
+) -> Result<Value, Stop> {
+    let stream = stream_of(&stray.id);
+    let of = Unnamed::of(&stored(db, &stream).await?)?;
+    let version = match stray.decide(&of)? {
+        Some(event) => {
+            let stored = keep(db, context, &stream, of.version, event).await?;
+            told(commits, &stored)?
+        }
+        None => of.version,
+    };
+    Ok(json!({ "unidentifiedPackageId": stray.id, "version": version }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Row;
 
     const NOW: &str = "2026-12-31T10:00:00.000Z";
 

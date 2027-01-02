@@ -7,17 +7,22 @@ publish = false
 [dependencies]
 chase-sets-api-mounts = { path = "../../../../../infrastructure/bounded-context-runtime/native-api-mounts" }
 chase-sets-event-store = { path = "../../../../../infrastructure/event-core-postgres/native-event-store" }
+chase-sets-object-storage = { path = "../../../../../infrastructure/object-storage/native" }
 chase-sets-platform-public-rate-limit-window = { path = "../../../features/rate-limit-policy/read-model/native-rate-limit-window" }
 chase-sets-platform-support-deadline-window = { path = "../../../features/support-requests/read-model/native-deadline-window" }
 chase-sets-policy-documents = { path = "../../../../../infrastructure/platform-policy/native-policy-documents" }
 chase-sets-projection-runner = { path = "../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 chase-sets-reported-content-facts = { path = "../../../../../infrastructure/event-core-postgres/native-reported-content" }
 chase-sets-settlement-payout-review-hold = { path = "../../../../settlement/features/wallets/api/native-payout-review-hold" }
+chase-sets-support-cleanup-locator-runner = { path = "../../../features/support-requests/read-model/cleanup-locator-runner" }
+chase-sets-support-evidence-pictures = { path = "../../../features/support-requests/api/native-evidence-pictures" }
 chase-sets-support-hold-collision-runner = { path = "../../../features/support-requests/integrations/inventory-collision/hold-collision-runner" }
 chase-sets-support-request-page-runner = { path = "../../../features/support-requests/read-model/support-request-page-runner" }
+getrandom = "0.4"
 http = "1"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
+tokio = { version = "1", features = ["time"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }

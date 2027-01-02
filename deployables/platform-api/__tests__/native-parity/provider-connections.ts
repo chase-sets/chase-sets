@@ -1,7 +1,7 @@
 import type { PlatformApiContextName } from "../../src/config";
 import { everyCaller, type Bench } from "./bench";
 import { insert } from "./callers";
-import { never, once, providers, staging, well, withScrydex } from "./catalog-readiness";
+import { never, once, providers, sameHost, staging, well, withScrydex } from "./catalog-readiness";
 import { readable, type Answer } from "./compare";
 import { sides, type Side } from "./databases";
 import { append, after, applied } from "./freshness";
@@ -115,12 +115,13 @@ export const missing = withScrydex(async (bench, scrydex) => {
   await bench.restart({ ...staging, ...its, ...noKey, DEPLOYMENT_ENVIRONMENT: "production" });
   await key("no key in production", "missing");
   asks("no key", never);
-  // The Catalog's own page needs one.
+  // The Catalog's own page is told here too. It says what may be imported, so both have to be in one environment.
+  await start({ ...noKey, DEPLOYMENT_ENVIRONMENT: "production" });
   await bench.compare.same(
     "the readiness without a key",
     200,
     { ...bench.at("", operator), path: readiness },
-    { relayed: true },
+    { told: sameHost },
   );
   asks("the readiness without a key", never);
 });
@@ -137,7 +138,6 @@ export const leftAlone = withScrydex(async (bench, scrydex) => {
     "a key that is said to be missing": { NATIVE_SCRYDEX_CREDENTIALS: "missing" },
     "a key, and a word that means nothing": { NATIVE_SCRYDEX_CREDENTIALS: "yes" },
     "a key in production": { DEPLOYMENT_ENVIRONMENT: "production" },
-    "a window for requests": { CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "true" },
   } as Readonly<Record<string, Readonly<Record<string, string>>>>)) {
     await bench.restart({ ...staging, ...its, ...settings });
     await same(name, { relayed: true });

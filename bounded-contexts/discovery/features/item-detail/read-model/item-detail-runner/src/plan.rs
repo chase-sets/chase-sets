@@ -53,6 +53,8 @@ pub enum Refresh {
     Field(String),
     Reference(String),
     Dimension(String),
+    /// One option of a Dimension, which only items of a Blueprint that allows it show.
+    Option(String),
 }
 
 #[derive(Debug, PartialEq)]
@@ -170,6 +172,66 @@ fn object_or_empty(value: Option<&Value>) -> Bind {
 /// `jsonOrNull(value)`.
 fn json_or_null(value: Option<&Value>) -> Bind {
     json(present(value))
+}
+
+fn are_texts(value: &Value) -> bool {
+    value
+        .as_array()
+        .is_some_and(|all| all.iter().all(Value::is_string))
+}
+
+/// What an `appliesWhen` holds.
+fn are_clauses(value: &Value) -> bool {
+    let is_clause = |clause: &Value| {
+        clause.get("dimensionId").is_some_and(Value::is_string)
+            && present(clause.get("optionIds")).is_none_or(are_texts)
+    };
+    value
+        .as_array()
+        .is_some_and(|all| all.iter().all(is_clause))
+}
+
+fn are_rules(value: &Value) -> bool {
+    let is_rule = |rule: &Value| {
+        rule.get("dimensionId").is_some_and(Value::is_string)
+            && present(rule.get("allowedOptionIds")).is_none_or(are_texts)
+            && present(rule.get("appliesWhen")).is_none_or(are_clauses)
+    };
+    value.as_array().is_some_and(|all| all.iter().all(is_rule))
+}
+
+/// The option an event stores, if nothing in the event can keep it from being applied.
+pub fn stored_option(fact: &Fact) -> Option<&str> {
+    let plan = plan(fact).ok()?;
+    let Refresh::Option(id) = &plan.refresh else {
+        return None;
+    };
+    let whole = |v: &Value| v.as_i64().is_some_and(|n| i32::try_from(n).is_ok());
+    let data = &fact.payload;
+    let is_sound = data.get("code").is_some_and(Value::is_string)
+        && present(data.get("displayOrder")).is_none_or(whole)
+        && present(data.get("numericValue")).is_none_or(Value::is_number)
+        && present(data.get("appliesWhen")).is_none_or(are_clauses)
+        && !js::stringify(data).contains("\\u0000");
+    data.get("optionId")?
+        .as_str()
+        .filter(|option| is_sound && *option == id.as_str())
+}
+
+/// Whether the event refreshes all items of its Blueprint, and nothing in it can keep it
+/// from being applied.
+pub fn refreshes_blueprint(fact: &Fact) -> bool {
+    let data = &fact.payload;
+    let is_sound = match fact.kind.as_str() {
+        "catalog.blueprint.dimensions-set" => are_rules(&data["dimensionRules"]),
+        "catalog.blueprint.product-resolution-rules-set" => {
+            data["canonicalDimensionOrder"].is_array()
+        }
+        _ => true,
+    };
+    is_sound
+        && plan(fact).is_ok_and(|plan| matches!(plan.refresh, Refresh::Blueprint(_)))
+        && !js::stringify(data).contains("\\u0000")
 }
 
 pub fn plan(fact: &Fact) -> Result<Plan, Refusal> {
@@ -571,7 +633,10 @@ pub fn plan(fact: &Fact) -> Result<Plan, Refusal> {
                 }
             };
             add(sql, binds);
-            Refresh::Dimension(id.into())
+            match get("optionId") {
+                Some(Value::String(option)) => Refresh::Option(option.clone()),
+                _ => Refresh::Dimension(id.into()),
+            }
         }
         "catalog.dimension.options-reordered" => {
             let id = stream(fact, "catalog.dimension-")?;

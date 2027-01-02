@@ -1,12 +1,18 @@
 use crate::{
-    resolution::{Form, PRINTING_CONFIRMATION, Resolution, Statement, Target, resolve},
+    editions::{
+        LISTED, Printed, YUGIOH_CARD, names_only_edition, proves_only_edition, single_edition,
+    },
+    resolution::{
+        Form, PRINTING_CONFIRMATION, Resolution, Statement, Target, is_same_printing, resolve,
+    },
     selection::{Choice, Schema, choices_json, read_choices},
     vocabulary::{
         CONDITIONS, Facts, LANGUAGE_CODES, LANGUAGES, PRINTINGS, SHARED_PRINTINGS, Synonym,
-        VARIANTS, language_code, shared_printing,
+        VARIANTS, YUGIOH_PRINTINGS, language_code, shared_printing,
     },
 };
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 const VOCABULARY_TS: &str = include_str!(
     "../../../../../../../contracts/tcgplayer-market-observations/option-vocabulary.ts"
@@ -44,6 +50,10 @@ fn its_vocabulary_is_the_one_catalog_and_inventory_share() {
     assert_eq!(listed(CONDITIONS), entries("tcgplayerConditionSynonyms"));
     assert_eq!(listed(LANGUAGES), entries("tcgplayerLanguageSynonyms"));
     assert_eq!(listed(VARIANTS), entries("catalogCardVariantPrintings"));
+    assert_eq!(
+        listed(YUGIOH_PRINTINGS),
+        entries("tcgplayerYugiohPrintingSynonyms")
+    );
     assert_eq!(
         listed(SHARED_PRINTINGS),
         entries("tcgplayerSharedPrintings")
@@ -137,6 +147,8 @@ fn target(schema: Option<Schema>) -> Target {
         product_item: Some("cat_eevee".into()),
         variant: None,
         number: None,
+        blueprint: None,
+        holds_other_printing: false,
     }
 }
 
@@ -215,7 +227,11 @@ fn it_maps_the_facts_onto_the_items_options() {
     let both = target(schema(&[condition(), printing()]));
     let none = Form::default();
     let near = facts("Near Mint", "Holofoil", "English");
-    let Resolution::Matched { product, evidence } = resolve(&near, Some(&both), &[], &none, None)
+    let Resolution::Matched {
+        product,
+        evidence,
+        settled_by_card: false,
+    } = resolve(&near, Some(&both), &[], &none, None)
     else {
         panic!("not matched");
     };
@@ -430,6 +446,7 @@ fn a_raw_card_needs_the_sellers_word() {
         let Resolution::Matched {
             product: of,
             evidence,
+            ..
         } = resolved
         else {
             panic!("not matched");
@@ -580,6 +597,16 @@ fn a_card_variant_proves_a_printing_or_the_seller_is_asked() {
             "Holofoil",
             product.to_owned(),
         ),
+        (
+            Some("Premium Parallel Set - Poke Ball"),
+            "Reverse Holofoil",
+            product.to_owned(),
+        ),
+        (
+            Some("Parallel Set - Energy Foil"),
+            "Holofoil",
+            "printing-not-in-catalog".into(),
+        ),
         (Some("Standard Set"), "Unlimited", product.to_owned()),
         (
             Some("1st Edition"),
@@ -655,6 +682,302 @@ fn a_listing_for_another_card_number_is_another_card() {
     assert!(agree(None, Some("25")) && agree(Some("025/165"), None));
 }
 
+#[test]
+fn its_list_of_single_editions_is_the_one_of_the_contracts() {
+    const SHARED: &str = include_str!(
+        "../../../../../../../contracts/tcgplayer-market-observations/yugioh-single-editions.json"
+    );
+    assert!(
+        LISTED == SHARED,
+        "src/yugioh-single-editions.json is no longer the list of contracts/tcgplayer-market-observations: \
+         copy that file over this crate's"
+    );
+    const IDS_TS: &str = include_str!("../../../../../../../contracts/catalog-seed/ids.ts");
+    assert!(IDS_TS.contains(&format!("yugiohCardPrint: \"{YUGIOH_CARD}\"")));
+    let list: Value = serde_json::from_str(LISTED).expect("a list");
+    let editions = list["printedNumbers"].as_object().expect("editions");
+    let keys: HashSet<_> = YUGIOH_PRINTINGS.iter().map(|(key, _)| *key).collect();
+    let mut numbers = HashSet::new();
+    for (edition, prefixes) in editions {
+        assert!(keys.contains(edition.as_str()), "{edition}");
+        for (prefix, ranges) in prefixes.as_object().expect("prefixes") {
+            for range in ranges.as_str().expect("ranges").split(',') {
+                let (from, to) = range.split_once('-').unwrap_or((range, range));
+                let digits = from.len();
+                let end = |of: &str| of.parse::<u32>().expect("digits");
+                for number in end(from)..=end(to) {
+                    let number = format!("{prefix}{number:0digits$}");
+                    assert_eq!(single_edition(&number), Some(edition.as_str()), "{number}");
+                    assert!(numbers.insert(number.clone()), "{number} is there twice");
+                }
+            }
+        }
+    }
+    assert_eq!(numbers.len(), 22_023);
+}
+
+/// How the contracts look a number up, which `single_edition` does in the same way.
+#[test]
+fn a_number_is_looked_up_as_in_the_contracts() {
+    const LOOKUP_TS: &str = include_str!(
+        "../../../../../../../contracts/tcgplayer-market-observations/yugioh-single-editions.ts"
+    );
+    const LOOKUP: [&str; 10] = [
+        r#"const byEdition = Object.entries(singleEditions.printedNumbers) as readonly ["#,
+        r#"YugiohSingleEdition, Readonly<Record<string, string>>, ][]; export function"#,
+        r#"yugiohSingleEdition(printedNumber: string): YugiohSingleEdition | null { let start ="#,
+        r#"printedNumber.length; while (start > 0 && /[0-9]/.test(printedNumber[start - 1]!)) start"#,
+        r#"-= 1; const prefix = printedNumber.slice(0, start); const digits ="#,
+        r#"printedNumber.slice(start); if (!digits) return null; const found ="#,
+        r#"byEdition.find( ([, prefixes]) => Object.hasOwn(prefixes, prefix) &&"#,
+        r#"prefixes[prefix]!.split(",").some((range) => { const [from, to = from] ="#,
+        r#"range.split("-") as [string, string?]; return digits.length === from.length && from"#,
+        r#"<= digits && digits <= to; }), ); return found ? found[0] : null; }"#,
+    ];
+    let (_, code) = LOOKUP_TS.split_once("const byEdition").expect("a list");
+    let (list, rest) = code.split_once("/**").expect("a comment");
+    let (_, function) = rest.split_once("*/").expect("a function");
+    let code = format!("const byEdition{list}{function}");
+    let code = code.lines().filter(|line| !line.trim().starts_with("//"));
+    let code: Vec<_> = code.flat_map(str::split_whitespace).collect();
+    assert_eq!(code.join(" "), LOOKUP.join(" "));
+}
+
+#[test]
+fn only_a_whole_printed_number_names_its_edition() {
+    for (number, edition) in [
+        ("MP18-EN131", Some("first-edition")),
+        ("SDWA-EN041", Some("first-edition")),
+        ("DB2-EN227", Some("unlimited")),
+        ("MRD-EN041", Some("unlimited")),
+        ("CRMS-EN023", None),
+        ("SRL-100", None),
+        ("MRD-041", None),
+        ("MP18-EN999", None),
+        ("MP18-EN1", None),
+        ("MP18-EN0131", None),
+        ("mp18-en131", None),
+        (" MP18-EN131", None),
+        ("MP18-EN131 ", None),
+        ("MP18-EN", None),
+        ("131", None),
+        ("", None),
+    ] {
+        assert_eq!(single_edition(number), edition, "{number}");
+    }
+}
+
+#[test]
+fn a_card_printed_in_one_edition_settles_its_printing() {
+    let schema = || schema(&[condition()]);
+    let print = |number: Option<&str>| Target {
+        number: number.map(str::to_owned),
+        blueprint: Some(YUGIOH_CARD.into()),
+        ..target(schema())
+    };
+    let of = |target: &Target, printing: &str, listing: Option<&str>| {
+        let language = if target.language == "ja" {
+            "Japanese"
+        } else {
+            "English"
+        };
+        let facts = facts("Near Mint", printing, language);
+        short(resolve(
+            &facts,
+            Some(target),
+            &[],
+            &Form::default(),
+            listing,
+        ))
+    };
+    let product = "cat_eevee::dim_condition:opt_near-mint";
+    for (number, printing) in [
+        ("MP18-EN131", "1st Edition"),
+        ("MP18-EN131", "First Edition"),
+        ("SDWA-EN041", "1st Edition"),
+        ("DB2-EN227", "Unlimited"),
+        ("MRD-EN041", "Unlimited"),
+    ] {
+        let item = print(Some(number));
+        assert_eq!(of(&item, printing, Some(number)), product, "{number}");
+    }
+    let asks = |item: &Target, printing: &str, listing: Option<&str>| {
+        let asked = format!("choose-printing {PRINTING_CONFIRMATION} printing:");
+        let told = of(item, printing, listing);
+        assert!(told.starts_with(&asked), "{item:?} {listing:?}: {told}");
+    };
+    // Nor does the card settle it once its seller has another printing of it.
+    let other = Target {
+        holds_other_printing: true,
+        ..print(Some("MP18-EN131"))
+    };
+    asks(&other, "1st Edition", Some("MP18-EN131"));
+    // Another edition than its only one.
+    for (number, printing) in [
+        ("MP18-EN131", "Unlimited"),
+        ("MP18-EN132", "Unlimited"),
+        ("DB2-EN227", "1st Edition"),
+        ("MP18-EN131", "Normal"),
+    ] {
+        asks(&print(Some(number)), printing, Some(number));
+    }
+    // Printed in both, or not on the list.
+    for number in [
+        "CRMS-EN023",
+        "MRD-041",
+        "GFTP-EN001",
+        "SRL-100",
+        "MP18-EN999",
+    ] {
+        for printing in ["1st Edition", "Unlimited"] {
+            asks(&print(Some(number)), printing, Some(number));
+        }
+    }
+    // The listing's number is not the card's own.
+    asks(&print(None), "1st Edition", Some("MP18-EN131"));
+    asks(&print(Some("MRD-EN041")), "Unlimited", Some("MRD-041"));
+    asks(&print(Some("MRD-EN041")), "Unlimited", None);
+    // Another game's card, one of no known kind, and another language's.
+    for (blueprint, language) in [
+        (Some("bpr_seed_pokemon_card_single"), "en"),
+        (None, "en"),
+        (Some(YUGIOH_CARD), "ja"),
+    ] {
+        let item = Target {
+            blueprint: blueprint.map(str::to_owned),
+            language: language.into(),
+            ..print(Some("MP18-EN133"))
+        };
+        asks(&item, "1st Edition", Some("MP18-EN133"));
+    }
+    // What the seller confirmed of another edition stays.
+    let confirmed = [Choice {
+        dimension: PRINTING_CONFIRMATION.into(),
+        option: "printing:unlimited".into(),
+    }];
+    let told = resolve(
+        &facts("Near Mint", "Unlimited", "English"),
+        Some(&print(Some("MP18-EN131"))),
+        &confirmed,
+        &Form::default(),
+        Some("MP18-EN131"),
+    );
+    assert_eq!(short(told), product);
+}
+
+#[test]
+fn a_card_that_settles_its_printing_has_no_product_ready_before_its_form_is_known() {
+    let item = Target {
+        number: Some("MP18-EN131".into()),
+        blueprint: Some(YUGIOH_CARD.into()),
+        ..target(card(&["raw", "graded"]))
+    };
+    let of = |item: &Target, form: &Form| {
+        let facts = facts("NM", "1st Edition", "English");
+        short(resolve(&facts, Some(item), &[], form, Some("MP18-EN131")))
+    };
+    assert_eq!(
+        of(&item, &Form::default()),
+        "confirm-raw-listings dim_form opt_raw,opt_graded"
+    );
+    let product = "cat_eevee::dim_form:opt_raw|dim_condition:opt_near-mint|dim_grade:-";
+    assert_eq!(of(&item, &raw("all-raw")), product);
+    // One whose variant proves it keeps its Product ready.
+    let proven = Target {
+        variant: Some("1st Edition".into()),
+        number: None,
+        ..item
+    };
+    assert_eq!(
+        of(&proven, &Form::default()),
+        format!("confirm-raw-listings dim_form opt_raw,opt_graded or {product}")
+    );
+}
+
+#[test]
+fn a_match_says_whether_the_card_alone_settled_its_printing() {
+    let print = |variant: Option<&str>| Target {
+        variant: variant.map(str::to_owned),
+        number: Some("MP18-EN131".into()),
+        blueprint: Some(YUGIOH_CARD.into()),
+        ..target(card(&["raw", "graded"]))
+    };
+    let first = facts("NM", "1st Edition", "English");
+    let listing = Some("MP18-EN131");
+    let settled = |item: &Target| match resolve(&first, Some(item), &[], &raw("all-raw"), listing) {
+        Resolution::Matched {
+            settled_by_card, ..
+        } => Some(settled_by_card),
+        _ => None,
+    };
+    assert_eq!(settled(&print(None)), Some(true));
+    assert_eq!(settled(&print(Some("1st Edition"))), Some(false));
+    let other = |variant| Target {
+        holds_other_printing: true,
+        ..print(variant)
+    };
+    assert_eq!(settled(&other(None)), None);
+    assert_eq!(settled(&other(Some("1st Edition"))), Some(false));
+    // No listing is settled so that is not taken for one before its card is read.
+    for (number, printing, may) in [
+        (listing, "1st Edition", true),
+        (listing, "First Edition", true),
+        (listing, "Unlimited", false),
+        (Some("CRMS-EN023"), "1st Edition", false),
+        (None, "1st Edition", false),
+    ] {
+        assert_eq!(
+            names_only_edition(number, printing),
+            may,
+            "{number:?} {printing}"
+        );
+    }
+}
+
+#[test]
+fn an_edition_is_one_printing_under_all_its_names() {
+    for (one, other, is_same) in [
+        ("1st Edition", "First Edition", true),
+        ("1st", "1st edition", true),
+        ("Unlimited", "Unlimited Edition", true),
+        ("Limited", "Limited Edition", true),
+        ("1st Edition", "Unlimited", false),
+        ("Limited", "Unlimited", false),
+        ("1st Edition", "1st Edition Holofoil", false),
+        ("Cold Foil", "cold-foil", true),
+        ("Cold Foil", "Foil", false),
+        // Names of one printing in another game are compared as they are written.
+        ("Holofoil", "Holo", false),
+    ] {
+        assert_eq!(is_same_printing(one, other), is_same, "{one} {other}");
+        assert_eq!(is_same_printing(other, one), is_same, "{other} {one}");
+    }
+}
+
+#[test]
+fn a_printing_means_its_edition_under_the_games_own_names_alone() {
+    let card = Printed {
+        blueprint: Some(YUGIOH_CARD),
+        language: "en",
+        number: Some("MP18-EN131"),
+    };
+    for (printing, proves) in [
+        ("1st Edition", true),
+        ("first edition", true),
+        ("1st", true),
+        ("1st Edition Holofoil", false),
+        ("Unlimited", false),
+        ("Limited", false),
+        ("Normal", false),
+    ] {
+        assert_eq!(
+            proves_only_edition(card, Some("MP18-EN131"), printing),
+            proves,
+            "{printing}"
+        );
+    }
+}
+
 #[cfg(feature = "native-postgres")]
 mod sql {
     use crate::{links::*, postgres::*};
@@ -716,6 +1039,29 @@ mod sql {
             assert!(flat(native).contains(incumbent), "native: {incumbent}");
             assert!(store.contains(incumbent), "incumbent: {incumbent}");
         }
+        // What another printing of the card is asked with, and the lock it is asked under.
+        let (_, settled) = store
+            .split_once("const settledPrintingSql = (link: string, selection: string, dimension: string) => `")
+            .expect("a rule");
+        let (settled, _) = settled.split_once("`;").expect("its end");
+        let settled = settled
+            .replace("${link}", "link")
+            .replace("${selection}::jsonb", "$4::text::jsonb")
+            .replace("${dimension}", "$5");
+        let (_, placed) = store
+            .split_once(
+                "const placed = await db.query<{ printing: string | null; confirmed: boolean }>( `",
+            )
+            .expect("a statement");
+        let (placed, _) = placed.split_once("`,").expect("its end");
+        assert_eq!(placed.replace("${confirmed}", &settled), flat(PLACED));
+        assert!(store.contains("const confirmed = settledPrintingSql(\"link\", \"$4\", \"$5\");"));
+        assert!(store.contains(&format!("db.query(\"{LOCK}\", [")));
+        let lock = printing_lock(
+            "${input.accountId}",
+            "${input.catalogEvidence.catalogItemId}",
+        );
+        assert!(store.contains(&format!("`{lock}`,")));
         // The rules this job folds into one locked transaction.
         let runtime = flat(RUNTIME_TS);
         for rule in [
@@ -724,6 +1070,9 @@ mod sql {
             "const catalogItemId = exact?.catalog_item_id ?? product?.catalog_item_id;",
             "exactSelection: exact ? exact.selected_options : null,",
             "row.listing.number || null,",
+            "const settled = resolution.kind === \"matched\" && resolution.printingSettledByCard;",
+            "const printingConfirmation = answered ?? (settled ? { printing: facts.printing, alone: false } : undefined);",
+            "if (written === \"another-printing\" && !answered) { holdsOtherPrinting = true; continue; }",
             "return { state: \"excluded\", facts, reason: resolution.reason, catalogItemId: targetItemId };",
         ] {
             assert!(runtime.contains(rule), "{rule}");

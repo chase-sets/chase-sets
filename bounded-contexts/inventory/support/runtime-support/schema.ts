@@ -7,6 +7,7 @@ import {
   inventoryHoldSchemaSql,
   inventoryHoldSourceIndexSchemaMigrations,
   inventoryHoldStockHistorySchemaMigrations,
+  inventoryHoldWithoutPlacementSchemaMigrations,
 } from "../../features/holds/read-model/schema";
 import { inventoryHoldCollisionSchemaSql } from "../../features/hold-collisions/read-model/schema";
 import {
@@ -58,6 +59,7 @@ export const inventorySchemaMigrations = [
   ...inventoryHoldSourceIndexSchemaMigrations,
   ...inventoryHoldStockHistorySchemaMigrations,
   ...inventoryHoldCheckoutExpirySchemaMigrations,
+  ...inventoryHoldWithoutPlacementSchemaMigrations,
   ...inventoryCatalogItemSchemaMigrations,
   ...inventoryImportBatchSchemaMigrations,
   ...inventoryChannelStockAllocationSchemaMigrations,

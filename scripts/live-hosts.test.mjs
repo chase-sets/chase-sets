@@ -331,15 +331,58 @@ describe("Platform Deploy's live host steps", () => {
     },
   );
 
+  it.skipIf(process.platform === "win32")("waits for every production domain and names the one that fails", () => {
+    const { run } = step("Wait for production domains", "deploy-production");
+    const wait = (failing) =>
+      spawnSync(
+        "bash",
+        [
+          "-e",
+          "-c",
+          `terraform() {
+            case "$3" in
+              public_domains) echo '["example.test","www.example.test"]' ;;
+              marketplace_domains) echo '["marketplace.example.test"]' ;;
+              *) echo admin.example.test ;;
+            esac
+          }
+          curl() { echo "curl $*" >&2; [ "\${*: -1}" != "$FAILING" ]; }
+          ${run}`,
+        ],
+        { env: { PATH: process.env.PATH, FAILING: failing }, encoding: "utf8" },
+      );
+    const urls = ["example.test", "www.example.test", "marketplace.example.test", "admin.example.test"].map(
+      (domain) => `https://${domain}`,
+    );
+
+    const ready = wait("");
+    expect(ready.status, ready.stderr).toBe(0);
+    const calls = ready.stderr.trim().split("\n");
+    expect(calls.map((call) => call.split(" ").at(-1))).toEqual(urls);
+    for (const call of calls) {
+      const option = (name) => Number(new RegExp(`--${name} (\\d+)`).exec(call)?.[1]);
+      expect(option("retry") * option("retry-delay")).toBe(3600);
+      expect(option("retry-max-time")).toBe(3600);
+      expect(call).toContain("--fail ");
+      expect(call).not.toMatch(/--insecure| -k /);
+    }
+
+    const failed = wait(urls[2]);
+    expect(failed.status).toBe(1);
+    expect(failed.stderr).toContain(`${urls[2]} did not answer without an error`);
+    expect(failed.stdout.trim().split("\n").at(-1)).toBe(`Waiting for ${urls[2]}.`);
+  });
+
   it("waits before it smokes, on every deploy, and ignores neither result", () => {
     const names = steps.map(({ name }) => name);
     expect(names.indexOf("Wait for staging ingress URLs")).toBeLessThan(names.indexOf("Smoke check"));
-    for (const checked of [
-      step("Wait for staging ingress URLs"),
-      step("Smoke check"),
-      step("Smoke check", "deploy-production"),
+    // Only a staging deploy can be turned off, when its release has left main.
+    for (const [checked, condition] of [
+      [step("Wait for staging ingress URLs"), "env.SHOULD_DEPLOY != 'false'"],
+      [step("Smoke check"), "env.SHOULD_DEPLOY != 'false'"],
+      [step("Smoke check", "deploy-production"), undefined],
     ]) {
-      expect(checked.if, checked.name).toBe("env.SHOULD_DEPLOY != 'false'");
+      expect(checked.if, checked.name).toBe(condition);
       expect(checked, checked.name).not.toHaveProperty("continue-on-error");
     }
   });

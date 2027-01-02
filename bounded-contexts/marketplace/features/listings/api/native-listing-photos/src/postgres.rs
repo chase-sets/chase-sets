@@ -2,7 +2,7 @@
 //! `readDraftPhotos` and `addDraftPhoto` of `api/draft-photos.ts`.
 use crate::{
     CONTENT_TYPES,
-    draft::{Draft, Outcome},
+    draft::{Draft, IsCard, Outcome},
     limits::{KEY, Limits},
     photos, sha256,
     studio::{Miss, Studio},
@@ -27,6 +27,7 @@ pub struct Given<'a> {
     pub listing: &'a str,
     pub body: &'a [u8],
     pub content_type: &'a str,
+    pub is_card: Option<IsCard<'a>>,
 }
 
 /// Why it is not known what became of a photo.
@@ -49,7 +50,8 @@ impl From<Miss> for Fault {
     }
 }
 
-fn stream(listing: &str) -> String {
+/// The stream of a listing.
+pub fn stream(listing: &str) -> String {
     format!("marketplace.listing-{listing}")
 }
 
@@ -58,7 +60,8 @@ async fn limits(handler: &Handler<'_>) -> Result<Limits, Error> {
     Limits::read(document.as_ref()).ok_or(Error::State)
 }
 
-async fn draft(
+/// The listing, where it is this seller's own.
+pub async fn draft(
     handler: &Handler<'_>,
     listing: &str,
     account: &str,
@@ -75,16 +78,25 @@ pub async fn read(
 ) -> Result<(Limits, HashMap<String, Draft>), Error> {
     steps
         .on(MARKETPLACE, async |handler| {
-            let limits = limits(handler).await?;
-            let mut drafts = HashMap::new();
-            for listing in listings {
-                if let Some(draft) = draft(handler, listing, account).await? {
-                    drafts.insert((*listing).to_owned(), draft);
-                }
-            }
-            Ok((limits, drafts))
+            drafts(handler, account, listings).await
         })
         .await
+}
+
+/// [`read`] in a transaction of Marketplace that its caller has.
+pub async fn drafts(
+    handler: &Handler<'_>,
+    account: &str,
+    listings: &[&str],
+) -> Result<(Limits, HashMap<String, Draft>), Error> {
+    let limits = limits(handler).await?;
+    let mut drafts = HashMap::new();
+    for listing in listings {
+        if let Some(draft) = draft(handler, listing, account).await? {
+            drafts.insert((*listing).to_owned(), draft);
+        }
+    }
+    Ok((limits, drafts))
 }
 
 /// Puts a photo into a draft, in the last place and without saying which side it shows. One the
@@ -103,6 +115,7 @@ pub async fn add(
         listing,
         body,
         content_type,
+        is_card,
     } = given;
     let hash = sha256(body);
     let looked = steps
@@ -117,7 +130,7 @@ pub async fn add(
             let Some(draft) = draft(handler, listing, account).await? else {
                 return Ok(Err(Outcome::Closed));
             };
-            if let Some(settled) = draft.judge(&hash, &limits) {
+            if let Some(settled) = draft.judge(&hash, &limits, is_card) {
                 return Ok(Err(settled));
             }
             let held = photos::stored_bytes(&draft.photos).map_err(|_| Error::State)?;
@@ -143,11 +156,12 @@ pub async fn add(
     let recorded = loop {
         let recorded = steps
             .on_settling(MARKETPLACE, MARKETPLACE, async |handler| {
-                // Read again: the draft may have changed while the photo was made.
+                // Read again: the draft may have changed while the photo was made, and a try before may have
+                // recorded it and only lost the answer.
                 let Some(draft) = draft(handler, listing, account).await? else {
                     return Ok(Outcome::Closed);
                 };
-                if let Some(settled) = draft.judge(&hash, &limits) {
+                if let Some(settled) = draft.judge_again(&id, &hash, &limits, is_card) {
                     return Ok(settled);
                 }
                 let added = Decided {
@@ -168,8 +182,6 @@ pub async fn add(
     };
     // After an error the pictures stay, because the draft may have recorded them all the same.
     match recorded? {
-        // The try before recorded it, and only its answer was lost.
-        Outcome::Known(known) if known == id => Ok(Outcome::Added(id)),
         Outcome::Added(id) => Ok(Outcome::Added(id)),
         settled => {
             studio.remove(&keys).await;

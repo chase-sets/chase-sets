@@ -1,6 +1,12 @@
 use crate::{
-    links::{Card, GRADED, ITEM, REFERENCES, STATE_FORM, Written},
-    resolution::{Form, Statement, Target, resolve},
+    editions::names_only_edition,
+    links::{
+        Card, GRADED, ITEM, PLACED, REFERENCES, STATE_FORM, Written, confirmed_printing,
+        printing_lock,
+    },
+    resolution::{
+        Form, PRINTING_CONFIRMATION, Resolution, Statement, Target, is_same_printing, resolve,
+    },
     vocabulary::{Facts, shared_printing},
 };
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
@@ -67,6 +73,7 @@ pub(crate) const READ_FORM: &str = "SELECT assertion,
   to_char(asserted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS asserted_at
 FROM inventory_channel_sku_form_assertions
 WHERE account_id = $1 AND provider_key = 'tcgplayer' FOR SHARE";
+pub(crate) const LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
 /// `writeChannelSkuResolution` for a claim: nothing when the link moved on.
 pub(crate) const WRITE: &str = "UPDATE inventory_channel_sku_links SET
   state = $5, reason = $6, catalog_item_id = $7, dimension_id = $8, selected_options = $9::text::jsonb,
@@ -212,8 +219,9 @@ enum Settled {
 }
 
 /// Resolves a SKU and writes its link in one transaction. It holds the seller's
-/// form statement and then the Catalog Item, in the incumbent's order, before it
-/// reads what follows from them, so neither can change under the write.
+/// form statement, the card's printing where only the card may settle it, and then the
+/// Catalog Item, in the incumbent's order, before it reads what follows from them, so
+/// none of them can change under the write.
 async fn settle(handler: &mut Handler<'_>, claim: &Claim) -> Result<Settled, Error> {
     let Claim {
         account,
@@ -253,7 +261,10 @@ async fn resolved(
     marked_slab: bool,
 ) -> Result<(Option<String>, Written), Error> {
     let raw = statement(handler, account).await?;
-    let target = target(handler, facts).await?;
+    let listing = listing.filter(|number| !number.is_empty());
+    // No card settles the printing of any other SKU, and those wait for nobody.
+    let settles = names_only_edition(listing, &facts.printing).then_some(account);
+    let mut target = target(handler, facts, settles).await?;
     let graded = match &target {
         Some(target) => {
             let graded = handler.prepare(GRADED).await?;
@@ -267,10 +278,53 @@ async fn resolved(
         raw,
         may_be_slab: graded || marked_slab,
     };
-    let listing = listing.filter(|number| !number.is_empty());
-    let resolution = resolve(facts, target.as_ref(), &[], &form, listing);
+    let mut resolution = resolve(facts, target.as_ref(), &[], &form, listing);
+    if let (
+        Some(target),
+        Resolution::Matched {
+            settled_by_card: true,
+            ..
+        },
+    ) = (&mut target, &resolution)
+        && holds_other_printing(handler, account, &target.item, facts).await?
+    {
+        target.holds_other_printing = true;
+        resolution = resolve(facts, Some(target), &[], &form, listing);
+    }
     let item = target.map(|target| target.item);
     Ok((item, Written::of(resolution)))
+}
+
+/// `printingRefusal` of one listing: whether the seller has another printing of the card. Whoever asks
+/// holds the card's printing lock.
+async fn holds_other_printing(
+    handler: &Handler<'_>,
+    account: &str,
+    card: &str,
+    facts: &Facts,
+) -> Result<bool, Error> {
+    let placed = handler.prepare(PLACED).await?;
+    let confirmed = confirmed_printing();
+    let rows = handler
+        .query(
+            &placed,
+            &[
+                &account,
+                &card,
+                &facts.sku,
+                &confirmed,
+                &PRINTING_CONFIRMATION,
+            ],
+        )
+        .await?;
+    for row in &rows {
+        let printing: Option<&str> = row.try_get("printing").map_err(|_| Error::State)?;
+        let is_settled: bool = row.try_get("confirmed").map_err(|_| Error::State)?;
+        if is_settled && printing.is_some_and(|of| !is_same_printing(of, &facts.printing)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Writes what a claimed SKU came to, and the facts that is from. None was written when the link moved on.
@@ -325,8 +379,13 @@ async fn statement(handler: &Handler<'_>, account: &str) -> Result<Option<Statem
         }))
 }
 
-/// `catalogTarget`, with the item held for the rest of the transaction.
-async fn target(handler: &Handler<'_>, facts: &Facts) -> Result<Option<Target>, Error> {
+/// `catalogTarget`, with the item held for the rest of the transaction, and before it the printing that
+/// the card has for `settles`, the account whose SKU the card may settle.
+async fn target(
+    handler: &Handler<'_>,
+    facts: &Facts,
+    settles: Option<&str>,
+) -> Result<Option<Target>, Error> {
     let references = handler.prepare(REFERENCES).await?;
     let shared = shared_printing(&facts.printing);
     let rows = handler
@@ -341,6 +400,12 @@ async fn target(handler: &Handler<'_>, facts: &Facts) -> Result<Option<Target>, 
     let Some(id) = exact.or_else(|| product_item.clone()) else {
         return Ok(None);
     };
+    if let Some(account) = settles {
+        let lock = handler.prepare(LOCK).await?;
+        handler
+            .query(&lock, &[&printing_lock(account, &id)])
+            .await?;
+    }
     let item = handler.prepare(ITEM).await?;
     let rows = handler.query(&item, &[&id]).await?;
     let Some(row) = rows.first() else {
@@ -356,6 +421,7 @@ async fn target(handler: &Handler<'_>, facts: &Facts) -> Result<Option<Target>, 
         schema: text("product_schema")?,
         variant: text("card_variant")?,
         number: text("card_number")?,
+        blueprint: text("blueprint_id")?,
     };
     let target = card.target(options.as_deref(), product_item);
     target.map(Some).map_err(|_| Error::State)

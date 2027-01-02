@@ -13,7 +13,8 @@ the Corten admin.
 
 [Platform PR](../../.github/workflows/platform-pr.yml) requires Corten Pilot Check and the Corten
 browser suites when selected by change scope. The separate
-[corten-pilot.yml](../../.github/workflows/corten-pilot.yml) workflow is advisory.
+[corten-pilot.yml](../../.github/workflows/corten-pilot.yml) workflow repeats the check on main once a day
+and saves the build these jobs start from.
 
 ## Owner
 
@@ -83,8 +84,8 @@ port task. Where a problem goes:
 | `marketplace/` | Seller Desk > Pricing Health, `/account/desk/pricing-health` (`?policyId=`) |
 | `marketplace/` | Channels > Connections, `/account/channels` (`?status=`, `?cursor=`), a connection, `/account/channels/{id}`, with its manual TCGplayer sync (`POST ../{id}/manual-sync`, `../ingest`, `../download`), Publication, `/account/channels/publication`, and a connection's publication, `/account/channels/publication/{id}`; Connect eBay Sandbox, `/account/channels/ebay` (consent, Authorize to eBay Sandbox's consent only, Disconnect, and seller setup: a pending or active connection's fulfillment, payment and return policies and its storage location pairs, saved to activate it, with Add location pair as a form), with eBay's return, `/channels/ebay/callback` and `/channels/ebay/declined` |
 | `marketplace/` | Seller Desk > Money and a payout's page, `/account/desk/money`, `/account/desk/payouts/{id}` |
-| `marketplace/` | Add funds, `/account/desk/money/add` (`?amount=`, and `?need=` with `?labels=` or `?checkout=` for the page it goes back to), and a card payment into the prepaid balance, `/account/desk/money/add/{id}`, with Stripe's fields; linked from Money, checkout and the label review only where Payments says the account can add funds |
-| `marketplace/` | Withdraw to card, `/account/desk/money/withdraw`: one refund for each unspent card payment of the prepaid balance, asked for in turn after every payment was read, with where each refund stands; linked from Money while the account has a prepaid balance |
+| `marketplace/` | Add funds, `/account/desk/money/add` (`?amount=`, and `?need=` with `?labels=` or `?checkout=` for the page it goes back to), and a card payment or an enabled US bank debit into the prepaid balance, `/account/desk/money/add/{id}`, with Stripe's fields; linked from Money, checkout and the label review only where Payments says the account can add funds |
+| `marketplace/` | Withdraw, `/account/desk/money/withdraw`: one refund for each unspent payment of the prepaid balance, asked for in turn after every payment was read, with where each refund stands; linked from Money while the account has a prepaid balance |
 | `marketplace/` | Seller Desk > payout setup, `/account/desk/settings` (`?mode=manage`) |
 | `marketplace/` | Buy > Cart, `/account/cart`, for an account or the guest cart a visitor or guest checkout carries |
 | `marketplace/` | Buy > Checkout, `/checkout/buy/session/{id}`, and its confirmation, `/checkout/buy/session/{id}/confirmation`, for an account or a guest checkout, and an offer's checkout (Submit offer). Pay now is sent once: after an answer that may be lost, the session is read once, and Pay now stays off until a refresh if the read cannot tell |
@@ -112,12 +113,13 @@ port task. Where a problem goes:
 | `marketplace/` | Packing a shipment, `/account/sales/shipments/{id}/packing` |
 | `marketplace/` | Create listing, `/account/listings/new` |
 | `marketplace/` | A seller's listing, `/account/listings/{id}` |
-| `marketplace/` | A set's page, `/sets/{slug}` |
+| `marketplace/` | A set's page, `/sets/{slug}`, with links to the galleries printed with it, and that of each of its editions, `/sets/{slug}/{edition}`, when it was printed in several |
 | `marketplace/` | Search and the home page, `/search`, `/categories/{slug}` and `/`, with each result's Add to List: the dialog for the product the search's option filters name, patched into the page (or the item page with it open without a script, or the item page to choose its options), a guest's registration back to the search, and Add Product back to the search saying where the product went; and Add matching products to Buy Cart, `/search/cart`: the preview of every match in a sheet (patched in, or the search with it open without a script), then one cart attempt for the account's or a guest cart, back to the search after the write saying how many, or the sheet saying what was not added, nothing added, or that the add is not known with the same attempt to send again; and each result's price and market intents drawn again on a change to its market (`public:market`, `/search/live`); and each filter group's first six choices with Show more for the rest, and an option search for a facet of more than eight values once the script runs; and Load more sent as the reader nears it, once the script runs |
 | `public/` | An item's market page, `/market/{slug}`, with `robots.txt` and `sitemap.xml` |
 | `public/` | The home page, `/` (chasesets.com's waitlist landing) |
 | `public/` | The policy documents, `/terms`, `/privacy`, `/founders`, `/seller-agreement`, `/payments-terms`, `/agent-terms` and `/authenticity-terms` |
 | `public/` | The welcome page, `/welcome` |
+| `public/` | The page of the unsubscribe link in waitlist emails, `/unsubscribe` |
 | `public/` | The help center, `/help`, `/help/{category}` and `/help/{category}/{slug}`, and two of its articles at their own addresses, `/sales-fees` and `/press` |
 | `public/` | The compare pages, `/compare/tcgplayer` and `/compare/ebay`, with the fee calculator, and Contact, `/contact` |
 | `public/` | The developer portal, `/developers`, a guide at `/developers/{slug}`, `/developers/manifest.json` and `/llms.txt` |
@@ -271,7 +273,7 @@ registered files.
 
 ## Corten pin
 
-`Cargo.toml` pins Corten to `60b9ea01` (Corten `main` of 2026-12-29: all of 0.7.2 and the fixes since), whose framework package is `corten-run` (the library is still `corten`). This is the development revision, not a release tag. The
+`Cargo.toml` pins Corten to `60ecb293` (Corten `main` of 2027-01-01: all of 0.9.0 and the fixes since), whose framework package is `corten-run` (the library is still `corten`). This is the development revision, not a release tag. The
 pin follows Corten's latest `main` (Todd, 2026-11-02), and each move is its own commit that says
 what changed; the workarounds a move lets go follow it in commits of their own. The history of every move is in the
 [README before it was cut](https://github.com/chase-sets/chase-sets/blob/5a683c4eb5/deployables/corten-pilot/README.md) ("Corten pin") and in `git log -- deployables/corten-pilot/Cargo.toml`.

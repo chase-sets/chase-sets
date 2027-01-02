@@ -170,20 +170,6 @@ const projectionFreshnessPendingCounter = lazyCounter("chase_sets_projection_fre
 const projectionFreshnessPendingLag = lazyHistogram("chase_sets_projection_freshness_pending_lag", {
   unit: "{global_position}",
 });
-const projectionFreshnessWakeRequestCounter = lazyCounter("chase_sets_projection_freshness_wake_requests_total");
-const projectionFreshnessWakeEnqueueDuration = lazyHistogram(
-  "chase_sets_projection_freshness_wake_enqueue_duration_ms",
-  {
-    unit: "ms",
-  },
-);
-const projectionFreshnessWorkSignalErrorCounter = lazyCounter(
-  "chase_sets_projection_freshness_work_signal_errors_total",
-);
-const projectionInlineApplyOutcomeCounter = lazyCounter("chase_sets_projection_inline_apply_outcomes_total");
-const projectionInlineApplyDuration = lazyHistogram("chase_sets_projection_inline_apply_duration_ms", {
-  unit: "ms",
-});
 const projectionWakeNotificationCounter = lazyCounter("chase_sets_projection_wake_notifications_total");
 const projectionWakeNotificationPayloadBytes = lazyHistogram("chase_sets_projection_wake_notification_payload_bytes", {
   unit: "By",
@@ -191,6 +177,7 @@ const projectionWakeNotificationPayloadBytes = lazyHistogram("chase_sets_project
 const projectionWakeNotificationAge = lazyHistogram("chase_sets_projection_wake_notification_age_ms", {
   unit: "ms",
 });
+const projectionEventToTurn = lazyHistogram("chase_sets_projection_event_to_turn_ms", { unit: "ms" });
 const projectionWakeRelayCatchUpCounter = lazyCounter("chase_sets_projection_wake_relay_catch_up_total");
 const projectionWakeRelayCatchUpDuration = lazyHistogram("chase_sets_projection_wake_relay_catch_up_duration_ms", {
   unit: "ms",
@@ -381,8 +368,6 @@ export type ProjectionFreshnessAuditSignal = Readonly<{
     targetContextName: string;
     projectionName: string;
   }>[];
-  wakeRequestCount: number;
-  workSignalError: "present" | null;
   pending: readonly Readonly<{
     targetContextName: string;
     projectionName: string;
@@ -403,48 +388,6 @@ export type ProjectionFreshnessPendingMetric = Readonly<{
   globalPositionLag: number;
 }>;
 
-export type ProjectionFreshnessWakeRequestMetric = Readonly<{
-  attributes: Attributes;
-  wakeRequestCount: number;
-}>;
-
-export type ProjectionFreshnessWakeEnqueueSignal = Readonly<{
-  outcome: "completed" | "failed";
-  priorityLane: string;
-  requestCount: number;
-  enqueuedCount: number;
-  durationMs: number;
-  sourceContextName?: string | null;
-  targetContextName?: string | null;
-  projectionName?: string | null;
-  mountPath?: string | null;
-  routePath?: string | null;
-}>;
-
-export type ProjectionFreshnessWakeEnqueueMetric = Readonly<{
-  attributes: Attributes;
-  durationMs: number;
-}>;
-
-export type ProjectionFreshnessWorkSignalErrorMetric = Readonly<{
-  attributes: Attributes;
-}>;
-
-export type ProjectionInlineApplyOutcomeSignal = Readonly<{
-  outcome: "applied" | "deferred" | "failed";
-  reason: string;
-  sourceContextName: string;
-  targetContextName: string;
-  projectionName: string;
-  subscriptionName: string;
-  durationMs: number;
-}>;
-
-export type ProjectionInlineApplyOutcomeMetric = Readonly<{
-  attributes: Attributes;
-  durationMs: number;
-}>;
-
 export type ProjectionWakeNotificationEmittedSignal = Readonly<{
   sourceContextName: string;
   streamCategory: string;
@@ -455,7 +398,7 @@ export type ProjectionWakeNotificationEmittedSignal = Readonly<{
 
 export type ProjectionWakeRelayCatchUpSignal = Readonly<{
   sourceContextName: string;
-  reason: "startup" | "notification" | "reconnect";
+  reason: "startup" | "notification" | "reconnect" | "schedule-ended";
   eventCount: number;
   cursorAdvanceCount: number;
   durationMs: number;
@@ -695,6 +638,24 @@ export function trackProjectionPasses(
     pass.failedAt = Date.now();
     if (!pass.independentSources) pass.positions = look();
     if (!stuck && before && heldSubscriptionMoved(before, pass.positions!)) pass.progressedAt = Date.now();
+  };
+}
+
+/**
+ * Publishes since when the native host's schedule has left a projection group with something to do
+ * without a turn. It is read at export and goes on rising while the schedule tells nothing, as when
+ * its connection is lost. Call once the worker has such a schedule, after observability has started;
+ * the result takes what the host tells.
+ */
+export function trackScheduleWait(): (waitedMs: number) => void {
+  const environment = runtime?.config.deploymentEnvironment ?? loadObservabilityConfig().deploymentEnvironment;
+  let since = Date.now();
+  metrics
+    .getMeter(OBSERVABILITY_SCOPE_NAME)
+    .createObservableGauge("chase_sets_projection_schedule_waited_seconds")
+    .addCallback((result) => result.observe(Math.max(0, Date.now() - since) / 1_000, { environment }));
+  return (waitedMs) => {
+    since = Date.now() - waitedMs;
   };
 }
 
@@ -1536,8 +1497,6 @@ const MAX_RECEIPT_COUNT_LABEL = 3;
 export function projectionFreshnessAuditMetricRecords(event: ProjectionFreshnessAuditSignal): Readonly<{
   evaluations: readonly ProjectionFreshnessEvaluationMetric[];
   pending: readonly ProjectionFreshnessPendingMetric[];
-  wakeRequests: readonly ProjectionFreshnessWakeRequestMetric[];
-  workSignalErrors: readonly ProjectionFreshnessWorkSignalErrorMetric[];
 }> {
   const routePaths = event.routePaths.length > 0 ? event.routePaths : ["unmatched"];
   const targetContexts =
@@ -1556,10 +1515,6 @@ export function projectionFreshnessAuditMetricRecords(event: ProjectionFreshness
       ? "present_valid"
       : "present_invalid"
     : "missing";
-  const workSignalAttributes = {
-    outcome: boundedMetricLabel(event.outcome),
-    wait_mode: boundedMetricLabel(event.waitMode),
-  };
 
   return {
     evaluations: routePaths.flatMap((routePath) =>
@@ -1602,11 +1557,6 @@ export function projectionFreshnessAuditMetricRecords(event: ProjectionFreshness
         },
       })),
     ),
-    wakeRequests:
-      event.wakeRequestCount > 0
-        ? [{ wakeRequestCount: event.wakeRequestCount, attributes: workSignalAttributes }]
-        : [],
-    workSignalErrors: event.workSignalError === "present" ? [{ attributes: workSignalAttributes }] : [],
   };
 }
 
@@ -1620,58 +1570,6 @@ export function recordProjectionFreshnessAudit(event: ProjectionFreshnessAuditSi
     projectionFreshnessPendingCounter.add(1, pending.attributes);
     projectionFreshnessPendingLag.record(pending.globalPositionLag, pending.attributes);
   }
-  for (const wakeRequest of records.wakeRequests) {
-    projectionFreshnessWakeRequestCounter.add(wakeRequest.wakeRequestCount, wakeRequest.attributes);
-  }
-  for (const workSignalError of records.workSignalErrors) {
-    projectionFreshnessWorkSignalErrorCounter.add(1, workSignalError.attributes);
-  }
-}
-
-export function projectionInlineApplyOutcomeMetricRecord(
-  event: ProjectionInlineApplyOutcomeSignal,
-): ProjectionInlineApplyOutcomeMetric {
-  return {
-    attributes: {
-      outcome: boundedMetricLabel(event.outcome),
-      reason: boundedMetricLabel(event.reason),
-      source_context: boundedMetricLabel(event.sourceContextName),
-      target_context: boundedMetricLabel(event.targetContextName),
-      projection: boundedMetricLabel(event.projectionName),
-      subscription: boundedMetricLabel(event.subscriptionName),
-    },
-    durationMs: Number.isFinite(event.durationMs) ? Math.max(0, Math.round(event.durationMs)) : 0,
-  };
-}
-
-export function recordProjectionInlineApplyOutcome(event: ProjectionInlineApplyOutcomeSignal): void {
-  const record = projectionInlineApplyOutcomeMetricRecord(event);
-  projectionInlineApplyOutcomeCounter.add(1, record.attributes);
-  projectionInlineApplyDuration.record(record.durationMs, record.attributes);
-}
-
-export function projectionFreshnessWakeEnqueueMetricRecord(
-  event: ProjectionFreshnessWakeEnqueueSignal,
-): ProjectionFreshnessWakeEnqueueMetric {
-  return {
-    durationMs: Math.max(0, Math.round(event.durationMs)),
-    attributes: {
-      outcome: boundedMetricLabel(event.outcome),
-      priority_lane: boundedMetricLabel(event.priorityLane),
-      source_context: boundedMetricLabel(event.sourceContextName),
-      target_context: boundedMetricLabel(event.targetContextName),
-      projection: boundedMetricLabel(event.projectionName),
-      mount_path: boundedRouteTemplateLabel(event.mountPath),
-      route_path: boundedRouteTemplateLabel(event.routePath),
-      request_count: Math.max(0, Math.floor(event.requestCount)),
-      enqueued_count: Math.max(0, Math.floor(event.enqueuedCount)),
-    },
-  };
-}
-
-export function recordProjectionFreshnessWakeEnqueue(event: ProjectionFreshnessWakeEnqueueSignal): void {
-  const record = projectionFreshnessWakeEnqueueMetricRecord(event);
-  projectionFreshnessWakeEnqueueDuration.record(record.durationMs, record.attributes);
 }
 
 export function recordProjectionWakeNotificationEmitted(event: ProjectionWakeNotificationEmittedSignal): void {
@@ -1683,6 +1581,14 @@ export function recordProjectionWakeNotificationEmitted(event: ProjectionWakeNot
   projectionWakeNotificationPayloadBytes.record(event.payloadBytes, {
     source_context: sourceContext,
   });
+}
+
+/**
+ * How long an event of a group that the native host's schedule runs took to the end of the turn that
+ * applied it, by how the group came to that turn: a `stored` wake, or the host `told` of the event.
+ */
+export function recordProjectionEventToTurn(turn: Readonly<{ wake: "stored" | "told"; durationMs: number }>): void {
+  if (Number.isFinite(turn.durationMs)) projectionEventToTurn.record(Math.max(0, turn.durationMs), { wake: turn.wake });
 }
 
 export function recordProjectionWakeRelayCatchUp(event: ProjectionWakeRelayCatchUpSignal): void {

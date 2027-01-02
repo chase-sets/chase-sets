@@ -319,7 +319,7 @@ pub fn unknown(
     })
 }
 
-fn is_plain(text: &str, more: &[u8]) -> bool {
+pub fn is_plain(text: &str, more: &[u8]) -> bool {
     let is_known = |one: u8| one.is_ascii_alphanumeric() || more.contains(&one);
     text.bytes().all(is_known)
 }
@@ -344,9 +344,12 @@ fn is_acceptance_name(name: &str) -> bool {
     is_name(name) || is_of_a_sale
 }
 
+/// What an id can have besides letters and digits.
+pub const OF_AN_ID: &[u8] = b"_:.,=|%-";
+
 /// `normalizeId`: whether something can be stored under this id.
 pub fn is_id(id: &str) -> bool {
-    (1..=1024).contains(&id.len()) && is_plain(id, b"_:.,=|%-")
+    (1..=1024).contains(&id.len()) && is_plain(id, OF_AN_ID)
 }
 
 impl Kind {

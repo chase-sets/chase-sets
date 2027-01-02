@@ -13,7 +13,7 @@ export const defaultWalletFundingAccountLimits: WalletFundingAccountLimits = {
   newAccountDays: 30,
   newAccountMaximumAmount: "100.00",
   newAccountRollingThirtyDayMaximumAmount: "200.00",
-  spendWaitHours: { card: { newAccount: 72, established: 0 } },
+  spendWaitHours: { card: { newAccount: 72, established: 0 }, "bank-account": { newAccount: 72, established: 0 } },
 };
 
 const INVALID = "funding_account_limits_invalid";
@@ -65,7 +65,7 @@ export function decodeWalletFundingAccountLimits(value: JsonValue): WalletFundin
       document.newAccountRollingThirtyDayMaximumAmount,
       defaults.newAccountRollingThirtyDayMaximumAmount,
     ),
-    spendWaitHours: { card: wait("card") },
+    spendWaitHours: { card: wait("card"), "bank-account": wait("bank-account") },
   };
   fundingRule(
     compareMoney(limits.newAccountMaximumAmount, limits.newAccountRollingThirtyDayMaximumAmount) <= 0,
@@ -78,7 +78,7 @@ export const walletFundingAccountLimitsPolicy = definePolicy({
   policyKey: "payments.wallet-funding-account-limits",
   contextName: "payments",
   schemaSummary:
-    "payments.wallet-funding-account-limits/v1: maximumBalanceAmount, newAccountMaximumAmount and newAccountRollingThirtyDayMaximumAmount: positive decimals; newAccountDays: 0-365; spendWaitHours.card.newAccount and .established: 0-720; absent members take their defaults",
+    "payments.wallet-funding-account-limits/v1: maximumBalanceAmount, newAccountMaximumAmount and newAccountRollingThirtyDayMaximumAmount: positive decimals; newAccountDays: 0-365; spendWaitHours per card and bank-account: newAccount and established 0-720; absent members take their defaults",
   defaultValue: defaultWalletFundingAccountLimits,
   decodeValue: decodeWalletFundingAccountLimits,
 });

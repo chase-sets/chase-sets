@@ -1,7 +1,9 @@
 //! Which requests this process answers itself. The relay sends every other request to the
 //! TypeScript API, so an unlisted method or path always reaches the server that knows it.
 
+use crate::unported;
 use chase_sets_api_mounts::{Context, Mount, Relayed, Rule, coerce};
+use chase_sets_event_store::room::Sizes;
 use corten::http::{HeaderMap, Method};
 use std::fmt;
 
@@ -10,6 +12,53 @@ use std::fmt;
 pub struct Owned {
     pub mount: &'static Mount,
     pub rule: &'static Rule,
+}
+
+/// Why the TypeScript API answers a request.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Why {
+    /// Its path could be read in two ways.
+    UnclearPath,
+    /// No context of this build has a rule for it.
+    NoRule,
+    /// Its context is not enabled.
+    NotEnabled,
+    /// The configuration names the route, or all writes of its context.
+    Excepted,
+    /// Another setting, or the lack of one, leaves the route there.
+    Setting,
+    /// The context answers the route, but not what this request asks of it.
+    Asked,
+    /// The handler left it there.
+    Handler,
+    /// It needs more memory than one request may have here.
+    NoRoom,
+}
+
+impl Why {
+    /// As metrics and the log name it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::UnclearPath => "unclear-path",
+            Self::NoRule => "no-rule",
+            Self::NotEnabled => "not-enabled",
+            Self::Excepted => "excepted",
+            Self::Setting => "setting",
+            Self::Asked => "asked",
+            Self::Handler => "handler",
+            Self::NoRoom => "no-room",
+        }
+    }
+}
+
+/// A request that is left to the TypeScript API.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Left {
+    /// The route as this build lists it. None where it lists none, and never the path that was asked for.
+    pub route: Option<&'static str>,
+    /// Without a route, what the path begins with, if a route that is listed begins like it.
+    pub area: Option<&'static str>,
+    pub why: Why,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -37,15 +86,22 @@ impl fmt::Display for OwnershipRefused {
 #[derive(Debug, Default)]
 pub struct Ownership {
     contexts: Vec<&'static Context>,
+    /// The contexts of this build that are not enabled.
+    others: Vec<&'static Context>,
     routes: Vec<Route>,
     relayed: Vec<&'static Relayed>,
+    /// Those of them that only a missing setting leaves there.
+    unset: Vec<&'static Relayed>,
+    /// What the answers of this host may hold.
+    sizes: Sizes,
 }
 
 /// A route handed back stays known, so that a broader one of its context does not answer for it.
 #[derive(Debug)]
 struct Route {
     owned: Owned,
-    handed_back: bool,
+    /// Why it was handed back.
+    handed_back: Option<Why>,
 }
 
 /// After the name of a context: all of its writes, those it gains later too.
@@ -80,9 +136,15 @@ impl Ownership {
             owned.contexts.push(context);
             owned.routes.extend(mount.rules.iter().map(|rule| Route {
                 owned: Owned { mount, rule },
-                handed_back: false,
+                handed_back: None,
             }));
         }
+        let is_enabled = |context: &&&'static Context| {
+            let mut enabled = owned.contexts.iter();
+            enabled.any(|one| one.mount.name == context.mount.name)
+        };
+        let others = known.iter().filter(|context| !is_enabled(context));
+        owned.others = others.copied().collect();
         // One context relays the routes of another, but only until that one answers them itself.
         for mount in owned.contexts.iter().map(|context| context.mount) {
             let answered = |one: &&Relayed| {
@@ -103,12 +165,12 @@ impl Ownership {
             let (method, path) = route.split_once(' ').ok_or_else(unknown)?;
             let named = |route: &&mut Route| {
                 let rule = route.owned.rule;
-                !route.handed_back
+                route.handed_back.is_none()
                     && rule.method.as_str() == method
                     && rule.path == path.trim_start()
             };
             let route = owned.routes.iter_mut().find(named).ok_or_else(unknown)?;
-            route.handed_back = true;
+            route.handed_back = Some(Why::Excepted);
         }
         let mut named = Vec::new();
         for name in listed(except).filter_map(|entry| entry.strip_suffix(WRITES)) {
@@ -121,7 +183,9 @@ impl Ownership {
             named.push(name);
             for route in &mut owned.routes {
                 let Owned { mount, rule } = route.owned;
-                route.handed_back |= mount.name == name && rule.method != Method::GET;
+                if mount.name == name && rule.method != Method::GET {
+                    route.handed_back = Some(Why::Excepted);
+                }
             }
         }
         Ok(owned)
@@ -132,10 +196,12 @@ impl Ownership {
     pub fn hand_back(&mut self, method: &Method, path: &str) -> bool {
         let named = |route: &&mut Route| {
             let rule = route.owned.rule;
-            !route.handed_back && rule.method == *method && rule.path == path
+            route.handed_back.is_none() && rule.method == *method && rule.path == path
         };
         let route = self.routes.iter_mut().find(named);
-        route.map(|route| route.handed_back = true).is_some()
+        route
+            .map(|route| route.handed_back = Some(Why::Setting))
+            .is_some()
     }
 
     /// Answers here what a context relays only for want of a setting.
@@ -143,12 +209,22 @@ impl Ownership {
         self.relayed.retain(|one| *one != taken);
     }
 
+    /// Tells what a context relays only for want of a setting as that, and not as what the request asked.
+    pub fn lacks_setting(&mut self, relayed: &'static Relayed) {
+        self.unset.push(relayed);
+    }
+
+    /// Takes as large bodies as there is room for.
+    pub fn has_room(&mut self, sizes: Sizes) {
+        self.sizes = sizes;
+    }
+
     /// Whether any change of this context is made here. A route that is not a `GET` counts as one, as in
     /// `<context>:writes`.
     pub fn makes_changes(&self, context: &str) -> bool {
         self.routes.iter().any(|route| {
             let Owned { mount, rule } = route.owned;
-            !route.handed_back && mount.name == context && rule.method != Method::GET
+            route.handed_back.is_none() && mount.name == context && rule.method != Method::GET
         })
     }
 
@@ -170,14 +246,15 @@ impl Ownership {
                 one.asked.is_none() && one.method == rule.method && one.path == rule.path
             })
         };
-        let kept = self.routes.iter().filter(|route| !route.handed_back);
+        let kept = self
+            .routes
+            .iter()
+            .filter(|route| route.handed_back.is_none());
         kept.map(|route| route.owned.rule)
             .filter(move |rule| !left(rule))
     }
 
-    /// The route of a request this process answers. `HEAD` is a `GET` whose body is dropped, as in
-    /// the TypeScript API. A path the two could read differently has none: the TypeScript API
-    /// decides what it means.
+    /// The route of a request this process answers.
     pub fn route(
         &self,
         method: &Method,
@@ -185,40 +262,103 @@ impl Ownership {
         query: Option<&str>,
         headers: &HeaderMap,
     ) -> Option<Owned> {
-        let segments = path.strip_prefix('/')?;
-        if !segments.split('/').all(is_plain) {
-            return None;
+        self.decide(method, path, query, headers).ok()
+    }
+
+    /// The route of a request this process answers, or why it does not. `HEAD` is a `GET` whose body is
+    /// dropped, as in the TypeScript API. A path the two could read differently has no route: the
+    /// TypeScript API decides what it means.
+    pub fn decide(
+        &self,
+        method: &Method,
+        path: &str,
+        query: Option<&str>,
+        headers: &HeaderMap,
+    ) -> Result<Owned, Left> {
+        let segments = path.strip_prefix('/').map(|rest| rest.split('/'));
+        if !segments.is_some_and(|mut segments| segments.all(is_plain)) {
+            return Err(Left {
+                route: None,
+                area: None,
+                why: Why::UnclearPath,
+            });
         }
         // What a context relays of `HEAD` alone it answers when it is a `GET`.
-        let is_head_relayed = |one: &&Relayed| {
+        let head = self.relayed.iter().find(|one| {
             one.method == *method && *method == Method::HEAD && matches(one.path, path)
-        };
-        if self.relayed.iter().any(is_head_relayed) {
-            return None;
+        });
+        if let Some(one) = head {
+            return Err(Left {
+                route: Some(one.path),
+                area: None,
+                why: Why::Asked,
+            });
         }
         let method = if method == Method::HEAD {
             &Method::GET
         } else {
             method
         };
-        if self.relayed.iter().any(|one| {
+        let relayed = self.relayed.iter().filter(|one| {
             one.method == *method
                 && matches(one.path, path)
-                && one.asked.is_none_or(|asked| asked.by(query, headers))
-        }) {
-            return None;
+                && one
+                    .asked
+                    .is_none_or(|asked| asked.by(query, headers, self.sizes))
+        });
+        let mut left_for = None;
+        for one in relayed {
+            if one.asked.is_none() {
+                return Err(self.elsewhere(method, path));
+            }
+            let is_unset = self.unset.contains(one);
+            left_for = Some(if is_unset { Why::Setting } else { Why::Asked });
         }
         let serves = |route: &&Route| {
             let rule = route.owned.rule;
             rule.method == *method && matches(rule.path, path)
         };
         // A fixed segment is more specific than a parameter at the same place.
-        let route = self
-            .routes
-            .iter()
-            .filter(serves)
-            .min_by_key(|route| parameters(route.owned.rule.path))?;
-        (!route.handed_back).then_some(route.owned)
+        let route = self.routes.iter().filter(serves);
+        let route = route.min_by_key(|route| parameters(route.owned.rule.path));
+        let Some(Route { owned, handed_back }) = route else {
+            return Err(self.elsewhere(method, path));
+        };
+        match handed_back.or(left_for) {
+            None => Ok(*owned),
+            Some(why) => Err(Left {
+                route: Some(owned.rule.path),
+                area: None,
+                why,
+            }),
+        }
+    }
+
+    /// A request no enabled context answers: whether another one of this build would. What a context lists as
+    /// relayed is known without having a rule.
+    fn elsewhere(&self, method: &Method, path: &str) -> Left {
+        let others = self.others.iter().map(|context| context.mount);
+        let rules = others.flat_map(|mount| mount.rules);
+        let rules = rules.map(|rule| (&rule.method, rule.path, Why::NotEnabled));
+        let all = self.others.iter().chain(&self.contexts);
+        let listed = all.flat_map(|context| context.mount.relayed);
+        let listed = listed.filter(|one| one.asked.is_none());
+        let listed = listed.map(|one| (&one.method, one.path, Why::NoRule));
+        let known = rules
+            .chain(listed)
+            .filter(|(of, template, _)| *of == method && matches(template, path))
+            .min_by_key(|(_, template, _)| parameters(template));
+        let route = known.map(|(_, template, _)| template);
+        let route = route.or_else(|| unported::route_of(method, path));
+        let area = || {
+            let all = [self.contexts.as_slice(), self.others.as_slice()];
+            all.iter().find_map(|of| unported::area_of(path, of))
+        };
+        Left {
+            route,
+            area: if route.is_none() { area() } else { None },
+            why: known.map_or(Why::NoRule, |(_, _, why)| why),
+        }
     }
 }
 
@@ -243,14 +383,14 @@ fn parameter(segment: &str) -> bool {
     segment.starts_with('{')
 }
 
-fn parameters(template: &str) -> usize {
+pub(crate) fn parameters(template: &str) -> usize {
     template
         .split('/')
         .filter(|segment| parameter(segment))
         .count()
 }
 
-fn matches(template: &str, path: &str) -> bool {
+pub(crate) fn matches(template: &str, path: &str) -> bool {
     let (mut wanted, mut given) = (template.split('/'), path.split('/'));
     loop {
         match (wanted.next(), given.next()) {
@@ -546,6 +686,96 @@ mod tests {
                 "{given} {headers:?}"
             );
         }
+    }
+
+    #[test]
+    fn what_is_left_says_which_route_it_is_and_why() {
+        let except = "GET /api/lists/recent, lists:writes";
+        let mut ownership = Ownership::new(&[&LISTS, &OTHER], "lists", except).unwrap();
+        assert!(ownership.hand_back(&Method::GET, "/api/lists"));
+        let (one, lines) = ("/api/lists/{listId}", "/api/lists/{listId}/lines");
+        for (method, asked, route, why) in [
+            (Method::GET, "/api/lists/", None, Why::UnclearPath),
+            (Method::GET, "api/lists", None, Why::UnclearPath),
+            (Method::GET, "/api/orders/ord_1", None, Why::NoRule),
+            // Only the beginning of this one is known.
+            (Method::PUT, "/api/lists/svl_1", None, Why::NoRule),
+            (
+                Method::POST,
+                "/api/other",
+                Some("/api/other"),
+                Why::NotEnabled,
+            ),
+            (Method::GET, "/api/lists", Some("/api/lists"), Why::Setting),
+            (Method::HEAD, "/api/lists", Some("/api/lists"), Why::Setting),
+            (
+                Method::GET,
+                "/api/lists/svl_1?live=1",
+                Some(one),
+                Why::Asked,
+            ),
+            // What another context of this build would answer, and what none would.
+            (
+                Method::GET,
+                "/api/lists/forecast",
+                Some("/api/lists/forecast"),
+                Why::NotEnabled,
+            ),
+            (
+                Method::DELETE,
+                "/api/lists/recent/lines/7",
+                Some("/api/lists/recent/lines/{lineId}"),
+                Why::NoRule,
+            ),
+            // Configuration comes before what the request asks: this one has no `x-key`.
+            (
+                Method::POST,
+                "/api/lists/svl_1/lines",
+                Some(lines),
+                Why::Excepted,
+            ),
+            (
+                Method::GET,
+                "/api/lists/recent",
+                Some("/api/lists/recent"),
+                Why::Excepted,
+            ),
+        ] {
+            let (path, query) = asked
+                .split_once('?')
+                .map_or((asked, None), |(path, query)| (path, Some(query)));
+            let left = ownership.decide(&method, path, query, &HeaderMap::new());
+            let area = (route.is_none() && asked == "/api/lists/svl_1").then_some("/api/lists");
+            assert_eq!(
+                left.unwrap_err(),
+                Left { route, area, why },
+                "{method} {asked}"
+            );
+        }
+        // A setting would have it answered here.
+        let mut ownership = Ownership::new(&[&LISTS], "lists", "").unwrap();
+        ownership.lacks_setting(&LISTS.mount.relayed[1]);
+        let left = ownership.decide(
+            &Method::GET,
+            "/api/lists/svl_1",
+            Some("live=1"),
+            &HeaderMap::new(),
+        );
+        let (route, why) = (Some(one), Why::Setting);
+        let area = None;
+        assert_eq!(left.unwrap_err(), Left { route, area, why });
+        // Nothing is enabled, so everything this build has is known to be left.
+        let relay = Ownership::new(&[&LISTS, &OTHER], "", "").unwrap();
+        let left = relay.decide(&Method::GET, "/api/lists/svl_1", None, &HeaderMap::new());
+        let why = Why::NotEnabled;
+        assert_eq!(
+            left.unwrap_err(),
+            Left {
+                route: Some(one),
+                area,
+                why
+            }
+        );
     }
 
     /// An entry that no rule would answer for says nothing, so it is a mistake.

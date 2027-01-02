@@ -11,13 +11,14 @@ use crate::{
     choosing, claiming, companies, current,
     destinations::Site,
     guests::{self, Guests, Token},
-    invitations::{self, Invitations},
+    invitations::{self, After, Invitations},
     links::Links,
     member,
     passkey_making::{self, Adding, Sent},
     passkey_removal, passkey_sign_in, passkeys,
     password_change::{self, Asker, PasswordChange},
     passwords::{self, SignIn},
+    persona::{self, Personas},
     phone_codes::PhoneCodes,
     providers::{self, Providers},
     reached::With,
@@ -46,10 +47,10 @@ use std::{
 
 pub const CURRENT: &str = "/api/auth/session";
 pub const CURRENT_STAFF: &str = "/api/auth/admin/session";
-const SESSIONS: &str = "/api/auth/sessions";
-const SESSION: &str = "/api/auth/sessions/{id}";
-const REVOKE: &str = "/api/auth/sessions/{id}/revoke";
-const SWITCH: &str = "/api/auth/sessions/{id}/switch-account";
+pub const SESSIONS: &str = "/api/auth/sessions";
+pub const SESSION: &str = "/api/auth/sessions/{id}";
+pub const REVOKE: &str = "/api/auth/sessions/{id}/revoke";
+pub const SWITCH: &str = "/api/auth/sessions/{id}/switch-account";
 pub const SIGN_OUT: &str = "/api/auth/sign-out";
 pub const PASSWORD_SIGN_IN: &str = "/api/auth/password-sign-in";
 pub const CHOICES: &str = "/api/auth/account-selection/resolve";
@@ -91,7 +92,7 @@ pub const CONSENT: &str = "/api/auth/registration-consent";
 /// More than any page sends to sign somebody in. What a passkey signed is a few kilobytes.
 const MOST_PROOF: usize = 64 * 1024;
 /// Where Auth looks for the grants of agents.
-const IDENTITY: &str = "identity";
+pub const IDENTITY: &str = "identity";
 /// What says who somebody is.
 const WHO: Waits = Waits::On(&[
     "auth-session-projection",
@@ -149,6 +150,20 @@ const fn open(path: &'static str, waits: Waits) -> Rule {
             forbidden: None,
         },
         waits,
+    }
+}
+
+/// For whoever brings a secret that is no sign-in. Nobody is looked up by it.
+const fn asked(path: &'static str) -> Rule {
+    Rule {
+        method: Method::POST,
+        path,
+        access: Access::Open,
+        refusals: Refusals {
+            signed_out: None,
+            forbidden: None,
+        },
+        waits: Waits::None,
     }
 }
 
@@ -242,6 +257,7 @@ pub const SETTINGS: &[Setting] = &[
     optional(registering::OLDER_KEYS),
     optional(registering::PROFILE),
     optional(registering::OPENED),
+    optional(persona::VERIFIER),
     optional("CHASE_SETS_RATE_LIMITS_DISABLED"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IDENTIFIER_FAILURES_MAX"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IDENTIFIER_FAILURES_WINDOW_MS"),
@@ -312,6 +328,12 @@ pub const SETTINGS: &[Setting] = &[
     optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_IP_MAX"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_IP_WINDOW_MS"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_IP_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_STAGING_PERSONA_SIGN_IN_ALIAS_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_STAGING_PERSONA_SIGN_IN_ALIAS_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_STAGING_PERSONA_SIGN_IN_ALIAS_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_STAGING_PERSONA_SIGN_IN_IP_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_STAGING_PERSONA_SIGN_IN_IP_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_STAGING_PERSONA_SIGN_IN_IP_DISABLED"),
 ];
 
 const fn projection(name: &'static str, subscriptions: &'static [Subscription]) -> Projection {
@@ -418,6 +440,7 @@ pub static CONTEXT: Context = Context {
             proof(ACCEPT),
             proof(ACCEPTED),
             proof(START),
+            asked(persona::PERSONA),
             guest(CONTACT, Method::GET, Waits::All),
             guest(CONTACT, Method::POST, Waits::None),
             guest(CLAIM, Method::POST, Waits::None),
@@ -466,6 +489,8 @@ struct Routes {
     guests: Guests,
     social: Social,
     sites: Sites,
+    /// Staging's alone.
+    personas: Option<Personas>,
 }
 
 impl Routes {
@@ -492,6 +517,7 @@ impl Routes {
             guests: Guests::new(hosted),
             social: Social::new(hosted),
             sites: Sites::of(hosted),
+            personas: Personas::of(hosted),
         }
     }
 }
@@ -525,13 +551,19 @@ impl Routes {
     ) -> Result<Answer, Failed> {
         match rule.path {
             PROVIDERS => return Ok(self.providers.told()),
-            CONSENT => return self.registering.consent(),
+            CONSENT => return self.registering.consent(&self.identity).await,
             CURRENT => return current::anybody(&self.actors, &call.headers).await,
             CURRENT_STAFF => {
                 let told = current::staff(&self.actors, &call.headers).await;
                 return told.map(unkept);
             }
             SIGN_OUT => return self.sign_out(call, acting).await,
+            persona::PERSONA => {
+                let Some(personas) = &self.personas else {
+                    return Ok(persona::missing());
+                };
+                return personas.sign_in(&self.db, &self.actors, call).await;
+            }
             COMPANY_STAFF | COMPANY_PILOT | COMPANY | COMPANY_BACK => {
                 return answered(self.with_company(rule.path, call, acting).await);
             }
@@ -726,7 +758,7 @@ impl Routes {
         }
         let asked = (&*self.page(&call)?, &*call.address());
         let by = (&self.requests.admission, self.password.lifetimes);
-        let of = (&call.headers, trace);
+        let of = (After::Named(&call.headers), trace);
         let link = self
             .invitations
             .link((&self.db, &identity), by, of, &body, asked);
@@ -1156,7 +1188,8 @@ mod tests {
             // Which providers there are is no secret and in no table, and an owner is no guest.
             // A question after a try that names none is told that nobody knows.
             // Nor does a company that is not set up need the database.
-            let is_told = [PROVIDERS, EXIT, ACCEPTED].contains(&rule.path)
+            // Only staging has the drill's sign-in.
+            let is_told = [PROVIDERS, EXIT, ACCEPTED, persona::PERSONA].contains(&rule.path)
                 || [COMPANY_STAFF, COMPANY_PILOT, COMPANY, COMPANY_BACK].contains(&rule.path);
             // Nothing says that these come from a page of ours, or from one of our own servers.
             let ways = [PASSWORD, CONFIRM, REMOVE];

@@ -8,7 +8,7 @@ use chase_sets_projection_runner::js;
 use serde_json::Value;
 
 /// `CatalogProviderScope`, as far as discovery asks for it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProviderScope {
     Language,
     ProductLine,
@@ -111,6 +111,31 @@ impl Observation {
         observation
     }
 
+    /// An option without a picture whose texts stay as they came, through
+    /// `normalizeProviderScopeObservationKeys`.
+    pub fn exactly(
+        target: &Target,
+        (external_id, label): (&str, &str),
+        parent: &str,
+        metadata: Value,
+    ) -> Self {
+        let mut observation = Self {
+            provider_key: text::key(&target.provider_key),
+            unit_key: text::key(&target.unit_key),
+            kind: target.scope.kind(target.domain),
+            query_kind: text::key(&target.query_kind),
+            language_code: text::key(target.language_code),
+            external_id: external_id.to_owned(),
+            label: label.to_owned(),
+            parents: vec![parent.to_owned()],
+            image_url: None,
+            metadata,
+            hash: String::new(),
+        };
+        observation.hash = observation.hashed();
+        observation
+    }
+
     fn hashed(&self) -> String {
         let mut metadata = self.metadata.clone();
         if let Value::Object(members) = &mut metadata {
@@ -170,6 +195,14 @@ impl Observation {
         ]
         .into_iter()
         .find_map(|name| self.text(name).and_then(text::date))
+    }
+
+    /// Whether the provider's id is only a name of the option.
+    pub fn is_known_by_name(&self) -> bool {
+        let id = text::match_key(&self.external_id);
+        let names = ["cleanSetName", "setName"].map(|name| self.text(name));
+        let mut names = names.into_iter().flatten().chain([self.label.as_str()]);
+        names.any(|name| text::match_key(name) == id)
     }
 
     fn text(&self, name: &str) -> Option<&str> {

@@ -149,9 +149,12 @@ const BY_PRODUCT: &str = r#"SELECT
   NULL::text AS "evidenceVersion"
 FROM jsonb_to_recordset($1::jsonb)
   AS requested("providerKey" text, sku text, "catalogItemId" text, "productId" text)
-JOIN catalog_resolved_product_measures AS product
-  ON product.product_id = requested."productId"
-  AND product.catalog_item_id = requested."catalogItemId"
+JOIN catalog_item_product_measures AS kept
+  ON kept.catalog_item_id = requested."catalogItemId"
+  AND kept.products->requested."productId" IS NOT NULL
+CROSS JOIN LATERAL (
+  SELECT kept.catalog_item_id, kept.products->requested."productId"->1 AS selected_options
+) AS product
 JOIN catalog_items AS item ON item.catalog_item_id = product.catalog_item_id
 LEFT JOIN LATERAL (
   SELECT string_agg(opt.label, ' ' ORDER BY selection.position) AS label
@@ -182,10 +185,13 @@ JOIN catalog_external_product_references AS ref
   ON ref.provider_key = requested."providerKey"
   AND ref.external_key = 'sku:' || requested.sku
   AND ref.catalog_item_id = requested."catalogItemId"
-JOIN catalog_resolved_product_measures AS product
-  ON product.product_id = requested."productId"
-  AND product.catalog_item_id = ref.catalog_item_id
-  AND product.selected_options @> ref.selected_options
+JOIN catalog_item_product_measures AS kept
+  ON kept.catalog_item_id = ref.catalog_item_id
+  AND kept.products->requested."productId" IS NOT NULL
+JOIN LATERAL (
+  SELECT kept.catalog_item_id, kept.products->requested."productId"->1 AS selected_options
+) AS product
+  ON product.selected_options @> ref.selected_options
   AND ref.selected_options @> product.selected_options
 JOIN catalog_items AS item ON item.catalog_item_id = product.catalog_item_id
 CROSS JOIN LATERAL jsonb_array_elements(product.selected_options) AS selection

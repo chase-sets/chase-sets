@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import type { PgPoolClient } from "@chase-sets/event-core-postgres";
 import { atOnce, type Bench } from "./bench";
 import { accounts, id, insert, refusal, type CallerName } from "./callers";
@@ -15,36 +16,41 @@ import { card, item, type Row } from "./inventory-words";
 type Body = Readonly<Record<string, unknown>>;
 type Sent = Readonly<{ caller?: CallerName }>;
 
-const tables = {
+export const tables = {
   links: "inventory_channel_sku_links",
   statements: "inventory_channel_sku_form_assertions",
   looks: "inventory_channel_sku_review_looks",
   fences: "inventory_channel_sku_fences",
 } as const;
-const then = "2026-12-20T10:00:00.000Z";
+export const then = "2026-12-20T10:00:00.000Z";
 
-const post = ({ at }: Bench, path: string, body: unknown, { caller = "owner" }: Sent = {}) =>
+export const post = ({ at }: Bench, path: string, body: unknown, { caller = "owner" }: Sent = {}) =>
   at(`${skus}/tcgplayer/${path}`, caller, { method: "POST", body });
 /** The one answer about the form of every listing. */
 const say = (bench: Bench, assertion: unknown, revision: unknown = 0, look?: unknown, sent?: Sent) =>
   post(bench, "form", { assertion, revision, look }, sent);
-const answer = (bench: Bench, sku: number | string, optionId: unknown, revision: unknown = 1, sent?: Sent) =>
+export const answer = (bench: Bench, sku: number | string, optionId: unknown, revision: unknown = 1, sent?: Sent) =>
   post(bench, `${sku}/answer`, { optionId, revision }, sent);
-const setAside = (bench: Bench, sku: number | string, ignored: unknown = true, revision: unknown = 1, sent?: Sent) =>
-  post(bench, `${sku}/ignore`, { ignored, revision }, sent);
+export const setAside = (
+  bench: Bench,
+  sku: number | string,
+  ignored: unknown = true,
+  revision: unknown = 1,
+  sent?: Sent,
+) => post(bench, `${sku}/ignore`, { ignored, revision }, sent);
 /** A page of the listings that wait for that one answer. */
 const look = ({ at }: Bench, query = "", caller: CallerName = "owner") =>
   at(skuItems(`group=awaiting-form${query}`), caller);
 
 type Guard = readonly Readonly<{ dimensionId: string; optionIds: readonly string[] }>[];
-const dimension = (name: string, codes: readonly string[], appliesWhen: Guard = []) => ({
+export const dimension = (name: string, codes: readonly string[], appliesWhen: Guard = []) => ({
   dimensionId: name.toLowerCase(),
   dimensionName: name,
   required: true,
   appliesWhen,
   allowedOptions: codes.map((code) => ({ optionId: code, code, label: `Of ${code}` })),
 });
-const schema = (...dimensions: readonly ReturnType<typeof dimension>[]) => ({
+export const schema = (...dimensions: readonly ReturnType<typeof dimension>[]) => ({
   canonicalDimensionOrder: dimensions.map(({ dimensionId }) => ({ dimensionId })),
   dimensions,
 });
@@ -61,7 +67,18 @@ const several = schema(
 );
 
 /** Cards, by what is asked about them. */
-const cards = { proven: 901, printed: 902, unproven: 903, stocked: 904, draft: 905, referred: 906, foil: 907 } as const;
+const cards = {
+  proven: 901,
+  printed: 902,
+  unproven: 903,
+  stocked: 904,
+  draft: 905,
+  referred: 906,
+  foil: 907,
+  single: 908,
+} as const;
+/** The number on a card that was printed in its first edition only. */
+const single = "MP18-EN131";
 const proof = "Premium Parallel Set - Poke Ball";
 const cardRow = (n: number, change: Row = {}): Row => ({
   catalog_item_id: card(n),
@@ -82,6 +99,11 @@ const cardRows: readonly Row[] = [
   cardRow(cards.draft, { status: "draft" }),
   cardRow(cards.referred, { product_schema: several, card_variant: null }),
   cardRow(cards.foil),
+  cardRow(cards.single, {
+    card_variant: null,
+    card_number: single,
+    blueprint_id: catalogSeedIds.blueprints.yugiohCardPrint,
+  }),
 ];
 
 const prepared = new WeakSet<Bench>();
@@ -131,7 +153,7 @@ async function prepare(bench: Bench) {
 }
 
 /** A listing whose seller is asked what form its card has. */
-const listing = (sku: number, of: number, change: Row = {}): Row => ({
+export const listing = (sku: number, of: number, change: Row = {}): Row => ({
   account_id: accounts.owner,
   provider_key: "tcgplayer",
   sku_id: String(sku),
@@ -163,12 +185,12 @@ const listing = (sku: number, of: number, change: Row = {}): Row => ({
   updated_at: then,
   ...change,
 });
-const asked = (dimension_id: string, options: readonly string[], reason: string): Row => ({
+export const asked = (dimension_id: string, options: readonly string[], reason: string): Row => ({
   dimension_id,
   question_options: JSON.stringify(options),
   reason,
 });
-const printing = "channel-sku:printing";
+export const printing = "channel-sku:printing";
 const confirm = asked(printing, ["printing:holofoil"], "choose-printing");
 const rawOf = (of: number) => ({
   productId: `${card(of)}::form:raw|condition:near-mint|grade:-`,
@@ -177,16 +199,25 @@ const rawOf = (of: number) => ({
     { dimensionId: "condition", optionId: "near-mint" },
   ],
 });
+/** One of the card that was printed in one edition, with this printing and this number on it. */
+const edition = (sku: number, named: string, number = single, change: Row = {}): Row => {
+  const row = listing(sku, cards.single, change);
+  return {
+    ...row,
+    listing: { ...(row.listing as Body), number },
+    facts: { ...(row.facts as Body), printing: named },
+  };
+};
 /** One that waits for the answer about all of them, with the product it is if it is raw. */
 const waits = (sku: number, of: number, change: Row = {}): Row =>
   listing(sku, of, { reason: "confirm-raw-listings", raw_candidate: rawOf(of), ...change });
 
-const everywhere = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
+export const everywhere = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
   for (const side of sides) await databases.on(side, "inventory").query(sql, [...values]);
 };
 
 /** The owner has these listings, and has said nothing or this of them. */
-async function has(bench: Bench, rows: readonly Row[], assertion: string | null = null) {
+export async function has(bench: Bench, rows: readonly Row[], assertion: string | null = null) {
   await prepare(bench);
   for (const table of [tables.links, tables.statements, tables.looks, tables.fences])
     await everywhere(bench, `DELETE FROM ${table} WHERE account_id = $1`, [accounts.owner]);
@@ -206,7 +237,7 @@ async function has(bench: Bench, rows: readonly Row[], assertion: string | null 
 }
 
 /** Both sides keep the same, and the native one these listings. */
-async function stands(bench: Bench, name: string, right: Readonly<Record<number, string>>) {
+export async function stands(bench: Bench, name: string, right: Readonly<Record<number, string>>) {
   const { compare, databases } = bench;
   for (const [what, table] of Object.entries(tables))
     await compare.rows(
@@ -226,10 +257,10 @@ async function stands(bench: Bench, name: string, right: Readonly<Record<number,
     compare.note(`${name}: listing ${sku}`, is[sku] === wanted ? null : `is ${is[sku]}, not ${wanted}`);
 }
 
-const refusedAs = (code: string, reason?: string) =>
+export const refusedAs = (code: string, reason?: string) =>
   JSON.stringify({ error: { code }, ...(reason === undefined ? {} : { reason }) });
-const misread = refusedAs("channel_sku_refused");
-const invalid = refusedAs("channel_sku_refused", "invalid");
+export const misread = refusedAs("channel_sku_refused");
+export const invalid = refusedAs("channel_sku_refused", "invalid");
 const changed = refusedAs("channel_sku_refused", "changed");
 const notAsked = refusedAs("channel_sku_refused", "not-asked");
 const notAllowed = refusedAs("channel_sku_refused", "option-not-allowed");
@@ -332,7 +363,14 @@ export async function callers(bench: Bench) {
 
 /** Answers the same on both sides, which then have the listing like this. Another door is asked the next time. */
 let door: Door = "back";
-async function answers(bench: Bench, name: string, sku: number, option: string, revision: number, state: string) {
+export async function answers(
+  bench: Bench,
+  name: string,
+  sku: number,
+  option: string,
+  revision: number,
+  state: string,
+) {
   door = door === "front" ? "back" : "front";
   const told = await bench.compare.same(name, 200, answer(bench, sku, option, revision), { door });
   says(bench, name, told, `"state":"${state}","revision":${revision + 1}`);
@@ -391,6 +429,33 @@ export async function answered(bench: Bench) {
     7209: isRaw,
     7210: "matched condition:near-mint|printing:holofoil|edition:first",
     7211: `${isRaw} ignored`,
+  });
+
+  // The seller may say another edition than the only one a card was printed in.
+  await has(bench, [edition(7234, "Unlimited", single, asked(printing, ["printing:unlimited"], "choose-printing"))]);
+  await answers(bench, "another edition than its only one", 7234, "printing:unlimited", 1, "needs-you");
+  await stands(bench, "another edition than its only one", { 7234: "needs-you confirm-raw-listings form" });
+
+  // A card that was printed in one edition settles the printing of a listing of that edition.
+  await has(bench, [
+    edition(7231, "1st Edition"),
+    edition(7232, "Unlimited"),
+    edition(7233, "1st Edition", "MP18-131"),
+    edition(7235, "1st Edition", single, { reason: "confirm-raw-listings" }),
+    edition(7236, "Unlimited", single, { reason: "confirm-raw-listings" }),
+  ]);
+  await answers(bench, "that a card of one edition is raw", 7231, "raw", 1, "matched");
+  await answers(bench, "that one of another edition is raw", 7232, "raw", 1, "needs-you");
+  await answers(bench, "that one with another number is raw", 7233, "raw", 1, "needs-you");
+  await answers(bench, "that a card of one edition that waits is raw", 7235, "raw", 1, "matched");
+  await answers(bench, "that one of another edition that waits is raw", 7236, "raw", 1, "needs-you");
+  const askedPrinting = `needs-you choose-printing ${printing}`;
+  await stands(bench, "what was answered of a card of one edition", {
+    7231: isRaw,
+    7232: askedPrinting,
+    7233: askedPrinting,
+    7235: isRaw,
+    7236: askedPrinting,
   });
 
   // What the seller said of all their listings answers the question of form too, but not of a slab.

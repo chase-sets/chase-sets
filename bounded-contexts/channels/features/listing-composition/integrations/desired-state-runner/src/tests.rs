@@ -303,7 +303,7 @@ fn case(provider: &str) -> Case {
             id: CONNECTION_ID.into(),
             account: "acc_1".into(),
             provider: provider.into(),
-            active: true,
+            connected: true,
         },
         settings: Some(Settings {
             percent: Some(7),
@@ -541,7 +541,7 @@ fn every_reason_a_listing_is_refused_for_is_named_in_order() {
     let refused = |change: fn(&mut Case)| changed("tcgplayer", change).reasons();
     assert_eq!(
         refused(|case| {
-            case.connection.active = false;
+            case.connection.connected = false;
             case.set().excluded = vec![LISTING_ID.into()];
             case.set().categories = Some(vec!["sealed".into()]);
             let listing = case.listed();
@@ -1543,7 +1543,7 @@ fn the_decisions_are_the_incumbents() {
                 "    linkExistingChannelListing: async (input, context) => {\n",
                 "    recordChannelListingPublicationOutcome: async (input, context) => {\n",
             ),
-            "3e8b10d7b46f03385072f40693fdce656d6f5819747480a589ad896104ae518f",
+            "d8e7da2e13b201f139383b48ec8cfd2b9118f8a249a0a609420fdf8b071fc765",
         ),
         (
             "an outcome",
@@ -1574,7 +1574,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "compose.ts",
             include_str!("../../../domain/compose.ts"),
-            "c9fade077aac1eb692d1944b68d6628f428a2569cfec3d9bfe891718f5da86c8",
+            "866b5aa7d64b0da439dda097de0a7d2c88457bfba20b5aefd6259847e4a17624",
         ),
         (
             "link.ts",

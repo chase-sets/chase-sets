@@ -4,7 +4,7 @@ use super::{PAGE, get};
 use crate::{
     candidate,
     promotion::{
-        Correction, Entry, Refusal,
+        By, Correction, Entry, Refusal,
         discovery::{MOST, SPENT},
         keys::{Key, Pair},
     },
@@ -47,7 +47,7 @@ const STREAM: &str = "SELECT stream_version, event_type,
                   metadata->>'rarityFromEnglishRecordHash'],
             jsonb_typeof(metadata) IS DISTINCT FROM 'object'
                 AND jsonb_typeof(metadata) IS DISTINCT FROM 'null',
-            global_position
+            global_position, metadata->>'promotedFromObservationId'
      FROM event_store_events
      WHERE stream_id = $1 AND stream_version >= $2
      ORDER BY stream_version
@@ -182,13 +182,17 @@ pub async fn stream<A: Asks>(db: &mut A, stream: &str) -> Result<Vec<Entry>, A::
             let candidate: Option<String> = get(row, 3)?;
             let english: Vec<Option<String>> = get(row, 4)?;
             let english: Option<Vec<String>> = english.into_iter().collect();
+            let by = match candidate {
+                Some(candidate) => Some(By::Candidate(Correction {
+                    candidate,
+                    english: english.and_then(|english| english.try_into().ok()),
+                })),
+                None => get::<Option<String>>(row, 7)?.map(By::Observation),
+            };
             history.push(Entry {
                 kind: get(row, 1)?,
                 payload,
-                corrects: candidate.map(|candidate| Correction {
-                    candidate,
-                    english: english.and_then(|english| english.try_into().ok()),
-                }),
+                by,
                 at: Some(get(row, 6)?),
             });
         }

@@ -119,10 +119,11 @@ and the route from the row that a projection keeps.
    recommendation, upload or policy is not found.
 
 Agents read the recommendations of one card at `/mcp` (`src/agents.rs`): with the tool `pricing.recommend-price`, or at
-`chase-sets://pricing/catalog-items/{catalogItemId}/recommendations`, which tells the first ten. The
-[host](../../../../../../deployables/platform-api/native/README.md#what-agents-find) decides who may, and answers them only
-while the list of an account's recommendations is native. `pricing.explain-signals` has no route here and is left to the
-TypeScript API.
+`chase-sets://pricing/catalog-items/{catalogItemId}/recommendations`, which tells the first ten. With
+`pricing.explain-signals` (`src/signals.rs`) they read what those were made of: the seller's stock and orders, and how
+many listings and offers all sellers and buyers have for the card. A lowest or highest price is told only where all of
+them have one currency. The [host](../../../../../../deployables/platform-api/native/README.md#what-agents-find) decides who
+may, and answers all three only while the list of an account's recommendations is native.
 
 ## Database access
 
@@ -150,6 +151,8 @@ The host reads `DATABASE_URL_PRICING`, besides what every context needs. Its log
    `pricing_inventory_acquisition_lots`, for Pricing Health.
 11. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
+12. `pricing_buyer_offer_inputs`, `pricing_order_signal_lines` and `pricing_fulfillment_signal_lines`, for what agents
+    read of a card.
 
 For the changes its login needs besides:
 
@@ -312,7 +315,8 @@ It also reads four databases of other contexts:
 18. Cancelling ends the job and gives each row without a result one, together or not at all. A row is failed
     where its price was certainly never sent, and otherwise unconfirmed: a price may be on its way. The worker
     then adds what it learns. Cancelling again answers the same, and an upload that ended by itself is 400.
-19. An upload can be up to 34 MiB. A larger one is 413 here. A part of a form in base64 is 400, and half of a
+19. An upload of more than 10 MiB, or one that does not say how large it is, is left to the TypeScript API before
+    it counts. The limit grows with the memory of the host, up to the 34 MiB a page can send. A part of a form in base64 is 400, and half of a
     surrogate pair in JSON makes it no JSON, which is an upload without rows.
 20. A preset comes to the body of a policy, which nobody stores. What the editor cannot send is 400
     `validation_failed`.

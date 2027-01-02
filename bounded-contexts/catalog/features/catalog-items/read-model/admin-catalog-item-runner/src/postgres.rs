@@ -5,7 +5,7 @@ use crate::sql::*;
 use crate::{
     ALIAS_RESOLVED, Action, CHUNK, Collation, Dependents, ITEM_CHANGED, MAX_REFERENCE_DEPTH,
     OWNED_TABLES, PROJECTION, REPLAY, STREAM_PREFIXES, Stop, TEMPLATE_CHANGED, TRUNCATE,
-    invalidation, plan, repeats, unique,
+    blueprints, invalidation, plan, repeats, unique,
 };
 use bytes::BytesMut;
 use chase_sets_catalog_reference_data_runner::catalog_topic;
@@ -26,7 +26,7 @@ use std::{
     future::Future,
 };
 use tokio_postgres::{
-    Row,
+    Row, Statement,
     types::{Format, FromSql, IsNull, ToSql, Type, to_sql_checked},
 };
 
@@ -153,8 +153,10 @@ fn params(sql: &str) -> Option<&'static [Type]> {
         REMOVE_LIST_PAGE_SQL | REMOVE_DETAIL_PAGE_SQL | BY_BLUEPRINT_SQL => &const { [Type::TEXT] },
         BY_FIELD_SQL | BY_CATEGORY_SQL => &const { [Type::JSONB] },
         ITEM_HISTORY_SQL => &const { [Type::TEXT, Type::INT8] },
+        TEMPLATE_TARGETS_SQL => &const { [Type::TEXT, Type::INT8, Type::INT8] },
         ITEM_ALIASES_SQL | REFERENCE_ALIASES_SQL => &const { [Type::TEXT_ARRAY, Type::TEXT_ARRAY] },
-        PAGE_VERSIONS_SQL
+        ITEMS_OF_BLUEPRINTS_SQL
+        | PAGE_VERSIONS_SQL
         | DELETE_LIST_PAGES_SQL
         | DELETE_DETAIL_PAGES_SQL
         | BY_REFERENCES_SQL
@@ -263,13 +265,18 @@ impl Projection for AdminItems {
         let Some(action) = plan(row).map_err(stopped)? else {
             return Ok(());
         };
-        run(handler, row, action).await?;
+        let writes = run(handler, row, action).await?;
+        let stmts = prepared(handler, &writes).await?;
+        let texts: Vec<_> = writes.iter().map(|(_, binds)| texts(binds)).collect();
+        let refs: Vec<_> = texts.iter().map(|texts| refs(texts)).collect();
+        let sent = stmts.iter().zip(refs.iter().map(Vec::as_slice));
         // The fact's wrapper records its patch after the handler, in the
         // same transaction, whatever the handler wrote.
         let (key, topic, patch) = invalidation(row);
         let topics = [topic];
-        realtime::record_with(
+        realtime::record_behind(
             handler,
+            &sent.collect::<Vec<_>>(),
             &Patch {
                 source_global_position: row.position,
                 projection_name: PROJECTION,
@@ -290,7 +297,12 @@ impl Projection for AdminItems {
     }
 }
 
-async fn run(handler: &Handler<'_>, row: &Fact, action: Action) -> Result<(), Error> {
+/// A statement and its binds.
+type Asked = (&'static str, Vec<Option<String>>);
+
+/// Does what the fact asks for, up to the writes it returns: nothing is read after those,
+/// so they can go together with the fact's patch.
+async fn run(handler: &Handler<'_>, row: &Fact, action: Action) -> Result<Vec<Asked>, Error> {
     match action {
         Action::Created { id, parent } => {
             execute(handler, PARENT_SQL, &parent).await?;
@@ -298,23 +310,35 @@ async fn run(handler: &Handler<'_>, row: &Fact, action: Action) -> Result<(), Er
         }
         Action::Aliases(id) => refresh_ids(handler, row, vec![id], ALIAS_RESOLVED).await,
         Action::Item { id, enqueue } => {
-            if enqueue {
-                queue(handler, row, std::slice::from_ref(&id), ITEM_CHANGED).await?;
-            }
+            let queued = enqueue
+                .then(|| queue(row, std::slice::from_ref(&id), ITEM_CHANGED))
+                .flatten();
             // The item's next fact, in this same transaction, refreshes them again.
             if handler.may_leave() {
-                return Ok(());
+                return Ok(queued.into_iter().collect());
             }
-            from_history(handler, row, &id).await
+            from_history(handler, row, &id, queued).await
         }
-        Action::Removed(id) => {
-            let id = [Some(id)];
-            execute(handler, REMOVE_LIST_PAGE_SQL, &id).await?;
-            execute(handler, REMOVE_DETAIL_PAGE_SQL, &id).await
-        }
-        Action::Templates => {
-            let items = ids(handler, ALL_ITEMS_SQL, &[]).await?;
-            queue(handler, row, &items, TEMPLATE_CHANGED).await
+        Action::Removed(id) => Ok(vec![
+            (REMOVE_LIST_PAGE_SQL, vec![Some(id.clone())]),
+            (REMOVE_DETAIL_PAGE_SQL, vec![Some(id)]),
+        ]),
+        Action::Template { revised } => {
+            let binds = [
+                Some(row.stream.clone()),
+                Some(row.version.to_string()),
+                Some(if revised { "2" } else { "1" }.to_owned()),
+            ];
+            let targets = rows(handler, TEMPLATE_TARGETS_SQL, &binds).await?;
+            let targets = targets
+                .iter()
+                .map(|row| Ok((get(row, 0)?, get(row, 1)?)))
+                .collect::<Result<Vec<_>, Error>>()?;
+            let items = match blueprints(&targets) {
+                Some(of) => ids(handler, ITEMS_OF_BLUEPRINTS_SQL, &[Some(list(&of))]).await?,
+                None => ids(handler, ALL_ITEMS_SQL, &[]).await?,
+            };
+            Ok(queue(row, &items, TEMPLATE_CHANGED).into_iter().collect())
         }
         Action::Dependents(dependents, reason) => {
             let items = match dependents {
@@ -343,6 +367,20 @@ pub trait Rows {
         sql: &'static str,
         binds: &[Bind<'_>],
     ) -> impl Future<Output = Result<Vec<Row>, Error>>;
+    /// `rows` of each, in their order. None needs another's answer, so a source may send
+    /// them all at once.
+    fn rows_all(
+        &self,
+        asked: &[(&'static str, Vec<Bind<'_>>)],
+    ) -> impl Future<Output = Result<Vec<Vec<Row>>, Error>> {
+        async move {
+            let mut answers = Vec::with_capacity(asked.len());
+            for (sql, binds) in asked {
+                answers.push(self.rows(sql, binds).await?);
+            }
+            Ok(answers)
+        }
+    }
 }
 
 impl Rows for Handler<'_> {
@@ -355,6 +393,40 @@ impl Rows for Handler<'_> {
         let values: Vec<_> = binds.iter().map(|(value, _)| *value).collect();
         self.query(&stmt, &values).await
     }
+    async fn rows_all(
+        &self,
+        asked: &[(&'static str, Vec<Bind<'_>>)],
+    ) -> Result<Vec<Vec<Row>>, Error> {
+        let sql: Vec<_> = asked.iter().map(|(sql, _)| *sql).collect();
+        let stmts = self.prepare_all(&sql).await?;
+        let fits = |(stmt, (_, binds)): (&Statement, &(_, Vec<Bind<'_>>))| {
+            stmt.params().iter().eq(binds.iter().map(|(_, ty)| ty))
+        };
+        if !stmts.iter().zip(asked).all(fits) {
+            return Err(Error::State);
+        }
+        let values: Vec<Vec<_>> = asked
+            .iter()
+            .map(|(_, binds)| binds.iter().map(|(value, _)| *value).collect())
+            .collect();
+        let sent = stmts.iter().zip(values.iter().map(Vec::as_slice));
+        self.all(&sent.collect::<Vec<_>>()).await
+    }
+}
+
+fn texts(binds: &[Option<String>]) -> Vec<TextBind<'_>> {
+    binds.iter().map(|bind| TextBind(bind.as_deref())).collect()
+}
+
+fn refs<'a>(texts: &'a [TextBind<'_>]) -> Vec<&'a (dyn ToSql + Sync)> {
+    texts.iter().map(|text| text as _).collect()
+}
+
+/// The texts with the types their placeholders have in this port.
+fn typed<'a>(sql: &str, texts: &'a [TextBind<'_>]) -> Result<Vec<Bind<'a>>, Error> {
+    let types = params(sql).filter(|types| types.len() == texts.len());
+    let typed = texts.iter().zip(types.ok_or(Error::State)?);
+    Ok(typed.map(|(text, ty)| (text as _, ty.clone())).collect())
 }
 
 /// Runs a statement this port has with text binds.
@@ -363,12 +435,75 @@ async fn rows(
     sql: &'static str,
     binds: &[Option<String>],
 ) -> Result<Vec<Row>, Error> {
-    let types = params(sql).filter(|types| types.len() == binds.len());
-    let types = types.ok_or(Error::State)?;
-    let texts: Vec<_> = binds.iter().map(|v| TextBind(v.as_deref())).collect();
-    let typed = texts.iter().zip(types);
-    let binds: Vec<Bind<'_>> = typed.map(|(text, ty)| (text as _, ty.clone())).collect();
-    source.rows(sql, &binds).await
+    source.rows(sql, &typed(sql, &texts(binds))?).await
+}
+
+/// Statements that need nothing of each other's answers.
+#[derive(Default)]
+struct Questions(Vec<Asked>);
+
+/// What `Questions` were answered, by the number each was given.
+struct Answers(Vec<Vec<Row>>);
+
+impl Questions {
+    fn ask(&mut self, sql: &'static str, binds: Vec<Option<String>>) -> Option<usize> {
+        self.0.push((sql, binds));
+        Some(self.0.len() - 1)
+    }
+
+    /// Asks nothing about no keys.
+    fn about<K: AsRef<str>>(&mut self, sql: &'static str, keys: &[K]) -> Option<usize> {
+        if keys.is_empty() {
+            return None;
+        }
+        self.ask(sql, vec![Some(list(keys))])
+    }
+
+    async fn answers(&self, source: &impl Rows) -> Result<Answers, Error> {
+        let texts: Vec<_> = self.0.iter().map(|(_, binds)| texts(binds)).collect();
+        let asked = self.0.iter().zip(&texts);
+        let asked = asked.map(|((sql, _), texts)| Ok((*sql, typed(sql, texts)?)));
+        let asked = asked.collect::<Result<Vec<_>, Error>>()?;
+        let answers = source.rows_all(&asked).await?;
+        if answers.len() != asked.len() {
+            return Err(Error::State);
+        }
+        Ok(Answers(answers))
+    }
+}
+
+impl Answers {
+    fn of(&self, number: Option<usize>) -> &[Row] {
+        number.map_or(&[], |number| &self.0[number])
+    }
+
+    /// `loadNameMap`: a two-column map, or nothing for no ids.
+    fn map(&self, number: Option<usize>) -> Result<HashMap<String, String>, Error> {
+        let rows = self.of(number).iter();
+        rows.map(|row| Ok((get(row, 0)?, get(row, 1)?))).collect()
+    }
+}
+
+/// Prepares statements with text binds, refusing a placeholder of another type.
+async fn prepared(handler: &Handler<'_>, asked: &[Asked]) -> Result<Vec<Statement>, Error> {
+    let sql: Vec<_> = asked.iter().map(|(sql, _)| *sql).collect();
+    let stmts = handler.prepare_all(&sql).await?;
+    let fits = |(stmt, (sql, binds)): (&Statement, &Asked)| {
+        Some(stmt.params()) == params(sql) && stmt.params().len() == binds.len()
+    };
+    if !stmts.iter().zip(asked).all(fits) {
+        return Err(Error::State);
+    }
+    Ok(stmts)
+}
+
+/// Runs these in their order, sent at once.
+async fn run_all(handler: &Handler<'_>, asked: &[Asked]) -> Result<Vec<Vec<Row>>, Error> {
+    let stmts = prepared(handler, asked).await?;
+    let texts: Vec<_> = asked.iter().map(|(_, binds)| texts(binds)).collect();
+    let refs: Vec<_> = texts.iter().map(|texts| refs(texts)).collect();
+    let sent = stmts.iter().zip(refs.iter().map(Vec::as_slice));
+    handler.all(&sent.collect::<Vec<_>>()).await
 }
 
 /// Runs a write with text binds, refusing a placeholder of another type.
@@ -377,13 +512,7 @@ async fn execute(
     sql: &'static str,
     binds: &[Option<String>],
 ) -> Result<(), Error> {
-    let stmt = handler.prepare(sql).await?;
-    if Some(stmt.params()) != params(sql) || stmt.params().len() != binds.len() {
-        return Err(Error::State);
-    }
-    let binds: Vec<_> = binds.iter().map(|v| TextBind(v.as_deref())).collect();
-    let refs: Vec<&(dyn ToSql + Sync)> = binds.iter().map(|bind| bind as _).collect();
-    handler.execute(&stmt, &refs).await.map(drop)
+    run_all(handler, &[(sql, binds.to_vec())]).await.map(drop)
 }
 
 /// A column, refusing one of another type.
@@ -417,30 +546,8 @@ async fn ids(
         .collect()
 }
 
-/// `loadNameMap`: a two-column map, or nothing for no ids.
-async fn map<'a>(
-    source: &impl Rows,
-    sql: &'static str,
-    keys: impl IntoIterator<Item = &'a str>,
-) -> Result<HashMap<String, String>, Error> {
-    let keys = unique(keys);
-    if keys.is_empty() {
-        return Ok(HashMap::new());
-    }
-    rows(source, sql, &[Some(list(&keys))])
-        .await?
-        .iter()
-        .map(|row| Ok((get(row, 0)?, get(row, 1)?)))
-        .collect()
-}
-
-/// `enqueueCatalogItemDisplayIdentityRecomputeWork`.
-async fn queue(
-    handler: &Handler<'_>,
-    row: &Fact,
-    items: &[String],
-    reason: &str,
-) -> Result<(), Error> {
+/// `enqueueCatalogItemDisplayIdentityRecomputeWork`, or nothing for no items.
+fn queue(row: &Fact, items: &[String], reason: &str) -> Option<Asked> {
     let items = unique(
         items
             .iter()
@@ -448,16 +555,16 @@ async fn queue(
             .filter(|id| !id.is_empty()),
     );
     if items.is_empty() {
-        return Ok(());
+        return None;
     }
-    let binds = [
+    let binds = vec![
         Some(list(&items)),
         Some(reason.to_owned()),
         Some(row.kind.clone()),
         Some(row.stream.clone()),
         Some(row.recorded_at.clone()),
     ];
-    execute(handler, ENQUEUE_SQL, &binds).await
+    Some((ENQUEUE_SQL, binds))
 }
 
 /// `findReferenceRecordIdsByRelatedReferenceGraph`, then
@@ -489,9 +596,12 @@ async fn refresh_ids(
     row: &Fact,
     items: Vec<String>,
     reason: &str,
-) -> Result<(), Error> {
-    queue(handler, row, &items, reason).await?;
-    refresh(handler, &unique(items.iter().map(String::as_str))).await
+) -> Result<Vec<Asked>, Error> {
+    if let Some((sql, binds)) = queue(row, &items, reason) {
+        execute(handler, sql, &binds).await?;
+    }
+    refresh(handler, &unique(items.iter().map(String::as_str))).await?;
+    Ok(Vec::new())
 }
 
 /// `refreshCatalogAdminCatalogItemPagesForItems`, a chunk of items at a time.
@@ -534,9 +644,12 @@ pub async fn refresh(handler: &Handler<'_>, items: &[String]) -> Result<(), Erro
     let shared = Shared::load(handler, &direct).await?;
     let collected: HashSet<&str> = direct.iter().map(String::as_str).collect();
     for chunk in held.chunks(CHUNK) {
-        let keys = [Some(list(chunk))];
-        let items: Vec<Item> = rows(handler, ITEMS_SQL, &keys)
-            .await?
+        let mut questions = Questions::default();
+        let [rows, products, others] = [ITEMS_SQL, PRODUCT_REFERENCES_SQL, ITEM_REFERENCES_SQL]
+            .map(|sql| questions.about(sql, chunk));
+        let answers = questions.answers(handler).await?;
+        let items: Vec<Item> = answers
+            .of(rows)
             .iter()
             .map(item)
             .collect::<Result<_, _>>()?;
@@ -550,24 +663,29 @@ pub async fn refresh(handler: &Handler<'_>, items: &[String]) -> Result<(), Erro
             return Err(Error::Source);
         }
         let mut references: HashMap<String, References> = HashMap::new();
-        for row in rows(handler, PRODUCT_REFERENCES_SQL, &keys).await? {
-            let products = &mut references.entry(get(&row, 0)?).or_default().products;
+        for row in answers.of(products) {
+            let products = &mut references.entry(get(row, 0)?).or_default().products;
             products.push(ProductReference {
-                provider: get(&row, 1)?,
-                external: get(&row, 2)?,
-                options: json(&row, 3)?,
-                updated_at: time(&row, 4)?,
+                provider: get(row, 1)?,
+                external: get(row, 2)?,
+                options: json(row, 3)?,
+                updated_at: time(row, 4)?,
             });
         }
-        for row in rows(handler, ITEM_REFERENCES_SQL, &keys).await? {
-            let items = &mut references.entry(get(&row, 0)?).or_default().items;
+        for row in answers.of(others) {
+            let items = &mut references.entry(get(row, 0)?).or_default().items;
             items.push(ItemReference {
-                provider: get(&row, 1)?,
-                external: get(&row, 2)?,
-                updated_at: time(&row, 3)?,
+                provider: get(row, 1)?,
+                external: get(row, 2)?,
+                updated_at: time(row, 3)?,
             });
         }
-        write(handler, &shared, &items, &references).await?;
+        let mut questions = Questions::default();
+        let asked = Found::ask(&mut questions, &items, For::Pages);
+        let answers = questions.answers(handler).await?;
+        let found = Found::read(handler, &answers, &asked, shared.collation).await?;
+        let writes = pages_of(&shared, &found, &items, &references)?;
+        run_all(handler, &writes).await?;
     }
     Ok(())
 }
@@ -597,11 +715,21 @@ fn item(row: &Row) -> Result<Item, Error> {
 }
 
 /// `enqueueItemAndRefreshFromEvent`'s refresh: the item as its stream leaves
-/// it at this fact, which the item's own row may not hold yet.
-async fn from_history(handler: &Handler<'_>, row: &Fact, id: &str) -> Result<(), Error> {
-    let binds = [Some(row.stream.clone()), Some(row.version.to_string())];
-    let events: Vec<Event> = rows(handler, ITEM_HISTORY_SQL, &binds)
-        .await?
+/// it at this fact, which the item's own row may not hold yet. `queued` is written
+/// ahead of everything else.
+async fn from_history(
+    handler: &Handler<'_>,
+    row: &Fact,
+    id: &str,
+    queued: Option<Asked>,
+) -> Result<Vec<Asked>, Error> {
+    let binds = vec![Some(row.stream.clone()), Some(row.version.to_string())];
+    let history = (ITEM_HISTORY_SQL, binds);
+    let asked: Vec<Asked> = queued.into_iter().chain([history]).collect();
+    let answers = run_all(handler, &asked).await?;
+    let events: Vec<Event> = answers
+        .last()
+        .ok_or(Error::State)?
         .iter()
         .map(|event| {
             Ok(Event {
@@ -637,12 +765,13 @@ async fn from_history(handler: &Handler<'_>, row: &Fact, id: &str) -> Result<(),
             continue;
         }
         let refreshed = refresh_item(handler, item, references).await;
-        match later {
-            Some(_) => refreshed.map_err(alone)?,
-            None => refreshed?,
+        if later.is_none() {
+            return refreshed;
         }
+        let writes = refreshed.map_err(alone)?;
+        run_all(handler, &writes).await.map_err(alone)?;
     }
-    Ok(())
+    Ok(Vec::new())
 }
 
 /// Rejects the page, not this fact, for a fact that left its refresh to this one:
@@ -664,14 +793,21 @@ fn named(item: &Item) -> HashSet<&str> {
         .collect()
 }
 
+/// The writes that refresh it.
 async fn refresh_item(
     handler: &Handler<'_>,
     item: Item,
     references: References,
-) -> Result<(), Error> {
-    let shared = Shared::load(handler, &direct_references(&item.fields)).await?;
+) -> Result<Vec<Asked>, Error> {
     let references = HashMap::from([(item.id.clone(), references)]);
-    write(handler, &shared, &[item], &references).await
+    let items = [item];
+    let mut questions = Questions::default();
+    let shared = Shared::ask(&mut questions, &direct_references(&items[0].fields));
+    let asked = Found::ask(&mut questions, &items, For::Pages);
+    let answers = questions.answers(handler).await?;
+    let shared = Shared::read(&answers, &shared)?;
+    let found = Found::read(handler, &answers, &asked, shared.collation).await?;
+    pages_of(&shared, &found, &items, &references)
 }
 
 /// The records an item's field values name, as its display identity reads them.
@@ -701,9 +837,26 @@ struct Shared {
 
 impl Shared {
     async fn load(source: &impl Rows, direct: &[String]) -> Result<Self, Error> {
+        let mut questions = Questions::default();
+        let asked = Self::ask(&mut questions, direct);
+        Self::read(&questions.answers(source).await?, &asked)
+    }
+
+    /// Asks for the templates, then for the records' aliases.
+    fn ask(questions: &mut Questions, direct: &[String]) -> Vec<Option<usize>> {
+        let direct = unique(direct.iter().map(String::as_str));
+        let mut asked = vec![questions.ask(TEMPLATES_SQL, Vec::new())];
+        for chunk in direct.chunks(CHUNK) {
+            asked.push(questions.ask(REFERENCE_ALIASES_SQL, alias_binds(chunk)));
+        }
+        asked
+    }
+
+    fn read(answers: &Answers, asked: &[Option<usize>]) -> Result<Self, Error> {
+        let (templates, records) = asked.split_first().ok_or(Error::State)?;
         let collation = Collation::new().map_err(stopped)?;
-        let templates = rows(source, TEMPLATES_SQL, &[])
-            .await?
+        let templates = answers
+            .of(*templates)
             .iter()
             .map(|row| {
                 Ok(Template {
@@ -717,10 +870,9 @@ impl Shared {
                 })
             })
             .collect::<Result<_, Error>>()?;
-        let direct = unique(direct.iter().map(String::as_str));
         let mut aliases = HashMap::new();
-        for chunk in direct.chunks(CHUNK) {
-            aliases.extend(display_aliases(source, REFERENCE_ALIASES_SQL, chunk, collation).await?);
+        for chunk in records {
+            aliases.extend(display_aliases(answers.of(*chunk), collation)?);
         }
         Ok(Self {
             templates,
@@ -730,22 +882,20 @@ impl Shared {
     }
 }
 
-/// The alias the display policy chooses for each of these targets.
-async fn display_aliases(
-    source: &impl Rows,
-    sql: &'static str,
-    targets: &[String],
-    collation: Collation,
-) -> Result<HashMap<String, Alias>, Error> {
+fn alias_binds(targets: &[String]) -> Vec<Option<String>> {
+    vec![Some(list(targets)), Some(list(&PUBLISHABLE))]
+}
+
+/// The alias the display policy chooses for each target these rows are about.
+fn display_aliases(rows: &[Row], collation: Collation) -> Result<HashMap<String, Alias>, Error> {
     let mut candidates: HashMap<String, Vec<Alias>> = HashMap::new();
-    let binds = [Some(list(targets)), Some(list(&PUBLISHABLE))];
-    for row in rows(source, sql, &binds).await? {
-        candidates.entry(get(&row, 0)?).or_default().push(Alias {
-            text: get(&row, 1)?,
-            normalized: get(&row, 2)?,
-            language: get(&row, 3)?,
-            kind: get(&row, 4)?,
-            confidence: get(&row, 5)?,
+    for row in rows {
+        candidates.entry(get(row, 0)?).or_default().push(Alias {
+            text: get(row, 1)?,
+            normalized: get(row, 2)?,
+            language: get(row, 3)?,
+            kind: get(row, 4)?,
+            confidence: get(row, 5)?,
         });
     }
     Ok(candidates
@@ -754,58 +904,142 @@ async fn display_aliases(
         .collect())
 }
 
-/// `refreshCatalogAdminCatalogItemPagesForRows`.
-async fn write(
-    handler: &Handler<'_>,
+/// What items are shown with: their own aliases, and the definitions and records
+/// their rows name.
+struct Found {
+    aliases: HashMap<String, Alias>,
+    /// The fields' keys.
+    definitions: HashMap<String, String>,
+    /// The records as their own events leave them, for the identities.
+    records: HashMap<String, identity::Record>,
+    names: Names,
+    /// The projected records, for the pages. The incumbent reads them once every
+    /// identity is resolved, so what is wrong with one counts only then.
+    page_records: Result<HashMap<String, pages::Record>, Error>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum For {
+    Pages,
+    /// Without what only the pages show.
+    Identities,
+    /// Nor the items' own aliases, which the caller has.
+    GivenAliases,
+}
+
+/// The numbers of `Found`'s questions.
+struct Finding {
+    aliases: Option<usize>,
+    definitions: Option<usize>,
+    blueprints: Option<usize>,
+    fields: Option<usize>,
+    categories: Option<usize>,
+    graphs: Graphs,
+}
+
+impl Found {
+    /// Asks for all that takes no other answer.
+    fn ask(questions: &mut Questions, items: &[Item], what: For) -> Finding {
+        let fields = || items.iter().flat_map(|item| &item.fields);
+        let keys = || fields().map(|entry| entry.field.as_str());
+        let of_pages = |keys| if what == For::Pages { keys } else { Vec::new() };
+        let aliases = (what != For::GivenAliases).then(|| {
+            let targets: Vec<String> = items.iter().map(|item| item.id.clone()).collect();
+            questions.ask(ITEM_ALIASES_SQL, alias_binds(&targets))
+        });
+        let defined = unique(keys().filter(|field| !field.is_empty()));
+        let definitions = questions.about(FIELD_KEYS_SQL, &defined);
+        let blueprints = unique(items.iter().filter_map(|item| item.blueprint.named()));
+        let blueprints = questions.about(BLUEPRINT_NAMES_SQL, &of_pages(blueprints));
+        let names = questions.about(FIELD_NAMES_SQL, &of_pages(unique(keys())));
+        let categories = items.iter().flat_map(|item| &item.categories);
+        let categories = unique(categories.map(String::as_str));
+        let categories = questions.about(CATEGORY_NAMES_SQL, &of_pages(categories));
+        let direct = fields().filter_map(|entry| identity::reference_id(entry.value.as_ref()));
+        let shown = fields().filter_map(|entry| pages::reference_id(entry.value.as_ref()));
+        Finding {
+            aliases: aliases.flatten(),
+            definitions,
+            blueprints,
+            fields: names,
+            categories,
+            graphs: Graphs::ask(questions, &unique(direct), &of_pages(unique(shown))),
+        }
+    }
+
+    async fn read(
+        source: &impl Rows,
+        answers: &Answers,
+        asked: &Finding,
+        collation: Collation,
+    ) -> Result<Self, Error> {
+        let aliases = display_aliases(answers.of(asked.aliases), collation)?;
+        let definitions = answers.map(asked.definitions)?;
+        let names = Names {
+            blueprints: answers.map(asked.blueprints)?,
+            fields: answers.map(asked.fields)?,
+            categories: answers.map(asked.categories)?,
+        };
+        let (records, page_records) = asked.graphs.read(source, answers).await?;
+        Ok(Self {
+            aliases,
+            definitions,
+            records,
+            names,
+            page_records,
+        })
+    }
+
+    /// The items' identities, each behind the alias held for its id.
+    fn identities(
+        &self,
+        shared: &Shared,
+        items: &[Item],
+        aliases: &HashMap<String, Alias>,
+    ) -> Result<Vec<Identity>, Error> {
+        let resolver = Resolver {
+            definitions: &self.definitions,
+            templates: &shared.templates,
+            records: &self.records,
+            reference_aliases: &shared.aliases,
+            collation: shared.collation,
+        };
+        let identity = |item: &Item| resolver.identity(item, aliases.get(&item.id));
+        items
+            .iter()
+            .map(|item| identity(item).map_err(stopped))
+            .collect()
+    }
+}
+
+/// `refreshCatalogAdminCatalogItemPagesForRows`: its writes, in their order.
+fn pages_of(
     shared: &Shared,
+    found: &Found,
     items: &[Item],
     references: &HashMap<String, References>,
-) -> Result<(), Error> {
-    let identities = identities(handler, shared, items).await?;
+) -> Result<Vec<Asked>, Error> {
+    let identities = found.identities(shared, items, &found.aliases)?;
+    let records = found.page_records.as_ref().map_err(|error| *error)?;
     let shown = || items.iter().zip(&identities);
-    let bound: Vec<Binds> = shown()
+    let stored: Vec<Binds> = shown()
         .map(|(item, identity)| pages::identity(item, identity))
         .collect();
-    execute(handler, PERSIST_IDENTITIES_SQL, &columns(&bound)).await?;
-
-    let fields = || items.iter().flat_map(|item| &item.fields);
-    let names = Names {
-        blueprints: map(
-            handler,
-            BLUEPRINT_NAMES_SQL,
-            items.iter().filter_map(|item| item.blueprint.named()),
-        )
-        .await?,
-        fields: map(
-            handler,
-            FIELD_NAMES_SQL,
-            fields().map(|entry| entry.field.as_str()),
-        )
-        .await?,
-        categories: map(
-            handler,
-            CATEGORY_NAMES_SQL,
-            items
-                .iter()
-                .flat_map(|item| item.categories.iter().map(String::as_str)),
-        )
-        .await?,
-    };
-    let direct = fields().filter_map(|entry| pages::reference_id(entry.value.as_ref()));
-    let records = page_records(handler, unique(direct)).await?;
-
-    let bound: Vec<Binds> = shown()
-        .map(|(item, identity)| pages::list(item, identity, &names))
+    let listed: Vec<Binds> = shown()
+        .map(|(item, identity)| pages::list(item, identity, &found.names))
         .collect();
-    execute(handler, LIST_UPSERT_SQL, &columns(&bound)).await?;
     let none = References::default();
-    let bound: Vec<Binds> = shown()
+    let detailed: Vec<Binds> = shown()
         .map(|(item, identity)| {
             let references = references.get(&item.id).unwrap_or(&none);
-            pages::detail(item, identity, &names, references, &records)
+            pages::detail(item, identity, &found.names, references, records)
         })
         .collect();
-    execute(handler, DETAIL_UPSERT_SQL, &columns(&bound)).await
+    Ok(vec![
+        (PERSIST_IDENTITIES_SQL, columns(&stored)),
+        (LIST_UPSERT_SQL, columns(&listed)),
+        (DETAIL_UPSERT_SQL, columns(&detailed)),
+    ])
 }
 
 /// The display identities these items resolve to now, in their order, for a caller
@@ -815,7 +1049,7 @@ pub async fn resolve(source: &impl Rows, items: &[Item]) -> Result<Vec<Identity>
         .iter()
         .flat_map(|item| direct_references(&item.fields));
     let shared = Shared::load(source, &fields.collect::<Vec<_>>()).await?;
-    identities(source, &shared, items).await
+    identities(source, &shared, items, None).await
 }
 
 /// An item as its row is now.
@@ -843,119 +1077,126 @@ pub async fn resolve_behind(
     let shared = Shared::load(source, &direct_references(&item.fields)).await?;
     let given = alias.map(|alias| (item.id.clone(), alias.clone()));
     let aliases = given.into_iter().collect();
-    let mut identities = resolved(source, &shared, std::slice::from_ref(item), &aliases).await?;
+    let items = std::slice::from_ref(item);
+    let mut identities = identities(source, &shared, items, Some(&aliases)).await?;
     identities.pop().ok_or(Error::State)
 }
 
-/// `resolveCatalogItemDisplayIdentities`.
+/// `resolveCatalogItemDisplayIdentities`, behind the aliases given or else the
+/// items' own.
 async fn identities(
     source: &impl Rows,
     shared: &Shared,
     items: &[Item],
+    given: Option<&HashMap<String, Alias>>,
 ) -> Result<Vec<Identity>, Error> {
-    let targets: Vec<String> = items.iter().map(|item| item.id.clone()).collect();
-    let aliases = display_aliases(source, ITEM_ALIASES_SQL, &targets, shared.collation).await?;
-    resolved(source, shared, items, &aliases).await
+    let what = given.map_or(For::Identities, |_| For::GivenAliases);
+    let mut questions = Questions::default();
+    let asked = Found::ask(&mut questions, items, what);
+    let answers = questions.answers(source).await?;
+    let found = Found::read(source, &answers, &asked, shared.collation).await?;
+    found.identities(shared, items, given.unwrap_or(&found.aliases))
 }
 
-/// The items' identities, each behind the alias held for its id.
-async fn resolved(
-    source: &impl Rows,
-    shared: &Shared,
-    items: &[Item],
-    aliases: &HashMap<String, Alias>,
-) -> Result<Vec<Identity>, Error> {
-    let fields = || items.iter().flat_map(|item| &item.fields);
-    let definitions = map(
-        source,
-        FIELD_KEYS_SQL,
-        fields()
-            .map(|entry| entry.field.as_str())
-            .filter(|field| !field.is_empty()),
-    )
-    .await?;
-    let direct = fields().filter_map(|entry| identity::reference_id(entry.value.as_ref()));
-    let records = history_records(source, unique(direct)).await?;
-    let resolver = Resolver {
-        definitions: &definitions,
-        templates: &shared.templates,
-        records: &records,
-        reference_aliases: &shared.aliases,
-        collation: shared.collation,
-    };
-    items
-        .iter()
-        .map(|item| {
-            resolver
-                .identity(item, aliases.get(&item.id))
-                .map_err(stopped)
-        })
-        .collect()
+/// The records that items name and, a level of relationships at a time, those that these
+/// name. Each level is read both ways at once.
+struct Graphs {
+    /// The resolver's `loadReferenceRecordRowsByGraph`: the records' own events.
+    history: Option<usize>,
+    /// The pages' `loadReferenceRecordRowsByGraph`: the projected records.
+    projected: Option<usize>,
 }
 
-/// The resolver's `loadReferenceRecordRowsByGraph`: the records' own events,
-/// a level of relationships at a time.
-async fn history_records(
-    source: &impl Rows,
-    mut frontier: Vec<String>,
-) -> Result<HashMap<String, identity::Record>, Error> {
-    let mut records = HashMap::new();
-    for _ in 0..=MAX_REFERENCE_DEPTH {
-        if frontier.is_empty() {
-            break;
+type Records = (
+    HashMap<String, identity::Record>,
+    Result<HashMap<String, pages::Record>, Error>,
+);
+
+impl Graphs {
+    fn ask(questions: &mut Questions, history: &[String], projected: &[String]) -> Self {
+        Self {
+            history: questions.about(REFERENCE_HISTORY_SQL, history),
+            projected: questions.about(PAGE_REFERENCES_SQL, projected),
         }
-        let events: Vec<ReferenceEvent> =
-            rows(source, REFERENCE_HISTORY_SQL, &[Some(list(&frontier))])
-                .await?
-                .iter()
-                .map(|row| {
-                    Ok(ReferenceEvent {
-                        record: get(row, 0)?,
-                        version: get(row, 1)?,
-                        kind: get(row, 2)?,
-                        payload: json(row, 3)?,
-                    })
+    }
+
+    /// Goes on from the first level's answers.
+    async fn read(&self, source: &impl Rows, first: &Answers) -> Result<Records, Error> {
+        let mut records = (HashMap::new(), Ok(HashMap::new()));
+        let (mut history, mut projected) = self.add(first, &mut records)?;
+        for _ in 0..MAX_REFERENCE_DEPTH {
+            if history.is_empty() && projected.is_empty() {
+                break;
+            }
+            let mut questions = Questions::default();
+            let level = Self::ask(&mut questions, &history, &projected);
+            let answers = questions.answers(source).await?;
+            (history, projected) = level.add(&answers, &mut records)?;
+        }
+        Ok(records)
+    }
+
+    /// Adds a level's records and returns those that the next one reads, each way.
+    fn add(
+        &self,
+        answers: &Answers,
+        (records, projected): &mut Records,
+    ) -> Result<(Vec<String>, Vec<String>), Error> {
+        let events: Vec<ReferenceEvent> = answers
+            .of(self.history)
+            .iter()
+            .map(|row| {
+                Ok(ReferenceEvent {
+                    record: get(row, 0)?,
+                    version: get(row, 1)?,
+                    kind: get(row, 2)?,
+                    payload: json(row, 3)?,
                 })
-                .collect::<Result<_, Error>>()?;
+            })
+            .collect::<Result<_, Error>>()?;
         let mut related = Vec::new();
         for record in identity::records(&events).map_err(stopped)? {
             related.extend(record.relationships.iter().filter_map(|r| r.record.clone()));
             records.insert(record.id.clone(), record);
         }
-        frontier = unique(related.iter().map(String::as_str));
-        frontier.retain(|id| !records.contains_key(id));
+        let mut history = unique(related.iter().map(String::as_str));
+        history.retain(|id| !records.contains_key(id));
+
+        let shown = match projected {
+            Ok(known) => page_records(answers.of(self.projected), known),
+            Err(_) => Ok(Vec::new()),
+        };
+        let shown = shown.unwrap_or_else(|error| {
+            *projected = Err(error);
+            Vec::new()
+        });
+        Ok((history, shown))
     }
-    Ok(records)
 }
 
-/// The pages' `loadReferenceRecordRowsByGraph`: the projected records.
-async fn page_records(
-    handler: &Handler<'_>,
-    mut frontier: Vec<String>,
-) -> Result<HashMap<String, pages::Record>, Error> {
-    let mut records = HashMap::new();
-    for _ in 0..=MAX_REFERENCE_DEPTH {
-        if frontier.is_empty() {
-            break;
-        }
-        let mut related = Vec::new();
-        for row in rows(handler, PAGE_REFERENCES_SQL, &[Some(list(&frontier))]).await? {
-            let record = pages::Record {
-                id: get(&row, 0)?,
-                type_key: get(&row, 1)?,
-                key: get(&row, 2)?,
-                name: get(&row, 3)?,
-                attributes: json(&row, 4)?,
-                relationships: json(&row, 5)?,
-                status: get(&row, 6)?,
-            };
-            related.extend(record.related().map_err(stopped)?);
-            records.insert(record.id.clone(), record);
-        }
-        frontier = unique(related.iter().map(String::as_str));
-        frontier.retain(|id| !records.contains_key(id));
+/// Adds the projected records of these rows and returns those they name that are not
+/// known yet.
+fn page_records(
+    rows: &[Row],
+    records: &mut HashMap<String, pages::Record>,
+) -> Result<Vec<String>, Error> {
+    let mut related = Vec::new();
+    for row in rows {
+        let record = pages::Record {
+            id: get(row, 0)?,
+            type_key: get(row, 1)?,
+            key: get(row, 2)?,
+            name: get(row, 3)?,
+            attributes: json(row, 4)?,
+            relationships: json(row, 5)?,
+            status: get(row, 6)?,
+        };
+        related.extend(record.related().map_err(stopped)?);
+        records.insert(record.id.clone(), record);
     }
-    Ok(records)
+    let mut next = unique(related.iter().map(String::as_str));
+    next.retain(|id| !records.contains_key(id));
+    Ok(next)
 }
 
 #[cfg(test)]

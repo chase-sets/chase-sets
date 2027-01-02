@@ -20,6 +20,7 @@ import type { LocalizedTextMap } from "../../../support/runtime-support/common";
 import tcgdexCard from "./__fixtures__/tcgdex/normal.json";
 import {
   all,
+  counts,
   disturbances,
   drained,
   JOB_EVENTS,
@@ -176,7 +177,7 @@ export async function made(
   { answers, ofNative, ofIncumbent }: Awaited<ReturnType<typeof startSides>>,
   start: (input?: ProbeInput) => Pass,
   receipts: string[],
-  { name: laneName, tables, copies, role }: typeof BULK = BULK,
+  { name: laneName, tables, copies, role, pending }: typeof BULK & { pending?: string } = BULK,
 ) {
   await seedCatalogDatabase(inc, undefined, { enabledDataProfiles: ["catalog-integration-bootstrap"] });
   const servicesUnder = (
@@ -373,7 +374,13 @@ export async function made(
       .sort()
       .join("; ");
   const note = (tag: string, ...said: string[]) => receipts.push(`${tag}=${said.join(" | ")}`);
-  const probe = (input?: ProbeInput) => start(input).receipt();
+  /** A pass that does something is one that the worker would have asked for, where the lane says what it asks. */
+  const probe = async (input?: ProbeInput) => {
+    const waited = !pending || (await all(native, pending)).length > 0;
+    const receipt = await start(input).receipt();
+    if (/(?:^|; )ran [1-9]/u.test(receipt)) expect(waited, receipt).toBe(true);
+    return receipt;
+  };
   /** Both lanes over the same copy until they are idle, and that they left the same. */
   const both = async (
     tag: string,
@@ -406,6 +413,7 @@ export async function made(
     const stored = "SELECT COALESCE(max(global_position),0)::int AS at FROM event_store_events";
     const from = Number((await all(inc, stored))[0]!.at);
     const since = Date.now();
+    counts.taken();
     const receipt = await (meanwhile?.() ?? worked(() => probe({ settings, ...(pictures && { pictures: studio }) })));
     const processed = await (incumbents?.() ?? incumbent(pictures ? picturing : servicesUnder(settings)));
     const [ours, theirs] = [canonical(since, hashes), canonical(since, hashes)];
@@ -433,6 +441,9 @@ export async function made(
     const compared = [...Object.values(tables), ...COMPARED];
     expect(await elsewhere(native, compared)).toEqual(await elsewhere(inc, compared));
     expect(await all(control, "SELECT lease_name FROM platform_control_leases")).toEqual([]);
+    // What was interrupted is counted each time it was given back, and the imports' lane counts nothing yet.
+    const metrics = counts.taken();
+    if (!meanwhile && !incumbents && laneName === lane) expect(metrics.ours, tag).toEqual(metrics.theirs);
     return appended;
   };
 
@@ -474,6 +485,16 @@ export async function made(
     answer("assets.tcgdex.net", name + "/high.webp", given);
     return { imageBaseUrl: "https://assets.tcgdex.net/" + name };
   };
+  /** A promo card whose record names no picture, so that its address was worked out, unless it says one. */
+  const promo = (name: string, number: string, given: Answer, image?: string) => ({
+    ...tcgdex("en/me/mep/" + name, given),
+    sourcePayload: { id: "mep-" + number, localId: number, ...(image && { image }) },
+  });
+  /** A card that TCGdex has no picture of, whose address is that of the file at pokemon-tcg-data. */
+  const filed = (name: string, number: string, given: Answer) => ({
+    imageBaseUrl: answer("images.pokemontcg.io", `synthetic/${name}.png`, given),
+    sourcePayload: { id: "smp-" + number, localId: number },
+  });
   const joined = "catalog.catalog-item.category-assigned";
   /**
    * An open repricing request of another context holds the category an Item was priced by. An Item that joins it
@@ -588,6 +609,8 @@ export async function made(
     pictured,
     answer,
     tcgdex,
+    promo,
+    filed,
     withdraw,
     replace,
     restore,

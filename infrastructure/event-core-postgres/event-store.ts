@@ -575,7 +575,7 @@ export function createPostgresEventStore(config: PostgresEventStoreConfig): Post
               },
             );
           } catch (error) {
-            throw normalizeEventStoreError(error, "Failed to append events to Postgres event store.");
+            throw appendFailure(error);
           }
         },
       );
@@ -641,10 +641,7 @@ export function createPostgresEventStore(config: PostgresEventStoreConfig): Post
               },
             );
           } catch (error) {
-            throw carryPgCommitOutcome(
-              error,
-              normalizeEventStoreError(error, "Failed to append events to Postgres event store."),
-            );
+            throw appendFailure(error);
           }
         },
       );
@@ -729,7 +726,7 @@ export function createPostgresEventStore(config: PostgresEventStoreConfig): Post
             transactionOutcome = "committed";
             return results;
           } catch (error) {
-            throw normalizeEventStoreError(error, "Failed to append events to Postgres event store.");
+            throw appendFailure(error);
           } finally {
             if (lockTiming.acquiredAtMs !== null) {
               recordEventStoreAppendAdvisoryLockHold({
@@ -1857,6 +1854,14 @@ function assertEventPayloadSizes(inputs: readonly AppendToStreamInput[]): void {
       );
     }
   }
+}
+
+/** A failed append, which still says when its COMMIT got no answer and the events may be stored. */
+function appendFailure(error: unknown): EventStoreError {
+  return carryPgCommitOutcome(
+    error,
+    normalizeEventStoreError(error, "Failed to append events to Postgres event store."),
+  );
 }
 
 function normalizeEventStoreError(error: unknown, message: string): EventStoreError {

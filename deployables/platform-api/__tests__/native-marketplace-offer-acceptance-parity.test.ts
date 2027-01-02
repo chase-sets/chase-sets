@@ -12,6 +12,7 @@ describeParity(
     "every caller on every route": async () => (await accepts()).acceptCallers,
     "acceptances that are refused": async () => (await accepts()).acceptRefusals,
     "sellers and buyers who are away, and listings without photos": async () => (await accepts()).acceptUnable,
+    "items that may sell elsewhere": async () => (await accepts()).acceptElsewhere,
     "offers that are accepted": async () => (await accepts()).accepts,
     "offers that follow a policy": async () => (await accepts()).acceptManaged,
     "what Ordering has room for": async () => (await accepts()).acceptPlaces,

@@ -126,20 +126,35 @@ export function createFulfillmentPostageLabelVoidReconciliationRunners({
   const fulfillment = services.fulfillment as FulfillmentServices | undefined;
   const runners: WorkerRunner[] = [];
   const channelPostage = fulfillment?.channelFulfillment?.postage;
-  if (channelPostage?.settleVoids) {
+  const shipments = fulfillment?.shipments;
+  if (channelPostage?.settleVoids || shipments?.settleUndecidedLabelRefunds) {
     runners.push(
       createScheduledJobRunner(
         "fulfillment.postage-label-void-reconciliation",
         5 * 60 * 1000,
         controlPlane,
         async () => {
-          // A shipment's own voids are followed by `fulfillment.postage-operation-reconciliation`.
-          const channelLabels = await channelPostage.settleVoids();
-          logger.info("Channel order label voids followed up.", {
-            type: "fulfillment.channel-label-void-reconciliation",
-            result: channelLabels,
-          });
-          return channelLabels.checked;
+          let checked = 0;
+          if (channelPostage?.settleVoids) {
+            const channelLabels = await channelPostage.settleVoids();
+            logger.info("Channel order label voids followed up.", {
+              type: "fulfillment.channel-label-void-reconciliation",
+              result: channelLabels,
+            });
+            checked += channelLabels.checked;
+          }
+          // A shipment's own void is made by `fulfillment.postage-operation-reconciliation` when its request could
+          // not finish it. Once the carrier accepted it, its decision is followed here.
+          if (shipments?.settleUndecidedLabelRefunds) {
+            const type = "fulfillment.postage-label-void-reconciliation";
+            const { problems, ...result } = await shipments.settleUndecidedLabelRefunds(SYSTEM_CONTEXT);
+            for (const problem of problems) {
+              logger.warn("A shipment label's refund needs attention.", { type, ...problem });
+            }
+            logger.info("Undecided shipment label refunds followed up.", { type, result });
+            checked += result.checked;
+          }
+          return checked;
         },
       ),
     );

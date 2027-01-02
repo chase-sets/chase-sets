@@ -87,13 +87,13 @@ const from = (effectiveFrom: unknown, impactAcknowledgmentHash: unknown, more: R
 });
 
 /** Every page has what was stored, and the TypeScript API no longer keeps what was in force before. */
-async function settled(bench: Bench) {
+export async function settled(bench: Bench) {
   await bench.sync();
   await new Promise((resolve) => setTimeout(resolve, 1_100));
 }
 
 /** Nothing was ever said of the policy. */
-async function forget(bench: Bench) {
+export async function forget(bench: Bench) {
   await bench.sync();
   for (const table of ["event_store_events", "event_store_streams"])
     await everywhere(bench, `DELETE FROM ${table} WHERE stream_id LIKE 'platform-policy.document-%'`);
