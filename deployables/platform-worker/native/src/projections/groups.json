@@ -108,6 +108,7 @@
     "catalog.provider-scope-mapping.proposed",
     "catalog.provider-scope-mapping.rejected",
     "catalog.provider-scope-mapping.revoked",
+    "catalog.reference-artwork.set",
     "catalog.reference-record.aliases-resolved",
     "catalog.reference-record.archived",
     "catalog.reference-record.created",

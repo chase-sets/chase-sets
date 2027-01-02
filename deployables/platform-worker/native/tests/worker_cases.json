@@ -76,6 +76,7 @@
     "discovery:discovery-market-projection",
     "discovery:discovery-product-alert-notification-projection",
     "discovery:discovery-product-alert-page-projection",
+    "discovery:discovery-reference-artwork-projection",
     "discovery:discovery-saved-list-picker-projection",
     "discovery:discovery-search-item-projection",
     "discovery:discovery.offer-standing-projection",
