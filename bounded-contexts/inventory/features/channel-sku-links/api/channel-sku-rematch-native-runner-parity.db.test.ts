@@ -1055,7 +1055,7 @@ it.skipIf(!config)(
             (
               await all(
                 native,
-                "SELECT state || coalesce(' ' || reason || ' ' || question_options::text, '') AS outcome FROM inventory_channel_sku_links WHERE sku_id=$1",
+                "SELECT state || coalesce(' ' || reason, '') || ' ' || question_options::text AS outcome FROM inventory_channel_sku_links WHERE sku_id=$1",
                 [String(sku)],
               )
             )[0]!.outcome,
@@ -1166,4 +1166,17 @@ const RECEIPTS = [
   "k-acc_silent MP18-EN133=needs-you confirm-raw-listings",
   "k-acc_silent MRD-EN041=needs-you confirm-raw-listings",
   "k-acc_silent CRMS-EN024=needs-you confirm-raw-listings ready",
+  "l-settled=ran 9 9 4 | processed 9",
+  'l-beside matched Unlimited=needs-you choose-printing ["printing:1stedition"]',
+  'l-beside ignored Unlimited=needs-you choose-printing ["printing:1stedition"]',
+  'l-beside ready Unlimited=needs-you choose-printing ["printing:1stedition"]',
+  'l-beside confirmed Unlimited=needs-you choose-printing ["printing:1stedition"]',
+  "l-beside moved Unlimited=matched []",
+  "l-beside asked Unlimited=matched []",
+  "l-beside matched First Edition=matched []",
+  "l-beside matched 1st=matched []",
+  'l-beside matched 1st Edition Holofoil=needs-you choose-printing ["printing:1stedition"]',
+  "l-waits-for-none=ran 1 1 0 | processed 1",
+  "l-waits=ran 1 1 0 | processed 1",
+  'l-waits-kept=needs-you choose-printing ["printing:1stedition"]',
 ];

@@ -446,6 +446,7 @@ fn a_raw_card_needs_the_sellers_word() {
         let Resolution::Matched {
             product: of,
             evidence,
+            ..
         } = resolved
         else {
             panic!("not matched");

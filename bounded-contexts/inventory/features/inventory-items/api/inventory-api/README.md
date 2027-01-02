@@ -388,8 +388,12 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
    the connector read. `POST /channel-skus/tcgplayer/{skuId}/ignore` sets a listing aside, or takes it
    back.
 4. A card stands for one printing. An answer that confirms one is 409 `channel_sku_another_printing` where
-   another of the seller's listings of that card was confirmed as a different printing, also where the
-   listing was confirmed before and is of another card by now.
+   another of the seller's listings of that card is of a different printing for sure, also where the
+   listing was confirmed before and is of another card by now. It is so for sure once it is matched, is
+   ready to be matched when the seller says that their listings are raw, or was confirmed. The names of one
+   edition, such as `1st Edition` and `First Edition`, are one printing. A listing whose card came in one
+   edition only is matched without that question, unless the seller has another printing of the card: then
+   an answer about its form leaves it asking which printing it is.
 5. `POST /channel-skus/tcgplayer/confirm-printings` confirms the printings of up to 100 listings at once. Each
    is a change of its own, in the order sent, and the answer says what became of each. What was confirmed stays
    where a later one fails, and the same page can be sent again. A listing is left to be looked at by itself
@@ -399,9 +403,9 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
 6. None of the four has a receipt. Each names the revision it answers, so the same one again is 409
    `channel_sku_refused`, or `changed` on a page, and changes nothing. Where another change takes more than 5
    seconds it is 500.
-7. An answer holds the seller's statement, then the printing of the card where one is confirmed, and then the
-   card until it is written. Both APIs hold them in this order, and the worker the first and the last. So
-   nothing an answer rests on changes under it, and two printings of a card are never confirmed at once.
+7. An answer holds the seller's statement, then the printing of the card where one is confirmed or the card may
+   settle it, and then the card until it is written. Both APIs and the worker hold them in this order. So
+   nothing an answer rests on changes under it, and two printings never come onto one card at once.
 
 ## How a seller's own record is taken in
 

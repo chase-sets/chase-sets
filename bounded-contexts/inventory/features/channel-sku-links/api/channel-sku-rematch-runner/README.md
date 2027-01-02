@@ -22,6 +22,11 @@ printing (`editions.rs`): a SKU of that edition is matched without asking the se
 the game's card in English, and the seller's listing has to carry the same number to the letter. A SKU
 of another edition, and a number that is not on the list, are asked about as before.
 
+A card stands for one printing only. Where the seller has another printing of it already, such a SKU is
+asked about too, as if the card were not on the list. Another printing counts once its SKU is matched, is
+ready to be matched when the seller says that their listings are raw, or was confirmed by the seller. The
+names TCGplayer has for one edition, such as `1st Edition` and `First Edition`, are one printing.
+
 `src/yugioh-single-editions.json` is a copy of
 `contracts/tcgplayer-market-observations/yugioh-single-editions.json`, because the hosts are built
 without that folder. `scripts/generate-yugioh-single-editions.mjs` writes both, and a test compares
@@ -29,12 +34,16 @@ them.
 
 ## Differences from the incumbent
 
-- A pass holds the seller's form statement, and then the Catalog Item, before it
-  reads the stock and works out the Product. A seller who changes that statement
+- A pass holds the seller's form statement, then the card's printing where the list may settle
+  it, and then the Catalog Item, before it reads the stock and works out the Product. A seller who changes that statement
   waits until the SKU is written, which takes several statements of 5 seconds each at
   most. The incumbent reads first, and works it out again, up to three times, when it
   finds under the same locks that something changed. Both write only what follows from
   the values they hold.
+- Whether the list may settle a SKU is known from the number on its listing and its printing, so
+  only such a SKU takes the lock of the card's printing, and its item is not read before that. The
+  incumbent reads the item first. It takes no lock for a card that turns out to be another game's or
+  in another language.
 - A pass takes one batch of 50, as the incumbent does, and starts no SKU after 10
   seconds. It gives the rest of its claims back, as it does when it loses its lease.
   When the database does not confirm that a transaction ended, it gives nothing back,
