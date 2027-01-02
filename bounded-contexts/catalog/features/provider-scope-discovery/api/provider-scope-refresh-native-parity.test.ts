@@ -6,6 +6,7 @@ import {
 } from "../../source-observations/api/providers/registry";
 import { listProviderScopeDiscoveryTargets, type ProviderScopeDiscoveryTarget } from "./discovery-targets";
 import { PROVIDER_REFRESH_CADENCE_CONFIG } from "./provider-refresh-cadence";
+import decks from "./provider-scope-refresh-runner/tests/fixtures/championship-decks.json" with { type: "json" };
 import fixture from "./provider-scope-refresh-runner/tests/fixtures/options.json" with { type: "json" };
 import { classifyProviderScopeDiscoveryTarget } from "./scope-observation-matcher";
 
@@ -74,6 +75,13 @@ describe("the provider options fixture the native refresh shares", () => {
       made.push({ providerKey, unitKey, queryKind, languageCode, ...(await query(target, fixture.answers)) });
     }
     expect(made).toEqual(fixture.options);
+  });
+
+  it("offers the World Championship decks of Scryfall one by one", async () => {
+    const target = targets.find(({ providerKey }) => providerKey === "scryfall")!;
+    const { asked, options } = await query(target, { "https://api.scryfall.com/sets": { body: decks.answer } });
+    expect(asked).toEqual(["https://api.scryfall.com/sets"]);
+    expect(options).toEqual(decks.options);
   });
 
   it.each(fixture.refused as readonly (Answer & { of: string; says: string })[])(

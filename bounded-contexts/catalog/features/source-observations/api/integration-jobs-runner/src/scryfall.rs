@@ -1,5 +1,6 @@
 //! What Scryfall is asked for, and the records its cards become. `providers/scryfall/adapter.ts`.
 use crate::{json, mapping::plain, normalize::UNREADABLE};
+use chase_sets_catalog_sync_scope_planner::championship::{self, Deck};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, value::RawValue};
 use std::collections::BTreeMap;
@@ -14,6 +15,8 @@ pub const HOST: &str = "https://api.scryfall.com/";
 pub enum Plan {
     /// Every print of a set, by its code.
     Set(String),
+    /// A World Championship deck, whose cards are some of a set's.
+    Deck(&'static Deck),
     Card(String),
 }
 
@@ -32,17 +35,19 @@ impl Plan {
         let card = said("cardId");
         let set = said("setCode").or_else(|| said("setName").filter(|_| card.is_none()));
         let told = "Scryfall import planning requires setCode, cardId, or exactName.";
-        set.map(Self::Set)
-            .or(card.map(Self::Card))
-            .ok_or_else(|| told.to_owned())
+        let Some(set) = set else {
+            return card.map(Self::Card).ok_or_else(|| told.to_owned());
+        };
+        if let Some(words) = championship::code_refused(&set) {
+            return Err(words);
+        }
+        Ok(championship::deck(&set).map_or(Self::Set(set), Self::Deck))
     }
 
     pub fn url(&self) -> String {
         match self {
-            Self::Set(code) => {
-                let query = encoded(&format!("set:{code}"));
-                format!("{HOST}cards/search?q={query}&unique=prints")
-            }
+            Self::Set(code) => set_url(code),
+            Self::Deck(deck) => set_url(&deck.scryfall_set),
             Self::Card(id) => format!("{HOST}cards/{id}"),
         }
     }
@@ -50,7 +55,7 @@ impl Plan {
     /// What a page of it is called where it cannot be read.
     pub fn place(&self, page: usize) -> String {
         match self {
-            Self::Set(_) => format!("/cards/search page {page}"),
+            Self::Set(_) | Self::Deck(_) => format!("/cards/search page {page}"),
             Self::Card(_) => "/cards/:id".to_owned(),
         }
     }
@@ -71,6 +76,54 @@ impl Plan {
         let next = next.as_ref().and_then(Value::as_str);
         Some((cards, next.filter(|url| !url.is_empty()).map(str::to_owned)))
     }
+
+    /// Why none of these cards is recorded: no year of World Championship decks goes into another
+    /// set, whatever Scryfall answers.
+    pub fn refused(&self, cards: &[Box<RawValue>]) -> Option<String> {
+        if !matches!(self, Self::Set(_)) {
+            return None;
+        }
+        cards.iter().find_map(|card| {
+            let card = json::parse(card.get())?;
+            let set = card.get("set").and_then(Value::as_str)?;
+            let is_year = !championship::decks_of(set).is_empty();
+            is_year.then(|| championship::whole_refused(set)).flatten()
+        })
+    }
+
+    /// `championshipCard`: gives a card of a World Championship deck that deck as its set. False
+    /// where the card is none of those asked for.
+    fn place_in_deck(&self, card: &mut Map<String, Value>) -> Result<bool, String> {
+        if matches!(self, Self::Set(_)) {
+            return Ok(true);
+        }
+        let said = |member: &str| card.get(member).and_then(Value::as_str).unwrap_or_default();
+        let set = said("set");
+        let deck = championship::deck_of_card(set, said("collector_number"));
+        if let Self::Deck(wanted) = self
+            && deck != Some(*wanted)
+        {
+            return Ok(false);
+        }
+        let Some(deck) = deck else {
+            return if championship::decks_of(set).is_empty() {
+                Ok(true)
+            } else {
+                Err(NO_CARD_OF_A_DECK.to_owned())
+            };
+        };
+        card.insert("set".to_owned(), deck.code.as_str().into());
+        card.insert("set_id".to_owned(), deck.code.as_str().into());
+        card.insert("set_name".to_owned(), deck.name.as_str().into());
+        Ok(true)
+    }
+}
+
+const NO_CARD_OF_A_DECK: &str = "This is a player's bio, a deck list, a blank card or an advert from a World Championship deck, so it is not imported.";
+
+fn set_url(code: &str) -> String {
+    let query = encoded(&format!("set:{code}"));
+    format!("{HOST}cards/search?q={query}&unique=prints")
 }
 
 /// `encodeURIComponent`
@@ -151,8 +204,9 @@ fn set_aside(card: &mut Map<String, Value>) {
     }
 }
 
-/// The payloads of one card, one for each finish it is printed in, nonfoil first.
-pub fn payloads(unit: &str, card: &RawValue) -> Result<Vec<Value>, String> {
+/// The payloads of one card, one for each finish it is printed in, nonfoil first. None of a card that
+/// was not asked for.
+pub fn payloads(plan: &Plan, unit: &str, card: &RawValue) -> Result<Vec<Value>, String> {
     let card = json::parse(card.get());
     let wrong = "Scryfall card payload cannot be read.";
     let card = card.ok_or(wrong)?;
@@ -160,6 +214,9 @@ pub fn payloads(unit: &str, card: &RawValue) -> Result<Vec<Value>, String> {
     let Value::Object(mut card) = card else {
         return Err(missing.into());
     };
+    if !plan.place_in_deck(&mut card)? {
+        return Ok(Vec::new());
+    }
     card.shift_remove("prices");
     take_front(&mut card);
     set_aside(&mut card);

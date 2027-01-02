@@ -1,0 +1,256 @@
+[
+  {
+    "set": "ptc",
+    "name": "Pro Tour Collector Set 1996",
+    "decks": [
+      {
+        "prefix": "bl",
+        "player": "Bertrand Lestree",
+        "deck": "Finalist"
+      },
+      {
+        "prefix": "et",
+        "player": "Eric Tam",
+        "deck": "Quarterfinalist"
+      },
+      {
+        "prefix": "gb",
+        "player": "George Baxter",
+        "deck": "Quarterfinalist"
+      },
+      {
+        "prefix": "ll",
+        "player": "Leon Lindback",
+        "deck": "Semifinalist"
+      },
+      {
+        "prefix": "mj",
+        "player": "Mark Justice",
+        "deck": "Quarterfinalist"
+      },
+      {
+        "prefix": "ml",
+        "player": "Michael Loconto",
+        "deck": "Champion"
+      },
+      {
+        "prefix": "pp",
+        "player": "Preston Poulter",
+        "deck": "Semifinalist"
+      },
+      {
+        "prefix": "shr",
+        "player": "Shawn Hammer Regnier",
+        "deck": "Quarterfinalist"
+      }
+    ]
+  },
+  {
+    "set": "wc97",
+    "name": "World Championship Decks 1997",
+    "decks": [
+      {
+        "prefix": "js",
+        "player": "Jakub Šlemr",
+        "deck": "Prismatic Black Aggro"
+      },
+      {
+        "prefix": "jk",
+        "player": "Janosch Kühn",
+        "deck": "Red-White-Blue Speed Control"
+      },
+      {
+        "prefix": "pm",
+        "player": "Paul McCabe",
+        "deck": "Red-Blue Aggro Control"
+      },
+      {
+        "prefix": "sg",
+        "player": "Svend Geertsen",
+        "deck": "Green Stompy"
+      }
+    ]
+  },
+  {
+    "set": "wc98",
+    "name": "World Championship Decks 1998",
+    "decks": [
+      {
+        "prefix": "br",
+        "player": "Ben Rubin",
+        "deck": "Sligh"
+      },
+      {
+        "prefix": "bh",
+        "player": "Brian Hacker",
+        "deck": "White Weenie"
+      },
+      {
+        "prefix": "bs",
+        "player": "Brian Selden",
+        "deck": "Cali Nightmare"
+      },
+      {
+        "prefix": "rb",
+        "player": "Randy Buehler",
+        "deck": "Draw, Go"
+      }
+    ]
+  },
+  {
+    "set": "wc99",
+    "name": "World Championship Decks 1999",
+    "decks": [
+      {
+        "prefix": "js",
+        "player": "Jakub Šlemr",
+        "deck": "Mono-Black Control"
+      },
+      {
+        "prefix": "kb",
+        "player": "Kai Budde",
+        "deck": "Red-Artifact Wildfire"
+      },
+      {
+        "prefix": "mlp",
+        "player": "Mark Le Pine",
+        "deck": "Sped Red"
+      },
+      {
+        "prefix": "ml",
+        "player": "Matt Linde",
+        "deck": "Mono-Green Stompy"
+      }
+    ]
+  },
+  {
+    "set": "wc00",
+    "name": "World Championship Decks 2000",
+    "decks": [
+      {
+        "prefix": "jk",
+        "player": "Janosch Kühn",
+        "deck": "Angry Non-Hermit"
+      },
+      {
+        "prefix": "jf",
+        "player": "Jon Finkel",
+        "deck": "Mono-Blue Tinker"
+      },
+      {
+        "prefix": "nl",
+        "player": "Nicolas Labarre",
+        "deck": "Chimera"
+      },
+      {
+        "prefix": "tvdl",
+        "player": "Tom van de Logt",
+        "deck": "Replenish"
+      }
+    ]
+  },
+  {
+    "set": "wc01",
+    "name": "World Championship Decks 2001",
+    "decks": [
+      {
+        "prefix": "ab",
+        "player": "Alex Borteh",
+        "deck": "Merfolk Opposition"
+      },
+      {
+        "prefix": "ar",
+        "player": "Antoine Ruel",
+        "deck": "Blue-Black-Red Nether-Go"
+      },
+      {
+        "prefix": "jt",
+        "player": "Jan Tomcani",
+        "deck": "Dark Fires"
+      },
+      {
+        "prefix": "tvdl",
+        "player": "Tom van de Logt",
+        "deck": "Machine Head"
+      }
+    ]
+  },
+  {
+    "set": "wc02",
+    "name": "World Championship Decks 2002",
+    "decks": [
+      {
+        "prefix": "bk",
+        "player": "Brian Kibler",
+        "deck": "Red Zone 2K2"
+      },
+      {
+        "prefix": "cr",
+        "player": "Carlos Romão",
+        "deck": "Psychatog"
+      },
+      {
+        "prefix": "rl",
+        "player": "Raphael Levy",
+        "deck": "Le Wonder Goose"
+      },
+      {
+        "prefix": "shh",
+        "player": "Sim Han How",
+        "deck": "Squirrel Opposition"
+      }
+    ]
+  },
+  {
+    "set": "wc03",
+    "name": "World Championship Decks 2003",
+    "decks": [
+      {
+        "prefix": "dz",
+        "player": "Daniel Zink",
+        "deck": "White-Blue-Green Wake"
+      },
+      {
+        "prefix": "dh",
+        "player": "Dave Humpherys",
+        "deck": "Blue-Green Madness"
+      },
+      {
+        "prefix": "pk",
+        "player": "Peer Kröger",
+        "deck": "Reanimator"
+      },
+      {
+        "prefix": "we",
+        "player": "Wolfgang Eder",
+        "deck": "Goblin Bidding"
+      }
+    ]
+  },
+  {
+    "set": "wc04",
+    "name": "World Championship Decks 2004",
+    "decks": [
+      {
+        "prefix": "ap",
+        "player": "Aeo Paquette",
+        "deck": "Affinity"
+      },
+      {
+        "prefix": "gn",
+        "player": "Gabriel Nassif",
+        "deck": "Blue-White Anti-Affinity Control"
+      },
+      {
+        "prefix": "jn",
+        "player": "Julien Nuijten",
+        "deck": "Green-White Astral Slide"
+      },
+      {
+        "prefix": "mb",
+        "player": "Manuel Bevand",
+        "deck": "Myr Incubator Combo"
+      }
+    ]
+  }
+]

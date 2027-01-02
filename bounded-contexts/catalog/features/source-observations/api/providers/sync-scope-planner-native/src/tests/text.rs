@@ -17,6 +17,7 @@ const MTGJSON: &str = include_str!("../../../mtgjson/adapter.ts");
 const LORCANAJSON: &str = include_str!("../../../lorcanajson/adapter.ts");
 const LORCAST: &str = include_str!("../../../lorcast/adapter.ts");
 const SCRYFALL: &str = include_str!("../../../scryfall/adapter.ts");
+const CHAMPIONSHIPS: &str = include_str!("../../../scryfall/championship-decks.ts");
 const YGOPRODECK: &str = include_str!("../../../ygoprodeck/adapter.ts");
 const YGOJSON: &str = include_str!("../../../ygojson/adapter.ts");
 
@@ -157,7 +158,7 @@ fn the_rules_are_the_incumbent_text() {
             0xf957_32f6_3611_b46d,
         ),
         (TCGDEX, PLAN, PLAN_END, 0x9016_749d_95d8_fd5b),
-        (MTGJSON, PLAN, PLAN_END, 0x6b89_3e88_56f3_70f6),
+        (MTGJSON, PLAN, PLAN_END, 0x29b9_8517_9e6c_8819),
         (LORCANAJSON, PLAN, PLAN_END, 0xfb76_e32b_43d4_dc1a),
         (
             LORCANAJSON,
@@ -184,7 +185,31 @@ fn the_rules_are_the_incumbent_text() {
             "\n}\n",
             0x3d93_ff30_6fca_e27f,
         ),
-        (SCRYFALL, PLAN, PLAN_END, 0x0c99_ffb5_b909_00a3),
+        (SCRYFALL, PLAN, PLAN_END, 0x5c1b_f872_bcdd_8987),
+        (
+            CHAMPIONSHIPS,
+            "const decksOfYears = new Map(",
+            "\n/**\n * Why no set",
+            0x603b_a520_4518_80d3,
+        ),
+        (
+            CHAMPIONSHIPS,
+            "export function setCodeRefusal(",
+            "\n}\n",
+            0xb6bb_82cc_58b0_2d31,
+        ),
+        (
+            CHAMPIONSHIPS,
+            "export function wholeChampionshipRefusal(",
+            "\n}\n",
+            0x5650_19c3_0db8_fb53,
+        ),
+        (
+            CHAMPIONSHIPS,
+            "export function mtgjsonCardsRefusal(",
+            "\n}\n",
+            0x9a2e_0609_0fb4_88e9,
+        ),
         (YGOPRODECK, PLAN, PLAN_END, 0xc537_50bb_25bb_415f),
         (
             YGOPRODECK,

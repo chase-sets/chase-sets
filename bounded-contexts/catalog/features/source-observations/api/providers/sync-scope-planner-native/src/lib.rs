@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use serde_json::{Value, json};
 
+pub mod championship;
 pub mod game;
 pub mod gates;
 pub mod import;

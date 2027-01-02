@@ -949,6 +949,19 @@ fn every_target_gets_the_options_the_incumbent_makes_of_the_same_answers() {
 }
 
 #[test]
+fn the_world_championship_decks_are_offered_one_by_one() {
+    let decks = include_str!("../tests/fixtures/championship-decks.json");
+    let decks: Value = serde_json::from_str(decks).unwrap();
+    let question = questions(&printed(), "scryfall").remove(0);
+    let records = question.source.records(str_of(&decks, "answer").as_bytes());
+    let options = options::options(&question, &records.unwrap());
+    assert_eq!(
+        js::identity(&json!(options)),
+        js::identity(&decks["options"])
+    );
+}
+
+#[test]
 fn a_provider_that_refuses_fails_in_the_incumbents_words() {
     let printed = printed();
     for case in printed["refused"].as_array().unwrap() {

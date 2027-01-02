@@ -1,6 +1,7 @@
 //! The lists of sets, series and languages a provider keeps: where each is read, and
 //! the records the incumbent's adapters make of it (`provider-option-queries.ts`).
 use crate::{profile::Tcgdex, scope::UNQUALIFIED, text};
+use chase_sets_catalog_sync_scope_planner::championship;
 use chase_sets_projection_runner::js;
 use serde::{
     Deserialize, Deserializer,
@@ -329,7 +330,7 @@ impl Source {
             Self::Scryfall => items(&answer["data"])
                 .map(|set| {
                     let code = text(&set["code"]).ok_or("Scryfall set option is missing code.")?;
-                    Ok(json!({
+                    let listed = json!({
                         "name": text(&set["name"]).unwrap_or_else(|| code.clone()),
                         "setCode": code,
                         "setId": raw(&set["id"]),
@@ -341,9 +342,11 @@ impl Source {
                             "false" => Some(false),
                             _ => None,
                         },
-                    }))
+                    });
+                    Ok(in_decks(listed))
                 })
-                .collect(),
+                .collect::<Result<Vec<_>, String>>()
+                .map(|sets| sets.into_iter().flatten().collect()),
             Self::Ygoprodeck => items(&answer)
                 .map(|set| {
                     let name = text(&set["set_name"])
@@ -538,6 +541,23 @@ impl Source {
             },
         }))
     }
+}
+
+/// A set of Scryfall, or the World Championship decks in it, each as a set of its own.
+fn in_decks(set: Value) -> Vec<Value> {
+    let decks = championship::decks_of(set["setCode"].as_str().unwrap_or_default());
+    if decks.is_empty() {
+        return vec![set];
+    }
+    let made = decks.iter().map(|deck| {
+        let mut own = set.clone();
+        own["name"] = deck.name.as_str().into();
+        own["setCode"] = deck.code.as_str().into();
+        own["setId"] = deck.code.as_str().into();
+        own["cardCount"] = Value::Null;
+        own
+    });
+    made.collect()
 }
 
 /// The records of the languages a TCGdex profile offers.

@@ -19,6 +19,20 @@ fn a_set_is_asked_for_by_its_code_or_else_its_name() {
     assert_eq!(of("a:b:c", &[]), Err(words.into()));
 }
 
+#[test]
+fn a_year_of_world_championship_decks_is_imported_as_a_set_and_not_as_cards() {
+    let of = |unit, code: &str| Plan::read(unit, &BTreeMap::from([("setName", code.to_owned())]));
+    let words = "MTGJSON keeps World Championship Decks 1997 (wc97) in one set, but here each deck is a set of its own. Import its decks from Scryfall: wc97-js, wc97-jk, wc97-pm, wc97-sg.";
+    for code in ["WC97", " wc97 ", "WC97-JK"] {
+        assert_eq!(of(CARDS, code), Err(words.into()), "{code}");
+    }
+    // Nor are they where the file of another set turns out to be a year's.
+    let body = r#"{"data":{"code":"WC97","cards":[{"uuid":"u1"}]}}"#;
+    assert_eq!(File::read(&plan(), body).err(), Some(words.into()));
+    let set = of(SETS, "WC97").unwrap();
+    assert!(File::read(&set, body).is_ok());
+}
+
 fn plan() -> Plan {
     Plan {
         code: "tsp".into(),

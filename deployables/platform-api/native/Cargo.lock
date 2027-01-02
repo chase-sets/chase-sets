@@ -516,6 +516,7 @@ dependencies = [
 name = "chase-sets-catalog-provider-scope-refresh-runner"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-catalog-sync-scope-planner",
  "chase-sets-projection-runner",
  "icu_collator",
  "icu_locale_core",
