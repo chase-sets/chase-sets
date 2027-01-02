@@ -2188,7 +2188,7 @@ fn the_typescript_is_the_one_this_follows() {
             "  async function bulkReviewParentUpdateAfterWorkUnit(",
             0x198f_5f52_e29d_17d5,
         ),
-        (SET_IMPORTS, "", "", 0x0000_0000_0000_0000),
+        (SET_IMPORTS, "", "", 0x5889_50eb_b6e2_9964),
         (
             CANDIDATE_JOBS,
             "const enumeratedStatuses:",
