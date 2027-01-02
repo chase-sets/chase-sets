@@ -715,9 +715,12 @@ export function createEasyPostPostageLabelProvider(
       };
     },
     async purchaseUspsLabel(request) {
-      const { shipment, selectedRate } = await beforeBuying(() =>
-        createRatedShipment(request, AbortSignal.timeout(15_000)),
-      );
+      const { shipment, selectedRate } = await beforeBuying(async () => {
+        const rated = await createRatedShipment(request, AbortSignal.timeout(15_000));
+        // A key of another mode than the one set here would buy with real money, or buy a label nobody can use.
+        if (rated.shipment.mode) requireOwnMode(rated.shipment);
+        return rated;
+      });
 
       // Ends inside the caller's one-minute claim. Whether it bought is then for the recovery to find
       // out. A return label's caller holds no such claim, so its purchase waits for the answer.

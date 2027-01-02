@@ -155,6 +155,7 @@ impl Refusal {
     /// `postage_provider_error`, the name of any error that is not of a service or rate.
     pub const PROVIDER: &'static str = "postage_provider_error";
     pub const CAPABILITY: &'static str = "postage_provider_capability_failure";
+    const VALIDATION: &'static str = "postage_provider_validation_failed";
 
     /// For a stored request that `Order::read` does not take. The incumbent names the
     /// first thing it lacks.
@@ -402,6 +403,15 @@ impl EasyPost {
     /// buys nothing.
     async fn rated(&self, order: &Order) -> Result<(String, Value), Refusal> {
         let (shipment, rate) = self.rates(order).await?;
+        // A key of another mode than the one it was named with would buy with real money, or a label
+        // nobody can use.
+        let says = &shipment["mode"];
+        if !(says.is_null() || says == "" || says == self.mode.as_str()) {
+            return Err(Refusal {
+                name: Refusal::VALIDATION,
+                ..Refusal::unfit("The shipment is not in this postage account's mode.".into())
+            });
+        }
         let named = matches!(text(&rate, "id"), Ok(Some(_)));
         let id = shipment_id(&shipment).ok().and_then(segment);
         let id = id.filter(|_| named);
