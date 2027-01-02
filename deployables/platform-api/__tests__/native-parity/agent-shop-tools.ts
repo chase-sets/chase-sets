@@ -174,8 +174,9 @@ export async function pages({ compare }: Bench) {
     ["http://shop.example", false],
     ["https://elsewhere.example", false],
     ["null", false],
-  ] as const)
-    for (const page of [{ origin }, { origin, "sec-fetch-site": "cross-site" }] as const) {
+  ] as const) {
+    const asking: Headers[] = [{ origin }, { origin, "sec-fetch-site": "cross-site" }];
+    for (const page of asking) {
       const headers = { ...secure, ...page };
       const its = JSON.stringify(page);
       await compare.same(`a call with ${its}`, isAllowed ? 200 : 403, { ...asked, headers });
@@ -183,6 +184,7 @@ export async function pages({ compare }: Bench) {
       const may = { path: talk, method: "OPTIONS", headers };
       await compare.same(`what one may with ${its}`, isAllowed ? 204 : 403, may);
     }
+  }
   const headers = { ...secure, "sec-fetch-site": "same-origin" };
   await compare.same("a call of a browser", 200, { ...asked, headers });
   await compare.same("what somebody may who names no page", 204, { path: talk, method: "OPTIONS", headers: secure });

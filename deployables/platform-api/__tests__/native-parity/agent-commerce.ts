@@ -419,13 +419,14 @@ export async function addresses(bench: Bench) {
 
 /** A page is answered like anybody, whatever its site. */
 export async function ofPages({ compare }: Bench) {
-  for (const page of [
+  const pages: Headers[] = [
     { origin: "https://shop.example" },
     { origin: "https://elsewhere.example", "sec-fetch-site": "cross-site" },
     { origin: "null" },
     { "sec-fetch-site": "same-origin" },
     { "sec-fetch-site": "cross-site" },
-  ] as const) {
+  ];
+  for (const page of pages) {
     const its = JSON.stringify(page);
     for (const route of every) await compare.same(`${route} with ${its}`, 200, ask(route, simple[route], page));
     await compare.same(`the profile with ${its}`, 200, { path: own, headers: { ...secure, ...page } });
