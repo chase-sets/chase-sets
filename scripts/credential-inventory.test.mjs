@@ -63,7 +63,10 @@ describe("credential inventory check (AC1)", () => {
   it("passes on the repository inventory, workflows and actions", () => {
     expect(checkCredentialInventory(resolve("."))).toEqual([]);
     const { inventory } = validateCredentialInventory(repositoryInventory);
-    expect(inventory.entries.filter((candidate) => candidate.optional)).toHaveLength(16);
+    expect(inventory.entries.filter((candidate) => candidate.optional)).toHaveLength(30);
+    expect(
+      inventory.entries.filter(({ name, optional }) => optional && /^DIGITALOCEAN_OAUTH_.+_BUNDLE$/.test(name)),
+    ).toHaveLength(12);
     for (const secret of ["STRIPE_WEBHOOK_SECRET_PREVIOUS", "STRIPE_WEBHOOK_DELIVERY_CAPTURE"]) {
       expect(inventory.entries.find(({ name }) => name === secret)).toMatchObject({
         scope: ["production"],
