@@ -907,6 +907,9 @@ impl HomeShelf {
     }
 }
 
+/// How long a category's results wait for what stands above them.
+const LEAD_WAIT: Duration = Duration::from_secs(2);
+
 /// What a category opens on, above its results, while nothing narrows it: nobody looks for a card
 /// by paging through all of them from A to Z.
 pub struct CategoryLead {
@@ -920,11 +923,11 @@ impl CategoryLead {
     /// Of a category with `results`. Its game's sets lead only where most of the game's items are: a
     /// set's page is no answer to somebody who opened the game's sealed products.
     fn of(sets: &[SetSummary], results: &SearchResults, for_sale: Vec<SearchItem>) -> Option<Self> {
-        let game = results.only_reference(games::GAME_FILTER).and_then(|id| {
-            let sets: Vec<SetSummary> =
-                sets.iter().filter(|set| set.game.as_ref().is_some_and(|game| game.id == id)).cloned().collect();
+        let game = results.only_reference(games::GAME_FILTER).and_then(|named| {
+            let of_it = |set: &&SetSummary| set.game.as_ref().is_some_and(|game| game.id.eq_ignore_ascii_case(&named.id));
+            let sets: Vec<SetSummary> = sets.iter().filter(of_it).cloned().collect();
             let game = games::games(&sets).pop()?;
-            (results.total? * 2 >= game.items).then_some((game, sets))
+            (named.count * 2 >= game.items).then_some((game, sets))
         });
         let (game, newest) = match game {
             Some((game, sets)) => {
@@ -1138,8 +1141,17 @@ async fn show(
                 return None;
             }
             let for_sale = games::for_sale(Vec::new());
-            let (sets, for_sale) = tokio::join!(reads.sets(), reads.shelf(&category, &for_sale));
+            // The results do not wait long for what stands above them.
+            let (sets, for_sale) = tokio::join!(
+                tokio::time::timeout(LEAD_WAIT, reads.sets()),
+                tokio::time::timeout(LEAD_WAIT, reads.shelf(&category, &for_sale)),
+            );
+            let sets = sets.unwrap_or_else(|_| {
+                tracing::warn!("the sets took too long for a category's page");
+                Ok(Arc::default())
+            });
             let sets = sets.inspect_err(|error| tracing::warn!("the sets' read failed: {error}")).unwrap_or_default();
+            let for_sale = for_sale.unwrap_or_default();
             Some((sets, for_sale))
         }
     );
@@ -1314,4 +1326,37 @@ fn render(
             </views::Layout>
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// `n` whole sets of ten items each, of a game whose id is spelled as its record spells it.
+    fn sets(n: usize) -> Vec<SetSummary> {
+        let set = |at| {
+            json!({ "reference_record_id": format!("ref_{at}"), "type_key": "set", "slug": format!("set-{at}"),
+                "name": format!("Set {at}"), "code": null, "series": null, "release_date": "2020-01-01",
+                "game": { "id": "ref_Game", "key": "game", "name": "Game" }, "item_count": 10, "for_sale_count": 0, "release_id": null })
+        };
+        (0..n).map(|at| serde_json::from_value(set(at)).unwrap()).collect()
+    }
+
+    /// A category's results, of which `named` say they are of the game, as the facets spell its id.
+    fn results(total: u64, named: u64) -> SearchResults {
+        let values = json!([{ "id": "ref_game", "label": "Game", "count": named }]);
+        let facet = json!({ "id": games::GAME_FILTER, "kind": "reference", "label": "Game", "values": values });
+        serde_json::from_value(json!({ "total": total, "facets": [facet] })).unwrap()
+    }
+
+    #[test]
+    fn a_categorys_game_is_found_however_its_id_is_spelled_and_leads_only_with_most_of_its_items() {
+        let lead = CategoryLead::of(&sets(4), &results(40, 40), Vec::new()).expect("the game's sets lead");
+        assert_eq!(lead.game, Some(("game".to_owned(), 4)));
+        assert!(!lead.newest.is_empty());
+        // Items that say no game are not the game's.
+        assert!(CategoryLead::of(&sets(4), &results(40, 3), Vec::new()).is_none());
+    }
 }

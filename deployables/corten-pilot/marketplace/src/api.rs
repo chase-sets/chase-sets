@@ -3785,16 +3785,6 @@ pub struct SearchMarket {
 
 /// A filter the results can be narrowed by (`DiscoveryFacetGroup`): a field, a reference or a
 /// product dimension, and its values with their counts.
-impl SearchResults {
-    /// The record of `reference` (a type's key) that all of them have, when it is one: the only value
-    /// of its facet.
-    pub fn only_reference(&self, reference: &str) -> Option<&str> {
-        let facet = self.facets.iter().find(|facet| facet.kind == "reference" && facet.id == reference)?;
-        let mut values = facet.values.iter().filter(|value| value.count > 0);
-        values.next().filter(|_| values.next().is_none()).map(|value| value.id.as_str())
-    }
-}
-
 #[derive(Clone, Debug, Deserialize)]
 pub struct Facet {
     pub id: String,
@@ -3812,6 +3802,16 @@ pub struct FacetValue {
     pub count: u64,
     #[serde(default)]
     pub selected: bool,
+}
+
+impl SearchResults {
+    /// The record of `reference` (a type's key) that some of them have and none has another of: the only
+    /// value of its facet, with how many have it. Its id is in lower case, as the facets spell them.
+    pub fn only_reference(&self, reference: &str) -> Option<&FacetValue> {
+        let facet = self.facets.iter().find(|facet| facet.kind == "reference" && facet.id == reference)?;
+        let mut values = facet.values.iter().filter(|value| value.count > 0);
+        values.next().filter(|_| values.next().is_none())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
