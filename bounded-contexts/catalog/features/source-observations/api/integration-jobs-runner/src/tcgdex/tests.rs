@@ -37,6 +37,7 @@ fn profile() -> Value {
                 rule("holofoil", &["holo", "holofoil"], "Standard Set Foil", 10,
                     &["holo", "holofoil", "unlimited-holofoil"]),
                 rule("shadowless", &["shadowless"], "Shadowless", 15, &[]),
+                rule("1999-2000-print", &["1999-2000"], "1999-2000 Print", 17, &[]),
                 rule("1st-edition", &["firstedition", "1st-edition"], "1st Edition", 20,
                     &["1st-edition", "firstEdition", "1st-edition-holofoil"]),
                 rule("reverse-holo", &["reverse", "reverseholo"], "Reverse Foil", 30,
@@ -145,7 +146,7 @@ fn the_observations_of_a_card_have_ids_that_can_be_told_beforehand() {
         "tcgdex_en_sv08_5_001"
     );
     let known = plan.known("a-1", &profile());
-    assert_eq!(known[4], "tcgdex_en_a_1_reverse_holo");
+    assert_eq!(known[5], "tcgdex_en_a_1_reverse_holo");
     let facts = json!({ "variants": { "normal": true, "wPromo": true, "holo": false } });
     let beside = plan.beside("a-1", &facts, &profile());
     assert!(beside.contains(&"tcgdex_en_a_1_w_promo".to_owned()));
@@ -170,9 +171,23 @@ fn the_prints_of_a_card_are_told_apart() {
     let prints = [
         "Standard Set Foil* tcgplayer product:1 cardmarket product:9",
         "Shadowless tcgplayer product:2",
+        "1999-2000 Print",
         "1st Edition tcgplayer product:2:1st-edition",
     ];
     assert_eq!(read("base1", &charizard), prints);
+    // The same copyright line is no print of its own in Fossil, nor known of another language.
+    let others = [prints[0], prints[1], prints[3]];
+    assert_eq!(read("base3", &charizard), others);
+    assert_eq!(read_in("base1", "de", &charizard).len(), others.len());
+    // A stored profile version without the name goes on as before.
+    let mut older = profile();
+    let rules = &mut older["normalizedObservationMapping"]["variantRules"];
+    let rules = rules.as_array_mut().unwrap();
+    rules.retain(|rule| rule["variantKey"] != "1999-2000-print");
+    let corrected = variants::corrected(&charizard, of("base1")).unwrap();
+    let printed = variants::printed(&older, &corrected).into_iter();
+    let names: Vec<_> = printed.map(|variant| variant.name).collect();
+    assert_eq!(names, ["Standard Set Foil", "Shadowless", "1st Edition"]);
 
     // The ordinary print is only a special copy, so none has the card's own key.
     let copied = json!({

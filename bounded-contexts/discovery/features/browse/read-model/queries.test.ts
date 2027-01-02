@@ -185,6 +185,7 @@ describe("getDiscoveryBrowseSetPageBySlug", () => {
     { value: "shadowless", label: "Shadowless", items: 102 },
     { value: "standard", label: "Standard Set", items: 86 },
     { value: "standard-foil", label: "Standard Set Foil", items: 16 },
+    { value: "last-print", label: "1999-2000 Print", items: 102 },
   ];
 
   it("gives each edition of a release its own count, and a page of its items alone", async () => {
@@ -194,6 +195,7 @@ describe("getDiscoveryBrowseSetPageBySlug", () => {
       ["1st-edition", "1st Edition", 102],
       ["shadowless", "Shadowless", 103],
       ["unlimited", "Unlimited", 102],
+      ["1999-2000", "1999-2000 Print", 102],
     ]);
     expect(searchDiscoveryItems.mock.calls[0]?.[1]).not.toHaveProperty("fieldFilters");
 
@@ -255,7 +257,7 @@ describe("getDiscoveryBrowseSetPageBySlug", () => {
   });
 
   it("has no edition for a release with one alone, and no page for an edition it lacks", async () => {
-    const ordinary = printings.slice(3);
+    const ordinary = printings.slice(3, 5);
     const release = await getDiscoveryBrowseSetPageBySlug(queryDbSequence([[baseSet], ordinary]), "base-set");
     expect(release?.editions).toEqual([]);
     for (const [rows, edition] of [
