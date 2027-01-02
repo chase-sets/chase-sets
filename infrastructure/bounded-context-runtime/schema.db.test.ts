@@ -759,6 +759,86 @@ describeDb("applies a migration data step atomically", () => {
   }
 });
 
+describeDb("logs projection tables", () => {
+  const logging = "20270102_log_projection_tables";
+  let pool: PgTransactionalPool;
+  let pools: Readonly<Record<typeof contextName, PgTransactionalPool>>;
+
+  beforeAll(async () => {
+    const urls = createMultiContextTestDatabaseUrls(databaseUrl!, [contextName], "schema_logged_tables");
+    await ensureMultiContextTestDatabases(databaseUrl!, urls);
+    pools = createMultiContextTestPools(urls);
+    pool = pools[contextName];
+  });
+  beforeEach(async () => {
+    await resetMultiContextTestSchemas(pools);
+    await bootstrap();
+  });
+  afterAll(() => closeMultiContextTestPools(pools));
+
+  const bootstrap = () => bootstrapContextDatabase({ contextName, schemaSql, schemaMigrations: [] }, pool, shortLockWaits);
+  const unlogged = async () =>
+    (
+      await pool.query<{ relname: string }>(
+        "SELECT relname FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relkind = 'r' AND relpersistence = 'u' ORDER BY relname",
+      )
+    ).rows.map(({ relname }) => relname);
+  const isRecorded = async () => ((await pool.query(ledgerCheckSql, [logging])).rows.length > 0);
+  /** A database from before the migration: these tables and the markers are unlogged. */
+  const before = async (sql: string) => {
+    await pool.query(sql);
+    await pool.query("ALTER TABLE event_projection_recovery_markers SET UNLOGGED");
+    await pool.query(
+      "INSERT INTO event_projection_recovery_markers VALUES ('subscription', 'cards:v1', 7, now())",
+    );
+    await pool.query(`DELETE FROM ${SCHEMA_MIGRATIONS_TABLE} WHERE migration_id = $1`, [logging]);
+  };
+
+  it("leaves no table of a new database unlogged", async () => {
+    expect(await unlogged()).toEqual([]);
+    expect(await isRecorded()).toBe(true);
+  });
+
+  it("goes on after the tables it finished, and logs the recovery markers last", async () => {
+    await before(`CREATE UNLOGGED TABLE c_sets (id text PRIMARY KEY);
+      CREATE UNLOGGED TABLE b_cards (id text PRIMARY KEY, set_id text REFERENCES c_sets (id), other_id text REFERENCES b_cards (id));
+      CREATE UNLOGGED TABLE a_pages (id text PRIMARY KEY REFERENCES b_cards (id));
+      INSERT INTO c_sets VALUES ('base');
+      INSERT INTO b_cards VALUES ('one', 'base', 'one');
+      INSERT INTO a_pages VALUES ('one')`);
+
+    const reader = await pool.connect();
+    try {
+      await reader.query("BEGIN");
+      await reader.query("SELECT FROM a_pages");
+      await expect(bootstrap()).rejects.toThrow("lock_timeout");
+      expect(await unlogged()).toEqual(["a_pages", "event_projection_recovery_markers"]);
+      expect(await isRecorded()).toBe(false);
+    } finally {
+      await reader.query("ROLLBACK");
+      reader.release();
+    }
+
+    await bootstrap();
+    expect(await unlogged()).toEqual([]);
+    expect(await isRecorded()).toBe(true);
+    const { rows } = await pool.query(
+      "SELECT a_pages.id, set_id, last_global_position::int AS marker FROM a_pages JOIN b_cards USING (id), event_projection_recovery_markers",
+    );
+    expect(rows).toEqual([{ id: "one", set_id: "base", marker: 7 }]);
+  });
+
+  it("names tables that refer to each other and keeps the recovery markers unlogged", async () => {
+    await before(`CREATE UNLOGGED TABLE a_pages (id text PRIMARY KEY);
+      CREATE UNLOGGED TABLE b_cards (id text PRIMARY KEY REFERENCES a_pages (id));
+      ALTER TABLE a_pages ADD FOREIGN KEY (id) REFERENCES b_cards (id)`);
+
+    await expect(bootstrap()).rejects.toThrow("none can be logged first: a_pages, b_cards");
+    expect(await unlogged()).toEqual(["a_pages", "b_cards", "event_projection_recovery_markers"]);
+    expect(await isRecorded()).toBe(false);
+  });
+});
+
 function dataStepMigration(dataStep: NonNullable<BcSchemaMigration["dataStep"]>): BcSchemaMigration {
   return { migrationId, description, statements: [statementWriteSql], dataStep };
 }

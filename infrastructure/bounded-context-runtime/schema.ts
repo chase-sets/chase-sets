@@ -240,7 +240,7 @@ END $$;`,
 };
 
 /** What every context's database gets before its own migrations. */
-export const contextSchemaMigrations: readonly BcSchemaMigration[] = [
+const contextSchemaMigrations: readonly BcSchemaMigration[] = [
   eventStoreTableUpgradeMigration,
   contextBackfillMigration,
   concurrentEventStoreIndexesMigration,
@@ -259,6 +259,67 @@ export const contextSchemaMigrations: readonly BcSchemaMigration[] = [
     ],
   },
 ];
+/**
+ * A crash or a failover empties every unlogged table, and filling them again from the events takes hours. The
+ * migrations before this one and some boot SQL still make tables unlogged, so this one comes last.
+ *
+ * Each table is a transaction of its own, so a bootstrap that is cut short goes on with the next one. PostgreSQL logs
+ * a table only after the tables it refers to. The recovery markers stay unlogged until no other table is: a crash in
+ * between then still empties them, which is how a projection group notices that it lost rows.
+ */
+const logProjectionTablesMigration: BcSchemaMigration = {
+  migrationId: "20270102_log_projection_tables",
+  description: "Keep projection tables through a crash or a failover.",
+  statements: [
+    `DO $$
+DECLARE
+  next_table regclass;
+  left_over text;
+BEGIN
+  LOOP
+    SELECT relation.oid INTO next_table
+    FROM pg_class AS relation
+    WHERE relation.relnamespace = current_schema()::regnamespace
+      AND relation.relkind = 'r'
+      AND relation.relpersistence = 'u'
+      AND relation.relname <> '${PROJECTION_RECOVERY_MARKERS_TABLE}'
+      AND NOT EXISTS (
+        SELECT FROM pg_constraint AS reference
+        JOIN pg_class AS referred ON referred.oid = reference.confrelid
+        WHERE reference.contype = 'f'
+          AND reference.conrelid = relation.oid
+          AND reference.confrelid <> relation.oid
+          AND referred.relpersistence = 'u'
+      )
+    ORDER BY relation.relname
+    LIMIT 1;
+    EXIT WHEN next_table IS NULL;
+    EXECUTE format('ALTER TABLE %s SET LOGGED', next_table);
+    COMMIT;
+  END LOOP;
+
+  SELECT string_agg(relation.relname, ', ' ORDER BY relation.relname) INTO left_over
+  FROM pg_class AS relation
+  WHERE relation.relnamespace = current_schema()::regnamespace
+    AND relation.relkind = 'r'
+    AND relation.relpersistence = 'u'
+    AND relation.relname <> '${PROJECTION_RECOVERY_MARKERS_TABLE}';
+  IF left_over IS NOT NULL THEN
+    RAISE EXCEPTION 'These unlogged tables refer to each other, so none can be logged first: %', left_over;
+  END IF;
+
+  ALTER TABLE ${PROJECTION_RECOVERY_MARKERS_TABLE} SET LOGGED;
+END $$;`,
+  ],
+};
+
+/** Every migration of a context's database, in the order of a bootstrap. */
+export function orderedSchemaMigrations(
+  moduleSchemaMigrations: readonly BcSchemaMigration[] = [],
+): readonly BcSchemaMigration[] {
+  return [...contextSchemaMigrations, ...moduleSchemaMigrations, logProjectionTablesMigration];
+}
+
 const eventCoreBootstrapSchemaSql = removeEventCoreMigrationStatements(eventCorePostgresSchemaSql.trim());
 
 export const eventSubscriptionSchemaSql = `CREATE TABLE IF NOT EXISTS ${SUBSCRIPTION_CHECKPOINTS_TABLE} (
@@ -541,7 +602,7 @@ async function applyContextSchemaOnce(
     if (!shouldAcquireLock) await client.query(WAIT_FOR_UNFINISHED_WORK_SQL);
     await client.query(createSchemaMigrationsTableSql());
     await client.query(schemaSql);
-    for (const migration of [...contextSchemaMigrations, ...moduleSchemaMigrations]) {
+    for (const migration of orderedSchemaMigrations(moduleSchemaMigrations)) {
       await applySchemaMigration(client, migration);
     }
     await reportInvalidIndexes(client);

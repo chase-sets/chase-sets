@@ -347,6 +347,11 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
     await typescript(incumbent);
     await same(incumbent, first);
     expect(await digests(first)).toEqual(wanted(names));
+    for (const name of names)
+      expect(
+        (await first.pools[name]!.query("SELECT relname FROM pg_class WHERE relpersistence = 'u'")).rows,
+        `${name} has tables that a crash empties`,
+      ).toEqual([]);
   });
 
   it("changes nothing when either runs after the other", async () => {
