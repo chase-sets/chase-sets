@@ -912,7 +912,9 @@ async function prepareApplicationPlan(
     assetPlan,
     pictureNote: plannedPictureNote(
       resolved.map(({ normalized }) => normalized),
-      { isPlanned: Boolean(assetPlan?.productAssetSets), isOperators: isOperatorPicture },
+      target,
+      session.evidence.histories.get(`catalog.item-${targetId}`) ?? [],
+      { planned: assetPlan?.productAssetSets?.[0] ?? null, isOperators: isOperatorPicture },
     ),
     resolvedConflicts,
     promoteAsDraft: false,

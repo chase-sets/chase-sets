@@ -37,21 +37,43 @@ it("names the size the TCGdex profile asks for", () => {
 });
 
 describe("the note of a planned promotion", () => {
-  const planned = { isPlanned: true, isOperators: false };
+  const planned = { planned: pictureOf(`${shared}/high.webp`), isOperators: false };
 
   it("is the one of the record that names the picture", () => {
-    expect(plannedPictureNote([card(null), card(shared, note)], planned)).toBe(note);
-    expect(plannedPictureNote([card(shared)], planned)).toBe("");
+    expect(
+      plannedPictureNote(
+        [card(null), card("https://refused.example/4", otherPrintNote), card(shared, note)],
+        item(""),
+        [],
+        planned,
+      ),
+    ).toBe(note);
+    expect(plannedPictureNote([card(shared)], item(note), [], planned)).toBe("");
   });
 
   it("is left as it is without a picture, and is not kept beside an operator's", () => {
-    expect(plannedPictureNote([card(shared, note)], { isPlanned: false, isOperators: false })).toBeNull();
-    expect(plannedPictureNote([card(shared, note)], { isPlanned: false, isOperators: true })).toBe("");
+    expect(plannedPictureNote([card(shared, note)], item(note), [], { planned: null, isOperators: false })).toBeNull();
+    expect(plannedPictureNote([card(shared, note)], item(note), [], { planned: null, isOperators: true })).toBe("");
+  });
+
+  it.each([
+    ["words of their own", item("Signed by the artist."), []],
+    ["words after the note", item(`${note} Signed by the artist.`), []],
+    ["words in another language", { description: { defaultLocale: "en", values: { ja: "Signed" } } } as const, []],
+    ["nothing in place of words", item(""), [{ payload: { description: text("Words") } }]],
+  ])("is not written over somebody's description: %s", (_case, described, history) => {
+    for (const isOperators of [false, true])
+      expect(
+        plannedPictureNote([card(shared, note)], described, history, {
+          planned: isOperators ? null : planned.planned,
+          isOperators,
+        }),
+      ).toBeNull();
   });
 
   it("is not for other products", () => {
     const other = { kind: "magic-card-print" } as unknown as Normalized;
-    expect(plannedPictureNote([other, null], planned)).toBeUndefined();
+    expect(plannedPictureNote([other, null], item("Words"), [], planned)).toBeUndefined();
   });
 });
 
@@ -68,13 +90,29 @@ describe("the note of an Item promoted before", () => {
 
   it.each([
     ["the picture is the print's own", note, own, card(own), ""],
+    [
+      "our note went before and the picture is another print's again",
+      "",
+      own,
+      card(own, otherPrintNote),
+      otherPrintNote,
+    ],
     ["the picture is now another print's", note, own, card(own, otherPrintNote), otherPrintNote],
   ])("changes when %s", (_case, before, file, record, after) => {
-    expect(written(pictureNoteCommand(item(before, file), [], [record], false))).toEqual(text(after));
+    const history = [{ payload: { description: text(note) } }, { payload: { description: text(before) } }];
+    expect(written(pictureNoteCommand(item(before, file), history, [record], true))).toEqual(text(after));
   });
 
   it.each([
     ["someone described the Item", item("Signed by the artist."), [], card(shared, note), true],
+    ["someone added to our note", item(`${note} Signed by the artist.`, own), [], card(own), true],
+    [
+      "someone described it in another language only",
+      { ...item(""), description: { defaultLocale: "en" as const, values: { ja: "Signed" } } },
+      [],
+      card(shared, note),
+      true,
+    ],
     ["someone emptied it", item(""), [{ payload: { description: text("Words") } }], card(shared, note), true],
     ["the Item was only linked", item(""), [], card(shared, note), false],
     ["the record names another picture", item(""), [], card(own, otherPrintNote), true],
