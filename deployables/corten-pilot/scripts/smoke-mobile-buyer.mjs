@@ -640,7 +640,7 @@ async function gamePage(page, js, theme) {
     if (js) await capture(page, "game-sets-" + width, theme);
     await find.fill("gallery");
     await page.getByRole("button", { name: "Find", exact: true }).click();
-    await expect(page.getByText("1 set matches")).toBeVisible();
+    await expect(page.getByText('Found for "gallery": 1.')).toBeVisible();
     await expect(page.getByRole("link", { name: /Galarian Gallery/ })).toBeVisible();
     await expect(find).toHaveValue("gallery");
   }
