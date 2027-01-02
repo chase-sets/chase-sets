@@ -51,6 +51,7 @@ import {
   categoryPredicateIds,
 } from "../read-model/evaluation-inputs";
 import { activeProductFreeze, readProductRoundState } from "../read-model/product-round-state";
+import type { ChannelUnitsSoldTogetherReader } from "../read-model/channel-units-sold-together";
 import { loadRepricingRoundInputs, type RepricingRoundListing } from "../read-model/queries";
 import {
   captureEvaluationMembers,
