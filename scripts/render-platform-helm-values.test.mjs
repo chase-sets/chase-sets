@@ -31,6 +31,9 @@ import {
   doksWorkerCategoryHostEnv,
   doksStagingWorkerEnvOverrides,
   doksStagingWorkerScalerAutoscaling,
+  nativeApiPreviewHost,
+  nativeApiProductionHost,
+  nativeApiStagingHost,
   platformHelmComponentName,
   platformWorkSignalScalerDatabaseUrlKey,
   platformHelmFullname,
@@ -92,6 +95,21 @@ async function registryLorcanaUnitKeys() {
     ),
   ].sort();
 }
+
+const ownKey = (name) => ({
+  name: `MARKETPLACE_LISTING_PHOTO_S3_${name}`,
+  secret: true,
+  secretKey: `CATALOG_ASSET_S3_${name}`,
+});
+const stagingListingPhotoEnv = [
+  { name: "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND", value: "s3" },
+  { name: "MARKETPLACE_LISTING_PHOTO_S3_BUCKET", value: "chase-sets-staging-catalog-assets" },
+  { name: "MARKETPLACE_LISTING_PHOTO_S3_REGION", value: "nyc3" },
+  { name: "MARKETPLACE_LISTING_PHOTO_S3_ENDPOINT", value: "https://nyc3.digitaloceanspaces.com" },
+  { name: "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL", value: "https://assets.staging.chasesets.com" },
+  ownKey("ACCESS_KEY_ID"),
+  ownKey("SECRET_ACCESS_KEY"),
+];
 
 describe("render platform Helm values", () => {
   it("lets a component's own override win over the one for all, and both over the declared value", () => {
@@ -708,23 +726,27 @@ describe("render platform Helm values", () => {
     expect(scaledObjectTemplate).toContain("toYaml $trigger.metadata");
   });
 
-  it("keeps the photos that staging's worker brings in in staging's own bucket, with the Catalog keys it has already", () => {
+  it("keeps staging's photos in staging's own bucket, with the Catalog keys that both its API hosts and its worker have", () => {
+    const isOfPhotos = (name) => name.startsWith("MARKETPLACE_LISTING_PHOTO_");
     const named = (values, component) =>
-      (values.components[component].env ?? []).filter(({ name }) => name.startsWith("MARKETPLACE_LISTING_PHOTO_"));
+      (values.components[component].env ?? []).filter(({ name }) => isOfPhotos(name));
     const staging = buildPlatformHelmStagingValues();
     const photos = named(staging, "platform-worker");
-    const worker = staging.components["platform-worker"].env;
     const bucketOf = (text) => /^ {4}staging {4}= "([^"]+)"$/m.exec(text)?.[1];
     const assets = readFileSync(path.join(repoRoot, "infrastructure/digitalocean/catalog-assets/locals.tf"), "utf8");
 
     expect(photos.find(({ name }) => name.endsWith("_S3_BUCKET")).value).toBe(bucketOf(assets));
-    for (const { name, secret, secretKey } of photos.filter((entry) => entry.secret))
-      expect(worker, name).toContainEqual({ name: secretKey, secret, secretKey });
-    for (const environment of ["production", "preview", undefined])
-      expect(
-        named(buildPlatformHelmValues({ repoRoot, deploymentEnvironment: environment }), "platform-worker"),
-      ).toEqual([]);
-    expect(named(staging, "platform-api")).toEqual([]);
+    for (const component of ["platform-api", "platform-worker"]) {
+      const { env } = staging.components[component];
+      expect(named(staging, component)).toEqual(photos);
+      for (const { name, secret, secretKey } of photos.filter((entry) => entry.secret))
+        expect(env, name).toContainEqual({ name: secretKey, secret, secretKey });
+      for (const environment of ["production", "preview", undefined])
+        expect(named(buildPlatformHelmValues({ repoRoot, deploymentEnvironment: environment }), component)).toEqual([]);
+    }
+    const ofHost = ({ nativeHost }) => nativeHost.componentEnv.filter(isOfPhotos);
+    expect(ofHost(nativeApiStagingHost)).toEqual(photos.map(({ name }) => name).sort());
+    expect([...ofHost(nativeApiPreviewHost), ...ofHost(nativeApiProductionHost)]).toEqual([]);
   });
 
   it("renders the scaler value onto the staging worker only and the native category, search, picker and allocation hosts onto staging and production", () => {
@@ -744,20 +766,6 @@ describe("render platform Helm values", () => {
       { name: "EBAY_APPLICATION_CLIENT_SECRET", secret: true, secretKey: "EBAY_SANDBOX_CERT_ID" },
       { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_SANDBOX_RUNAME" },
       { name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" },
-    ];
-    const ownKey = (name) => ({
-      name: `MARKETPLACE_LISTING_PHOTO_S3_${name}`,
-      secret: true,
-      secretKey: `CATALOG_ASSET_S3_${name}`,
-    });
-    const stagingListingPhotoEnv = [
-      { name: "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND", value: "s3" },
-      { name: "MARKETPLACE_LISTING_PHOTO_S3_BUCKET", value: "chase-sets-staging-catalog-assets" },
-      { name: "MARKETPLACE_LISTING_PHOTO_S3_REGION", value: "nyc3" },
-      { name: "MARKETPLACE_LISTING_PHOTO_S3_ENDPOINT", value: "https://nyc3.digitaloceanspaces.com" },
-      { name: "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL", value: "https://assets.staging.chasesets.com" },
-      ownKey("ACCESS_KEY_ID"),
-      ownKey("SECRET_ACCESS_KEY"),
     ];
     expect(stagingWorker.env).toEqual([
       ...baselineWorker.env.filter((entry) => !stagingEbayEnv.some(({ name }) => name === entry.name)),
@@ -889,11 +897,12 @@ describe("render platform Helm values", () => {
       ...doksWorkerPickerHostEnv,
       ...doksProductionWorkerNativeGroupsEnv,
       { name: "WORKER_NATIVE_JOBS", value: doksProductionNativeJobs.join(",") },
-      // As in staging, the host schedules its groups itself, lets caught-up ones rest and may pass a small one
-      // beside a long pass.
+      // As in staging, the host schedules its groups and jobs itself, lets caught-up groups rest and may pass a
+      // small one beside a long pass.
       { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
       { name: "WORKER_NATIVE_SCHEDULER", value: "native" },
       { name: "WORKER_NATIVE_TURNS", value: "small" },
+      { name: "WORKER_NATIVE_JOB_SCHEDULE", value: "native" },
       ...productionEbayEnv,
       prepaidBalance,
     ]);
@@ -913,9 +922,7 @@ describe("render platform Helm values", () => {
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_SCHEDULER")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_JOBS")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_TURNS")).toBe(false);
-    // Only staging's host runs its jobs by its own schedule.
-    for (const env of [previewWorkerEnv, productionWorker.env])
-      expect(env.some(({ name }) => name === "WORKER_NATIVE_JOB_SCHEDULE")).toBe(false);
+    expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_JOB_SCHEDULE")).toBe(false);
     // Only staging's host sends its own log lines and metrics.
     for (const env of [previewWorkerEnv, productionWorker.env])
       expect(env.some(({ name }) => name === "WORKER_NATIVE_TELEMETRY")).toBe(false);
@@ -1165,6 +1172,7 @@ describe("render platform Helm values", () => {
         })),
         { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_SANDBOX_RUNAME" },
         { name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" },
+        ...stagingListingPhotoEnv,
         { name: "SETTLEMENT_PREPAID_BALANCE_ENABLED", value: "true" },
         {
           name: "EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON",

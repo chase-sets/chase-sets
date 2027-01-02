@@ -64,11 +64,13 @@ describe("the proof that a preview's API runs without Node", () => {
     });
   });
 
-  it("fails for a route that was refused or relayed, and only tells a path that no API has", () => {
+  it("fails for a route that was refused or relayed, and only tells an address that nobody has", () => {
     const log = [
       line("relay-refused", "POST", "/api/payments/provider/webhooks", "setting"),
       line("relay-refused", "POST", "/api/payments/provider/webhooks", "setting"),
-      line("relay-refused", "GET", "none", "no-rule"),
+      line("unknown-address", "GET", "none", "no-rule"),
+      line("unknown-address", "GET", "/mcp/*", "no-rule"),
+      line("relay-refused", "GET", "none", "unclear-path"),
       line("relayed", "GET", "none", "no-rule"),
       line("handed-back", "GET", "/api/other", "setting"),
     ].join("\n");
@@ -77,12 +79,19 @@ describe("the proof that a preview's API runs without Node", () => {
         { method: "POST", route: "/api/payments/provider/webhooks", reason: "setting", count: 2 },
         { method: "GET", route: "none", reason: "relayed", count: 1 },
       ],
-      unknown: [{ method: "GET", route: "none", reason: "no-rule", count: 1 }],
+      unknown: [
+        { method: "GET", route: "none", reason: "no-rule", count: 1 },
+        { method: "GET", route: "/mcp/*", reason: "no-rule", count: 1 },
+        { method: "GET", route: "none", reason: "unclear-path", count: 1 },
+      ],
     });
     expect(proved({ log }).faults).toEqual([
       "api-1: it did not answer POST /api/payments/provider/webhooks (setting), count 2",
       "api-1: it did not answer GET none (relayed), count 1",
     ]);
+    const unclear = proved({ log: line("relay-refused", "GET", "none", "unclear-path") });
+    expect(unclear.faults).toEqual([]);
+    expect(unclear.lines).toContain("api-1: was asked for what is no route that it knows: GET none (unclear-path)");
   });
 
   it.skipIf(process.platform !== "linux")("asks a container in words its shell understands", () => {

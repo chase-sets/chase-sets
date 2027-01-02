@@ -44,6 +44,7 @@ function contextRelative(root, absolute, what) {
 export function nativeCrateClosure(contextRoot, rootCrate = nativeHostRootCrate, { cargo = "cargo" } = {}) {
   const root = realpathSync(contextRoot);
   const crates = new Set();
+  const described = new Map();
   const pending = [rootCrate];
   while (pending.length > 0) {
     const crate = pending.pop();
@@ -57,11 +58,14 @@ export function nativeCrateClosure(contextRoot, rootCrate = nativeHostRootCrate,
     if (contextRelative(root, path.dirname(canonical), `${crate}/Cargo.toml`) !== crate) {
       throw new Error(`${crate}/Cargo.toml resolves to another directory; host manifests must not be links.`);
     }
-    const metadata = cargoMetadata(canonical, cargo);
-    const owner = metadata.packages.filter((candidate) => realpathSync(candidate.manifest_path) === canonical);
-    if (owner.length !== 1) throw new Error(`cargo metadata did not describe exactly ${crate}.`);
+    // cargo describes every crate of a workspace at once, so a shared workspace is asked only once.
+    if (!described.has(canonical)) {
+      for (const each of cargoMetadata(canonical, cargo).packages)
+        described.set(realpathSync(each.manifest_path), each);
+    }
+    if (!described.has(canonical)) throw new Error(`cargo metadata did not describe ${crate}.`);
     crates.add(crate);
-    for (const dependency of owner[0].dependencies) {
+    for (const dependency of described.get(canonical).dependencies) {
       // cargo reports `path` only for path dependencies; registry and git dependencies never ship as source.
       if (dependency.path === undefined) continue;
       // Keep the path as written, so the check above sees a crate that is really a link to another one.

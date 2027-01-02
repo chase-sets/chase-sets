@@ -602,8 +602,10 @@ export async function writeChannelSkuResolution(
     write: ChannelSkuLinkWrite;
     sellerSelection?: readonly InventorySelectedOptionEntry[];
     claimGeneration?: number;
-    /** The seller answered this SKU's form with a slab; the mark is never cleared. */
+    /** The seller answered this SKU's form with a slab; only starting the SKU over clears the mark. */
     markSlab?: boolean;
+    /** The seller started the SKU over: an earlier mark is taken back with their answers. */
+    forgetSlab?: boolean;
     now: string;
   }>,
 ): Promise<boolean> {
@@ -614,7 +616,7 @@ export async function writeChannelSkuResolution(
        selected_options = $9::jsonb, product_id = $10,
        seller_selection = COALESCE($11::jsonb, seller_selection),
        question_options = $14::jsonb, form_evidence = $15::jsonb, raw_candidate = $16::jsonb,
-       seller_marked_slab = seller_marked_slab OR $17::boolean,
+       seller_marked_slab = (seller_marked_slab AND NOT $18::boolean) OR $17::boolean,
        revision = revision + 1, updated_at = $12
      WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = $2 AND revision = $3
        AND ($13::bigint IS NULL OR (state = 'matching' AND claim_generation = $13::bigint))`,
@@ -636,6 +638,7 @@ export async function writeChannelSkuResolution(
       write.state === "matched" && write.formEvidence ? JSON.stringify(write.formEvidence) : null,
       write.state === "needs-you" && write.rawCandidate ? JSON.stringify(write.rawCandidate) : null,
       input.markSlab === true,
+      input.forgetSlab === true,
     ],
   );
   return (result.rowCount ?? 0) === 1;
@@ -717,11 +720,15 @@ function gradedStockSql(account: string, item: string): string {
 
 /**
  * The one check for whether a link may resolve to Raw on the seller's account-level statement: not
- * when the seller marked the SKU as a slab, and not when they stock a graded unit of its card.
- * Enrichment, the bulk confirm and every change between raw statements apply it, each while
- * holding the statement row, so none of them can stock a possible slab as raw.
+ * when the seller marked the SKU as a slab, and, unless the statement says every listing is raw,
+ * not when they stock a graded unit of its card. Enrichment, the bulk confirm and every change
+ * between raw statements apply it, each while holding the statement row, so none of them can stock
+ * a possible slab as raw.
  */
-const mayBeSlabSql = `(link.seller_marked_slab OR ${gradedStockSql("link.account_id", "link.catalog_item_id")})`;
+const mayBeSlabSql = (assertion: ChannelSkuFormAssertion | null) =>
+  assertion === "all-raw"
+    ? "link.seller_marked_slab"
+    : `(link.seller_marked_slab OR ${gradedStockSql("link.account_id", "link.catalog_item_id")})`;
 
 /** Whether the seller stocks a graded unit of the Catalog Item, read on the caller's client. */
 export async function holdsGradedChannelSkuUnit(
@@ -894,6 +901,7 @@ export async function writeChannelSkuResolutionUnderAssertion(
     if (
       write.state === "matched" &&
       write.formEvidence?.source === "seller-confirmed-raw" &&
+      write.formEvidence.assertion !== "all-raw" &&
       (await holdsGradedChannelSkuUnit(db, { accountId: input.accountId, catalogItemId: write.catalogItemId }))
     ) {
       return "graded-stock-changed";
@@ -913,15 +921,69 @@ export async function writeChannelSkuResolutionUnderAssertion(
 }
 
 /**
+ * A SKU asked whether it is raw or a slab which the seller neither marked as a slab nor set aside:
+ * `all-raw` has answered it.
+ */
+const askedFormSql = "state = 'needs-you' AND reason = 'choose-form' AND NOT seller_marked_slab AND NOT ignored";
+
+/**
+ * Puts the SKUs among `skuIds` that `all-raw` has answered back to matching, from the facts already
+ * read. What the seller answered besides, such as a confirmed printing, stays and is matched with.
+ */
+async function reopenAskedForms(
+  db: PgQueryable,
+  accountId: string,
+  skuIds: readonly string[],
+  now: string,
+): Promise<number> {
+  const result = await db.query(
+    `UPDATE inventory_channel_sku_links SET
+       state = 'matching', reason = NULL, catalog_item_id = NULL, dimension_id = NULL,
+       question_options = '[]'::jsonb, selected_options = '[]'::jsonb, form_evidence = NULL, raw_candidate = NULL,
+       attempts = 0, claim_generation = claim_generation + 1, next_attempt_at = $3,
+       revision = revision + 1, updated_at = GREATEST(updated_at, $3::timestamptz)
+     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[]) AND ${askedFormSql}`,
+    [accountId, [...skuIds], now],
+  );
+  return result.rowCount ?? 0;
+}
+
+/**
+ * Takes back the questions `all-raw` has answered that were asked before it did, or by a release that
+ * asked about a card the seller also stocks graded. Nothing is taken back under any other statement.
+ */
+export async function reopenRawChannelSkuForms(
+  pool: PgTransactionalPool,
+  input: Readonly<{ accountId: string; now: string }>,
+): Promise<number> {
+  const asked = await pool.query<{ sku_id: string }>(
+    `SELECT sku_id FROM inventory_channel_sku_links
+     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND ${askedFormSql}
+       AND EXISTS (SELECT 1 FROM inventory_channel_sku_form_assertions AS statement
+         WHERE statement.account_id = $1 AND statement.provider_key = 'tcgplayer' AND statement.assertion = 'all-raw')`,
+    [input.accountId],
+  );
+  const skuIds = sortedSkuIds(asked.rows.map((row) => row.sku_id));
+  if (skuIds.length === 0) return 0;
+  return withPgTransaction(pool, async (db) => {
+    // The statement can have changed since, and these may be questions asked under the new one.
+    const statement = await lockChannelSkuFormAssertion(db, input.accountId, "share", input.now);
+    if (statement.assertion !== "all-raw") return 0;
+    await lockChannelSkuFences(db, input.accountId, skuIds);
+    return reopenAskedForms(db, input.accountId, skuIds, input.now);
+  });
+}
+
+/**
  * Changes the seller's form statement and moves every link it decides, in one transaction under
  * the SKUs' fences, so a stock commit sees either the old links or the new ones. A raw statement
  * turns every SKU held on it into its raw Product (or reopens it for matching, from the facts it
  * already has, when it had none);
  * a change between raw statements renews the evidence of every link the statement matched.
  * In both, a link that may be a slab (`mayBeSlabSql`) is asked about itself instead
- * (`choose-form`) and loses any raw Product. Leaving a raw statement puts every link it
- * matched back on the account-level question. Each
- * moved link gets a fresh claim generation, so no in-flight enrichment answer can land on it.
+ * (`choose-form`) and loses any raw Product. `all-raw` also takes back every such question but those
+ * of SKUs the seller marked (`reopenRawChannelSkuForms`). Leaving a raw statement puts every link it
+ * matched back on the account-level question. Each moved link gets a fresh claim generation, so no in-flight enrichment answer can land on it.
  *
  * `raw-except-marked` confirms only what this reviewer was shown: it names their look
  * (`domain/review-look.ts`), refused (`unseen`) unless the look is theirs, under this statement,
@@ -966,6 +1028,7 @@ export async function setChannelSkuFormAssertion(
         : wasRaw && !nowRaw
           ? "((state = 'matched' AND form_evidence->>'source' = 'seller-confirmed-raw') OR (state = 'needs-you' AND reason = 'choose-form'))"
           : "state = 'matched' AND form_evidence->>'source' = 'seller-confirmed-raw'";
+    const allRaw = input.assertion === "all-raw";
     const skuIds =
       affected === null
         ? []
@@ -973,7 +1036,8 @@ export async function setChannelSkuFormAssertion(
             (
               await db.query<{ sku_id: string }>(
                 `SELECT sku_id FROM inventory_channel_sku_links
-                 WHERE account_id = $1 AND provider_key = 'tcgplayer' AND ${condition}`,
+                 WHERE account_id = $1 AND provider_key = 'tcgplayer'
+                   AND (${condition}${allRaw ? ` OR (${askedFormSql})` : ""})`,
                 [input.accountId],
               )
             ).rows.map((row) => row.sku_id),
@@ -1030,7 +1094,7 @@ export async function setChannelSkuFormAssertion(
            claim_generation = link.claim_generation + 1, revision = link.revision + 1, updated_at = $3
          WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.sku_id = ANY($2::text[])
            AND link.state = 'needs-you' AND link.reason = 'confirm-raw-listings' AND NOT link.ignored
-           AND ${mayBeSlabSql}`,
+           AND ${mayBeSlabSql(input.assertion)}`,
         [input.accountId, [...parts.confirm], input.now],
       );
       const promoted = await db.query(
@@ -1044,7 +1108,6 @@ export async function setChannelSkuFormAssertion(
            'dimensionId', dimension_id, 'optionIds', question_options) END,
          catalog_item_id = CASE WHEN raw_candidate IS NULL THEN NULL ELSE catalog_item_id END,
          dimension_id = NULL, question_options = '[]'::jsonb, raw_candidate = NULL,
-         seller_selection = CASE WHEN raw_candidate IS NULL THEN '[]'::jsonb ELSE seller_selection END,
          attempts = CASE WHEN raw_candidate IS NULL THEN 0 ELSE attempts END,
          next_attempt_at = CASE WHEN raw_candidate IS NULL THEN $5::timestamptz ELSE next_attempt_at END,
          claim_generation = claim_generation + 1, revision = revision + 1, updated_at = $5
@@ -1052,7 +1115,8 @@ export async function setChannelSkuFormAssertion(
          AND state = 'needs-you' AND reason = 'confirm-raw-listings' AND NOT ignored`,
         [input.accountId, [...parts.confirm], input.assertion, input.now, input.now],
       );
-      const moved = (changed.rowCount ?? 0) + (asked.rowCount ?? 0) + (promoted.rowCount ?? 0);
+      const reopened = allRaw ? await reopenAskedForms(db, input.accountId, skuIds, input.now) : 0;
+      const moved = (changed.rowCount ?? 0) + (asked.rowCount ?? 0) + (promoted.rowCount ?? 0) + reopened;
       return { kind: "saved", revision, moved } as const;
     }
     if (nowRaw) {
@@ -1066,7 +1130,7 @@ export async function setChannelSkuFormAssertion(
            claim_generation = link.claim_generation + 1, revision = link.revision + 1, updated_at = $3
          WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.sku_id = ANY($2::text[])
            AND link.state = 'matched' AND link.form_evidence->>'source' = 'seller-confirmed-raw'
-           AND ${mayBeSlabSql}`,
+           AND ${mayBeSlabSql(input.assertion)}`,
         [input.accountId, skuIds, input.now],
       );
       // Raw stays the default for the rest; only the dated statement the evidence names changes.
@@ -1078,7 +1142,12 @@ export async function setChannelSkuFormAssertion(
            AND state = 'matched' AND form_evidence->>'source' = 'seller-confirmed-raw'`,
         [input.accountId, skuIds, input.assertion, input.now, input.now],
       );
-      return { kind: "saved", revision, moved: (asked.rowCount ?? 0) + (refreshed.rowCount ?? 0) } as const;
+      const reopened = allRaw ? await reopenAskedForms(db, input.accountId, skuIds, input.now) : 0;
+      return {
+        kind: "saved",
+        revision,
+        moved: (asked.rowCount ?? 0) + (refreshed.rowCount ?? 0) + reopened,
+      } as const;
     }
     // Leaving a raw statement: every link it matched goes back on the question, keeping its raw Product.
     const reopened = await db.query(
@@ -1099,7 +1168,7 @@ export async function setChannelSkuFormAssertion(
          reason = 'confirm-raw-listings',
          claim_generation = link.claim_generation + 1, revision = link.revision + 1, updated_at = $3
        WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.sku_id = ANY($2::text[])
-         AND link.state = 'needs-you' AND link.reason = 'choose-form' AND NOT ${mayBeSlabSql}`,
+         AND link.state = 'needs-you' AND link.reason = 'choose-form' AND NOT ${mayBeSlabSql(input.assertion)}`,
       [input.accountId, skuIds, input.now],
     );
     return { kind: "saved", revision, moved: (reopened.rowCount ?? 0) + (returned.rowCount ?? 0) } as const;
@@ -1333,14 +1402,15 @@ export async function refuseChannelSkuCandidate(
 /**
  * Sets a SKU aside or includes it again. A raw statement never moved a SKU set aside on the form
  * question, so including it again while the statement is raw asks about it by itself
- * (`choose-form`) rather than leaving it on an answered question or making it raw unseen. The
- * statement is held `FOR SHARE` until the change commits, so a statement changing meanwhile
- * either sees the SKU's new state or is seen by it, never neither.
+ * (`choose-form`) rather than leaving it on an answered question or making it raw unseen; `all-raw`
+ * has answered that too, so the SKU is matched again. The statement is held `FOR SHARE` until the
+ * change commits, so a statement changing meanwhile either sees the SKU's new state or is seen by it,
+ * never neither. Answers the link's new revision, or null when it is not the one named.
  */
 export async function setChannelSkuLinkIgnored(
   pool: PgTransactionalPool,
   input: Readonly<{ accountId: string; skuId: string; revision: number; ignored: boolean; now: string }>,
-): Promise<boolean> {
+): Promise<number | null> {
   return withPgTransaction(pool, async (db) => {
     const statement = await lockChannelSkuFormAssertion(db, input.accountId, "share", input.now);
     const raw = statement.assertion === "all-raw" || statement.assertion === "raw-except-marked";
@@ -1357,7 +1427,10 @@ export async function setChannelSkuLinkIgnored(
        WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.sku_id = $2 AND link.revision = $3`,
       [input.accountId, input.skuId, input.revision, input.ignored, input.now, raw],
     );
-    return (result.rowCount ?? 0) === 1;
+    if ((result.rowCount ?? 0) !== 1) return null;
+    const answered = !input.ignored && statement.assertion === "all-raw";
+    const reopened = answered ? await reopenAskedForms(db, input.accountId, [input.skuId], input.now) : 0;
+    return input.revision + 1 + reopened;
   });
 }
 
@@ -1486,10 +1559,15 @@ export type ChannelSkuLinkCounts = Readonly<{
   awaitingForm: number;
   excluded: number;
   matching: number;
+  /** Of the matched ones, those the seller answered anything about. */
+  answered: number;
 }>;
 
 /** `isUnreadChannelSku` of a row. Such a SKU counts as `excluded` too. */
 const unreadSql = `(state = 'matching' AND facts IS NULL AND attempts >= ${channelSkuTriesBeforeHeld})`;
+
+/** A matched SKU the seller answered a question about, which they can start over. */
+const answeredSql = "state = 'matched' AND NOT ignored AND seller_selection <> '[]'::jsonb";
 
 export async function countChannelSkuLinks(db: PgQueryable, accountId: string): Promise<ChannelSkuLinkCounts> {
   const result = await db.query<{
@@ -1498,6 +1576,7 @@ export async function countChannelSkuLinks(db: PgQueryable, accountId: string): 
     awaiting_form: string;
     excluded: string;
     matching: string;
+    answered: string;
   }>(
     // Materialized, so whether a SKU is readable is worked out once per link.
     `WITH link AS MATERIALIZED (SELECT ${columns}, ${unreadSql} AS unread
@@ -1507,7 +1586,8 @@ export async function countChannelSkuLinks(db: PgQueryable, accountId: string): 
        count(*) FILTER (WHERE state = 'needs-you' AND reason <> 'confirm-raw-listings' AND NOT ignored) AS needs_you,
        count(*) FILTER (WHERE state = 'needs-you' AND reason = 'confirm-raw-listings' AND NOT ignored) AS awaiting_form,
        count(*) FILTER (WHERE state = 'excluded' OR ignored OR NOT readable OR unread) AS excluded,
-       count(*) FILTER (WHERE state = 'matching' AND NOT ignored AND readable AND NOT unread) AS matching
+       count(*) FILTER (WHERE state = 'matching' AND NOT ignored AND readable AND NOT unread) AS matching,
+       count(*) FILTER (WHERE ${answeredSql}) AS answered
      FROM link`,
     [accountId],
   );
@@ -1518,6 +1598,7 @@ export async function countChannelSkuLinks(db: PgQueryable, accountId: string): 
     awaitingForm: Number(row?.awaiting_form ?? 0),
     excluded: Number(row?.excluded ?? 0),
     matching: Number(row?.matching ?? 0),
+    answered: Number(row?.answered ?? 0),
   };
 }
 
@@ -1525,7 +1606,7 @@ export async function listChannelSkuLinks(
   db: PgQueryable,
   input: Readonly<{
     accountId: string;
-    group: "needs-you" | "awaiting-form" | "excluded";
+    group: "needs-you" | "awaiting-form" | "excluded" | "answered";
     after: string | null;
     limit: number;
   }>,
@@ -1536,6 +1617,7 @@ export async function listChannelSkuLinks(
        AND (CASE $2::text
          WHEN 'needs-you' THEN state = 'needs-you' AND reason <> 'confirm-raw-listings' AND NOT ignored
          WHEN 'awaiting-form' THEN state = 'needs-you' AND reason = 'confirm-raw-listings' AND NOT ignored
+         WHEN 'answered' THEN ${answeredSql}
          ELSE state = 'excluded' OR ignored
            OR ${unreadSql}
            OR (state = 'matching' AND facts IS NULL AND NOT ${readableSql("inventory_channel_sku_links")}) END)

@@ -377,6 +377,7 @@ mod sql {
             }))
         };
         assert_eq!(before(Carrier::NoRate).unwrap().0, UNSUPPORTED);
+        assert_eq!(before(Carrier::OtherMode).unwrap().0, REJECTED);
         for status in [400, 401, 402, 404, 422, 429, 499] {
             let refused = Carrier::Refused(status);
             assert_eq!(before(refused).unwrap().0, PROVIDER_ERROR, "{status}");

@@ -1202,18 +1202,21 @@ describe("required-CI image guard", () => {
     // Follow path edges explicitly so the two recipes cannot omit the same crate.
     const relative = (file) => path.relative(repoRoot, file).split(path.sep).join("/");
     const packages = new Map();
+    const pilot = "deployables/corten-pilot/Cargo.toml";
     function readManifest(manifest) {
       const metadata = spawnSync(
         "cargo",
         ["metadata", "--offline", "--locked", "--no-deps", "--format-version=1", "--manifest-path", manifest],
-        { cwd: repoRoot, encoding: "utf8" },
+        { cwd: repoRoot, encoding: "utf8", maxBuffer: 1e8 },
       );
       expect(metadata.status, metadata.error?.message ?? metadata.stderr).toBe(0);
+      // Of the pilot every member counts; of a workspace it borrows a crate from, only that crate.
       for (const member of JSON.parse(metadata.stdout).packages) {
-        packages.set(relative(member.manifest_path), member);
+        const found = relative(member.manifest_path);
+        if (found === manifest || manifest === pilot) packages.set(found, member);
       }
     }
-    readManifest("deployables/corten-pilot/Cargo.toml");
+    readManifest(pilot);
     // Every app build takes the exported platform crate; see the per-app check below.
     const copied = [...workspaceInputs.filter((input) => input.endsWith("/")), "deployables/corten-pilot/platform/"];
     // A Map iterator also visits newly discovered manifests, once per path.
