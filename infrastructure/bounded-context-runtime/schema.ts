@@ -483,7 +483,8 @@ export async function bootstrapContextDatabase(
     module.schemaMigrations ?? [],
     options,
   );
-  if (unlogged.length > 0) console.warn(unloggedTablesLine(module.contextName, unlogged, options.logTables !== "count"));
+  if (unlogged.length > 0)
+    console.warn(unloggedTablesLine(module.contextName, unlogged, options.logTables !== "count"));
 }
 
 export function composeModuleSchemaSql(module: Pick<BcApiModule, "schemaSql">): string {
