@@ -206,21 +206,38 @@ describe("stored counts of an unfiltered search", () => {
 
   it.each<[string, (db: ReturnType<typeof database>) => void, number]>([
     ["the row cannot be read", (db) => (db.state.fail = ({ sql }) => sql.startsWith("SELECT counts")), 2],
-    ["the row cannot be written", (db) => (db.state.fail = ({ sql }) => sql.startsWith("INSERT")), 1],
     ["the lock cannot be asked for", (db) => (db.state.fail = ({ sql }) => sql.includes(LOCK)), 1],
     ["the transaction cannot begin", (db) => (db.state.fail = ({ sql }) => sql === "BEGIN"), 1],
-    ["the transaction cannot commit", (db) => (db.state.fail = ({ sql }) => sql === "COMMIT"), 1],
     ["no connection is to be had for the transaction", (db) => (db.state.connects = false), 1],
-  ])("answers a search although %s, and says so", async (_name, arrange, told) => {
+  ])("counts as before, on the pool, when %s, and says so", async (_name, arrange, told) => {
     const onFailure = vi.fn();
     const db = database();
     arrange(db);
     const store = storedUnfilteredCounts(db.pool, { onFailure });
     expect(await store.read(KEY, neverLoaded)).toEqual(counts(4));
     expect(onFailure).toHaveBeenCalledTimes(told);
-    expect(db.counted("pool")).toBe(1);
+    expect([db.counted("transaction"), db.counted("pool")]).toEqual([0, 1]);
   });
 
+  it.each<[string, (statement: Sent) => boolean, string]>([
+    ["the row cannot be written", ({ sql }) => sql.startsWith("INSERT"), "ROLLBACK"],
+    ["the transaction cannot commit", ({ sql }) => sql === "COMMIT", "ROLLBACK"],
+  ])("answers with the one count it made when %s, and says so", async (_name, fail, last) => {
+    const onFailure = vi.fn();
+    const db = database();
+    db.state.fail = fail;
+    const store = storedUnfilteredCounts(db.pool, { onFailure });
+    const answers = await Promise.all([store.read(KEY, neverLoaded), store.read(KEY, neverLoaded)]);
+    for (const answer of answers) expect(answer).toEqual(counts(4));
+    expect(onFailure).toHaveBeenCalledTimes(1);
+    // One count, in the transaction, and none after it on the pool.
+    expect([db.counted("transaction"), db.counted("pool")]).toEqual([1, 0]);
+    expect(db.sqlOf("transaction").at(-1)).toBe(last);
+    // This process holds what it counted, like any other count.
+    const statements = db.sent.length;
+    expect(await store.read(KEY, neverLoaded)).toEqual(counts(4));
+    expect(db.sent).toHaveLength(statements);
+  });
   it("answers from a row it can read although it cannot be counted again", async () => {
     const onFailure = vi.fn();
     const db = database({ counts: counts(99), age: 7_200 });
@@ -248,6 +265,9 @@ describe("stored counts of an unfiltered search", () => {
     db.state.fail = ({ sql }) => sql.includes(SUMMARIES);
     const store = storedUnfilteredCounts(db.pool);
     await expect(store.read(KEY, neverLoaded)).rejects.toThrow("refused");
+    // The count failed once, in the transaction. It was not tried again on the pool.
+    expect(db.sent.filter(({ sql }) => sql.includes(SUMMARIES)).map(({ on }) => on)).toEqual(["transaction"]);
+    expect(db.sqlOf("transaction").at(-1)).toBe("ROLLBACK");
     db.state.fail = undefined;
     expect(await store.read(KEY, neverLoaded)).toEqual(counts(4));
   });
@@ -308,6 +328,7 @@ describe("the searches that take the stored counts", () => {
     ["a price order", { sort: "price_asc" }],
     ["the other price order", { sort: "price_desc" }],
     ["a parameter this does not know", { ...route, madeUp: "later" } as DiscoverySearchParams],
+    ["an empty list this does not know", { madeUp: [] } as DiscoverySearchParams],
   ])("takes a search with %s as filtered", (_name, params) => {
     expect(isUnfilteredSearch(params)).toBe(false);
     expect(isUnfilteredSearch({ ...route, ...params })).toBe(false);

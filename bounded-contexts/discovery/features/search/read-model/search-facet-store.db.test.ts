@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
@@ -19,6 +20,7 @@ const STORE = "discovery_search_unfiltered_counts";
 const SUMMARIES = "'field'::text AS kind";
 const CATEGORIES = "COUNT(DISTINCT item.catalog_item_id)";
 const LOCK = "pg_try_advisory_xact_lock";
+const READER = "stored_counts_reader";
 
 // A test that waits for an answer that does not come fails soon, and lets go of what it holds.
 vi.setConfig({ testTimeout: 30_000 });
@@ -31,12 +33,14 @@ describe("stored counts of an unfiltered search, in PostgreSQL", () => {
   let pool: PgTransactionalPool;
   // What every API process searches with: two connections in all, as production's Discovery pool has.
   let two: PgTransactionalPool;
+  // The same for a role that may read every table and write none.
+  let reader: PgTransactionalPool;
   const failures = vi.fn();
   // A test that fails while it holds counts must not leave a transaction open for the ones after it.
   const releases: (() => void)[] = [];
 
   /** One API process: its own counts in memory over the shared two connections, and every statement it sends. */
-  function startProcess() {
+  function startProcess(searchPool = two) {
     const sent: Sent[] = [];
     let held: Promise<void> | undefined;
     let release = () => {};
@@ -58,7 +62,7 @@ describe("stored counts of an unfiltered search, in PostgreSQL", () => {
           return typeof value === "function" ? (value as (...values: unknown[]) => unknown).bind(inner) : value;
         },
       });
-    const services = createDiscoveryServices(watch(two, "pool"), {
+    const services = createDiscoveryServices(watch(searchPool, "pool"), {
       searchFacetCache: createSearchFacetCache(),
       searchTelemetry: { recordSearchRetrievalFailure: failures },
     });
@@ -145,6 +149,16 @@ describe("stored counts of an unfiltered search, in PostgreSQL", () => {
     await vi.waitFor(async () => expect(await openTransactions()).toBe(1));
   }
 
+  /** Roles belong to the server, which the database's own role may not change. */
+  async function asAdmin(work: (admin: PgTransactionalPool) => Promise<unknown>) {
+    const admin = createPgPool(databaseBaseUrl!, { max: 1 });
+    try {
+      await work(admin);
+    } finally {
+      await closeMultiContextTestPools({ admin });
+    }
+  }
+
   beforeAll(async () => {
     if (!databaseBaseUrl) throw new Error("TEST_DATABASE_URL is required for the stored search counts DB lane.");
     const databaseUrls = createMultiContextTestDatabaseUrls(databaseBaseUrl, ["discovery"], "stored_search_counts");
@@ -154,6 +168,17 @@ describe("stored counts of an unfiltered search, in PostgreSQL", () => {
     await resetMultiContextTestSchemas(pools);
     await bootstrapContextDatabase(discoveryModule, pool);
     two = createPgPool(databaseUrls.discovery, { max: 2 });
+    const readerUrl = new URL(databaseUrls.discovery);
+    readerUrl.username = READER;
+    readerUrl.password = randomBytes(24).toString("hex");
+    await asAdmin(async (admin) => {
+      await admin.query(`DO $$ BEGIN CREATE ROLE ${READER} LOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$`);
+      await admin.query(`ALTER ROLE ${READER} PASSWORD '${readerUrl.password}'`);
+    });
+    await pool.query(
+      `GRANT USAGE ON SCHEMA public TO ${READER}; GRANT SELECT ON ALL TABLES IN SCHEMA public TO ${READER}`,
+    );
+    reader = createPgPool(readerUrl.toString(), { max: 2 });
     for (let count = 0; count < 3; count += 1) await addItem();
   }, 120_000);
 
@@ -168,7 +193,14 @@ describe("stored counts of an unfiltered search, in PostgreSQL", () => {
   });
 
   afterAll(async () => {
+    if (reader) await closeMultiContextTestPools({ reader });
     if (two) await closeMultiContextTestPools({ two });
+    if (pool) {
+      await pool.query(
+        `REVOKE ALL ON ALL TABLES IN SCHEMA public FROM ${READER}; REVOKE ALL ON SCHEMA public FROM ${READER}`,
+      );
+      await asAdmin((admin) => admin.query(`DROP ROLE ${READER}`));
+    }
     if (pool) await closeMultiContextTestPools({ discovery: pool });
   });
 
@@ -303,6 +335,32 @@ describe("stored counts of an unfiltered search, in PostgreSQL", () => {
       await pool.query(`ALTER TABLE ${STORE}_away RENAME TO ${STORE}`);
     }
     expect(await openTransactions()).toBe(0);
+  });
+
+  it("answers with the one count it made when it may read the row but not write it, and says so", async () => {
+    const process = startProcess(reader);
+    const answer = await process.search();
+    expect(answer.category_counts).toEqual(categoryA(items));
+    expect(answer.facets).toEqual(finishFoil(items));
+    expect(answer.total).toBe(items);
+    // The count ran once, in the transaction whose write was refused. Nothing counted again after it.
+    expect([process.counted("transaction"), process.counted("pool")]).toEqual([
+      [1, 1],
+      [0, 0],
+    ]);
+    expect(process.sqlOf("transaction").slice(-2)).toEqual([
+      expect.stringContaining(`INSERT INTO ${STORE}`),
+      "ROLLBACK",
+    ]);
+    expect((failures.mock.calls as [{ error: { code?: string } }][]).map(([failure]) => failure.error.code)).toEqual([
+      "42501",
+    ]);
+    expect(await stored()).toBeUndefined();
+
+    // The process holds what it counted, so its next answer in the same minute counts nothing.
+    expect((await process.search()).category_counts).toEqual(categoryA(items));
+    expect(process.counted("transaction")).toEqual([1, 1]);
+    expect(process.counted("pool")).toEqual([0, 0]);
   });
 
   it("never touches the row or the lock for a filtered or price-ordered search", async () => {

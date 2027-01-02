@@ -27,7 +27,10 @@ const WRITE_SQL = `INSERT INTO discovery_search_unfiltered_counts AS stored (cou
 
 type StoredCounts = Readonly<{ counts: SearchFacets; age_seconds: number }>;
 
-/** Whether a search has no words, no filter and no price order, so that it counts every active item. */
+/**
+ * Whether a search has no words, no filter and no price order, so that it counts every active item.
+ * A parameter this does not name is taken as a filter, whatever its value.
+ */
 export function isUnfilteredSearch(params: DiscoverySearchParams = {}): boolean {
   const {
     limit: _limit,
@@ -38,15 +41,16 @@ export function isUnfilteredSearch(params: DiscoverySearchParams = {}): boolean 
     ...scope
   } = params;
   const { sort, status = "active", inStock = false, ...filters } = scope;
+  const { categories = [], fieldFilters = [], referenceFilters = [], dimensionFilters = [], ...others } = filters;
   return (
     sort !== "price_asc" &&
     sort !== "price_desc" &&
     status === "active" &&
     !inStock &&
-    Object.values(filters).every((value) => value === undefined || (Array.isArray(value) && value.length === 0))
+    [categories, fieldFilters, referenceFilters, dimensionFilters].every((selected) => selected.length === 0) &&
+    Object.values(others).every((value) => value === undefined)
   );
 }
-
 /** Counts every active item, with the statements any unfiltered search sends. */
 async function countUnfiltered(db: PgQueryable): Promise<SearchFacets> {
   const options = { queryVocabulary: EMPTY_QUERY_VOCABULARY, loadMarketSummaries: false };
@@ -87,24 +91,34 @@ export function storedUnfilteredCounts(
     return usable ? (row as StoredCounts) : undefined;
   };
 
-  // Answers nothing when another transaction is counting, or when this one failed.
-  const recount = () =>
-    (recounting ??= withPgTransaction(pool, async (tx) => {
+  // Answers nothing when another transaction is counting, or when it could not get as far as counting. What it
+  // counted still answers when only the write or the commit failed. A count that fails, fails as it always did.
+  const recount = () => {
+    let counting = false;
+    let counted: SearchFacets | undefined;
+    recounting ??= withPgTransaction(pool, async (tx) => {
       const lock = await tx.query<{ locked: boolean }>(LOCK_SQL);
       if (!lock.rows[0]?.locked) return undefined;
       const row = await stored(tx);
       if (row && row.age_seconds < RECOUNTED_AFTER_SECONDS) return row.counts;
-      const counts = await countUnfiltered(tx);
-      await tx.query(WRITE_SQL, [UNFILTERED_COUNTING_RULE, JSON.stringify(counts)]);
-      return counts;
+      counting = true;
+      counted = await countUnfiltered(tx);
+      await tx.query(WRITE_SQL, [UNFILTERED_COUNTING_RULE, JSON.stringify(counted)]);
+      return counted;
     })
-      .catch(failed)
-      .finally(() => (recounting = undefined)));
+      .catch((error: unknown) => {
+        if (counting && !counted) throw error;
+        failed(error);
+        return counted;
+      })
+      .finally(() => (recounting = undefined));
+    return recounting;
+  };
 
   const read = async (): Promise<SearchFacets> => {
     const row = await stored(pool).catch(failed);
     if (row && row.age_seconds < SHOWN_FOR_SECONDS) {
-      if (row.age_seconds >= RECOUNTED_AFTER_SECONDS) void recount();
+      if (row.age_seconds >= RECOUNTED_AFTER_SECONDS) void recount().catch(failed);
       return row.counts;
     }
     return (await recount()) ?? countUnfiltered(pool);

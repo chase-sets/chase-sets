@@ -144,7 +144,8 @@ therefore kept in the one-row table `discovery_search_unfiltered_counts`, and re
 (`features/search/read-model/search-facet-store.ts`). `support/item-support/runtime.ts` sends a search there when
 `isUnfilteredSearch` says so; every other search counts as described above and never touches the row.
 
-1. A process reads the row at most once a minute, and answers from it while its count is under 24 hours old.
+1. A process reads the row at most once a minute, and answers from it when its count was under 24 hours old at that
+   read. So an answer can show counts up to a minute over 24 hours old.
 2. When the row it read is over ten minutes old, the process counts again behind that answer, in one transaction. The
    transaction asks for the advisory lock `hashtextextended('discovery_search_unfiltered_counts', 0)` without waiting
    and ends if another transaction holds it. It reads the row again and ends if that is now under ten minutes old.
@@ -152,7 +153,8 @@ therefore kept in the one-row table `discovery_search_unfiltered_counts`, and re
    runs in the database at a time, on one connection, however many processes there are, and a count never replaces
    one that began later.
 3. Without a row under 24 hours old a request waits for a count, as it did before the table existed: in that
-   transaction, or on an ordinary connection when another process holds the lock.
+   transaction, or on an ordinary connection when another process holds the lock. That is the one case in which two
+   counts can run at once.
 
 So with steady traffic these counts are up to about twelve minutes old. With unfiltered searches more than ten minutes
 apart, an answer shows the counts made behind the search before it, up to a day old.
