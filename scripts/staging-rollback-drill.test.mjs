@@ -271,7 +271,13 @@ describe.skipIf(process.platform === "win32")("staging rollback drill steps", ()
       `#!/bin/sh\nif [ "$1" = history ]; then cat "${root}/history"; else cat "${root}/values-$7"; fi\n`,
       { mode: 0o755 },
     );
-    writeFileSync(join(root, "bin/kubectl"), `#!/bin/sh\ncat "${root}/workloads"\n`, { mode: 0o755 });
+    // There is no admission policy until the file says so.
+    writeFileSync(join(root, "policy"), "");
+    writeFileSync(
+      join(root, "bin/kubectl"),
+      `#!/bin/sh\nif [ "$2" = validatingadmissionpolicy ]; then cat "${root}/policy"; else cat "${root}/workloads"; fi\n`,
+      { mode: 0o755 },
+    );
   });
 
   afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -330,6 +336,12 @@ describe.skipIf(process.platform === "win32")("staging rollback drill steps", ()
   });
 
   it("stops before the rollback when a revision is refused", () => {
+    writeFileSync(join(root, "policy"), "{}");
+    const denied = runStep("Capture and validate Helm revisions");
+    expect(denied).toMatchObject({ status: 1, stderr: expect.stringContaining("revocation_floor_invalid") });
+    expect(existsSync(join(root, "output"))).toBe(false);
+
+    writeFileSync(join(root, "policy"), "");
     writeFileSync(join(root, "history"), JSON.stringify(history.slice(0, 2)));
     expect(runStep("Capture and validate Helm revisions").status).toBe(1);
     expect(existsSync(join(root, "output"))).toBe(false);
