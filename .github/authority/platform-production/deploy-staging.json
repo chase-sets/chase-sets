@@ -71,6 +71,11 @@
     "SPACES_ACCESS_ID": "terraform-infra",
     "SPACES_SECRET_KEY": "terraform-infra"
   },
+  "name:Validate staging runtime storage credentials": {
+    "STAGING_RUNTIME_SPACES_ACCESS_ID": "terraform-infra",
+    "STAGING_RUNTIME_SPACES_BUNDLE": "terraform-infra",
+    "STAGING_RUNTIME_SPACES_SECRET_KEY": "terraform-infra"
+  },
   "name:Apply staging Kubernetes runtime secrets": {
     "CHANNELS_CREDENTIAL_KEYRING_JSON": "application-runtime",
     "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256": "application-runtime",
@@ -83,6 +88,7 @@
     "EBAY_SANDBOX_CERT_ID": "application-runtime",
     "EBAY_SANDBOX_RUNAME": "application-runtime",
     "STAGING_RUNTIME_SPACES_ACCESS_ID": "terraform-infra",
+    "STAGING_RUNTIME_SPACES_BUNDLE": "terraform-infra",
     "STAGING_RUNTIME_SPACES_SECRET_KEY": "terraform-infra"
   },
   "uses:./.github/actions/export-managed-postgres-authority": {

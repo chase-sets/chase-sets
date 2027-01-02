@@ -18,9 +18,11 @@ export const LIVENESS_KINDS = Object.freeze([
   "digitalocean-account",
   "github-token",
   "spaces-bucket",
+  "spaces-bucket-bundle",
   "spaces-list-buckets",
 ]);
 export const SPACES_LIVENESS_KINDS = Object.freeze(["spaces-bucket", "spaces-list-buckets"]);
+const SPACES_BUCKET_LIVENESS_KINDS = ["spaces-bucket", "spaces-bucket-bundle"];
 export const ASSISTED_MAX_AGE_DAYS = 365;
 
 const ENTRY_KEYS = new Set([
@@ -316,18 +318,16 @@ function validateAgentTierAccounts(accounts, errors) {
 // The Spaces pair rule: a pair joins only when neither member's scope reaches
 // production and no production-reaching entry uses its spaces-bucket bucket.
 function validateAgentTierSpacesPair(entry, partners, byName, label, errors) {
-  const holder = SPACES_LIVENESS_KINDS.includes(entry.liveness?.kind)
-    ? entry
-    : partners
-        .map((partner) => byName.get(partner))
-        .find((other) => SPACES_LIVENESS_KINDS.includes(other?.liveness?.kind));
+  const isSpaces = (value) =>
+    SPACES_LIVENESS_KINDS.includes(value?.liveness?.kind) || value?.liveness?.kind === "spaces-bucket-bundle";
+  const holder = isSpaces(entry) ? entry : partners.map((partner) => byName.get(partner)).find(isSpaces);
   if (!holder) return;
   const holderPartners = Array.isArray(holder.pairedWith) ? holder.pairedWith : [];
   const members = [holder, ...holderPartners.map((partner) => byName.get(partner)).filter(Boolean)];
   if (members.some(reachesProduction)) {
     errors.push(`${label}: Spaces pair ${holder.name} has a production or repository scope`);
   }
-  if (holder.liveness.kind !== "spaces-bucket") return;
+  if (!SPACES_BUCKET_LIVENESS_KINDS.includes(holder.liveness.kind)) return;
   for (const other of byName.values()) {
     if (other !== holder && other.liveness?.bucket === holder.liveness.bucket && reachesProduction(other)) {
       errors.push(`${label}: bucket ${holder.liveness.bucket} is also used by production-scoped ${other.name}`);
@@ -409,8 +409,8 @@ function validateEntry(entry, label, knownScopes, errors) {
       Object.keys(liveness).some((key) => key !== "kind" && key !== "bucket")
     ) {
       errors.push(`${label}: liveness must be null or { kind, bucket? } with a known kind`);
-    } else if ((liveness.kind === "spaces-bucket") !== (liveness.bucket !== undefined)) {
-      errors.push(`${label}: liveness bucket is required for spaces-bucket and only there`);
+    } else if (SPACES_BUCKET_LIVENESS_KINDS.includes(liveness.kind) !== (liveness.bucket !== undefined)) {
+      errors.push(`${label}: liveness bucket is required for spaces-bucket or spaces-bucket-bundle and only there`);
     } else if (liveness.bucket !== undefined && !BUCKET_NAME.test(liveness.bucket)) {
       errors.push(`${label}: liveness bucket is not a bucket name`);
     }
@@ -421,6 +421,8 @@ function validateEntry(entry, label, knownScopes, errors) {
     new Set(entry.pairedWith).size !== entry.pairedWith.length
   ) {
     errors.push(`${label}: pairedWith must list other secret names`);
+  } else if (liveness?.kind === "spaces-bucket-bundle" && entry.pairedWith.length > 0) {
+    errors.push(`${label}: a Spaces bundle contains both values and cannot have pairedWith partners`);
   }
   if (
     !Array.isArray(entry.proofWorkflows) ||

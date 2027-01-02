@@ -82,16 +82,18 @@ describe.skipIf(process.platform === "win32").each(environments)(
   (environment) => {
     const job = jobs[`deploy-${environment}`];
     const step = job.steps.find(({ name }) => name === `Apply ${environment} Kubernetes runtime secrets`);
+    const prepareStorage = job.steps.find(({ name }) => name === "Validate staging runtime storage credentials");
     const storage = environment === "staging" ? "STAGING_RUNTIME_" : "";
     const token = "synthetic-collector-token";
     const headers = `X-Chase-Sets-Observability-Token=${token}`;
     // Every variable holds the name of the GitHub secret the workflow binds to it.
-    const bound = Object.fromEntries(
-      Object.entries({ ...job.env, ...step.env }).flatMap(([name, value]) => {
-        const secret = /secrets\.(\w+)/.exec(value)?.[1];
-        return secret ? [[name, secret]] : [];
-      }),
-    );
+    const secretBindings = (env, values) =>
+      Object.fromEntries(
+        Object.entries(env).flatMap(([name, value]) => {
+          const secret = /secrets\.(\w+)/.exec(value)?.[1];
+          return secret ? [[name, values[secret] ?? secret]] : [];
+        }),
+      );
     // Staging's public keys are worked out from the private one, which has to be a key for that.
     const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
     const signing = environment === "staging" && {
@@ -103,7 +105,7 @@ describe.skipIf(process.platform === "win32").each(environments)(
       env: { STRIPE_WEBHOOK_SECRET_PREVIOUS: "set" },
     });
 
-    function applied(overrides = {}) {
+    function applied(overrides = {}, stagingBundle = "") {
       const root = mkdtempSync(join(tmpdir(), "apply-runtime-secret-"));
       try {
         const bin = join(root, "bin");
@@ -112,25 +114,35 @@ describe.skipIf(process.platform === "win32").each(environments)(
         const stub = (name, body) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
         stub("git", '[ "$1 $2" = "archive $GITHUB_SHA" ] || exit 9; shift 2; exec tar -c -C "$GITHUB_WORKSPACE" "$@"');
         stub("kubectl", 'cat >> "$RUNNER_TEMP/manifests"');
-        const result = spawnSync("bash", ["-e", "-c", step.run], {
-          cwd: resolve("."),
-          encoding: "utf8",
-          env: {
-            PATH: `${bin}:${process.env.PATH}`,
-            GITHUB_SHA: "a".repeat(40),
-            GITHUB_WORKSPACE: resolve("."),
-            RUNNER_TEMP: root,
-            CHASE_SETS_KUBERNETES_NAMESPACE: "synthetic-namespace",
-            TF_VAR_observability_enabled: "true",
-            // An earlier step exports the database URLs under the names the apps use.
-            ...Object.fromEntries(keys.filter(isDatabaseSecretKey).map((key) => [key, key])),
-            ...bound,
-            ...Object.fromEntries(
-              Object.entries(signing || {}).map(([name, value]) => [`TF_VAR_${name.toLowerCase()}`, value]),
-            ),
-            TF_VAR_observability_otlp_headers: headers,
-            ...overrides,
-          },
+        const run = (body, env) =>
+          spawnSync("bash", ["-e", "-c", body], {
+            cwd: resolve("."),
+            encoding: "utf8",
+            env: {
+              PATH: `${bin}:${process.env.PATH}`,
+              GITHUB_SHA: "a".repeat(40),
+              GITHUB_WORKSPACE: resolve("."),
+              RUNNER_TEMP: root,
+              ...env,
+            },
+          });
+        const secretValues = { STAGING_RUNTIME_SPACES_BUNDLE: stagingBundle };
+        if (environment === "staging") {
+          const prepared = run(prepareStorage.run, secretBindings(prepareStorage.env, secretValues));
+          expect(prepared.status, prepared.stderr).toBe(0);
+          expect(existsSync(manifests)).toBe(false);
+        }
+        const result = run(step.run, {
+          CHASE_SETS_KUBERNETES_NAMESPACE: "synthetic-namespace",
+          TF_VAR_observability_enabled: "true",
+          // An earlier step exports the database URLs under the names the apps use.
+          ...Object.fromEntries(keys.filter(isDatabaseSecretKey).map((key) => [key, key])),
+          ...secretBindings({ ...job.env, ...step.env }, secretValues),
+          ...Object.fromEntries(
+            Object.entries(signing || {}).map(([name, value]) => [`TF_VAR_${name.toLowerCase()}`, value]),
+          ),
+          TF_VAR_observability_otlp_headers: headers,
+          ...overrides,
         });
         const documents = existsSync(manifests)
           ? readFileSync(manifests, "utf8").trim().split("\n").map(JSON.parse)
@@ -174,6 +186,15 @@ describe.skipIf(process.platform === "win32").each(environments)(
       });
     });
 
+    it.skipIf(environment !== "staging")("maps both bound storage values from one bundle, not the legacy pair", () => {
+      const pair = { accessKeyId: "synthetic-bundled-id", secretAccessKey: "synthetic-bundled-secret" };
+      const { status, stderr, documents } = applied({}, JSON.stringify(pair));
+      expect(status, stderr).toBe(0);
+      const data = documents.find(({ kind }) => kind === "Secret").data;
+      expect(Buffer.from(data.CATALOG_ASSET_S3_ACCESS_KEY_ID, "base64").toString()).toBe(pair.accessKeyId);
+      expect(Buffer.from(data.CATALOG_ASSET_S3_SECRET_ACCESS_KEY, "base64").toString()).toBe(pair.secretAccessKey);
+    });
+
     it("applies nothing and prints no value when one cannot be used", () => {
       const { status, stdout, stderr, documents } = applied({ TF_VAR_observability_otlp_headers: "unusable-value" });
 
@@ -183,16 +204,21 @@ describe.skipIf(process.platform === "win32").each(environments)(
       expect(documents).toEqual([]);
     });
 
-    it.each(["CATALOG_ASSET_S3_ACCESS_KEY_ID", "CATALOG_ASSET_S3_SECRET_ACCESS_KEY"])(
-      "applies nothing without %s",
-      (name) => {
-        const { status, stderr, documents } = applied({ [name]: "" });
+    it.each([
+      ["CATALOG_ASSET_S3_ACCESS_KEY_ID", "STAGING_RUNTIME_SPACES_ACCESS_ID"],
+      ["CATALOG_ASSET_S3_SECRET_ACCESS_KEY", "STAGING_RUNTIME_SPACES_SECRET_KEY"],
+    ])("applies nothing without %s", (name, stagingName) => {
+      const field = environment === "staging" ? stagingName : name;
+      const { status, stderr, documents } = applied({ [field]: "" });
 
-        expect(status).toBe(1);
-        expect(stderr).toContain(`${name} must be set. The Kubernetes Secret was not changed.`);
-        expect(documents).toEqual([]);
-      },
-    );
+      expect(status).toBe(1);
+      expect(stderr).toContain(
+        environment === "staging"
+          ? `${field} must be non-empty printable text without spaces.`
+          : `${field} must be set. The Kubernetes Secret was not changed.`,
+      );
+      expect(documents).toEqual([]);
+    });
 
     it.each(["", undefined])("applies nothing when the namespace is %j", (namespace) => {
       const { status, stderr, documents } = applied({ CHASE_SETS_KUBERNETES_NAMESPACE: namespace });

@@ -141,7 +141,7 @@ describe("platform Kubernetes secret", () => {
       UCP_BUSINESS_SIGNING_PRIVATE_JWK: "",
     });
   });
-  it("gives what runs in staging and previews the storage key of its own environment", () => {
+  it("keeps preview and production on their own direct storage keys and disallows direct staging bindings", () => {
     const pairs = {
       _S3_ACCESS_KEY_ID: "SPACES_ACCESS_ID",
       _S3_SECRET_ACCESS_KEY: "SPACES_SECRET_KEY",
@@ -155,9 +155,10 @@ describe("platform Kubernetes secret", () => {
             const suffix = Object.keys(pairs).find((ending) => name.endsWith(ending));
             if (!suffix) continue;
             const environment = job.environment?.name ?? job.environment;
+            expect(environment).not.toBe("staging");
             const prefix = environment === "production" ? "" : `${environment.toUpperCase()}_RUNTIME_`;
             expect(value, `${file} ${name}`).toBe(`\${{ secrets.${prefix}${pairs[suffix]} }}`);
-            found[file] = environment === "production" ? found[file] : environment;
+            found[file] = environment;
           }
         }
       }
@@ -165,8 +166,7 @@ describe("platform Kubernetes secret", () => {
     expect(found).toEqual({
       "platform-ephemeral-verification.yml": "preview",
       "platform-pr.yml": "preview",
-      "platform-production.yml": "staging",
-      "platform-staging-representative-commerce-state.yml": "staging",
+      "platform-production.yml": "production",
     });
   });
   it("reconciles a rotated keyring on the same values through stdin only", async () => {
