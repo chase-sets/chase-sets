@@ -1597,7 +1597,7 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
             ("a product domain's names", 388, 0x490d_0221_5560_7258),
             ("the stops", 5356, 0x0bef_a77b_1076_4b74),
             ("a stop's settings", 3933, 0x441a_0413_f067_37ef),
-            ("kept options", 16089, 0x7ee0_8d54_c0ba_b340),
+            ("kept options", 15955, 0x1f83_7c67_43c2_428a),
             ("the options of a record", 18466, 0x29d6_9b0e_8db5_c092),
             ("what a question counts as", 544, 0x290d_c58d_818d_595c),
             ("its labels", 501, 0xbbd7_c6a2_f28c_b1e2),

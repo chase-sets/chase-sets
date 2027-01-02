@@ -16,7 +16,7 @@ use chase_sets_api_mounts::{
     sites::{Sites, TRUSTS_PROXY},
 };
 use chase_sets_catalog_api::{
-    PROJECTIONS, SEND_WINDOW,
+    PROJECTIONS,
     creating::CREATE,
     dates,
     requests::{ATTENTION_QUEUE, Stop, any},
@@ -30,12 +30,13 @@ use serde_json::Value;
 use std::sync::Arc;
 
 const READINESS: &str = "/api/catalog/source-observations/integration-control-plane/readiness";
-const PREVIEW: &str = "/api/catalog/scope-sync-batches/preview";
-const CONFIRM: &str = "/api/catalog/scope-sync-batches/confirm";
+pub const PREVIEW: &str = "/api/catalog/scope-sync-batches/preview";
+pub const CONFIRM: &str = "/api/catalog/scope-sync-batches/confirm";
 const QUOTE: &str = "/api/catalog/scope-sync-batches/counts/quote";
 const QUOTED: &str = "/api/catalog/scope-sync-batches/counts/quote/{quoteId}";
 const ACQUIRE: &str = "/api/catalog/scope-sync-batches/counts/acquire";
-const REFRESH: &str = "/api/catalog/provider-scope-discovery/refresh-schedule/{providerKey}/run";
+pub const REFRESH: &str =
+    "/api/catalog/provider-scope-discovery/refresh-schedule/{providerKey}/run";
 const OVERVIEW: &str = "/api/catalog/source-observations/integration-control-plane/overview";
 
 /// What is told of counts, which nobody in between keeps.
@@ -51,12 +52,11 @@ const STAND_IN: &str = "NATIVE_SCRYDEX_ACCOUNT_BASE_URL";
 const PROVIDERS_STAND_IN: &str = "NATIVE_CATALOG_PROVIDERS_BASE_URL";
 /// Whether the TypeScript API has a key and a team for Scrydex: `present` or `missing`. It holds neither.
 const CREDENTIALS: &str = "NATIVE_SCRYDEX_CREDENTIALS";
-const OWN: [&str; 8] = [
+const OWN: [&str; 7] = [
     KEY,
     TEAM,
     STAND_IN,
     PROVIDERS_STAND_IN,
-    SEND_WINDOW,
     CREDENTIALS,
     scopes::STAND_IN,
     TRUSTS_PROXY.name,
@@ -143,18 +143,20 @@ struct Routes {
 
 impl Routes {
     fn new(hosted: &Hosted) -> Self {
-        let able = Able::of(|name| hosted.setting(name).map(str::to_owned));
-        let standing = able.and_then(|able| able.standing(hosted));
-        let asking = match &standing {
-            Some(Standing::Asking(asking)) => Some(Arc::clone(asking)),
-            Some(Standing::NoKey(_)) | None => None,
-        };
-        connections::share(hosted, standing);
         Self {
-            asking,
+            asking: asking(hosted),
             scopes: scopes::Desk::of(hosted),
         }
     }
+}
+
+/// One for the routes, for agents and for the connections to the providers, who share the check of
+/// Scrydex's account. None where the TypeScript API answers.
+pub fn asking(hosted: &Hosted) -> Option<Arc<Asking>> {
+    connections::share(hosted, || {
+        let able = Able::of(|name| hosted.setting(name).map(str::to_owned))?;
+        able.standing(hosted)
+    })
 }
 
 /// A setting without what stands around it. None for one that says nothing.
@@ -162,11 +164,6 @@ pub fn set(setting: impl Fn(&str) -> Option<String>, name: &str) -> Option<Strin
     let value = setting(name)?;
     let value = js::trim(&value);
     (!value.is_empty()).then(|| value.to_owned())
-}
-
-/// Whether a request to a provider needs a permit, which nothing here asks for.
-pub fn needs_permits(setting: impl Fn(&str) -> Option<String>) -> bool {
-    set(setting, SEND_WINDOW).is_some_and(|value| value != "false")
 }
 
 /// What the settings of a process let it say of the providers.
@@ -185,12 +182,9 @@ struct Key {
 
 impl Able {
     /// None without a key and a team, unless it is said that there are none. None also with a setting that
-    /// cannot be read, where a check may not be kept, and where a request to a provider needs a permit.
+    /// cannot be read, and where a check may not be kept.
     fn of(setting: impl Fn(&str) -> Option<String>) -> Option<Self> {
         let set = |name: &str| set(&setting, name);
-        if needs_permits(&setting) {
-            return None;
-        }
         let key = match (set(CREDENTIALS).as_deref(), set(KEY).zip(set(TEAM))) {
             (None | Some("present"), Some((key, team))) => {
                 let environment = set("DEPLOYMENT_ENVIRONMENT").or_else(|| set("NODE_ENV"))?;

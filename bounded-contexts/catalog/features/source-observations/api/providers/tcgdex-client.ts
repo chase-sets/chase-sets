@@ -5,7 +5,6 @@ import {
   tcgdexPictureFile,
 } from "./tcgdex/card-corrections";
 import { tcgdexCardReferencesByVariant, tcgdexCardVariants } from "./tcgdex/card-variants";
-import { sendCatalogProviderRequest, ProviderSendStoppedError } from "./provider-send-admission";
 import { BoundedHttpObjectError } from "./bounded-http-object";
 import { fetchKnownPicture } from "./picture-hosts";
 import { createProviderReadPatience, readProviderPatiently, type ProviderReadPatience } from "./patient-provider-read";
@@ -197,7 +196,7 @@ export async function fetchTcgdexSetFacts(input: {
     language: normalizeKey(input.languageCode || "en"),
     expansionId: input.setId.trim(),
   });
-  const response = await sendCatalogProviderRequest("tcgdex", input.fetch ?? globalThis.fetch, url, {
+  const response = await (input.fetch ?? globalThis.fetch)(url, {
     signal: AbortSignal.timeout(SET_FACTS_TIMEOUT_MS),
   });
   if (!response.ok) {
@@ -322,7 +321,7 @@ export async function fetchTcgdexEnglishMirrorEntity(input: {
   });
 
   try {
-    const response = await sendCatalogProviderRequest("tcgdex", fetcher, url, undefined, "mirror");
+    const response = await fetcher(url);
     if (!response.ok) {
       return null;
     }
@@ -333,8 +332,7 @@ export async function fetchTcgdexEnglishMirrorEntity(input: {
       return null;
     }
     return { id: entityId, name: entityName };
-  } catch (error) {
-    if (error instanceof ProviderSendStoppedError) throw error;
+  } catch {
     return null;
   }
 }
@@ -521,7 +519,6 @@ async function fetchTcgdexPicture(
   const signal = AbortSignal.timeout(PICTURE_TIMEOUT_MS);
   try {
     const response = await fetchKnownPicture({
-      provider: "tcgdex",
       providerKey: "tcgdex",
       url,
       fetcher: (address, init) => fetcher(address, { ...init, signal }),
@@ -646,7 +643,7 @@ async function fetchJson<T>(
   patience: ProviderReadPatience | null,
 ): Promise<T> {
   const read = async () => {
-    const response = await sendCatalogProviderRequest("tcgdex", fetcher, url);
+    const response = await fetcher(url);
     if (response.ok) return { response, body: (await response.json()) as T };
     await response.body?.cancel();
     return { response, body: null };

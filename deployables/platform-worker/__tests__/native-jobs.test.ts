@@ -48,7 +48,6 @@ import {
 import {
   CATALOG_PICTURE_LIBRARY,
   CATALOG_PICTURE_MAKER,
-  nativeCatalogPictures,
   nativeHostImportsCatalog,
   nativeCatalogPromotionEnvironment,
   nativeListingPictureEnvironment,
@@ -805,25 +804,20 @@ describe("native scheduled jobs", () => {
       );
       return Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith("CATALOG_")));
     };
-    const windows = "CATALOG_PROVIDER_SEND_WINDOW_ENABLED";
     // The names the host reads them by.
     const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
     const runner =
       "../../../bounded-contexts/catalog/features/provider-scope-discovery/api/provider-scope-refresh-runner/src";
     const settings = /pub const SETTINGS: \[&str; 9\] = \[([^\]]*)\];/u.exec(read(`${runner}/rollout.rs`))![1]!;
     const stops = [...settings.matchAll(/"([^"]+)"/gu)].map((match) => match[1]!);
-    expect(read(`${runner}/postgres.rs`)).toContain(`pub const WINDOWS: &str = "${windows}";`);
     // One that is not set is given as empty, since the host refuses to start without it.
-    const unset = { ...Object.fromEntries(stops.map((name) => [name, ""])), [windows]: "false" };
+    const unset = Object.fromEntries(stops.map((name) => [name, ""]));
     expect(stops).toHaveLength(9);
     expect(environment(SCOPES)).toEqual(unset);
     // One that is set is given as it is written, and nothing beside them.
     const set = Object.fromEntries(stops.map((name, at) => [name, ` Stop ${at} `]));
     expect(environment(SCOPES, { ...set, CATALOG_INTEGRATION_WORKER_MODE: "disabled" })).toEqual({ ...unset, ...set });
-    const armed = { [windows]: "true", DEPLOYMENT_ENVIRONMENT: "staging" };
-    expect(environment(SCOPES, armed)).toEqual({ ...unset, [windows]: "true" });
-    expect(() => environment(SCOPES, { ...armed, DEPLOYMENT_ENVIRONMENT: "production" })).toThrow("requires staging");
-    for (const name of [RESTORES, AUTHORING] as const) expect(environment(name, { ...set, ...armed })).toEqual({});
+    for (const name of [RESTORES, AUTHORING] as const) expect(environment(name, set)).toEqual({});
     expect(read("../native/src/projections/jobs.rs")).toContain(`pub const LISTING: &str = "${SCOPES}";`);
     expect(Object.keys(NATIVE_JOBS).filter((name) => nativeJobAsksCatalogProviders(name as NativeJobName))).toEqual([
       SCOPES,
@@ -962,11 +956,9 @@ describe("native scheduled jobs", () => {
       (name) => !stops.includes(name),
     );
     expect(more).toHaveLength(7);
-    const windows = "CATALOG_PROVIDER_SEND_WINDOW_ENABLED";
     const ofImports = {
       ...unset,
       ...Object.fromEntries(more.map((name) => [name, ""])),
-      [windows]: "false",
       NATIVE_CATALOG_ENVIRONMENT: "runtime",
     };
     expect(environment(OBSERVATIONS)).toEqual(ofImports);
@@ -993,9 +985,8 @@ describe("native scheduled jobs", () => {
     const serves = (name: string, value: string) =>
       nativeHostImportsCatalog({ [name]: value, DEPLOYMENT_ENVIRONMENT: "staging" });
     expect(nativeHostImportsCatalog({})).toBe(true);
-    // It asks Scrydex nothing, and counts nothing against a send window.
+    // It asks Scrydex nothing.
     expect([serves("SCRYDEX_API_KEY", "fixture"), serves("SCRYDEX_API_KEY", " ")]).toEqual([false, true]);
-    expect(serves("CATALOG_PROVIDER_SEND_WINDOW_ENABLED", "true")).toBe(false);
     // Each lane sees to the batches before its own jobs, and only one runtime may.
     const lanes = (count: string) => serves("SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT", count);
     for (const one of ["1", "", "0", "-2", "none"]) expect(lanes(one), one).toBe(true);
@@ -1006,27 +997,19 @@ describe("native scheduled jobs", () => {
     const { pathStyle: _, ...bucket } = PICTURES;
     const s3 = { kind: "s3", ...bucket } as const;
     const all = () => true;
-    expect(nativeCatalogPictures(s3, {}, all)).toEqual(PICTURES);
+    expect(nativePictures(s3, all)).toEqual(PICTURES);
     const endpoint = "https://objects.example.test";
-    expect(nativeCatalogPictures({ ...s3, endpoint, forcePathStyle: true }, {}, all)).toEqual({
+    expect(nativePictures({ ...s3, endpoint, forcePathStyle: true }, all)).toEqual({
       ...PICTURES,
       endpoint,
       pathStyle: true,
     });
-    expect(
-      nativeCatalogPictures({ ...s3, accessKeyId: undefined, secretAccessKey: undefined }, {}, all),
-    ).toBeUndefined();
+    expect(nativePictures({ ...s3, accessKeyId: undefined, secretAccessKey: undefined }, all)).toBeUndefined();
     const files = { kind: "filesystem", rootDir: "assets", publicBaseUrl: PICTURES.publicBaseUrl } as const;
-    expect(nativeCatalogPictures(files, {}, all)).toBeUndefined();
-    // The host counts no picture against a send window.
-    const armed = { CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "true", DEPLOYMENT_ENVIRONMENT: "staging" };
-    expect(nativeCatalogPictures(s3, armed, all)).toBeUndefined();
-    // That is about Catalog's providers. The photos of listings come from elsewhere.
-    expect(nativePictures(s3, all)).toEqual(PICTURES);
     expect(nativePictures(files, all)).toBeUndefined();
     // An image without the program or the library, as a development stack's.
     for (const missing of [CATALOG_PICTURE_MAKER, CATALOG_PICTURE_LIBRARY])
-      expect(nativeCatalogPictures(s3, {}, (path) => path !== missing)).toBeUndefined();
+      expect(nativePictures(s3, (path) => path !== missing)).toBeUndefined();
     const valid = (changes: Partial<NativePictures>) => validNativePictures({ ...PICTURES, ...changes });
     expect([valid({}), valid({ publicBaseUrl: "http://localhost:9000/catalog" })]).toEqual([true, true]);
     for (const publicBaseUrl of ["", "assets.example.test", "ftp://assets.example.test", "https://a.test/?x"])
@@ -2130,7 +2113,7 @@ describe("a native job's runner", () => {
     ]);
     // Every code the provider scope refresh has.
     const refused = { mtgjson: "refresh-failed", tcgdex: "out-of-time", lorcast: "record-refused" };
-    const named = { ...refused, scryfall: "record-unavailable", "provider-send-window": "in-force" };
+    const named = { ...refused, scryfall: "record-unavailable" };
     const listed = Object.entries(named);
     const refresh = await setup(() => `ran 7 0 0 ${listed.map((pair) => pair.join("=")).join(" ")}\n`, {
       name: SCOPES,

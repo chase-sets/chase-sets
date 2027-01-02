@@ -71,11 +71,6 @@ units of candidates. A claim lasts 120 seconds, as the incumbent's does.
   it is five minutes old.
 - A candidate that was worked on while an operator cancelled its job still counts in what
   the cancelled job says of itself.
-- Where provider send windows may be armed (`CATALOG_PROVIDER_SEND_WINDOW_ENABLED`),
-  `postgres::keep` refuses the settings: a promotion asks providers for pictures, and
-  this lane does not count them against a window. In the fixture, a unit whose job is not bound
-  to the window it was asked in fails with "Catalog provider-send window stopped
-  (stale-binding)."
 
 What a pass may promote and where it keeps pictures is told once per process, with `postgres::keep`,
 before the first one. The stops are read then and not again, so changing one takes a restart. Without
@@ -355,7 +350,7 @@ candidates what the last spec here does for the rest, with loopback stand-ins fo
 include Items that Catalog has and has not, candidates that cannot be promoted, plans that the
 incumbent began, histories that a plan does not go on from, stopped promotions, workers that die,
 stop or lose their lease, two at once, candidates and profiles that others change, reserved
-categories, provider send windows, jobs that end early, pictures that can and cannot be made or
+categories, jobs that end early, pictures that can and cannot be made or
 kept or that an operator chose, finishes and names that TCGdex corrects, sets whose keys others hold, published cards whose printed names
 nobody can read, and Japanese cards that get an English name or the rarity of an English print.
 `src/promotion/text.rs` pins the TypeScript that all this follows.
@@ -370,15 +365,15 @@ chose, and each version of a profile that a `reapply` job can go by.
 worker's own runner on two copies of the deployed Catalog schema, for PostgreSQL 18 and 16.
 It compares the events with their contexts, the stream heads, the jobs, their units, what
 their readers were told, the commit wakes and every row of every other table. Its cases
-include each kind of record in each status, every refusal, malformed jobs, provider send
-windows, jobs out of attempts, units whose claims were all lost, jobs without units left to
-do, streams that move meanwhile, a cancelled job, a stop, a worker that dies, a claim and a
-lease taken over, database errors that pass and that do not, two lanes at once and a job
-handed over in each direction. Where the two differ on purpose it pins what each stored.
+include each kind of record in each status, every refusal, malformed jobs, jobs out of
+attempts, units whose claims were all lost, jobs without units left to do, streams that move
+meanwhile, a cancelled job, a stop, a worker that dies, a claim and a lease taken over,
+database errors that pass and that do not, two lanes at once and a job handed over in each
+direction. Where the two differ on purpose it pins what each stored.
 
 The Catalog role needs:
 
-- SELECT on `catalog_source_observations`, `catalog_provider_send_job_bindings`,
+- SELECT on `catalog_source_observations`,
   `catalog_scope_records`, `event_subscription_checkpoints`,
   `event_projection_recovery_markers`, `event_projection_group_generations`,
   `event_projection_blocked_streams`, `catalog_dimensions`, `catalog_fields`,

@@ -178,10 +178,9 @@ export async function setup(raw: PgTransactionalPool, marker: string, major: num
       await db.query(eventCorePostgresSchemaSql.split(`-- ${part}:start`)[1]!.split(`-- ${part}:end`)[0]!);
     await db.query("INSERT INTO event_configuration_store_identity VALUES (true,'marketplace','fixture')");
   }
-  // The lane reads the observations' rows and which send window a job was asked in, keeps
-  // its jobs and units, and appends to the streams of what it reviews. A promotion reads what
+  // The lane reads the observations' rows, keeps its jobs and units, and appends to the streams of what it reviews. A promotion reads what
   // an item is authored and named from, and holds the profiles as they are.
-  await native.query(`GRANT SELECT ON catalog_source_observations,catalog_provider_send_job_bindings TO bulk_review_jobs_target_writer;
+  await native.query(`GRANT SELECT ON catalog_source_observations TO bulk_review_jobs_target_writer;
         GRANT SELECT ON catalog_scope_records,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_group_generations,event_projection_blocked_streams TO bulk_review_jobs_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON catalog_sync_fanout_leases,catalog_source_observation_alias_candidates TO bulk_review_jobs_target_writer;
         GRANT SELECT ON catalog_dimensions,catalog_fields,catalog_components,catalog_blueprints,catalog_categories,catalog_admin_category_list_pages,catalog_reference_types,catalog_reference_records,catalog_admin_catalog_item_list_pages,catalog_admin_catalog_item_detail_pages,catalog_items,catalog_external_product_references,catalog_external_catalog_item_references,catalog_display_templates,catalog_item_aliases,catalog_reference_record_aliases TO bulk_review_jobs_target_writer;
@@ -531,8 +530,6 @@ export async function startPictures(answers: ReadonlyMap<string, Answer>) {
 export type ProbeInput = {
   interval?: number;
   owner?: string;
-  windows?: boolean;
-  hosted?: boolean;
   settings?: Record<string, string>;
   pictures?: Record<string, string>;
   /** Which lane has a pass, the first unless it says so, or both at once in one process. */
@@ -598,8 +595,6 @@ export async function withProbe(
         proc.stdin.on("error", () => {});
         const told = {
           ...{ target, control, terminals, wakes: true, marker: config.marker, interval: 1, owner: WORKER },
-          // Through what a host calls, which knows no window.
-          hosted: !input.windows,
           ...input,
         };
         proc.stdin.write(JSON.stringify(told) + "\n");
@@ -617,9 +612,7 @@ export async function withProbe(
           },
         };
       };
-      // A host cannot run the lane where a provider send window may be armed.
       await copyFile(cert.caA, fixtureCaPath(dir));
-      expect(await start({ hosted: true, windows: true }).receipt()).toBe("settings refused");
       // An endpoint signed by an untrusted authority is refused before any session.
       await copyFile(cert.caB, fixtureCaPath(dir));
       expect(await start().receipt()).toBe("session refused");
