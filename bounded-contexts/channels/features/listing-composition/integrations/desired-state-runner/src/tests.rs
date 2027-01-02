@@ -1543,7 +1543,7 @@ fn the_decisions_are_the_incumbents() {
                 "    linkExistingChannelListing: async (input, context) => {\n",
                 "    recordChannelListingPublicationOutcome: async (input, context) => {\n",
             ),
-            "3e8b10d7b46f03385072f40693fdce656d6f5819747480a589ad896104ae518f",
+            "d8e7da2e13b201f139383b48ec8cfd2b9118f8a249a0a609420fdf8b071fc765",
         ),
         (
             "an outcome",

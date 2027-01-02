@@ -10,10 +10,16 @@ const gradingCompanyNames: ReadonlyMap<string, string> = new Map([
   ["ACE GRADING", "ACE"],
   ["TAG GRADING", "TAG"],
   ["TECHNICAL AUTHENTICATION & GRADING", "TAG"],
+  ["REVOLUTION CARD GRADING", "RCG"],
+  ["BECKETT COLLECTORS CLUB GRADING", "BCCG"],
+  ["AUTOMATED GRADING SYSTEMS", "AGS"],
+  ["FORENSIC CARD GRADING", "FCG"],
 ]);
 
 /** One name for a grading company, however a file or Catalog writes it. */
 export function gradingCompanyKey(name: string): string {
   const company = name.normalize("NFKC").trim().toUpperCase().replace(/\s+/gu, " ");
-  return /\((PSA|BGS|CGC|SGC|ACE|TAG)\)$/u.exec(company)?.[1] ?? gradingCompanyNames.get(company) ?? company;
+  return (
+    /\((PSA|BGS|CGC|SGC|ACE|TAG|RCG|BCCG|AGS|FCG)\)$/u.exec(company)?.[1] ?? gradingCompanyNames.get(company) ?? company
+  );
 }

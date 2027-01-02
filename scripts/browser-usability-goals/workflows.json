@@ -411,6 +411,11 @@
           "pages": ["marketplace:/account/inventory", "marketplace:/account/inventory/items/{id}"]
         },
         {
+          "id": "stock-correct-grade",
+          "task": "You entered the wrong grade for a graded card in your stock. Correct it.",
+          "pages": ["marketplace:/account/inventory/items/{id}", "marketplace:/account/inventory/items/{id}/correct"]
+        },
+        {
           "id": "stock-hold",
           "task": "Set one copy aside so nobody can buy it, then free it again.",
           "pages": ["marketplace:/account/inventory/items/{id}"]

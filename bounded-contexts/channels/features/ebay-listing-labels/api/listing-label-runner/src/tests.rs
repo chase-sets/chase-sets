@@ -33,7 +33,7 @@ const RULES: [(&str, &str, &str); 4] = [
     (
         "domain/listing-labels.ts",
         LABELS_TS,
-        "0e6981b2ef0bd77b4a54b1835a3efb32261a4e3e52bf60c3c9315545439a8293",
+        "22f076585c231087a65da035e78d2a0d8f01d64b6d390f0c7728623fb13ff210",
     ),
 ];
 

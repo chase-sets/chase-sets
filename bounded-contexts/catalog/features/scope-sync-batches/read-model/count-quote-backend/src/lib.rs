@@ -22,7 +22,7 @@ mod usage_authority;
 pub use acquisition_attempt::*;
 pub use acquisition_execution::*;
 pub use acquisition_preflight::*;
-pub use billing_period::{CountPeriodDecision, CountPeriodGate};
+pub use billing_period::{CountPeriodDecision, CountPeriodGate, period_run};
 pub use current_count::*;
 pub use fingerprint::stringify_postgres_jsonb;
 pub use import_credits::*;

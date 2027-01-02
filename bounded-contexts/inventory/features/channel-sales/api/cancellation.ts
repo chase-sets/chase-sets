@@ -41,8 +41,9 @@ export async function cancelExternalChannelSale(
     throw new InventoryDomainError("External channel sale belongs to another account.");
   const eventId = sale.result.inventoryAdjustmentEventId;
   if (eventId === null) return;
-  const { rows } = await deps.db.query<{ position: string; listing_id: string | null }>(
-    `SELECT global_position::text AS position,payload->'channelSale'->>'listingId' AS listing_id
+  const { rows } = await deps.db.query<{ position: string; listing_id: string | null; item_id: string }>(
+    `SELECT global_position::text AS position,payload->'channelSale'->>'listingId' AS listing_id,
+       payload->>'itemId' AS item_id
      FROM event_store_events WHERE event_id=$1`,
     [eventId],
   );
@@ -54,7 +55,8 @@ export async function cancelExternalChannelSale(
     eventVersion: 1,
     saleId,
     accountId: sale.accountId,
-    inventoryItemId: sale.inventoryItemId,
+    // Where the stock left, which is another item than the sale names once the card's details were corrected.
+    inventoryItemId: change.item_id,
     listingId: change.listing_id,
     stockChange: { eventId, globalPosition: change.position },
   };

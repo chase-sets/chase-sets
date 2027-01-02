@@ -29,6 +29,7 @@ import { counting } from "./worker-counts-parity.test-support";
 
 const name = "catalog_bulk_review_jobs_runner_parity";
 export const lane = "job:catalog.source-observation-bulk-jobs.lane-1";
+export const secondLane = "job:catalog.source-observation-bulk-jobs.lane-2";
 /** Both runtimes claim units as this worker, unless a case says otherwise. */
 export const WORKER = "bulk-review-jobs-worker";
 export const channels = ["platform_event_store_commits", "catalog_source_observation_durable_job_events"] as const;
@@ -177,10 +178,9 @@ export async function setup(raw: PgTransactionalPool, marker: string, major: num
       await db.query(eventCorePostgresSchemaSql.split(`-- ${part}:start`)[1]!.split(`-- ${part}:end`)[0]!);
     await db.query("INSERT INTO event_configuration_store_identity VALUES (true,'marketplace','fixture')");
   }
-  // The lane reads the observations' rows and which send window a job was asked in, keeps
-  // its jobs and units, and appends to the streams of what it reviews. A promotion reads what
+  // The lane reads the observations' rows, keeps its jobs and units, and appends to the streams of what it reviews. A promotion reads what
   // an item is authored and named from, and holds the profiles as they are.
-  await native.query(`GRANT SELECT ON catalog_source_observations,catalog_provider_send_job_bindings TO bulk_review_jobs_target_writer;
+  await native.query(`GRANT SELECT ON catalog_source_observations TO bulk_review_jobs_target_writer;
         GRANT SELECT ON catalog_scope_records,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_group_generations,event_projection_blocked_streams TO bulk_review_jobs_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON catalog_sync_fanout_leases,catalog_source_observation_alias_candidates TO bulk_review_jobs_target_writer;
         GRANT SELECT ON catalog_dimensions,catalog_fields,catalog_components,catalog_blueprints,catalog_categories,catalog_admin_category_list_pages,catalog_reference_types,catalog_reference_records,catalog_admin_catalog_item_list_pages,catalog_admin_catalog_item_detail_pages,catalog_items,catalog_external_product_references,catalog_external_catalog_item_references,catalog_display_templates,catalog_item_aliases,catalog_reference_record_aliases TO bulk_review_jobs_target_writer;
@@ -264,15 +264,15 @@ export function under<T>(settings: Readonly<Record<string, string>>, make: () =>
 }
 
 /** The worker's own runner of a lane, over these services. */
-function incumbent(catalog: Services, workerId: string, name: string) {
+function incumbent(catalog: Services, workerId: string, name: string, lanes: number) {
   const runners = catalogModule.workerJobFactories.createCatalogBulkJobRunners({
     services: { catalog },
     config: {
       workerId,
       leaseTtlMs: 30_000,
-      sourceObservationBulkJobLaneCount: 1,
-      sourceObservationBulkJobWorkflowMaxActiveClaims: 1,
-      sourceObservationBulkJobMaxActiveClaimsPerJob: 1,
+      sourceObservationBulkJobLaneCount: lanes,
+      sourceObservationBulkJobWorkflowMaxActiveClaims: lanes,
+      sourceObservationBulkJobMaxActiveClaimsPerJob: lanes,
       sourceObservationIntegrationJobLaneCount: 1,
       sourceObservationIntegrationJobWorkflowMaxActiveClaims: 1,
       sourceObservationIntegrationJobMaxActiveClaimsPerJob: 1,
@@ -293,9 +293,14 @@ function incumbent(catalog: Services, workerId: string, name: string) {
 export async function drained(
   catalog: Services,
   plane: PgTransactionalPool,
-  { worker = WORKER, signal, name = lane }: { worker?: string; signal?: AbortSignal; name?: string } = {},
+  {
+    worker = WORKER,
+    signal,
+    name = lane,
+    lanes = 1,
+  }: { worker?: string; signal?: AbortSignal; name?: string; lanes?: number } = {},
 ) {
-  const runner = incumbent(catalog, worker, name);
+  const runner = incumbent(catalog, worker, name, lanes);
   for (let processed = 0, idle = 0; ; ) {
     const turn = await tryRunWithRenewedLease(
       createPostgresWorkerLeasePort(plane),
@@ -525,10 +530,14 @@ export async function startPictures(answers: ReadonlyMap<string, Answer>) {
 export type ProbeInput = {
   interval?: number;
   owner?: string;
-  windows?: boolean;
-  hosted?: boolean;
   settings?: Record<string, string>;
   pictures?: Record<string, string>;
+  /** Which lane has a pass, the first unless it says so, or both at once in one process. */
+  lane?: 1 | 2 | 12;
+  /** How many units may be claimed at a time, in all and of one job. */
+  claims?: readonly [number, number];
+  /** How far behind a reader of a set's cards is at each read, which is the last one again after the last. */
+  behind?: readonly number[];
 };
 export type Pass = Readonly<{
   receipt: () => Promise<string>;
@@ -586,8 +595,6 @@ export async function withProbe(
         proc.stdin.on("error", () => {});
         const told = {
           ...{ target, control, terminals, wakes: true, marker: config.marker, interval: 1, owner: WORKER },
-          // Through what a host calls, which knows no window.
-          hosted: !input.windows,
           ...input,
         };
         proc.stdin.write(JSON.stringify(told) + "\n");
@@ -605,9 +612,7 @@ export async function withProbe(
           },
         };
       };
-      // A host cannot run the lane where a provider send window may be armed.
       await copyFile(cert.caA, fixtureCaPath(dir));
-      expect(await start({ hosted: true, windows: true }).receipt()).toBe("settings refused");
       // An endpoint signed by an untrusted authority is refused before any session.
       await copyFile(cert.caB, fixtureCaPath(dir));
       expect(await start().receipt()).toBe("session refused");

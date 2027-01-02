@@ -197,8 +197,6 @@ components:
         value: ""
       - name: "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE"
         value: ""
-      - name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED"
-        value: "false"
       - name: "CHASE_SETS_INTERNAL_API_ORIGIN"
         value: "http://chase-sets-platform-chase-sets-platform-platform-api:8080"
       - name: "CHASE_SETS_RATE_LIMIT_AUTH_REGISTER_IP_MAX"
@@ -398,10 +396,6 @@ components:
         value: "false"
       - name: "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED"
         value: "true"
-      - name: "READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED"
-        value: "false"
-      - name: "READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED"
-        value: "false"
       - name: "REALTIME_BACKGROUND_MAINTENANCE_ENABLED"
         value: "false"
       - name: "REALTIME_STREAM_LIMITER"
@@ -578,8 +572,6 @@ components:
         value: ""
       - name: "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE"
         value: ""
-      - name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED"
-        value: "false"
       - name: "CHASE_SETS_MARKETPLACE_INDEXING"
         value: "false"
       - name: "CHASE_SETS_RUNTIME_PROFILE"
@@ -1034,6 +1026,7 @@ components:
       # Fail the hook inside Helm's 15m rollout timeout so atomic rollback sees a Kubernetes Job failure instead of a generic Helm condition timeout.
       activeDeadlineSeconds: 890
       ttlSecondsAfterFinished: 600
+      nativeCommand: ""
       hook:
         enabled: true
         events:

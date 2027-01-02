@@ -17,6 +17,8 @@ connection:
    stored status is `expired`, so no release can commit it. An export whose job is there
    already gets only the work units it lacks. An export of more than 1,000 rows has them
    staged before this transaction, which only makes sure that all are there.
+   A row of more than 2,000 columns or 256 KiB is refused by itself: its number and the
+   reason are staged, and nothing of what it says.
 3. An export Inventory cannot read keeps the reason on its marker. That is an outcome,
    not an error.
 
@@ -68,8 +70,9 @@ The parity spec of the job that calls it grants exactly these, on Inventory:
 
 ## Differences from the incumbent
 
-- The rows are read twice, once for the hash that covers them all and once when they are
-  stored, so a large export is never held whole in the form it is stored in.
+- The caller hands out a row at a time, and each is read whenever it is needed: once for
+  the hash that covers them all, and again when it is stored and given its work unit. So a
+  large export is never held whole, neither as rows nor in the form it is stored in.
 - A staged input that is there under the export's id with anything else in it is refused
   with one reason. The incumbent has another one for an input of a source it does not
   know.

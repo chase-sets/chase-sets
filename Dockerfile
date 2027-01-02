@@ -282,21 +282,34 @@ symlinkSync(fromSharp.resolve(`@img/sharp-libvips-linux-${process.arch}/binary`)
 
 const sharp = fromCatalog("sharp");
 const [width, height] = [66, 92];
-const pixels = Buffer.from(Array.from({ length: width * height * 3 }, (_, at) => (at * 7 + (at >> 5)) % 251));
-const picture = await sharp(pixels, { raw: { width, height, channels: 3 } }).png().toBuffer();
-const asked = JSON.stringify({ encoded: false, corner: null, held: [] });
-const made = spawnSync("/usr/local/bin/chase-sets-catalog-picture-maker", [library], {
-  env: {},
-  input: Buffer.concat([Buffer.from(`${asked}\n`), picture]),
-  maxBuffer: 1 << 24,
-});
-assert.equal(made.status, 0, made.stderr?.toString());
-const end = made.stdout.indexOf("\n");
-const told = JSON.parse(made.stdout.subarray(0, end));
+const drawn = (width, height) => {
+  const pixels = Buffer.alloc(width * height * 3);
+  for (let at = 0; at < pixels.length; at += 1) pixels[at] = (at * 7 + (at >> 5)) % 251;
+  return sharp(pixels, { raw: { width, height, channels: 3 } });
+};
+const make = (picture) => {
+  const asked = JSON.stringify({ encoded: false, corner: 0.05, held: [] });
+  const made = spawnSync("/usr/local/bin/chase-sets-catalog-picture-maker", [library], {
+    env: {},
+    input: Buffer.concat([Buffer.from(`${asked}\n`), picture]),
+    maxBuffer: 1 << 25,
+  });
+  assert.equal(made.status, 0, made.stderr?.toString());
+  const end = made.stdout.indexOf("\n");
+  return { made, end, told: JSON.parse(made.stdout.subarray(0, end)) };
+};
+const picture = await drawn(width, height).png().toBuffer();
+const { made, end, told } = make(picture);
 const kept = await sharp(picture).webp({ quality: 100 }).toBuffer();
 assert.equal(told.hash, createHash("sha256").update(kept).digest("hex"));
 assert.ok(made.stdout.subarray(end + 1, end + 1 + kept.length).equals(kept));
 assert.equal(told.sizes.length, 6);
+// The largest picture it may be given fits the memory it has, and a larger one is refused in words.
+const webp = (height) => drawn(2_000, height).webp({ lossless: true, effort: 0 }).toBuffer();
+assert.equal(make(await webp(4_000)).told.sizes?.length, 6);
+assert.deepEqual(make(await webp(4_001)).told, {
+  error: "The picture has more than 8 million pixels, the most Catalog makes.",
+});
 console.log("Picture maker image assertion passed");
 PICTURE_MAKER_ASSERT
 

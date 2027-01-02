@@ -15,10 +15,7 @@ pub mod postgres;
 pub mod promotion;
 #[cfg(test)]
 mod tests;
-
-/// What the asker reads of a unit whose job was not bound to the provider send window
-/// it was asked in, where such windows may be armed.
-pub const UNBOUND: &str = "Catalog provider-send window stopped (stale-binding).";
+pub mod wait;
 
 /// One stored event of a stream a review decides on.
 #[derive(Debug, Clone, PartialEq)]

@@ -3,6 +3,8 @@ import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { describe, expect, it, vi } from "vitest";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import type { CommercialTermsApiEnv } from "../../../api";
 import { createCommercialTermsPolicyRuntime } from "../../../support/runtime-support/policy-runtime";
 import { createAgreementRoutes } from "./route";
@@ -32,6 +34,7 @@ function createApp(services: Partial<AgreementServices>, permissions: readonly s
     await next();
   });
   app.route("/", createAgreementRoutes(services as AgreementServices));
+  app.onError(errorHandler);
   return app;
 }
 
@@ -76,6 +79,27 @@ describe("commercial terms agreement routes", () => {
     status: "active",
     effectiveFrom: "2026-05-01T00:00:00.000Z",
   };
+  it.each([
+    ["createAgreement", "POST", "/"],
+    ["reviseAgreement", "PUT", "/cag_1"],
+  ] as const)("does not refuse a change that may be stored: %s", async (service, method, path) => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const failing = vi.fn().mockRejectedValue(await lostCommitAnswer());
+      const app = createApp({ [service]: failing }, ROLE_PERMISSIONS["platform-admin"]);
+      const response = await app.request(path, {
+        method,
+        body: JSON.stringify({ ...agreementBody, accountId: "acc_seller" }),
+        headers: { "Content-Type": "application/json" },
+      });
+      expect(failing).toHaveBeenCalledOnce();
+      expect(response.status).toBe(500);
+      await expect(response.json()).resolves.toMatchObject({ error: { code: "internal_error" } });
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
   const accountActors = ["owner", "manager"].flatMap((role) =>
     [
       { target: "own", accountId: "acc_admin" },

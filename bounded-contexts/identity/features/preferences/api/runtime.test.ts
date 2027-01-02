@@ -15,6 +15,7 @@ import type { UserId } from "@chase-sets/primitives/typed-ids";
 import { defaultUserPresentationPreferences } from "../domain/domain";
 import { preferenceWriteAttemptEventType, preferenceWriteIdentity } from "../domain/write-attempt";
 import { createEventStoreError } from "@chase-sets/event-core/event-store";
+import { storeThatLosesAnswers } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import { createUserPreferencesRuntime } from "./runtime";
 
 function createEmptyPreferencesDb(): PgQueryable {
@@ -253,5 +254,26 @@ describe("user preferences runtime", () => {
       userId: "usr_without_preferences",
       ...defaultUserPresentationPreferences,
     });
+  });
+
+  it.each(["stored", "under way"] as const)("does not call a change refused that may be stored: %s", async (change) => {
+    const store = storeThatLosesAnswers(createInMemoryEventStore().eventStore);
+    const runtime = createUserPreferencesRuntime({
+      eventStore: store.eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: createEmptyPreferencesDb(),
+    });
+    const write = () =>
+      runtime.writeUserPreferences({
+        userId: "usr_preferences" as UserId,
+        key: "lost-answer",
+        changes: { colorMode: "dark" },
+        context,
+      });
+    store.loseNextAnswer(change);
+    await expect(write()).rejects.toThrow("Retryable Postgres conflict.");
+    await store.arrive();
+    expect(await write()).toMatchObject({ replayed: true, preferences: { colorMode: "dark" } });
+    expect(await store.eventStore.readAll()).toHaveLength(2);
   });
 });

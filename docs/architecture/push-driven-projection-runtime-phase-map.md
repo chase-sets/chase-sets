@@ -1,6 +1,6 @@
 # Push-Driven Projection Runtime Phase Map
 
-_Status: Phases 0–1 (event-store wake, worker relay, durable wake store, wake scheduler, Checkout hot path) have shipped and run in staging for enabled source contexts. Production and previews keep event-store wake emission, relay fan-out, and API wake-before-wait disabled by rollout controls until the ADR 0010 production gates are deliberately promoted. Retained as the phased rollout contract and source-of-truth boundary map._
+_Status: Phases 0–1 (event-store wake, worker relay, durable wake store, wake scheduler, Checkout hot path) have shipped and run in staging for enabled source contexts. Production and previews keep event-store wake emission and relay fan-out disabled by rollout controls until the ADR 0010 production gates are deliberately promoted. Retained as the phased rollout contract and source-of-truth boundary map._
 
 ## Purpose
 
@@ -69,7 +69,7 @@ Required work:
 - Build active/standby worker-owned relay for enabled source contexts.
 - Build projection interest index and wake-intent scheduler.
 - Add checkpoint-readiness wakeups for API freshness waits.
-- Add API wake-before-wait for exact read-after-write dependencies.
+- Add API wake-before-wait for exact read-after-write dependencies. (Built, never enabled in a hosted environment, and removed: the relay's wakes and handled-event waits cover these reads.)
 - Preserve leases, fencing, ledgers, poison handling, statement timeouts, and fallback polling.
 - Align staging and production query/listener/control-plane topology for Checkout.
 

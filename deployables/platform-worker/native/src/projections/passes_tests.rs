@@ -30,7 +30,14 @@ fn the_typescript_is_the_one_this_follows() {
             SCHEDULE,
             "function observe(",
             "/** Throws on whatever",
-            0xf794_f6f1_5d15_58e6_u64,
+            0xb1de_324f_dc80_ede6_u64,
+        ),
+        // What confirms a group on the status page (`Heard::is_confirmed`).
+        (
+            SCHEDULE,
+            "case \"recovering\":",
+            "input.onRan",
+            0x8424_575b_62d7_6fe8_u64,
         ),
     ];
     for (source, from, to, expected) in pins {

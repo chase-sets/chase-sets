@@ -7,7 +7,7 @@ The projection interest index (#1220) is the in-memory mapping the push-first ru
 The contract lives in `@chase-sets/platform-runtime/projection-interest-index`. Consumers:
 
 - **Active relay (#1242):** `fanOutEventStoreWakeNotification` maps every accepted source wake through `createProjectionWakeIntentInputs` and enqueues the resulting intents in the durable control-plane wake store. Each intent records the index version in its metadata, and relay cursors persist the version they fanned out under.
-- **API wake-before-wait (#1239):** API processes resolve exact route dependencies through the same `resolveReadConsistencyDependency` declarations the index is built from, then enqueue `api-wait` intents through pooled queries — no source database listeners. `createRouteProjectionWakeIntentInputs`/`lookupRouteProjectionInterests` expose the identical route-dependency mapping for index-side consumers.
+- **Route dependencies (#1239):** API processes resolve exact route dependencies through the same `resolveReadConsistencyDependency` declarations the index is built from, and wait on those checkpoints by polling; they enqueue no wake intents. `createRouteProjectionWakeIntentInputs`/`lookupRouteProjectionInterests` expose the identical route-dependency mapping for index-side consumers.
 - **Worker wake scheduler:** disabled entries are excluded from relay fan-out, and `WORKER_WAKE_DISABLED_PROJECTIONS` removes the projection from the worker's hosted wake groups.
 
 ## Inputs: Declarations Plus Migration Overrides

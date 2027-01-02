@@ -16,7 +16,7 @@ const SLABS: &str = include_str!("../../../../domain/ebay-import-conflicts.ts");
 #[test]
 fn the_rules_are_the_incumbent_text() {
     unchanged(&[
-        (COMPANIES, "", "", 0xdce2_b1fd_3a09_13e4),
+        (COMPANIES, "", "", 0xb17d_ae2c_3934_cfad),
         (STATED, "", "", 0x64c8_2bee_ce0e_be59),
         (
             SLABS,
@@ -45,6 +45,14 @@ fn a_grading_company_has_one_name() {
         ("Tag\u{a0}Grading", "TAG"),
         ("ACE GRADING LTD (ACE)", "ACE"),
         ("AGS", "AGS"),
+        ("Revolution Card Grading (RCG)", "RCG"),
+        ("Revolution Card Grading", "RCG"),
+        ("Beckett Collectors Club Grading (BCCG)", "BCCG"),
+        ("Beckett Collectors Club Grading", "BCCG"),
+        ("Automated Grading Systems", "AGS"),
+        ("Slabs (AGS)", "AGS"),
+        ("Forensic Card Grading", "FCG"),
+        ("Slabs (FCG)", "FCG"),
         ("straße", "STRASSE"),
         (" ", ""),
     ] {

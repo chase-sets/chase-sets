@@ -42,7 +42,7 @@ fn the_rules_are_the_incumbent_text() {
             PLANNER,
             "export function normalizeCatalogSyncScope(",
             "async function appendProviderReadinessBlockers(",
-            0x13e6_6b2c_b963_8845,
+            0xbb57_daf3_c3c3_fe8a,
         ),
         (
             PLANNER,
@@ -123,13 +123,38 @@ fn the_rules_are_the_incumbent_text() {
             SCRYDEX,
             "function planScrydexSetImport(",
             "async function fetchScrydexExpansions(",
-            0x326a_dc27_20ad_722f,
+            0x729c_eaa2_49a0_f199,
         ),
         (
             SCRYDEX,
             "function assertScrydexOnePieceUnit(",
             "function scrydexOnePieceOnlyUnitKeys(",
             0x4a49_f1f1_ba6d_6a52,
+        ),
+        // What an import is called and asks for, as its preview tells it.
+        (
+            SCRYDEX,
+            "const scrydexCardSelect =",
+            "\nconst scrydexSealedSelect",
+            0x6289_243a_cf13_b650,
+        ),
+        (
+            SCRYDEX,
+            "const scrydexSealedSelect =",
+            "\n",
+            0x2e16_6470_71f6_4b01,
+        ),
+        (
+            SCRYDEX,
+            "function normalizePlanSegment(",
+            "\n}\n",
+            0xf957_32f6_3611_b46d,
+        ),
+        (
+            YGOPRODECK,
+            "function normalizePlanSegment(",
+            "\n}\n",
+            0xf957_32f6_3611_b46d,
         ),
         (TCGDEX, PLAN, PLAN_END, 0x9016_749d_95d8_fd5b),
         (MTGJSON, PLAN, PLAN_END, 0x6b89_3e88_56f3_70f6),

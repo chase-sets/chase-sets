@@ -467,10 +467,13 @@ expect(Date.now() - startedAt).toBeLessThan(5);`,
   it("rejects the historical freshness-wait bound at its real path while a real allowlisted site passes", async () => {
     const mutantFile = "infrastructure/bounded-context-runtime/projection-freshness-wait.test.ts";
     const allowedFile = "scripts/dev-system-launch.test.mjs";
-    const anchor = "    const outcome = await wait;\n";
+    const anchor = "    await waitForProjectionFreshness({ ...input, timeoutMs: 100 });\n";
     const original = (await readFile(mutantFile, "utf8")).replaceAll("\r\n", "\n");
     expect(original).toContain(anchor);
-    const mutant = original.replace(anchor, `${anchor}    expect(performance.now() - startedAt).toBeLessThan(250);\n`);
+    const mutant = original.replace(
+      anchor,
+      `    const startedAt = performance.now();\n${anchor}    expect(performance.now() - startedAt).toBeLessThan(250);\n`,
+    );
     const realAllowlist = JSON.parse(await readFile(allowlistPath, "utf8"));
     const allowedEntries = realAllowlist.filter((entry) => entry.id.startsWith(`${allowedFile}::`));
     expect(allowedEntries.length).toBeGreaterThan(0);
@@ -487,7 +490,7 @@ expect(Date.now() - startedAt).toBeLessThan(5);`,
     const result = await validateRealClockElapsedBounds({ repoRoot: root, allowlistPath });
     expect(result.violations).toEqual([
       expect.stringContaining(
-        `${mutantFile}::test:rechecks freshness immediately when checkpoint readiness is notified before the poll interval::1::1: real-clock elapsed upper bound`,
+        `${mutantFile}::test:keeps a destination's target once it is read, whatever the reaction's record says later::1::1: real-clock elapsed upper bound`,
       ),
     ]);
   });

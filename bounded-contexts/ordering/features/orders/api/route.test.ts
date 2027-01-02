@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { createEventStoreError } from "@chase-sets/event-core/event-store";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import type { OrderingApiEnv } from "../../../api";
 import { OrderingDomainError } from "../domain/common";
 import { createAccountPurchaseOrderRoutes, createAccountSaleOrderRoutes } from "./route";
@@ -1231,6 +1232,14 @@ describe("what a failed order request answers", () => {
         expect(body).toEqual(failure);
         expect(logged).toContainEqual(expect.objectContaining({ cause: conflict }));
       }
+    });
+
+    it("does not call it a conflict when nobody knows if the change was stored", async () => {
+      const lost = await lostCommitAnswer();
+      const { status, body, logged } = await ask(call, lost);
+      expect(status).toBe(500);
+      expect(body).toEqual(failure);
+      expect(logged).toContainEqual(expect.objectContaining({ cause: lost }));
     });
   });
 

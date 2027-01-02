@@ -288,6 +288,7 @@ const everything = {
   EBAY_LISTING_COMPARISON_ENABLED: "true",
   EBAY_LISTING_PHOTOS_ENABLED: "true",
   LOST_DISPUTE_CANCELLATION_FROM: "2027-01-15T00:00:00.000Z",
+  SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT: "2",
 };
 const none = (env, pattern = /./) =>
   Object.fromEntries(Object.keys(env).flatMap((name) => (pattern.test(name) ? [[name, null]] : [])));
@@ -347,9 +348,14 @@ const written = {
   ),
   "a second lane of imports": { SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT: "2" },
   "a number of import lanes that is none": { SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT: "" },
+  "one lane of promotions": { SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT: "1" },
+  "a number of promotion lanes that is none": { SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT: "" },
+  "promotions that claim more at once": {
+    SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS: "4",
+    SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB: "2",
+  },
   "a key for Scrydex": { SCRYDEX_API_KEY: "a" },
   "listings that are checked again": { CHANNEL_LISTING_RECHECK_ENABLED: "true" },
-  "send windows": { CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "true" },
   "services at other addresses": {
     STRIPE_API_BASE_URL: "http://127.0.0.1:1",
     EASYPOST_API_BASE_URL: "http://localhost:2/v2",

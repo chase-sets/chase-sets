@@ -348,6 +348,7 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
             "agent-documents",
             "agent-tools",
             "auth",
+            "authenticity",
             "catalog",
             "catalog-promotions",
             "catalog-providers",
@@ -793,6 +794,43 @@ async fn only_the_routes_listed_are_answered_here() {
     for header in ["X-After: 1", "x-after:"] {
         assert_eq!(one(&[header]).await.0, 502, "{header}");
     }
+}
+
+/// Told to answer alone, the host refuses at each place where it would ask the TypeScript API.
+#[tokio::test]
+async fn a_host_that_answers_alone_asks_nobody_else() {
+    let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let except = "GET /api/lists/handed-back";
+    let mut config = owning(upstream.local_addr().unwrap(), &[&LISTS], "lists", except);
+    config.is_alone = true;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = listener.local_addr().unwrap();
+    tokio::spawn(corten::serve_wrapped(vec![listener], caller, app(config)));
+    let refused =
+        r#"{"error":{"code":"not_native","message":"This request cannot be answered here."}}"#;
+    for line in [
+        "GET /api/lists/handed-back",
+        "GET /api/lists/forecast",
+        "PUT /api/lists",
+        "GET /api/lists/",
+        "GET /health",
+        // What a handler leaves, and what there is no room for.
+        "GET /api/lists/a/left",
+        "POST /api/lists/a/left",
+        "GET /api/lists/a/large",
+        "POST /api/lists/only-stored/large",
+    ] {
+        let (status, headers, body) = ask(host, request(line, &[], "{}"), &["cache-control"]).await;
+        assert_eq!(
+            (status, headers, body.as_str()),
+            (501, vec!["cache-control: no-store".to_owned()], refused),
+            "{line}"
+        );
+    }
+    let own = ask(host, request("GET /api/lists/a", &[], ""), &[]).await;
+    assert_eq!(own.0, 200);
+    let asked = timeout(Duration::from_millis(200), upstream.accept()).await;
+    assert!(asked.is_err());
 }
 
 #[tokio::test]

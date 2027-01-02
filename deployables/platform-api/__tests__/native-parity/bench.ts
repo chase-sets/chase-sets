@@ -392,13 +392,14 @@ type Route = readonly [
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   status: number,
-  own?: Readonly<{ needs?: Needs; body?: unknown }>,
+  own?: Readonly<{ needs?: Needs; body?: unknown; isGetOnly?: boolean }>,
 ];
 
 /**
  * Every kind of caller on every route. `status` is what one who may use the route is answered, and
  * `needs` is what opens a route that does not name anything else. A `POST` and a `PUT` carry an
- * empty object unless the route gives another body. `told` is what `Comparison.same` takes.
+ * empty object unless the route gives another body. A `GET` is asked as a `HEAD` too unless
+ * `isGetOnly`. `told` is what `Comparison.same` takes.
  */
 export async function everyCaller(
   { compare, fixture, at }: Bench,
@@ -408,7 +409,7 @@ export async function everyCaller(
 ) {
   for (const [name, caller] of Object.entries(fixture.callers))
     for (const [method, path, status, own] of routes)
-      for (const verb of method === "GET" ? ["GET", "HEAD"] : [method])
+      for (const verb of method === "GET" && !own?.isGetOnly ? ["GET", "HEAD"] : [method])
         await compare.same(
           `${verb} ${path} by ${name}`,
           refusal(caller, own?.needs ?? needs) ?? status,

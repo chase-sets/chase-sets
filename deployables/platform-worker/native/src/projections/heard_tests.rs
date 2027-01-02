@@ -126,6 +126,16 @@ fn a_group_is_degraded_until_it_has_recovered() {
 }
 
 #[test]
+fn what_goes_well_is_known_and_not_said() {
+    let told = |event: &str| json!({ "event": event, "group": "cart" });
+    let (known, said) = heard(&[told("recovering"), told("completed")]);
+    assert_eq!(
+        (known.health()["status"].as_str(), said),
+        (Some("healthy"), Vec::new())
+    );
+}
+
+#[test]
 fn only_a_pass_that_is_slow_or_failed_is_said() {
     let ran = |outcome: &str, ms: u64| json!({ "event": "ran", "group": "cart", "outcome": outcome, "runMs": ms, "processed": 3 });
     let (_, said) = heard(&[
@@ -143,6 +153,28 @@ fn only_a_pass_that_is_slow_or_failed_is_said() {
         })
         .collect();
     assert_eq!(times, [10_000, 5]);
+}
+
+#[test]
+fn a_group_is_confirmed_by_what_its_own_host_did() {
+    let ran = |outcome: &str| json!({ "event": "ran", "group": "cart", "outcome": outcome, "runMs": 1, "processed": 0 });
+    let recovery = |outcome: &str| json!({ "event": "recovery", "group": "cart", "outcome": outcome, "reason": null });
+    let told = |event: &str| json!({ "event": event, "group": "cart" });
+    let not = [
+        told("completed"),
+        ran("contended"),
+        ran("failed"),
+        recovery("contended"),
+        recovery("recovered"),
+        recovery("failed"),
+    ];
+    assert!(!heard(&not).0.is_confirmed("cart"));
+    for served in [ran("applied"), told("recovering"), recovery("blocked")] {
+        // Nothing that follows takes it back.
+        let known = heard(&[&[served][..], &not].concat()).0;
+        assert!(known.is_confirmed("cart"));
+        assert!(!known.is_confirmed("search"));
+    }
 }
 
 #[test]

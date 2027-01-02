@@ -10,6 +10,7 @@ import type {
   StoredEvent,
 } from "@chase-sets/event-core/storage";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
+import { storeThatLosesAnswers } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import { createPlatformFeedbackRuntime } from "./runtime";
 
 function createCheckpointStore(): ProjectionCheckpointStore {
@@ -199,5 +200,30 @@ describe("platform feedback runtime", () => {
       "experience.platform-feedback.reviewed",
       "experience.platform-feedback.archived",
     ]);
+  });
+
+  it("does not say that feedback was already sent when this one may be stored", async () => {
+    const store = storeThatLosesAnswers(createInMemoryEventStore().eventStore);
+    const runtime = createPlatformFeedbackRuntime({
+      eventStore: store.eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: { query: vi.fn(async () => ({ rows: [] })) } as never,
+    });
+    store.loseNextAnswer("under way");
+    await expect(
+      runtime.submitPlatformFeedback(
+        {
+          userId: "usr_test",
+          accountId: "acc_test",
+          rating: 5,
+          topic: "checkout-payment",
+          followUpConsent: false,
+          workflow: "checkout-payment",
+          sourceRoutePath: "/account/payments/pay_test",
+          relatedEntities: [{ type: "payment", id: "pay_test" }],
+        },
+        context,
+      ),
+    ).rejects.toThrow("Retryable Postgres conflict.");
   });
 });

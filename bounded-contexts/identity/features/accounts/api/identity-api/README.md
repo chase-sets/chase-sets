@@ -85,8 +85,8 @@ The host relays the rest:
 1. Everything under `/api/identity/internal`, which is between services: registration, sign-in methods
    and invitation tokens.
 2. An address that is added or changed, where the host has no `EASYPOST_API_KEY`. What came of it is answered here.
-3. `PUT /api/identity/preferences` with a language or a time zone that is not in the lists of
-   `preference_changes.rs`, whole and before anything is stored.
+3. `PUT /api/identity/preferences` with a language whose form is not known here (see below), whole and before
+   anything is stored.
 
 A test reads the TypeScript routes and fails when one of them is neither here nor named as left.
 Another fails when a table gains a column, until somebody says whether it is told. A third holds that a change
@@ -415,9 +415,12 @@ nothing else. It takes an `Idempotency-Key` of 1 to 128 visible ASCII characters
    receipt and no other event.
 2. The same request again is told what came of it, once the history proves the receipt, and what the preferences
    are by then.
-3. `locale` and `timeZone` are stored in the one form there is of each. This host knows 34 languages and 43 time
-   zones that are written in that form already. A request with any other goes to the TypeScript API, whose Node
-   knows the form.
+3. `locale` and `timeZone` are stored in the one form there is of each, as the Node of the TypeScript API
+   writes it (`preference_forms.rs`). `native-forms.test.ts` holds both files of forms to that Node and has to
+   be run again when a newer Node knows others. Until then a time zone only that Node knows is refused here. A
+   request goes to the TypeScript API where the two may differ: a language with an extension or private part
+   (`en-u-nu-latn`, `en-x-mine`), with `posix` or `lojban`, of five to eight letters, or one of seven old or
+   seldom used codes.
 4. The answer sets the cookie `chase_sets_color_mode` for 400 days. It is `Secure` for every site but a local one
    that is asked without TLS. Which site that is, the proxy says where `CHASE_SETS_TRUST_FORWARDED_HEADERS` is `true`.
 
@@ -482,7 +485,9 @@ or with one that is not whole and meant for this deployment, nobody may.
 1. A request names `accountId`, `capabilityKey` and `expectedVersion`, the version whoever asks last saw. It needs a
    person who is named, who signed in no more than 15 minutes ago, and an account of the caller's tenant.
 2. Every request of somebody who is signed in, and whose body could be read, leaves an event of its attempt, with what
-   came of it. Where it cannot be stored, nothing is given.
+   came of it. Where it cannot be stored, nothing is given. The event of a change is stored with the change. So where
+   nobody can say whether that was stored, the answer is 503 `assignment_unavailable`, and no event says that it was
+   refused.
 3. Who may is recorded whenever it changes, with a higher revision. A host that was told less than what is recorded gives
    nothing: 403 `authority_receipt_stale`. A change and the event of its attempt are stored in one transaction,
    which holds only while the record is the same. Both hosts record who may when they start, before they answer
@@ -499,7 +504,7 @@ or with one that is not whole and meant for this deployment, nobody may.
 | They signed in longer ago | 403 | `recent_authentication_required` |
 | It is another thing | 403 | `invalid_capability_key` |
 | The account is not there or another tenant's | 403, and 404 for the read | `target_account_outside_tenant`, `account_not_found` |
-| Another change was first | 409 | `assignment_concurrency_conflict` |
+| Another change was first, or the connection to the database ended before the commit was sent | 409 | `assignment_concurrency_conflict` |
 | What is recorded of who may cannot be read, or says something else at the same revision | 503 | `authority_unavailable` |
 | `expectedVersion` is not the version now, or nobody can say | 503 | `assignment_unavailable` |
 

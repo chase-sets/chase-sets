@@ -28,9 +28,9 @@ const history = "catalog_scope_sync_count_history";
 const later = "2090-01-02T03:04:05.678Z";
 
 /** What a count is stored under: of its query's members in the order of their names. */
-const fingerprint = (of: Readonly<Record<string, unknown>>) => {
+export const fingerprint = (of: unknown) => {
   const sorted = (_: string, value: unknown) =>
-    value && typeof value === "object"
+    value && typeof value === "object" && !Array.isArray(value)
       ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
       : value;
   return createHash("sha256").update(JSON.stringify(of, sorted)).digest("hex");
@@ -50,7 +50,7 @@ const counting = (kind: "cards" | "sealed", set: string) => {
 
 type Batch = Readonly<{ batchId: string; status: string; fastNoOp: boolean; units: readonly unknown[] }>;
 
-const confirms = (bench: Bench, scrydex: Scrydex) => {
+export const confirms = (bench: Bench, scrydex: Scrydex) => {
   const it = previews(bench, scrydex);
   const { compare, databases, at } = bench;
   const asking = (body: unknown) => at(path, admin, { method: "POST", body });
@@ -112,7 +112,12 @@ const ready = ({ status, blockers }: Told) => (status === "ready" ? null : `is $
 const blocked = ({ status }: Told) => (status === "blocked" ? null : `is ${status}`);
 
 /** The scopes of the other phases, mapped to every provider of their game. */
-async function prepare({ start, add, both, units: every }: ReturnType<typeof confirms>) {
+export async function prepare({
+  start,
+  add,
+  both,
+  units: every,
+}: Pick<ReturnType<typeof confirms>, "start" | "add" | "both" | "units">) {
   await start();
   await both("DELETE FROM catalog_scope_records");
   await both(`DELETE FROM ${mapped}`);
@@ -270,11 +275,63 @@ export const batchConfirms = withScrydex(async (bench, scrydex) => {
   await confirm("after that", await looked("after that", both_, ready));
 });
 
+const isCounted = ({ provider_key, unit }: Stored) => provider_key === "scrydex" && game(unit) === "one-piece";
+
+/** What is counted of the set "paid", as somebody who paid for it stored it. */
+export async function counts(
+  { databases }: Bench,
+  { add }: Pick<ReturnType<typeof confirms>, "add">,
+  own: readonly Stored[],
+) {
+  const environment = staging.DEPLOYMENT_ENVIRONMENT;
+  const slot = fingerprint({ provider: "scrydex", environment, revision: "runtime" });
+  const when = (ago: number) => new Date(Date.now() - ago).toISOString();
+  const { rows } = await databases.on("typescript", "catalog").query<{ unit: string; key: string; version: string }>(
+    `SELECT ingestion_unit_key AS unit, profile_key AS key, profile_version AS version
+       FROM ${versions} WHERE active AND lifecycle = 'active' AND provider_key = 'scrydex'`,
+  );
+  /** What was counted a minute ago of each kind. Without a number nobody knows what became of the request. */
+  const count = async (totalCount: number | null) => {
+    const at = when(60_000);
+    for (const { unit } of own.filter(isCounted)) {
+      const kind = unit.includes(":sealed-product:") ? "sealed" : unit.includes(":single-card:") ? "cards" : null;
+      const profile = rows.find((row) => row.unit === unit);
+      if (!kind || !profile) continue;
+      const query = {
+        ...{ environment, accountRevision: "runtime", productDomain: "one-piece", unitKey: unit, kind },
+        ...{ profileKey: profile.key, profileVersion: profile.version, languageCode: "en", parentValue: "OP01" },
+        ...{ providerKey: "scrydex", requestFingerprint: counting(kind, "OP01") },
+      } as const;
+      const [debit, query_key] = [randomUUID(), fingerprint(query)];
+      const evidence = {
+        ...{ query, validationKind: "page-1-count", sourceId: debit, totalCount, pageSize: 250, returnedPage: 1 },
+        ...{ returnedItemCount: Math.min(totalCount ?? 0, 250), observedAt: at, expiresAt: when(60_000 - 900_000) },
+      };
+      const kept = { account_slot: slot, query_key, quote_id: "q", count_kind: kind, recorded_at: at };
+      await add(history, [
+        { ...kept, event_id: debit, event_kind: "debit", payload: { query, credits: 1 } },
+        ...(totalCount === null
+          ? []
+          : [
+              {
+                ...kept,
+                event_id: randomUUID(),
+                event_kind: "result",
+                debit_id: debit,
+                payload: { outcome: "complete", evidence },
+              },
+            ]),
+      ]);
+    }
+  };
+  return { slot, when, count };
+}
+
 /** What the credits of Scrydex have to do with it: what was counted, and what somebody else holds. */
 export const paidConfirms = withScrydex(async (bench, scrydex) => {
   const it = confirms(bench, scrydex);
   const { add, both, confirm, looked, gone } = it;
-  const { databases, compare } = bench;
+  const { compare } = bench;
   scrydex.answer(well);
   const own = await prepare(it);
   await gone();
@@ -291,43 +348,7 @@ export const paidConfirms = withScrydex(async (bench, scrydex) => {
   );
 
   // Each of its kinds was counted.
-  const environment = staging.DEPLOYMENT_ENVIRONMENT;
-  const slot = fingerprint({ provider: "scrydex", environment, revision: "runtime" });
-  const when = (ago: number) => new Date(Date.now() - ago).toISOString();
-  const { rows } = await databases.on("typescript", "catalog").query<{ unit: string; key: string; version: string }>(
-    `SELECT ingestion_unit_key AS unit, profile_key AS key, profile_version AS version
-       FROM ${versions} WHERE active AND lifecycle = 'active' AND provider_key = 'scrydex'`,
-  );
-  const isCounted = ({ provider_key, unit }: Stored) => provider_key === "scrydex" && game(unit) === "one-piece";
-  const count = async (totalCount: number) => {
-    const at = when(60_000);
-    for (const { unit } of own.filter(isCounted)) {
-      const kind = unit.includes(":sealed-product:") ? "sealed" : unit.includes(":single-card:") ? "cards" : null;
-      const profile = rows.find((row) => row.unit === unit);
-      if (!kind || !profile) continue;
-      const query = {
-        ...{ environment, accountRevision: "runtime", productDomain: "one-piece", unitKey: unit, kind },
-        ...{ profileKey: profile.key, profileVersion: profile.version, languageCode: "en", parentValue: "OP01" },
-        ...{ providerKey: "scrydex", requestFingerprint: counting(kind, "OP01") },
-      } as const;
-      const [debit, query_key] = [randomUUID(), fingerprint(query)];
-      const evidence = {
-        ...{ query, validationKind: "page-1-count", sourceId: debit, totalCount, pageSize: 250, returnedPage: 1 },
-        ...{ returnedItemCount: Math.min(totalCount, 250), observedAt: at, expiresAt: when(60_000 - 900_000) },
-      };
-      const kept = { account_slot: slot, query_key, quote_id: "q", count_kind: kind, recorded_at: at };
-      await add(history, [
-        { ...kept, event_id: debit, event_kind: "debit", payload: { query, credits: 1 } },
-        {
-          ...kept,
-          event_id: randomUUID(),
-          event_kind: "result",
-          debit_id: debit,
-          payload: { outcome: "complete", evidence },
-        },
-      ]);
-    }
-  };
+  const { slot, when, count } = await counts(bench, it, own);
   await count(300);
   const limited = { ...paid, budget: { creditedProviderRequestLimits: { scrydex: 9 } } };
   const counted = await looked("a set that was counted", limited, ready);

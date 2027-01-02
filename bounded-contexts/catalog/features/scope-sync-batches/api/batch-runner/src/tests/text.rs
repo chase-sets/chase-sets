@@ -195,7 +195,7 @@ fn the_rules_are_the_incumbent_text() {
             JOBS,
             "  async function enqueueIntegrationJob(",
             "\n  }\n",
-            0xe541_9490_bcab_6589,
+            0x4b9c_19d5_94b6_1ba9,
         ),
         (
             REQUESTS,
@@ -237,7 +237,7 @@ fn the_rules_are_the_incumbent_text() {
             REQUESTS,
             "    enqueue: (input: {",
             "\n      }),\n",
-            0x8a73_537c_2b15_0732,
+            0x5866_9d57_bb3a_760e,
         ),
         (
             REQUESTS,

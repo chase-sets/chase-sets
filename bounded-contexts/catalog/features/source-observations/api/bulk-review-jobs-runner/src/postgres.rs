@@ -1,12 +1,14 @@
 //! The lane: its statements and transactions.
 use crate::{
-    Decision, Event, Outcome, UNBOUND,
+    Decision, Event, Outcome,
     candidate::{self, Actor},
     counts::{self, Place},
     job::{self, CANCELLED, Served, Settled, Told},
     observation::{self, Review, Row as Observation},
     promotion::{apply, rollout::Rollout},
 };
+use brake::Brake;
+pub use chase_sets_projection_runner::postgres::lane::Limits as Claims;
 pub use chase_sets_projection_runner::postgres::{
     Endpoint, Error,
     job::{JobPass, Schedule},
@@ -18,8 +20,8 @@ use chase_sets_projection_runner::{
         Handler,
         append::{Context, Decided, now},
         lane::{
-            self, Claim, DurableJobStatus, Ended, Halt, Held, Jobs, Lane, Parent, Reconciled,
-            Record, Unit, UnitEnd, UnitState, Units, run_lane_fenced,
+            self, Claim, DurableJobStatus, Ended, Halt, Held, Jobs, Lane, Limits, Parent,
+            Reconciled, Record, Unit, UnitEnd, UnitState, Units, run_lane_fenced,
         },
     },
     signals,
@@ -33,6 +35,7 @@ use std::{
 };
 use tokio_postgres::{Row, types::FromSql};
 
+pub mod brake;
 pub mod pictures;
 mod promotion;
 pub mod shown;
@@ -65,11 +68,6 @@ const UNITS: &str = "SELECT unit_id, state IN ('completed', 'failed', 'skipped')
      FROM catalog_source_observation_bulk_review_work_units
      WHERE job_id = $1
      ORDER BY created_at, unit_id";
-/// `runProviderSendJob`: whether a job says which provider send window it was asked in,
-/// or that there was none.
-const BOUND: &str = "SELECT window_id IS NULL OR (phase IS NOT NULL AND pass IS NOT NULL)
-     FROM catalog_provider_send_job_bindings
-     WHERE job_id = $1";
 /// `bulkReviewProgressWhileUnitsAreOpen`: how far a job had come before the unit that ended now,
 /// while another is open.
 const LEFT: &str = "SELECT progress
@@ -97,6 +95,13 @@ const COUNT_CANCELLED: &str = "UPDATE catalog_source_observation_bulk_review_job
          OR COALESCE(jsonb_array_length(result->'outcomes'), 0)
              < ($2::jsonb->>'completed')::integer)";
 
+/// `promotionLeft`: whether a job of `wait::WAITING` is queued or running.
+pub const PROMOTION_LEFT: &str = "SELECT 1
+     FROM catalog_source_observation_bulk_review_jobs
+     WHERE status IN ('queued', 'running')
+       AND job_kind IN ('merge-candidate-promote-application-v1', 'merge-candidate-promote')
+     LIMIT 1";
+
 /// Where repricing requests end.
 const MARKETPLACE: &str = "marketplace";
 /// The contexts the lane works on beside Catalog. The host names them.
@@ -105,57 +110,79 @@ pub const FURTHER: &[&str] = &[MARKETPLACE];
 /// What the worker is set up with.
 #[derive(Debug, Clone, Default)]
 pub struct Settings {
-    /// Whether a provider send window may be armed here
-    /// (`CATALOG_PROVIDER_SEND_WINDOW_ENABLED`).
-    pub windows: bool,
     /// Which promotions are stopped.
     pub promotions: Rollout,
     /// Which promoted observations are not brought up to date.
     pub reapplies: Rollout,
     /// Without one, a card whose picture has to be made cannot be promoted.
     pub pictures: Option<Arc<Studio>>,
+    /// How many units may be claimed at a time by all lanes of both kinds, the incumbent's too
+    /// (`SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS` and
+    /// `SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB`). One where it is not said.
+    pub claims: Option<Claims>,
+    /// What lets a set's promotion wait for its readers. Without one it never does.
+    pub brake: Option<Arc<Brake>>,
 }
 
 static SETTINGS: OnceLock<Settings> = OnceLock::new();
 
-/// Names the settings once, before the first pass. False if they were named already, and where a
-/// provider send window may be armed: a promotion asks a provider for its pictures, and these are
-/// not counted against a window here.
+/// Names the settings once, before the first pass. False if they were named already.
 pub fn keep(settings: Settings) -> bool {
-    !settings.windows && SETTINGS.set(settings).is_ok()
+    SETTINGS.set(settings).is_ok()
 }
 
-/// One leased pass of `catalog.source-observation-bulk-jobs`, after the host has named the
-/// settings.
+/// One leased pass of the first lane of `catalog.source-observation-bulk-jobs`, after the host has
+/// named the settings.
 pub async fn run_bulk_reviews(
     interval_ms: i32,
     target: Endpoint<'_>,
     control: Endpoint<'_>,
     owner: &str,
 ) -> Result<Done, Error> {
-    let settings = SETTINGS.get().ok_or(Error::Session)?.clone();
-    run_served(interval_ms, target, control, owner, settings).await
+    run_named::<1>(interval_ms, target, control, owner).await
 }
 
-/// The same whatever the windows are, for the parity fixture.
-pub async fn run_served(
+/// The same of the second lane, which works beside the first.
+pub async fn run_second_bulk_reviews(
     interval_ms: i32,
     target: Endpoint<'_>,
     control: Endpoint<'_>,
     owner: &str,
-    settings: Settings,
 ) -> Result<Done, Error> {
-    let lane = BulkReviews { settings };
+    run_named::<2>(interval_ms, target, control, owner).await
+}
+
+async fn run_named<const LANE: u8>(
+    interval_ms: i32,
+    target: Endpoint<'_>,
+    control: Endpoint<'_>,
+    owner: &str,
+) -> Result<Done, Error> {
+    let settings = SETTINGS.get().ok_or(Error::Session)?.clone();
+    let lane = BulkReviews::<LANE> { settings };
     run_lane_fenced(&lane, interval_ms, target, control, owner).await
 }
 
-pub struct BulkReviews {
+/// Lane `LANE` of them, 1 or 2. Each has its lease, its schedule and the claims it keeps between
+/// passes under its own name.
+pub struct BulkReviews<const LANE: u8 = 1> {
     settings: Settings,
 }
 
-impl Lane for BulkReviews {
+const fn named(lane: u8) -> &'static str {
+    match lane {
+        1 => "job:catalog.source-observation-bulk-jobs.lane-1",
+        2 => "job:catalog.source-observation-bulk-jobs.lane-2",
+        _ => panic!("there are two lanes"),
+    }
+}
+
+/// The second one under a name of its own, for the host's registry.
+pub type SecondBulkReviews = BulkReviews<2>;
+
+impl<const LANE: u8> Lane for BulkReviews<LANE> {
     const SCHEDULE: Schedule = Schedule {
-        name: "job:catalog.source-observation-bulk-jobs.lane-1",
+        name: named(LANE),
         target: "catalog",
         statement_seconds: NonZeroU32::new(15).unwrap(),
         idle_transaction_seconds: NonZeroU32::new(8).unwrap(),
@@ -199,9 +226,23 @@ impl Lane for BulkReviews {
     /// reserved of it.
     const TERMINALS: Option<&'static str> = Some(MARKETPLACE);
 
+    fn limits(&self) -> Option<Limits> {
+        self.settings.claims
+    }
+
+    async fn held_back(&self) -> &'static [&'static str] {
+        match &self.settings.brake {
+            Some(brake) => brake.held_back().await,
+            None => &[],
+        }
+    }
+
     /// `processNextBulkReviewJob` of one unit: its decision, what it writes, the unit
     /// and its job are one transaction. A promotion has several.
     async fn unit(&self, claim: &mut Claim<'_, '_>) -> Result<Ended, Halt> {
+        if let Some(brake) = &self.settings.brake {
+            brake.claimed(&claim.job().kind);
+        }
         let promoting = [
             candidate::PROMOTION,
             observation::PROMOTE,
@@ -220,7 +261,7 @@ impl Lane for BulkReviews {
                 false => observation::ATTEMPTS,
             };
         let serve = async |held: &mut Held<'_, '_>| {
-            let outcome = asked.review(held, self.settings.windows).await?;
+            let outcome = asked.review(held).await?;
             let state = match outcome.status {
                 "failed" => UnitState::Failed,
                 "skipped" | "skipped-not-eligible" => UnitState::Skipped,
@@ -339,7 +380,7 @@ impl Lane for BulkReviews {
     }
 }
 
-impl Promotes for BulkReviews {
+impl<const LANE: u8> Promotes for BulkReviews<LANE> {
     fn settings(&self) -> &Settings {
         &self.settings
     }
@@ -476,14 +517,11 @@ impl Asked {
     }
 
     /// Decides on the record as it is now and writes what that asks for.
-    async fn review(&self, handler: &mut Handler<'_>, windows: bool) -> Result<Outcome, Error> {
+    async fn review(&self, handler: &mut Handler<'_>) -> Result<Outcome, Error> {
         let context = match &self.context {
             Ok(context) => context,
             Err(words) => return Ok(Outcome::failed(words)),
         };
-        if windows && !bound(handler, &self.job).await? {
-            return Ok(Outcome::failed(UNBOUND));
-        }
         let now = now()?;
         let (stream, loaded, failed, decision) = match self.of {
             Of::Refused(words) => return Ok(Outcome::failed(words)),
@@ -595,12 +633,6 @@ async fn old(handler: &Handler<'_>, job: &str) -> Result<bool, Error> {
     let statement = handler.prepare(SETTLED).await?;
     let rows = handler.query(&statement, &[&job]).await?;
     get(rows.first().ok_or(Error::Database)?, 0)
-}
-
-async fn bound(handler: &Handler<'_>, job: &str) -> Result<bool, Error> {
-    let statement = handler.prepare(BOUND).await?;
-    let rows = handler.query(&statement, &[&job]).await?;
-    rows.first().map_or(Ok(false), |row| get(row, 0))
 }
 
 fn told(job: &Record, units: Vec<Served>) -> Told {

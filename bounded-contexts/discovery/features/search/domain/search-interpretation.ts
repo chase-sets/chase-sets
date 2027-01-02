@@ -2,6 +2,7 @@ import type {
   DiscoverySearchInterpretation,
   DiscoverySearchInterpretationValue,
 } from "../../../support/client-support/contracts";
+import { companiesAwarding, gradesAwardedBy } from "@chase-sets/catalog-seed/ids";
 import { foldSearchDiacritics } from "./normalization";
 import { tokenizeSearchText, type ProtectedSearchToken } from "./protected-search-tokens";
 
@@ -55,8 +56,9 @@ type Decision = "apply" | "consume" | "literal";
  * tokens. A phrase naming options in more than one dimension stays literal, as does a set
  * code or other non-numeric protected identifier. A bare number names a Grade only when it
  * directly follows a consumed Grading Company or the word "grade", and only by exact
- * numeric equality. An explicit selection wins: an equal value is consumed silently and a
- * different value leaves the words literal. Returns null when no word was consumed.
+ * numeric equality; after a company, only a grade that company awards. An explicit selection
+ * wins: an equal value is consumed silently and a different value leaves the words literal.
+ * Returns null when no word was consumed.
  */
 export function interpretSearchText(
   tokens: readonly ProtectedSearchToken[],
@@ -103,17 +105,25 @@ export function interpretSearchText(
       }
     }
   };
-  const consumeQualifiedGrade = (index: number): boolean => {
+  const consumeQualifiedGrade = (index: number, companyOptionIds: readonly string[] = []): boolean => {
     if (index >= tokens.length || !BARE_NUMBER.test(keys[index])) return false;
     const value = Number(keys[index]);
+    const awarded = (optionId: string) =>
+      companyOptionIds.length === 0 ||
+      companiesAwarding(optionId).length === 0 ||
+      companyOptionIds.some((companyOptionId) => gradesAwardedBy(companyOptionId)?.has(optionId) ?? true);
     const grades = vocabulary.options.filter(
-      (option) => option.dimensionId === vocabulary.gradeDimensionId && option.numericValue === value,
+      (option) =>
+        option.dimensionId === vocabulary.gradeDimensionId && option.numericValue === value && awarded(option.optionId),
     );
     if (grades.length === 0) return false;
-    const decision = decideDimension(
-      vocabulary.gradeDimensionId,
-      grades.map((option) => option.optionId),
-    );
+    const gradeIds = grades.map((option) => option.optionId);
+    // Several grades can share a number. Filters that name only some of them already say which one is meant.
+    const selected = [...(explicitOptions.get(vocabulary.gradeDimensionId) ?? [])];
+    const decision =
+      selected.length > 0 && selected.every((optionId) => gradeIds.includes(optionId))
+        ? "consume"
+        : decideDimension(vocabulary.gradeDimensionId, gradeIds);
     if (decision === "literal") return false;
     if (decision === "apply") apply(grades.map(dimensionTarget));
     consumed.add(index);
@@ -149,7 +159,8 @@ export function interpretSearchText(
       if (decision === "apply") apply(match.targets);
       for (let consumedIndex = end - match.length; consumedIndex < end; consumedIndex++) consumed.add(consumedIndex);
       if (first.kind === "dimension" && first.dimensionId === vocabulary.gradingCompanyDimensionId) {
-        if (consumeQualifiedGrade(index)) index++;
+        const named = match.targets.flatMap((target) => (target.kind === "dimension" ? [target.optionId] : []));
+        if (consumeQualifiedGrade(index, named)) index++;
       }
       continue;
     }

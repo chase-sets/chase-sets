@@ -3,6 +3,7 @@ import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { OfferPaymentAuthorizationChanged } from "@chase-sets/event-core/public-event-payloads";
 import type { AppendToStreamInput, EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { isStoreConflict } from "../../../support/request-support/store-conflict";
 import {
   consentActivationGuardAppendInput,
   readConsentActivationAuthority,
@@ -38,8 +39,6 @@ import {
 import { isEligibleInstrument, readBuyerInstruments } from "../integrations/payments/instrument-projection";
 import { readAuthorizationProjection } from "../read-model/projection";
 
-const isConflict = (error: unknown) =>
-  typeof error === "object" && error !== null && "code" in error && error.code === "concurrency_conflict";
 const stalePreview = () => new OfferPaymentAuthorizationError("stale_preview");
 const inactiveConsent = () => new OfferPaymentAuthorizationError("offer_payment_consent_not_approved");
 
@@ -250,7 +249,7 @@ export function createOfferPaymentAuthorization({
         context,
       );
     } catch (error) {
-      if (!isConflict(error)) throw error;
+      if (!isStoreConflict(error)) throw error;
       // A competing exact operation may have won with a different attempt ID.
       const won = replay(await load(buyerAccountId));
       if (won) return won;
@@ -281,7 +280,7 @@ export function createOfferPaymentAuthorization({
         recordCommittedEvents(events);
         return;
       } catch (error) {
-        if (!isConflict(error)) throw error;
+        if (!isStoreConflict(error)) throw error;
       }
     }
   }

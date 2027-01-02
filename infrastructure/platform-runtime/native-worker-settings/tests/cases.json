@@ -70,7 +70,6 @@
     "CATALOG_AUTHORING_BULK_JOB_LANE_COUNT",
     "CATALOG_DISPLAY_IDENTITY_RECOMPUTE_ENABLED",
     "CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS",
-    "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
     "CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS",
     "CHANNELS_CREDENTIAL_KEYRING_JSON",
     "CHANNELS_OUTBOUND_OPERATION_LANE_COUNT",
@@ -160,6 +159,8 @@
     "SETTLEMENT_PAYOUT_RECONCILIATION_JOB_LANE_COUNT",
     "SETTLEMENT_PREPAID_BALANCE_ENABLED",
     "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT",
+    "SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB",
+    "SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS",
     "SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT",
     "SPEND_HOLD_SWEEP_INTERVAL_MS",
     "STRIPE_API_BASE_URL",
@@ -230,7 +231,6 @@
     "attentionRecipients": [],
     "recomputesDisplayIdentities": false,
     "quotesTaxesWithAProvider": false,
-    "asksCatalogProvidersInWindows": false,
     "rechecksChannelListings": false,
     "hasChannelKeyring": false,
     "decisions.announced": [
@@ -304,6 +304,8 @@
     "intervals.DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS": 1000,
     "lanes.CHANNELS_OUTBOUND_OPERATION_LANE_COUNT": 1,
     "lanes.SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": 1,
+    "lanes.SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": 1,
+    "lanes.SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": 1,
     "lanes.CATALOG_AUTHORING_BULK_JOB_LANE_COUNT": 1,
     "lanes.SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT": 1,
     "lanes.INVENTORY_IMPORT_BATCH_JOB_LANE_COUNT": 1,
@@ -693,35 +695,6 @@
         "stripe.payments.secretKey": "sk_live_a",
         "stripe.payouts.secretKey": "sk_live_a"
       }
-    },
-    {
-      "name": "send windows on staging",
-      "env": {
-        "DATABASE_URL": "postgres://localhost/all",
-        "DEPLOYMENT_ENVIRONMENT": "staging",
-        "STRIPE_CONNECT_WEBHOOK_SECRET": "b",
-        "CATALOG_PROVIDER_SEND_WINDOW_ENABLED": "true"
-      },
-      "changes": {
-        "asksCatalogProvidersInWindows": true,
-        "deployment": "staging"
-      }
-    },
-    {
-      "name": "send windows elsewhere",
-      "env": {
-        "DATABASE_URL": "postgres://localhost/all",
-        "CATALOG_PROVIDER_SEND_WINDOW_ENABLED": "true"
-      },
-      "refusal": "Catalog provider-send window enablement requires staging."
-    },
-    {
-      "name": "send windows in other words",
-      "env": {
-        "DATABASE_URL": "postgres://localhost/all",
-        "CATALOG_PROVIDER_SEND_WINDOW_ENABLED": "yes"
-      },
-      "refusal": "CATALOG_PROVIDER_SEND_WINDOW_ENABLED must be true or false."
     },
     {
       "name": "wakes that are ignored",
@@ -2087,7 +2060,6 @@
         "CATALOG_AUTHORING_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "1",
         "CATALOG_AUTHORING_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
         "CHANNELS_OUTBOUND_OPERATION_LANE_COUNT": "1",
-        "CATALOG_PROVIDER_SEND_WINDOW_ENABLED": "false",
         "CHASE_SETS_MARKETPLACE_INDEXING": "false",
         "CHASE_SETS_RUNTIME_PROFILE": "public",
         "DATABASE_POOL_CONNECTION_TIMEOUT_MS": "10000",
@@ -2210,7 +2182,8 @@
         "EBAY_PRODUCTION_CONNECTION_ENABLED": "true",
         "EBAY_LISTING_LABELS_ENABLED": "true",
         "EBAY_LISTING_STOCK_ENABLED": "true",
-        "EBAY_LISTING_PHOTOS_ENABLED": "true"
+        "EBAY_LISTING_PHOTOS_ENABLED": "true",
+        "SETTLEMENT_PREPAID_BALANCE_ENABLED": "false"
       },
       "changes": {
         "catalogAssets.accessKeyId": "production CATALOG_ASSET_S3_ACCESS_KEY_ID",
@@ -2286,6 +2259,8 @@
         "hasChannelKeyring": true,
         "jobs": ["catalog.product-measure-sweep"],
         "lanes.SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": 2,
+        "lanes.SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": 2,
+        "lanes.SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": 2,
         "listingPhotos.accessKeyId": "production CATALOG_ASSET_S3_ACCESS_KEY_ID",
         "listingPhotos.bucket": "production CATALOG_ASSET_S3_BUCKET",
         "listingPhotos.endpoint": "https://nyc3.digitaloceanspaces.com",
@@ -2328,7 +2303,6 @@
         "CATALOG_AUTHORING_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "1",
         "CATALOG_AUTHORING_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
         "CHANNELS_OUTBOUND_OPERATION_LANE_COUNT": "1",
-        "CATALOG_PROVIDER_SEND_WINDOW_ENABLED": "false",
         "CHASE_SETS_MARKETPLACE_INDEXING": "false",
         "CHASE_SETS_RUNTIME_PROFILE": "public",
         "DATABASE_POOL_CONNECTION_TIMEOUT_MS": "10000",
@@ -2450,6 +2424,7 @@
         "WORKER_NATIVE_IDLE_CHECK": "native",
         "WORKER_NATIVE_SCHEDULER": "native",
         "WORKER_NATIVE_TURNS": "small",
+        "WORKER_NATIVE_JOB_SCHEDULE": "native",
         "WORKER_NATIVE_TELEMETRY": "native"
       },
       "changes": {
@@ -2524,6 +2499,8 @@
         "hasChannelKeyring": true,
         "jobs": ["catalog.product-measure-sweep"],
         "lanes.SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": 2,
+        "lanes.SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": 2,
+        "lanes.SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": 2,
         "listingPhotos.publicBase": "http://localhost:8080/marketplace-listing-photos",
         "operations.runners": 1,
         "port": 8080,
@@ -2561,7 +2538,6 @@
         "CATALOG_AUTHORING_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "1",
         "CATALOG_AUTHORING_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
         "CHANNELS_OUTBOUND_OPERATION_LANE_COUNT": "1",
-        "CATALOG_PROVIDER_SEND_WINDOW_ENABLED": "false",
         "CHASE_SETS_MARKETPLACE_INDEXING": "false",
         "CHASE_SETS_RUNTIME_PROFILE": "public",
         "DATABASE_POOL_CONNECTION_TIMEOUT_MS": "10000",

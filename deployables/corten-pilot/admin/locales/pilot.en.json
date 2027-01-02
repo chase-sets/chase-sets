@@ -256,6 +256,11 @@
   "scope": {
     "refused": "The Catalog API refused the change.",
     "propose_needs": "Enter the provider, the unit, and a set id or set name.",
+    "mapping_replaced": "Mapping replaced.",
+    "mapping_replaced_ids": "Items in this set that keep the product id they already have from this provider: {count}.",
+    "mapping_replaced_next": "If the old mapping named the wrong set, some of those ids are wrong, and syncing doesn't change them. Open each of those items, choose Unlink and release for the wrong id, then sync this set again.",
+    "mapping_unchanged": "Nothing was changed. The mapping already says this.",
+    "mapping_decided": "Nothing was accepted. This was decided after you opened the page.",
     "workspace_title": "Import to promotion",
     "workspace_unread": "The import-to-promotion workspace could not be read. Try again in a moment.",
     "workspace_open": "Read the workspace again",

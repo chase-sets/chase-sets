@@ -133,8 +133,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
                 include_str!("../../override-runtime.ts"),
                 "/** Folds one key's override history",
             ),
-            1272,
-            0xf0bc_5006_1f6a_c255,
+            1087,
+            0x0b23_c48d_bd05_03aa,
         ),
         (
             "marketplace terms",

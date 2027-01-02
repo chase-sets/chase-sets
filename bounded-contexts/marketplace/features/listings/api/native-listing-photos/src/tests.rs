@@ -1,6 +1,6 @@
 use crate::{
     CONTENT_TYPES,
-    draft::{Draft, Outcome},
+    draft::{Draft, IsCard, Outcome},
     limits::{LAUNCH, Limits, MEMBERS},
     photos::{self, ACTIVE, Made, SIZES, Size, VERSION},
     sha256,
@@ -22,7 +22,13 @@ const GOVERNANCE_TS: &str = include_str!("../../../domain/evidence-governance.ts
 /// The incumbent's rules this crate has its own copy of: where each begins, where what follows
 /// it begins, and the digest of the text between without line breaks and indentation. One that
 /// changes has to be read again, and its change made here.
-const RULES: [(&str, &str, &str, &str); 17] = [
+const RULES: [(&str, &str, &str, &str); 19] = [
+    (
+        DRAFT_TS,
+        "export function createDraftPhotoServices(",
+        "confirmDraftPhotos: ({",
+        "09bef63a1bb6e08fa199c61a724aac02265c71e70ff7bba02cb1e911eeb1004b",
+    ),
     (
         DRAFT_TS,
         "confirmDraftPhotos: ({",
@@ -45,7 +51,7 @@ const RULES: [(&str, &str, &str, &str); 17] = [
         DRAFT_TS,
         "const sides",
         "confirmDraftPhotos: (",
-        "c6af95f5e1b0840874ef62c9f4f6d7f98123f3965de7b1f85a73c07e881ca87f",
+        "44263d001bb0381492068c7cc87b1a6495af43e0d3607cdf244a423edfc27229",
     ),
     (
         MAKING_TS,
@@ -79,9 +85,15 @@ const RULES: [(&str, &str, &str, &str); 17] = [
     ),
     (
         RUNTIME_TS,
+        "const listingStore = {",
+        "\n  };",
+        "c97ff54a4baf7baee102914df372e62b847c4d28d3e5d865450ade7fde24992c",
+    ),
+    (
+        RUNTIME_TS,
         "const draftPhotos = createDraftPhotoServices({",
         "\n  });",
-        "3961fcaffd5607bebd2eddb0dde67503976c2efc19916b6b8a81000d277c4874",
+        "a2e1a849302c7bb91960a6a86a96f42ab29d97578225cef0b9de27c9ac95d1a2",
     ),
     (
         DOMAIN_TS,
@@ -285,7 +297,7 @@ fn a_draft_is_its_sellers_and_takes_photos_until_it_goes_on_sale() {
     let empty = draft(&[created(json!([]))]);
     assert!(empty.open);
     assert_eq!((empty.version, empty.shown()), (1, vec![]));
-    assert_eq!(empty.judge("a", &LAUNCH), None);
+    assert_eq!(empty.judge("a", &LAUNCH, None), None);
     let other = Draft::read(&history(&[created(json!([]))]), "lst_1", "acct_2");
     assert_eq!(other.unwrap(), None);
     assert_eq!(Draft::read(&[], "lst_1", "acct_1").unwrap(), None);
@@ -295,8 +307,38 @@ fn a_draft_is_its_sellers_and_takes_photos_until_it_goes_on_sale() {
     for end in ["published", "withdrawn"] {
         let ended = draft(&[created(json!([])), (end, json!({ "listingId": "lst_1" }))]);
         assert!(!ended.open);
-        assert_eq!(ended.judge("a", &LAUNCH), Some(Outcome::Closed));
+        assert_eq!(ended.judge("a", &LAUNCH, None), Some(Outcome::Closed));
     }
+}
+
+#[test]
+fn a_draft_says_whether_it_is_still_the_card_of_a_photo() {
+    let mut new = created(json!([photo("lpho_1", "a", 0)]));
+    new.1["gradedCard"] = json!({ "gradingCompany": "PSA", "certificationNumber": "1001" });
+    let number = |number: &str| {
+        let number = json!({ "certificationNumber": number });
+        ("certification-number-set", number)
+    };
+    let is_first = |card: &Value| card["certificationNumber"] == "1001";
+    let other = Some(Outcome::OtherCard);
+    let first = draft(&[new.clone()]);
+    assert_eq!(first.judge("b", &LAUNCH, Some(&is_first)), None);
+    let second = draft(&[new.clone(), number("1002")]);
+    let company = &second.graded["gradingCompany"];
+    assert_eq!((company, second.version), (&json!("PSA"), 2));
+    assert_eq!(second.judge("b", &LAUNCH, Some(&is_first)), other);
+    assert_eq!(second.judge("b", &LAUNCH, None), None);
+    // It is asked before whether the draft has the photo, and after whether it is open.
+    assert_eq!(second.judge("a", &LAUNCH, Some(&is_first)), other);
+    let ended = draft(&[new.clone(), number("1002"), ("withdrawn", json!({}))]);
+    let closed = ended.judge("a", &LAUNCH, Some(&is_first));
+    assert_eq!(closed, Some(Outcome::Closed));
+    let back = draft(&[new, number("1002"), number("1001")]);
+    assert_eq!(back.judge("b", &LAUNCH, Some(&is_first)), None);
+    // A number alone makes no graded card.
+    let raw = draft(&[created(json!([])), number("1001")]);
+    assert_eq!(raw.graded, Value::Null);
+    assert_eq!(raw.judge("b", &LAUNCH, Some(&is_first)), other);
 }
 
 #[test]
@@ -310,8 +352,11 @@ fn a_photo_is_known_by_its_bytes_and_counts_while_it_is_shown() {
         ),
     ]);
     assert_eq!(held.shown(), ["lpho_1", "lpho_2"]);
-    assert_eq!(held.judge("b", &two), Some(Outcome::Known("lpho_2".into())));
-    assert_eq!(held.judge("c", &two), Some(Outcome::Full));
+    assert_eq!(
+        held.judge("b", &two, None),
+        Some(Outcome::Known("lpho_2".into()))
+    );
+    assert_eq!(held.judge("c", &two, None), Some(Outcome::Full));
     assert_eq!((held.room(&two), held.room(&LAUNCH)), (0, 22));
     assert_eq!(photos::stored_bytes(&held.photos).unwrap(), 30);
     // One that was removed is neither known nor counted, and stays in the record.
@@ -319,7 +364,7 @@ fn a_photo_is_known_by_its_bytes_and_counts_while_it_is_shown() {
         created(json!([photo("lpho_1", "a", 0), photo("lpho_2", "b", 1)])),
         ("photo-removed", json!({ "photoId": "lpho_1" })),
     ]);
-    assert_eq!(removed.judge("a", &two), None);
+    assert_eq!(removed.judge("a", &two, None), None);
     assert_eq!(removed.photos[0]["status"], "removed");
     assert_eq!(photos::stored_bytes(&removed.photos).unwrap(), 15);
     // The new one goes to the place after those that are shown, and among equal places the
@@ -328,6 +373,39 @@ fn a_photo_is_known_by_its_bytes_and_counts_while_it_is_shown() {
     let ids: Vec<_> = with.iter().map(|photo| &photo["photoId"]).collect();
     assert_eq!(ids, ["lpho_1", "lpho_2", "lpho_3"]);
     assert_eq!(with[2]["sortOrder"], 1);
+}
+
+#[test]
+fn a_photo_that_was_recorded_without_an_answer_is_added_whatever_came_after() {
+    let one = Limits { count: 1, ..LAUNCH };
+    let recorded = (
+        "photos-added",
+        json!({ "evidence": [photo("lpho_1", "a", 0)] }),
+    );
+    let is_other = |_: &Value| false;
+    for after in [
+        None,
+        Some(("published", json!({ "listingId": "lst_1" }))),
+        Some(("withdrawn", json!({ "listingId": "lst_1" }))),
+        Some(("photo-removed", json!({ "photoId": "lpho_1" }))),
+    ] {
+        let events = [created(json!([])), recorded.clone()];
+        let events: Vec<_> = events.into_iter().chain(after).collect();
+        let draft = draft(&events);
+        let added = Some(Outcome::Added("lpho_1".into()));
+        // Its card may have been given another number since.
+        for is_card in [None, Some(&is_other as IsCard<'_>)] {
+            let again = draft.judge_again("lpho_1", "a", &one, is_card);
+            assert_eq!(again, added, "{events:?}");
+        }
+        // One that was not recorded is judged as at first.
+        for hash in ["a", "b"] {
+            for is_card in [None, Some(&is_other as IsCard<'_>)] {
+                let again = draft.judge_again("lpho_2", hash, &one, is_card);
+                assert_eq!(again, draft.judge(hash, &one, is_card), "{events:?}");
+            }
+        }
+    }
 }
 
 #[test]

@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { t } from "@chase-sets/localization";
 import type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
 import type { ConsentId, UserId, AccountId } from "@chase-sets/primitives/typed-ids";
+import { isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import type { IdentityApiEnv } from "../../../api";
 import { IdentityDomainError } from "../../../support/runtime-support/common";
 import {
@@ -171,8 +172,7 @@ export function agreementRoutes(deps: Deps) {
           });
           return c.json({ accepted: true }, result.newEvents.length ? 201 : 200);
         } catch (error) {
-          if (typeof error === "object" && error !== null && "code" in error && error.code === "concurrency_conflict")
-            continue;
+          if (isStoreConflict(error)) continue;
           if (error instanceof IdentityDomainError) return c.json(changed(), 409);
           throw error;
         }
