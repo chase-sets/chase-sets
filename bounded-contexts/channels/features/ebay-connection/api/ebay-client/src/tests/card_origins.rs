@@ -20,13 +20,18 @@ fn what_became_of_added_cards_is_kept_with_the_incumbent_statements() {
         assert!(store.contains(&format!("`{}`", flat(sql))), "{sql}");
     }
     assert!(store.contains("const searchLagSeconds = 60 * 60;") && LAG == 3600.0);
+    assert!(store.contains("const daySeconds = 24 * 60 * 60;") && DAY == 86_400.0);
     assert!(
         store.contains("[target.accountId, target.connectionId, card.itemId, card.listingId],")
     );
     // All that each of these two does.
+    let first = format!(
+        "if (!reading) return; const latest = await db.query( `{}`, [bindingId, startedAt, daySeconds], ); if (!latest.rows.length) return;",
+        flat(LATEST)
+    );
     for (unless, sql, values) in [
         (
-            "if (!reading) return;",
+            first.as_str(),
             FOUND,
             "[bindingId, reading.live, reading.unclear, startedAt, searchLagSeconds]",
         ),

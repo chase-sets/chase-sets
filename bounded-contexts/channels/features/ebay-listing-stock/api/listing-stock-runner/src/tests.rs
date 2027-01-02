@@ -14,12 +14,12 @@ const RULES: [(&str, &str, &str); 2] = [
     (
         "api/runtime.ts",
         RUNTIME_TS,
-        "7ad250df5d3d455f7de883b3001989f4adf4e42e60c815ce6dbe1c26b5f01d6c",
+        "cf7026f59919ac492134e505e05d9df5d9101a0b7007d6d26549f48594ddab2a",
     ),
     (
         "domain/listing-stock.ts",
         STOCK_TS,
-        "ba874fce07f0d0448620941a48beb4e532008d103e6d543c122edee8115909e4",
+        "2659f8107a34d3711f183c505855452cbb92eaeaf841cc76de77088d041b4930",
     ),
 ];
 

@@ -197,6 +197,8 @@ struct Loaded {
     documents: Option<Vec<Document>>,
     read_from: Option<Instant>,
     finished: Option<Instant>,
+    /// Whether the last read failed.
+    has_failed: bool,
 }
 
 /// The rate-limit policy as this process last read it, at most once a second. A database that does
@@ -206,6 +208,8 @@ pub struct Limits {
     platform_operations: Pool,
     loaded: tokio::sync::Mutex<Loaded>,
     shared: Mutex<HashMap<&'static str, Arc<Limiter>>>,
+    /// Told the age of the set a request was limited by, where it could not be read again.
+    stale: Option<fn(Duration)>,
 }
 
 impl Limits {
@@ -214,7 +218,13 @@ impl Limits {
             platform_operations,
             loaded: tokio::sync::Mutex::default(),
             shared: Mutex::default(),
+            stale: None,
         }
+    }
+
+    pub fn telling_stale(mut self, tell: fn(Duration)) -> Self {
+        self.stale = Some(tell);
+        self
     }
 
     /// The one limiter of a surface in this host, made when it is first asked for. Two contexts that take the
@@ -233,11 +243,18 @@ impl Limits {
         let shared = loaded.finished.is_some_and(|finished| finished >= asked);
         if !fresh && !shared {
             let from = Instant::now();
-            if let Some(documents) = self.read().await {
-                loaded.documents = Some(documents);
+            let read = self.read().await;
+            loaded.has_failed = read.is_none();
+            if read.is_some() {
+                loaded.documents = read;
                 loaded.read_from = Some(from);
             }
             loaded.finished = Some(Instant::now());
+        }
+        if let (true, Some(from), Some(tell)) =
+            (!fresh && loaded.has_failed, loaded.read_from, self.stale)
+        {
+            tell(from.elapsed());
         }
         let now = now_ms();
         let covers = |document: &&Document| {
@@ -597,6 +614,36 @@ mod tests {
         }
         assert!(first.limited_as_made("a").is_some());
         assert!(second.limited_as_made("a").is_some());
+    }
+
+    static STALE: Mutex<Vec<Duration>> = Mutex::new(Vec::new());
+
+    #[tokio::test]
+    async fn a_set_that_cannot_be_read_again_stays_and_its_age_is_told() {
+        let limits = unread().telling_stale(|age| STALE.lock().unwrap().push(age));
+        // Nothing was ever read, so there is nothing old.
+        assert_eq!(limits.current("lists.capture", COMPILED).await, COMPILED);
+        assert!(STALE.lock().unwrap().is_empty());
+        let ago = Duration::from_secs(5);
+        let kept = &limits.loaded;
+        let set = |from: Option<Instant>| async move {
+            let mut loaded = kept.lock().await;
+            loaded.read_from = from;
+            loaded.documents = Some(vec![Document {
+                value: json!({ "surfaces": { "lists.capture": { "max": 7 } } }),
+                from: 0,
+                until: None,
+            }]);
+        };
+        set(Instant::now().checked_sub(ago)).await;
+        for _ in 0..2 {
+            assert_eq!(limits.current("lists.capture", COMPILED).await.max, 7);
+        }
+        // One that is fresh is not read again.
+        set(Some(Instant::now())).await;
+        assert_eq!(limits.current("lists.capture", COMPILED).await.max, 7);
+        let told = STALE.lock().unwrap();
+        assert!(told.len() == 2 && told.iter().all(|age| *age >= ago));
     }
 
     #[tokio::test]

@@ -13,7 +13,7 @@ import {
   spendListingCensusCall,
 } from "../../ebay-connection/read-model/listing-census-budget";
 import { CensusRefused, failure } from "../../ebay-listing-labels/api/runtime";
-import { stockListSeconds } from "../../ebay-listing-stock/domain/listing-stock";
+import { slabIdentity, stockListSeconds } from "../../ebay-listing-stock/domain/listing-stock";
 import { readStockRows, readStockRun } from "../../ebay-listing-stock/read-model/store";
 import {
   maximumPhotoCards,
@@ -51,6 +51,8 @@ export type DraftPhotosView = Readonly<{
   photos: readonly Readonly<{ photoId: string; side: string | null; url: string | null; largeUrl: string | null }>[];
 }>;
 
+type DraftSlab = Readonly<{ gradingCompany: string; certificationNumber: string | null }> | null;
+
 /** Marketplace's side: a seller's draft listings and the photos in them. */
 export type DraftPhotoPort = Readonly<{
   readDrafts: (
@@ -60,11 +62,18 @@ export type DraftPhotoPort = Readonly<{
   readLimit: () => Promise<number>;
   /** Stores a photo as an upload is stored. One the draft already has is not added again. */
   addPhoto: (
-    photo: Readonly<{ accountId: string; listingId: string; body: Uint8Array; contentType: string }>,
+    photo: Readonly<{
+      accountId: string;
+      listingId: string;
+      body: Uint8Array;
+      contentType: string;
+      /** Asked of the draft's slab as it is when the photo is stored, which can be newer than what Channels knows. */
+      isCard?: (slab: DraftSlab) => boolean;
+    }>,
     context: EventStoreContext,
   ) => Promise<
     | Readonly<{ outcome: "added" | "known"; photoId: string }>
-    | Readonly<{ outcome: "closed" | "full" | "too-large" | "unreadable" }>
+    | Readonly<{ outcome: "closed" | "other-card" | "full" | "too-large" | "unreadable" }>
   >;
   confirmPhotos: (
     params: Readonly<{ accountId: string; listingId: string; front: string; back: string }>,
@@ -139,8 +148,9 @@ export function createEbayListingPhotos(deps: {
         await deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope) => {
           const { census } = await readEbayMatchState(target, db, envelope.rowId);
           if (!census) throw new EbaySetupError("read-only");
-          const { cards, old } = await matchedCards(db, target);
-          if (!(await requestPhotos(db, target, wanted.listingIds, old ? [] : cards, context)))
+          const { cards } = await matchedCards(db, target);
+          const fresh = cards.filter(({ listOld }) => !listOld);
+          if (!(await requestPhotos(db, target, wanted.listingIds, fresh, context)))
             throw new EbaySetupError("invalid-selection");
         });
       else {
@@ -170,8 +180,10 @@ export function createEbayListingPhotos(deps: {
     });
     return {
       enabled: true,
-      cards: shown.map(({ listingId, title, certificate, draftId, listOld }) => {
-        const row = rows.get(listingId);
+      cards: shown.map(({ listingId, title, certificate, draftId, listOld, matched }) => {
+        const known = rows.get(listingId);
+        // What was asked for another draft of the same card says nothing about this one.
+        const row = known?.draftId === (matched ? draftId : null) ? known : undefined;
         return {
           listingId,
           title,
@@ -193,13 +205,14 @@ export function createEbayListingPhotos(deps: {
   }
 
   /** Cards added one at a time first, then those from the list. */
-  async function addedCards(target: Target): Promise<readonly (SlabDraft & Readonly<{ listOld: boolean }>)[]> {
-    const { cards, old, rows } = await matchedCards(deps.db, target);
+  async function addedCards(target: Target) {
+    const { cards, rows } = await matchedCards(deps.db, target);
+    const shown = new Set(cards.map(({ listingId }) => listingId));
     return [
-      ...cards.map((card) => ({ ...card, listOld: old })),
-      ...rows.flatMap(({ listingId, listing, status, draftId }) =>
-        status === "added" && draftId
-          ? [{ listingId, title: listing.title, certificate: listing.certificate, draftId, listOld: false }]
+      ...cards.map((card) => ({ ...card, matched: true })),
+      ...rows.flatMap(({ listingId, listing: { title, certificate }, status, draftId }) =>
+        status === "added" && draftId && !shown.has(listingId)
+          ? [{ listingId, title, certificate, draftId, listOld: false, matched: false }]
           : [],
       ),
     ];
@@ -208,8 +221,9 @@ export function createEbayListingPhotos(deps: {
   async function matchedCards(db: PgQueryable, target: Target) {
     const run = await readStockRun(db, target);
     const rows = await readStockRows(db, target);
+    const old = (run?.readFor ?? 0) > stockListSeconds;
     const cards = await readSlabDrafts(db, target.accountId, run?.list?.choices ?? [], rows);
-    return { cards, old: (run?.readFor ?? 0) > stockListSeconds, rows };
+    return { cards: cards.map((card) => ({ ...card, listOld: old && !card.again })), rows };
   }
 
   /** Brings in photos for the seller who waits longest. Returns how much was done, so the job asks again until it is none. */
@@ -229,9 +243,9 @@ export function createEbayListingPhotos(deps: {
       const drafts = await deps.drafts!.readDrafts({ accountId, listingIds: claims.map(({ draftId }) => draftId) });
       // A draft found by its slab must still be the only one, however old the list is by now.
       const matched = claims.some((claim) => claim.matched) ? (await matchedCards(deps.db, claims[0]!)).cards : [];
-      const found = ({ listingId, draftId, matched: needed }: PhotoClaim) =>
-        !needed || matched.some((card) => card.listingId === listingId && card.draftId === draftId);
-      const ready = claims.filter((claim) => drafts.get(claim.draftId)?.open && found(claim));
+      const slabOf = ({ listingId, draftId }: PhotoClaim) =>
+        matched.find((card) => card.listingId === listingId && card.draftId === draftId);
+      const ready = claims.filter((claim) => drafts.get(claim.draftId)?.open && (!claim.matched || slabOf(claim)));
       await each(
         claims.filter((claim) => !ready.includes(claim)),
         (claim) => giveUp(claim, drafts.get(claim.draftId)?.open === false ? "closed" : "no-draft"),
@@ -239,7 +253,9 @@ export function createEbayListingPhotos(deps: {
       const listed = ready.length ? await readListed(ready) : null;
       if (listed instanceof Error) await each(ready, (claim) => giveUp(claim, failure(listed) ?? "incomplete"));
       else if (listed)
-        await each(ready, (claim) => bring(claim, drafts.get(claim.draftId)!, listed.get(claim.listingId)));
+        await each(ready, (claim) =>
+          bring(claim, drafts.get(claim.draftId)!, listed.get(claim.listingId), slabOf(claim)),
+        );
     } catch (error) {
       if (!(error instanceof PhotoLeaseLost)) throw error;
     }
@@ -315,7 +331,12 @@ export function createEbayListingPhotos(deps: {
     }
   }
 
-  async function bring(claim: PhotoClaim, draft: DraftPhotosView, addresses: readonly URL[] | undefined) {
+  async function bring(
+    claim: PhotoClaim,
+    draft: DraftPhotosView,
+    addresses: readonly URL[] | undefined,
+    slab: Pick<SlabDraft, "company" | "certificate"> | undefined,
+  ) {
     const drafts = deps.drafts!;
     const { accountId, draftId } = claim;
     if (!addresses) return giveUp(claim, "not-listed");
@@ -331,6 +352,12 @@ export function createEbayListingPhotos(deps: {
     const missed: MissedPhoto[] = [];
     const limit = await drafts.readLimit();
     const context = contextOf(accountId, claim.authority);
+    const isCard =
+      slab &&
+      ((card: DraftSlab) =>
+        Boolean(card?.certificationNumber) &&
+        slabIdentity(card!.gradingCompany, card!.certificationNumber!) ===
+          slabIdentity(slab.company, slab.certificate));
     let { room } = draft;
     let leftOut = 0;
     for (const { address, position, source } of wanted) {
@@ -344,12 +371,17 @@ export function createEbayListingPhotos(deps: {
         missed.push({ position, reason: picture === "busy" ? "unavailable" : picture });
         continue;
       }
-      const result = await drafts.addPhoto({ accountId, listingId: draftId, ...picture }, context);
+      const result = await drafts.addPhoto(
+        { accountId, listingId: draftId, ...picture, ...(isCard ? { isCard } : {}) },
+        context,
+      );
       if ("photoId" in result) {
         if (result.outcome === "added") room--;
         brought.push({ source, position, photoId: result.photoId });
         await saveBroughtPhotos(deps.db, claim, brought);
       } else if (result.outcome === "closed") return giveUp(claim, "closed");
+      // The seller changed the number, so this is no longer the draft of that eBay listing.
+      else if (result.outcome === "other-card") return giveUp(claim, "no-draft");
       else if (result.outcome === "full") {
         room = 0;
         leftOut++;

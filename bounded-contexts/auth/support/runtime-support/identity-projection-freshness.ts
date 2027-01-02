@@ -2,7 +2,6 @@ import {
   createCheckpointKey,
   loadSubscriptionCheckpoint,
   waitForProjectionFreshness,
-  type ReadConsistencyWorkSignalGateway,
 } from "@chase-sets/bounded-context-runtime";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
@@ -37,16 +36,13 @@ export async function readIdentityProjectionPosition(db: PgQueryable, projection
 
 /**
  * Builds a strictly bounded waiter that lets the named projections catch up to an Identity
- * write. Reuses the shared `waitForProjectionFreshness` mechanism, and with the host's
- * work-signal gateway it wakes them rather than only polling. It never throws: a timeout or a
+ * write. Reuses the shared `waitForProjectionFreshness` mechanism. It never throws: a timeout or a
  * failed checkpoint read answers `behind`, and the caller decides what that means.
  */
 export function createIdentityProjectionFreshnessWaiter(
   input: Readonly<{
     projectionNames: readonly string[];
-    routePath: string;
     readProjectionPosition: (projectionName: string) => Promise<string>;
-    workSignalGateway?: ReadConsistencyWorkSignalGateway;
     timeoutMs?: number;
     pollIntervalMs?: number;
     nowMs?: () => number;
@@ -80,8 +76,6 @@ export function createIdentityProjectionFreshnessWaiter(
         receipt,
         timeoutMs: input.timeoutMs,
         pollIntervalMs: input.pollIntervalMs,
-        workSignalGateway: input.workSignalGateway,
-        workSignalMetadata: { routePaths: [input.routePath] },
         nowMs: input.nowMs,
       });
       return "fresh";

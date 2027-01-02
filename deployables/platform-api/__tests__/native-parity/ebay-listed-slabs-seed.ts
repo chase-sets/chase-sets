@@ -20,7 +20,7 @@ export const digit = (n: number) => n.toString(16).padStart(64, "0");
 export const proof = "a".repeat(64);
 /** The name of a listing at eBay, and the certificate of the slab in it. */
 export const atEbay = (n: number) => String(110_000_000_000 + n);
-const certificate = (n: number) => String(70_000_000 + n);
+export const certificate = (n: number) => String(70_000_000 + n);
 /** A listing as the worker keeps it in a seller's list. */
 const choice = (n: number, more: Row = {}) => ({
   key: digit(n),
@@ -272,6 +272,7 @@ async function seedPhotos(
   await appendListing(marketplace, 906, [created(906, { accountId: stranger })], stranger);
   // Its seller listed the item themselves.
   await appendListing(marketplace, 970, [created(970)], shop.accountId);
+  await appendListing(marketplace, replaced.by, [created(replaced.by), three(replaced.by)], shop.accountId);
   await facts(drafts.own, { listing_id: listing(970) });
   for (const n of [bySlab.same, bySlab.written])
     await appendListing(marketplace, draftOf(n), [created(draftOf(n))], shop.accountId);
@@ -303,6 +304,9 @@ async function seedPhotos(
     read_at: new Date(),
   });
 }
+
+/** The draft that takes the place of the removed one of a card the list added, or of a slab on it. */
+export const replaced = { added: 12, twice: 13, listed: bySlab.otherGrade, by: 972, without: 973, had: 974 } as const;
 
 /** What the last check of a seller saw, where nothing was matched. */
 async function seedCheck(channels: PgQueryable, shop: Shop) {

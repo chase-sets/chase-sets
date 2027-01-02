@@ -155,7 +155,6 @@ describeDb("Catalog item read freshness DB proof", () => {
     const trace: Array<{ kind: string; event: unknown }> = [];
     const failures: unknown[] = [];
     const signals = createPostgresWorkSignalStore(controlPool, {
-      readConsistencyGateway: {},
       observer: { projectionWakeIntentEnqueued: () => wakeLoop.nudge() },
     });
     const wakeLoop = createWorkerRunnerLoop({
@@ -209,7 +208,6 @@ describeDb("Catalog item read freshness DB proof", () => {
         await next();
       });
       attachReadConsistencyMiddleware(app, mounts, projectionGroups, {
-        workSignalGateway: signals.readConsistencyGateway,
         recordReadConsistencyAudit: (audit) => audits.push(audit),
       });
       mountApiRouters(app, mounts);
@@ -235,6 +233,22 @@ describeDb("Catalog item read freshness DB proof", () => {
           )
         ).rows;
       const beforeReads = await checkpoints();
+      // The relay's wakes for the projections this read depends on.
+      for (const name of requiredNames) {
+        const group = projectionGroups.find((candidate) => candidate.projectionName === name)!;
+        for (const runner of group.subscriptionRunners) {
+          if (runner.sourceContextName !== "catalog") continue;
+          await signals.enqueueProjectionWakeIntent({
+            sourceContextName: "catalog",
+            targetContextName: "catalog",
+            projectionName: name,
+            checkpointKey: runner.checkpointKey,
+            requiredPosition: String(committedEvent!.globalPosition),
+            priorityLane: "hot",
+            origin: "relay",
+          });
+        }
+      }
       const blocked = await read();
       const blockedBody = await blocked.json();
       const blockedAudit = audits.at(-1);
@@ -300,7 +314,7 @@ describeDb("Catalog item read freshness DB proof", () => {
       const nextRead = await read();
       expect(nextRead.status).toBe(200);
       expect(await nextRead.json()).toMatchObject({ image_urls: ["https://assets.example/fresh-image.webp"] });
-      expect(audits.at(-1)).toMatchObject({ outcome: "fresh", wakeRequestCount: 0 });
+      expect(audits.at(-1)).toMatchObject({ outcome: "fresh" });
       const afterNextRead = await checkpoints();
       expect(afterNextRead).toEqual(afterReads);
       expect(failures).toEqual([]);
