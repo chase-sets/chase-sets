@@ -434,12 +434,12 @@ describe("Corten admin staging deployment", () => {
       '  echo "$REGISTRY"; fi; }',
       "docker() {",
       '  echo "docker $*" >> "$CALLS"',
-      '  if [ "$2" = "build" ]; then [ "$BUILD_EXIT" = 0 ] && touch "$PUSHED"; return "$BUILD_EXIT"; fi',
+      '  if [ "$2" = "build" ]; then [ "$BUILD_EXIT" = 0 ] && touch "$PUSHED"; echo "$BUILD_LOG" >&2; return "$BUILD_EXIT"; fi',
       '  if [ -n "$EARLIER_IMAGE" ] && [ "$4" = "$EARLIER_IMAGE" ]; then return 0; fi',
       '  if [ "$REGISTRY_HAS_IMAGE" != true ] && [ ! -e "$PUSHED" ]; then return 1; fi',
       '  case "$*" in *--format*) echo "$DIGEST_VALUE" ;; esac',
       "}",
-      'git() { echo "git $*" >> "$CALLS"; printf "%s\\n" "$EARLIER_COMMITS"; }',
+      'git() { echo "git $*" >> "$CALLS"; if [ "$1" = diff ]; then return "$INPUTS_CHANGED"; fi; printf "%s\\n" "$EARLIER_COMMITS"; }',
       "node() {",
       '  echo "node $*" >> "$CALLS"',
       '  case "$1 $2" in',
@@ -484,7 +484,7 @@ describe("Corten admin staging deployment", () => {
           .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
       );
       expect(result.error).toBeUndefined();
-      return { status: result.status, stderr: result.stderr, outputs };
+      return { status: result.status, stderr: result.stderr, stdout: result.stdout, outputs };
     };
     // The workflow's step conditions, read from the steps themselves rather than restated.
     const runsAfter = (id, outcomes, conclusion) => {
@@ -503,6 +503,8 @@ describe("Corten admin staging deployment", () => {
       digest,
       imageRef,
       earlierImage = "",
+      buildLog = "",
+      inputsChanged = false,
     }) => {
       const scratch = mkdtempSync(join(tmpdir(), "corten-pilot-image-"));
       try {
@@ -523,6 +525,8 @@ describe("Corten admin staging deployment", () => {
           GATE_EXIT: String(gateExit),
           GATE_RECORD: gateRecord === undefined ? "" : JSON.stringify(gateRecord),
           BUILD_EXIT: String(buildExit),
+          BUILD_LOG: buildLog,
+          INPUTS_CHANGED: inputsChanged ? "1" : "0",
           DIGEST_VALUE: digest ?? digestValue,
           EARLIER_COMMITS: earlierCommits.join("\n"),
           EARLIER_IMAGE: earlierImage,
@@ -544,8 +548,10 @@ describe("Corten admin staging deployment", () => {
         };
         const gate = run("corten_pilot_gate");
         let published = {};
+        let pushLog = "";
         if (runsAfter("corten_pilot_push", outcomes, conclusion)) {
           const push = run("corten_pilot_push", { IMAGE: gate.outputs.image, IMAGE_EXISTS: gate.outputs.exists });
+          pushLog = push.stdout;
           if (runsAfter("corten_pilot_image", outcomes, conclusion)) {
             published = run("corten_pilot_image", {
               IMAGE: gate.outputs.image,
@@ -575,7 +581,8 @@ describe("Corten admin staging deployment", () => {
                 scratch,
               )
             : undefined;
-        return { conclusion, outcomes, published, refusal, gate, calls: readFile(base.CALLS) };
+        const summary = readFile(base.GITHUB_STEP_SUMMARY);
+        return { conclusion, outcomes, published, refusal, gate, pushLog, summary, calls: readFile(base.CALLS) };
       } finally {
         rmSync(scratch, { recursive: true, force: true });
       }
@@ -622,6 +629,28 @@ describe("Corten admin staging deployment", () => {
       // The search stops at the first image it finds.
       expect(calls).toContain(image("marketplace", earlierCommits[0]));
       expect(calls).not.toContain(image("marketplace", earlierCommits[2]));
+    });
+
+    it("says whether the app was reused, and warns when it compiled from unchanged inputs", () => {
+      const earlierImage = image("public", earlierCommits[1]);
+      const buildLog = "#21 61.42    Compiling corten-pilot-public v0.1.0 (/app/deployables/corten-pilot/public)";
+      const leg = (options) => {
+        const { conclusion, pushLog, summary, calls } = runLeg({ pilot: "public", earlierImage, ...options });
+        expect(conclusion).toBe("success");
+        return { summary: summary.trim(), warned: pushLog.includes("::warning::"), calls };
+      };
+      const reused = "Corten public pages: reused from an earlier release.";
+      const compiled = "Corten public pages: compiled.";
+      // Another crate's line, such as a dependency's, does not count as the app.
+      expect(leg({ buildLog: buildLog.replace("-public", "-platform") })).toMatchObject({
+        summary: reused,
+        warned: false,
+      });
+      expect(leg({ buildLog, inputsChanged: true })).toMatchObject({ summary: compiled, warned: false });
+      expect(leg({ buildLog, earlierImage: "" })).toMatchObject({ summary: compiled, warned: false });
+      const unchanged = leg({ buildLog });
+      expect(unchanged).toMatchObject({ summary: compiled, warned: true });
+      expect(unchanged.calls).toContain(`git diff --quiet ${earlierCommits[1]} HEAD -- Dockerfile.corten-app* `);
     });
 
     it("builds from cold when no earlier release image exists", () => {

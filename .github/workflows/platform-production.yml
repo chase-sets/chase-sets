@@ -769,12 +769,24 @@ jobs:
               fi
             done
             echo "Build cache source: ${cache_from[*]:-none}"
+            build_log="${RUNNER_TEMP}/corten-${PILOT}-build.log"
             docker buildx build \
               --pull \
               "${recipe[@]}" \
               "${cache_from[@]}" \
               --cache-to type=inline \
-              --push --tag "$IMAGE" .
+              --push --tag "$IMAGE" . 2>&1 | tee "$build_log"
+            # A release that compiles an unchanged app still succeeds, only minutes later, so say it here.
+            if ! grep -Fq "Compiling corten-pilot-${PILOT} v" "$build_log"; then
+              echo "Corten ${PILOT} pages: reused from an earlier release." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Corten ${PILOT} pages: compiled." >> "$GITHUB_STEP_SUMMARY"
+              if [ "${#cache_from[@]}" -gt 0 ] && git diff --quiet "$commit" HEAD -- \
+                "Dockerfile.corten-app*" deployables/corten-pilot bounded-contexts/discovery \
+                infrastructure/event-core-postgres/native infrastructure/observability/native; then
+                echo "::warning::Corten ${PILOT} pages compiled although nothing they are built from changed since ${commit}."
+              fi
+            fi
           fi
           digest="$(docker buildx imagetools inspect "$IMAGE" --format '{{.Manifest.Digest}}')"
           if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then

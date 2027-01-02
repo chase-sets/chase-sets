@@ -80,7 +80,6 @@ RUN set -eu; \
       /etc/nsswitch.conf /etc/ssl/certs/ca-certificates.crt /out
 
 FROM scratch AS minimal
-COPY --link --from=runtime /out/ /
 USER 1000:1000
 ENV PATH=/usr/local/bin:/bin
 ENV HOST=0.0.0.0
@@ -88,15 +87,20 @@ ENV PORT=8080
 EXPOSE 8080
 
 # Each release reuses the compiled app from the previous release's image when its Cargo inputs are
-# unchanged. --link keeps that layer independent of the runtime stage, which is always rebuilt.
+# unchanged, so the app is the first layer and does not depend on the runtime stage, which is always
+# rebuilt. Its files follow without --link: with two linked layers, BuildKit stops finding the app in
+# every release after one that changed the app but not the system files.
 FROM minimal AS admin
 COPY --link --from=build-admin /app/deployables/corten-pilot/target/release/corten-pilot-admin /usr/local/bin/corten-pilot-admin
+COPY --from=runtime /out/ /
 CMD ["/usr/local/bin/corten-pilot-admin"]
 
 FROM minimal AS marketplace
 COPY --link --from=build-marketplace /app/deployables/corten-pilot/target/release/corten-pilot-marketplace /usr/local/bin/corten-pilot-marketplace
+COPY --from=runtime /out/ /
 CMD ["/usr/local/bin/corten-pilot-marketplace"]
 
 FROM minimal AS public
 COPY --link --from=build-public /app/deployables/corten-pilot/target/release/corten-pilot-public /usr/local/bin/corten-pilot-public
+COPY --from=runtime /out/ /
 CMD ["/usr/local/bin/corten-pilot-public"]
