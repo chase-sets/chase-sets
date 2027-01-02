@@ -1665,6 +1665,24 @@
     }
   ],
   "mutationConsistencyInventory": [
+{
+  "id": "marketplace.same-earnings-preview",
+  "owner": "marketplace",
+  "risk": "important",
+  "strategy": "snapshot-return",
+  "surfaces": [
+    "api-route:bounded-contexts/marketplace/features/same-earnings/api/route.ts:POST /preview"
+  ],
+  "visibleDestination": {
+    "description": "The seller sees the prices, fees and earnings worked out for the rules in this request. Nothing is saved, so no other page changes."
+  },
+  "proof": {
+    "authoritativeResponse": "The route writes nothing. It reads the seller's listings once, works every price out from them and returns the result itself.",
+    "tests": [
+      "bounded-contexts/marketplace/features/same-earnings/api/route.test.ts"
+    ]
+  }
+},
     {
       "id": "marketplace.unlisted-stock-review-snapshots",
       "owner": "marketplace",
@@ -2596,7 +2614,8 @@
         "offer-policy",
         "offers",
         "reports",
-        "reviews"
+        "reviews",
+        "same-earnings"
       ],
       "crossCuttingRuntimeComposition": true
     },

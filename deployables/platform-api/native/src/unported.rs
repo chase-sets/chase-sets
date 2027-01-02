@@ -15,6 +15,7 @@ const READS: &[&str] = &[
     "/api/settlement/wallet/staging-proof-credits/{accountId}",
     // To be ported.
     "/api/inventory/items/{id}/slab-correction",
+    "/api/marketplace/account/same-earnings",
     "/api/marketplace/support-requests/ops/{id}/attachments/access-audit",
 ];
 const CHANGES: &[&str] = &[
@@ -43,6 +44,7 @@ const CHANGES: &[&str] = &[
     "/api/inventory/items/{id}/slab-correction/draft",
     "/api/marketplace/account/listings/{id}/activate-channel",
     "/api/marketplace/account/listings/{id}/target-price",
+    "/api/marketplace/account/same-earnings/preview",
     "/api/marketplace/support-requests/ops/{id}/attachment-operations/{operationId}/cleanup",
 ];
 /// What a browser asks before it sends an agent's call from another site. The TypeScript API answers in front of its

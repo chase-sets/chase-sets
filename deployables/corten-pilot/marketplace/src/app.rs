@@ -2431,10 +2431,11 @@ pub(super) fn app_with_middleware<M: corten::middleware::Middleware>(config: Con
         // A create sends up to 60 MB of photos, which the API normalizes into six sizes each.
         // A listing's photo writes send up to 60 MB, as a create does.
         .area(|area| {
-            url::same_earnings::area(url::seller_listings::area(area, shared.clone()), shared.clone())
+            url::seller_listings::area(area, shared.clone())
                 .components(views::SELLER_LISTING)
                 .deadline(crate::seller_listing::DEADLINE)
         })
+        .area(|area| url::same_earnings::area(area, shared.clone()).components(views::SAME_EARNINGS))
         .area(|area| url::desk::area(area, shared.clone()).components(views::DESK))
         .area(|area| url::turnaround::area(area, shared.clone()).components(views::TURNAROUND))
         .area(|area| url::desk_offers::area(area, shared.clone()).components(views::SELL_LIST))

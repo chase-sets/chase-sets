@@ -425,7 +425,6 @@ pub const NEW_LISTING: &[Component] = &[NewListingPage, listing_new_page::handle
 /// page draws, and Create listing's stylesheet for
 /// its "Account access required" page (`ListingAccessRequired`).
 pub const SELLER_LISTING: &[Component] = &[
-    SameEarningsPage,
     SellerListingsPage,
     seller_listings_page::handlers::COMPONENT,
     SellerListingPage,
@@ -438,6 +437,9 @@ pub const SELLER_LISTING: &[Component] = &[
     platform::ui::select::Select,
     NewListingPage,
 ];
+
+/// What each channel leaves the seller (`/account/same-earnings`), with the fold its fees are in.
+pub const SAME_EARNINGS: &[Component] = &[SameEarningsPage, Fold];
 
 /// The Sell List (`/account/sell-list`) and the Seller Desk's Offers & sell list (`/account/desk/offers`):
 /// its stylesheet. No script: Decline selected's dialog opens with `command="show-modal"`.
