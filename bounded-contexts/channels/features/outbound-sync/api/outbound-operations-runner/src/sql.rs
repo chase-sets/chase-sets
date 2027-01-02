@@ -368,6 +368,28 @@ pub const ABANDONED_PENDING: &str = r#"UPDATE channel_outbound_operations
            staged_hold_count = CASE WHEN $9::text IS NULL THEN $8 ELSE staged_hold_count END
        WHERE operation_id = $1 AND status = 'in-flight' AND revision = $2
          AND attempt_id = $3 AND claim_generation = $4 AND source_desired_state_sequence = $5"#;
+/// `readInPlaceEvidence`: the identity of a listing on its channel.
+pub const IDENTITY: &str = r#"SELECT external_listing_id FROM channels_channel_listing_links
+     WHERE connection_id=$1 AND channel_listing_id=$2"#;
+/// `readInPlaceEvidence`: the listing in the newest Live export, where that is recent, its time is known and no run
+/// has put, or may have put, something on TCGplayer for the listing since.
+pub const IN_PLACE: &str = r#"SELECT live.snapshot_id,live.captured_at,shown.total_quantity,shown.pending_quantity_delta,
+       shown.price_amount_minor,shown.currency
+     FROM (SELECT snapshot_id,captured_at,captured_at_source FROM channel_inventory_snapshots
+           WHERE connection_id=$1 AND provider_key='tcgplayer' AND surface='live'
+           ORDER BY snapshot_generation DESC LIMIT 1) AS live
+     JOIN channel_inventory_snapshot_rows AS shown ON shown.snapshot_id=live.snapshot_id
+       AND shown.external_key=$3 AND shown.condition_identity=$4
+     WHERE live.captured_at_source IN ('connector-captured','operator-declared')
+       AND live.captured_at BETWEEN $5::timestamptz-make_interval(secs=>$6) AND $5::timestamptz+make_interval(secs=>$7)
+       AND NOT EXISTS (SELECT 1 FROM channel_sync_run_rows AS member
+         JOIN channel_sync_runs AS run ON run.run_id=member.run_id
+         WHERE member.channel_listing_id=$2 AND member.member_kind<>'refused' AND run.connection_id=$1
+           AND GREATEST(run.upload_attempted_at,run.move_attempted_at)>=live.captured_at-make_interval(secs=>$7))"#;
+/// `recordInPlaceEvidence`: the export that showed an ended change in place.
+pub const FOUND_IN_PLACE: &str = r#"UPDATE channel_outbound_operations
+     SET in_place_snapshot_id=$2,in_place_external_listing_id=$3,in_place_at=$4
+     WHERE operation_id=$1"#;
 /// `lockOperationAttempts`: the attempts a settlement fences on.
 pub const LOCK_ATTEMPTS: &str = r#"SELECT operation_id, connection_id, channel_listing_id, listing_id, operation_kind, operation_origin,
   listing_revision, source_desired_state_sequence, payload, payload_digest, status, revision,

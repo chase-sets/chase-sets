@@ -2874,6 +2874,65 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       expect(linked()).toEqual(["product:9"]);
     });
 
+    it("takes a better name for the finish it has, once, and keeps its products", async () => {
+      const product = (externalKey: string) => ({ providerKey: "tcgplayer", externalKey });
+      const products = (...keys: string[]) => ({ externalCatalogItemReferences: keys.map(product) });
+      const fixture = await arrange([card(products("product:1", "product:9"))], null, undefined, {
+        proposedCatalogItemFacts: facts,
+        proposedExternalCatalogItemReferences: [product("product:1"), product("product:9")] as never,
+      });
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      const renamed = { cardVariantLabel: "Special Print - Cosmos Foil", ...products("product:1") };
+      // Another finish in between that nobody promoted does not take them away either.
+      fixture.recordObservation(card({ ...foil, ...products("product:2", "product:9") }, "between").observation);
+      fixture.recordItem(
+        decideCatalogItem(fixture.item(), { type: "LinkExternalCatalogItemReference", ...product("product:2") }),
+      );
+      fixture.recordObservation(card(renamed, "2").observation);
+      await expect(fixture.apply("job_synthetic_name")).resolves.toMatchObject({ status: "promoted" });
+      expect(variantValues(fixture.item())).toEqual(["Special Print - Cosmos Foil"]);
+      // Nor the one that someone linked by hand, nor the one its record no longer names.
+      const linked = fixture.item().externalCatalogItemReferences.map(({ externalKey }) => externalKey);
+      expect(linked.sort()).toEqual(["product:1", "product:2", "product:9"]);
+
+      const before = fixture.itemEvents().length;
+      await expect(fixture.apply("job_synthetic_name_again")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(fixture.itemEvents()).toHaveLength(before);
+    });
+
+    it("takes another name for its finish only when its records agree on it", async () => {
+      const first = card();
+      const second = (normalized: JsonObject, revision: string) => {
+        const { observation } = card(normalized, revision);
+        return { ...first, observation: { ...observation, observationId: "obs_second", externalKey: "second" } };
+      };
+      const fixture = await arrange([first, second({}, "1")], null, undefined, { proposedCatalogItemFacts: facts });
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      const renamed = { cardVariantLabel: "Special Print - Cosmos Foil" };
+      fixture.recordObservation(card(renamed, "2").observation);
+      await expect(fixture.apply("job_synthetic_one")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(variantValues(fixture.item())).toEqual(["Standard Set"]);
+      fixture.recordObservation(second(renamed, "2").observation);
+      await expect(fixture.apply("job_synthetic_both")).resolves.toMatchObject({ status: "promoted" });
+      expect(variantValues(fixture.item())).toEqual(["Special Print - Cosmos Foil"]);
+    });
+
+    it("keeps an operator's name for the finish when the provider's changes", async () => {
+      const fixture = await arrangeApplied();
+      fixture.recordItem(
+        decideCatalogItem(fixture.item(), {
+          type: "SetCatalogItemFieldValue",
+          fieldId: "card-variant" as FieldId,
+          value: "My Own Foil",
+        }),
+      );
+      fixture.recordObservation(card({ cardVariantLabel: "Special Print - Cosmos Foil" }, "2").observation);
+      await expect(fixture.apply("job_synthetic_name")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(variantValues(fixture.item())).toEqual(["My Own Foil"]);
+    });
+
     it("takes a corrected rarity when its finish stays", async () => {
       const fixture = await arrangeApplied();
       fixture.recordObservation(card({ rarity: "Uncommon" }, "2").observation);

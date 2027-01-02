@@ -1462,7 +1462,9 @@ describe("change-scope", () => {
     "scripts/dev-system.mjs",
     "scripts/dev-system-config.mjs",
     "scripts/dev-native-api.mjs",
+    "scripts/dev-native-worker.mjs",
     "scripts/dev-provider-stand-ins.mjs",
+    "scripts/lib/worker-without-node.mjs",
   ])("selects hosted browser coverage for shared sandbox runtime %s", (file) => {
     const scope = classifyChanges({ changedFiles: [file], workspaces: [] });
     const output = toOutputMap(scope);

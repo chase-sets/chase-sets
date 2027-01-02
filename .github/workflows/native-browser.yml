@@ -6,7 +6,9 @@ name: Native Browser
 # there, and is listed too. A refusal alone does not fail the run, only a spec that needed the answer does. With all
 # contexts besides, the TypeScript API is not even started.
 # Everything here is synthetic: the sandbox's database ends with the job, and there is no secret and no environment.
-# With all contexts the host asks stand-ins for the providers. Logs of this repository are public, so a branch that must stay private is
+# With all contexts the host asks stand-ins for the providers. By hand the worker can run without Node as well, with
+# every projection group and job and the same stand-ins: with all contexts, relays refused and the native worker, no part of
+# the product runs on Node. Logs of this repository are public, so a branch that must stay private is
 # tried elsewhere.
 #
 # The suite "worker" is no browser suite: it boots the product image in Compose with the worker as its native program,
@@ -44,6 +46,14 @@ on:
         options:
           - counted
           - refused
+      worker:
+        description: The worker beside a browser suite, which is the TypeScript one or its native program without Node.
+        required: true
+        default: typescript
+        type: choice
+        options:
+          - typescript
+          - native
 
 permissions: {}
 
@@ -110,6 +120,26 @@ jobs:
         with:
           name: native-browser-host
           path: ${{ runner.temp }}/native-host/debug/chase-sets-platform-api
+          if-no-files-found: error
+          retention-days: 1
+
+      # The worker without Node starts only with every job, and two of them make pictures.
+      - name: Build the picture maker
+        if: (inputs.worker || 'typescript') == 'native'
+        env:
+          CARGO_HTTP_TIMEOUT: "30"
+          CARGO_NET_RETRY: "2"
+        run: |
+          set -euo pipefail
+          cargo build --locked --target-dir "$RUNNER_TEMP/picture-maker" \
+            --manifest-path bounded-contexts/catalog/features/source-observations/api/seeding/picture-maker/Cargo.toml
+
+      - name: Hand the picture maker to the suites
+        if: (inputs.worker || 'typescript') == 'native'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: native-browser-picture-maker
+          path: ${{ runner.temp }}/picture-maker/debug/chase-sets-catalog-picture-maker
           if-no-files-found: error
           retention-days: 1
 
@@ -188,6 +218,23 @@ jobs:
           name: native-browser-host
           path: ${{ runner.temp }}/native-host
 
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: (inputs.worker || 'typescript') == 'native'
+        with:
+          name: native-browser-picture-maker
+          path: ${{ runner.temp }}/picture-maker
+
+      # Where the product image has them. It loads the libvips that sharp ships with, as there.
+      - name: Put the picture maker where the worker looks for it
+        if: (inputs.worker || 'typescript') == 'native'
+        run: |
+          set -euo pipefail
+          library="$(find node_modules/.pnpm -path '*/@img/sharp-libvips-linux-x64/lib/libvips-cpp.so*' -type f | head -n 1)"
+          test -n "$library"
+          sudo install -D -m 0755 "$RUNNER_TEMP/picture-maker/chase-sets-catalog-picture-maker" \
+            /usr/local/bin/chase-sets-catalog-picture-maker
+          sudo install -D -m 0644 "$library" /app/lib/libvips-cpp.so
+
       - name: Resolve Playwright Chromium cache
         id: browser-cache
         run: node scripts/playwright-chromium-install.mjs --cache-identity
@@ -212,11 +259,13 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
           CHASE_SETS_DEV_NATIVE_API: ${{ inputs.contexts || 'preview' }}
           RELAYS: ${{ inputs.relays || 'counted' }}
+          WORKER: ${{ inputs.worker || 'typescript' }}
         run: |
           set -euo pipefail
           export PLATFORM_API_NATIVE_BINARY="$RUNNER_TEMP/native-host/chase-sets-platform-api"
           chmod +x "$PLATFORM_API_NATIVE_BINARY"
           if [ "$RELAYS" = refused ]; then export PLATFORM_API_RELAYS=refused; fi
+          if [ "$WORKER" = native ]; then export CHASE_SETS_DEV_NATIVE_WORKER=alone; fi
           node scripts/native-browser.mjs "$SUITE"
 
       # As in the required jobs: no raw Playwright artifact leaves the job.

@@ -290,11 +290,12 @@ const japaneseCardCorrections: ReadonlyMap<string, Readonly<{ rarity: string; fi
 
 /** `setPrintedCount` is the printed count the set's own record states, for a card whose record leaves it out. */
 export function correctTcgdexCard<Card extends CorrectableCard>(
-  card: Card,
+  stated: Card,
   setId: string,
   languageCode: string,
   setPrintedCount?: number,
 ): Card {
+  const card = withoutSpecialPrints(stated);
   const language = languageCode.toLowerCase();
   const corrected = {
     ...card,
@@ -303,7 +304,8 @@ export function correctTcgdexCard<Card extends CorrectableCard>(
     ...(language === "ja" ? correctJapaneseCard(card, setId) : {}),
   } as Card;
   if (language === "ja" && isMirrored(corrected, setId)) return withMirror(corrected, setId);
-  const printed = withReverseFoilLook(correctPrintings(corrected, setId, languageCode, setPrintedCount), setId);
+  const finished = withReverseFoilLook(correctPrintings(corrected, setId, languageCode, setPrintedCount), setId);
+  const printed = language === "en" ? withSpecialPrints(finished, setId) : finished;
   if (blackStarPromoSetIds.has(setId)) return { ...printed, rarity: "Promo" };
   const ofGallery = language === "en" ? galleryRarity(card, setId) : undefined;
   if (ofGallery) return { ...printed, rarity: ofGallery };
@@ -676,6 +678,75 @@ function withReverseFoilLook<Card extends CorrectableCard>(card: Card, setId: st
       return { ...version, foil: look };
     }),
   };
+}
+
+/**
+ * The card with a name for each print that did not come in a booster pack: its stamps in alphabetical order, and
+ * then its foil, as in `pre-release+staff` and `gamestop+foil:cosmos`. Which of these names are a variant is up to
+ * the profile.
+ *
+ * Only a card with an ordinary print has special ones, and a foil alone is one only beside a normal print or a
+ * plain holo: a card with no other finish than a holo and its reverse foil came in packs as that holo. In a promo
+ * or POP series each card is the print it is.
+ * Two finishes under one name are not told apart by it, so neither gets it.
+ */
+function withSpecialPrints<Card extends CorrectableCard>(card: Card, setId: string): Card {
+  const details = card.variants_detailed ?? [];
+  if (blackStarPromoSetIds.has(setId) || /^pop\d+$/.test(setId) || !details.some(isOrdinaryPrint)) return card;
+  const isInPacks = details.some(
+    (detail) =>
+      isOrdinaryPrint(detail) && isNoSubtype(detail.subtype) && ["normal", "holo"].some((of) => of === detail.type),
+  );
+  const names = details.map(specialPrintName).map((name) => (name?.startsWith("foil:") && !isInPacks ? null : name));
+  return {
+    ...card,
+    variants_detailed: details.map((detail, index) => {
+      const name = names[index];
+      return name && names.filter((other) => other === name).length === 1 ? { ...detail, specialPrint: name } : detail;
+    }),
+  };
+}
+
+/** The name is ours, so one that TCGdex states says nothing. */
+function withoutSpecialPrints<Card extends CorrectableCard>(card: Card): Card {
+  const details = card.variants_detailed;
+  const isStated = (detail: unknown) => typeof detail === "object" && detail !== null && "specialPrint" in detail;
+  if (!details?.some(isStated)) return card;
+  const withoutName = ({ specialPrint: _stated, ...detail }: (typeof details)[number]) => detail;
+  return { ...card, variants_detailed: details.map((detail) => (isStated(detail) ? withoutName(detail) : detail)) };
+}
+
+/** TCGdex's stamps and foils are small words with dashes. Anything else is no name we know. */
+const printWord = /^[a-z0-9-]+$/;
+
+function specialStamps(detail: Readonly<Record<string, unknown>>): readonly string[] {
+  return [detail.stamp ?? []]
+    .flat()
+    .filter((stamp): stamp is string => typeof stamp === "string" && stamp.trim() !== "" && !isFirstEditionStamp(stamp))
+    .map((stamp) => stamp.trim());
+}
+
+function isOrdinaryPrint(detail: Readonly<Record<string, unknown>>): boolean {
+  return (
+    (detail.size ?? "standard") === "standard" &&
+    specialStamps(detail).length === 0 &&
+    (!detail.foil || detail.type === "reverse")
+  );
+}
+
+function isNoSubtype(subtype: unknown): boolean {
+  return [null, "", "unlimited"].some((of) => of === (subtype ?? null));
+}
+
+function specialPrintName(detail: Readonly<Record<string, unknown>>): string | null {
+  const { size, subtype, type } = detail;
+  const foil = detail.foil ?? "";
+  const isPlain = (size ?? "standard") === "standard" && isNoSubtype(subtype);
+  const isFoilAlone = type === "holo" && foil !== "" && [detail.stamp ?? []].flat().length === 0;
+  const stamps = [...specialStamps(detail)].sort();
+  if (!isPlain || (stamps.length === 0 && !isFoilAlone) || typeof foil !== "string") return null;
+  if (![...stamps, ...(foil ? [foil] : [])].every((word) => printWord.test(word))) return null;
+  return [...stamps, ...(foil ? [`foil:${foil}`] : [])].join("+");
 }
 
 function isLogoReverseFoil(detail: Readonly<Record<string, unknown>>): boolean {

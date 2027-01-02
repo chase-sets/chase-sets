@@ -285,7 +285,12 @@ What the extension relies on, and so what a change here must keep:
 10. With `{}` it learns in `X-Channel-Connection-State` whether its connection works, and in
     `X-Channel-Required-Lease-Ms` how long work lasts, if its access ends before that. `pollWindowSeconds` tells when
     to come again. All of that follows the policy `channels.connector-transport`; while that cannot be read the answer
-    is 503.
+    is 503. A new connection whose row is not written yet is told that there is nothing for it, which is logged, and
+    the extension comes again. Whatever is answered as `unavailable` is logged as
+    `channel-connector.unavailable` with the route and the connection, where that is known. What failed is logged
+    before that as `channel-connector.failed`, without any value from a request or a row.
+    Where a request went well and only its audit row could not be stored, the log has `channel-connector.not-noted`
+    instead of both.
 11. An order, how one is sent, and an export are kept once for each connection, kind and `externalReference`, as they
     came. The answer is 202 `{}`, also for one that was brought before, whatever it says now. A worker reads them in
     the order of `admitted_sequence`, so each of a kind waits for the one before it to be committed. They are taken in
@@ -339,7 +344,10 @@ What the extension relies on, and so what a change here must keep:
     nothing was sent for waits again, or is dropped where a newer change waits. Where TCGplayer's Staged inventory was
     the reason it comes again after 5 minutes, and later each time the reason is the same: an hour for what is not
     linked or already there, a day for a full file, within six hours, or a week for that file. Such a reason holds for all
-    listings of a report. It is forgotten where the seller signed in again while the extension had them.
+    listings of a report. It is forgotten where the seller signed in again while the extension had them. One that is
+    already there is done as if it had been changed once the newest Live export shows it just as it is wanted. That
+    export is at most seven hours old, its time comes from the extension or the seller, and no run wrote anything for
+    the listing since, with five minutes allowed for the extension's clock.
 25. An export ends with any report of it. An order that was not tried waits again behind the others, and any other end
     is told to Fulfillment by `channels.tracking-writeback.reported`.
 26. By the same route an extension says what it is about to upload, with how TCGplayer shows each listing and the digest

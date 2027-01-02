@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   catalogCardVariantPrintings,
+  catalogCardVariantPrintingKeys,
+  catalogSpecialPrintCardVariantPrefix,
   catalogUnclassifiedCardVariantPrefix,
 } from "@chase-sets/tcgplayer-market-observations/option-vocabulary";
 import { magicCardFinishes, magicNonfoilLabel } from "../magic-finishes";
@@ -14,9 +16,17 @@ describe("Catalog card variant labels", () => {
     const magicLabels = magicCardFinishes(["nonfoil", "foil", "etched"]).map(
       (finish) => finish?.variant ?? magicNonfoilLabel,
     );
-    expect([...mapping.variantRules.map((rule) => rule.displayName), ...magicLabels].sort()).toEqual(
+    const labels = [...mapping.variantRules.map((rule) => rule.displayName), ...magicLabels];
+    const isSpecial = (label: string) => label.startsWith(catalogSpecialPrintCardVariantPrefix);
+    expect(new Set(labels).size).toBe(labels.length);
+    expect(labels.filter((label) => !isSpecial(label)).sort()).toEqual(
       catalogCardVariantPrintings.map((entry) => entry.label).sort(),
     );
+    // A special print is known by its product, so its SKU can have any finish and is never a first edition.
+    for (const label of labels.filter(isSpecial)) {
+      expect(catalogCardVariantPrintingKeys(label)).toContain("reverse-holofoil");
+      expect(catalogCardVariantPrintingKeys(label)).not.toContain("first-edition");
+    }
     expect(mapping.unknownVariantLabelPrefix).toBe(catalogUnclassifiedCardVariantPrefix);
   });
 });

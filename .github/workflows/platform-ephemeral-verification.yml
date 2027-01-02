@@ -19,6 +19,11 @@ on:
         description: Admitted census identity and source hashes for manual pre-delete certification; empty leaves the existing route unchanged.
         required: false
         type: string
+      native_api_alone:
+        description: Run the API's native host without the Node API behind it. No release is verified; money and provider webhooks are left out.
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -26,7 +31,8 @@ permissions:
 
 jobs:
   verify-release:
-    name: Verify Release in Ephemeral Namespace
+    # A run without the Node API verifies no release, so it has another name than those the health report reads.
+    name: ${{ inputs.native_api_alone && 'Native API Alone' || 'Verify Release in Ephemeral Namespace' }}
     # Keep the job alive when a workflow cancellation is requested so the
     # always() finalizers can remove any namespace this job created.
     if: always()
@@ -62,8 +68,13 @@ jobs:
         env:
           CENSUS_TERMINAL_BINDING: ${{ inputs.census_terminal_binding }}
           FROZEN_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          NATIVE_API_ALONE: ${{ inputs.native_api_alone }}
         run: |
           set -euo pipefail
+          if [ -n "$CENSUS_TERMINAL_BINDING" ] && [ "$NATIVE_API_ALONE" = "true" ]; then
+            echo "native_api_alone and census_terminal_binding can't be used in one run." >&2
+            exit 1
+          fi
           if [ -n "$CENSUS_TERMINAL_BINDING" ]; then
             mkdir -p "$RUNNER_TEMP/census-terminal-source/scripts"
             helper="$RUNNER_TEMP/census-terminal-source/scripts/census-terminal-evidence.mjs"
@@ -181,6 +192,7 @@ jobs:
 
       - name: Register verification provider webhooks
         id: provider_create
+        if: ${{ !inputs.native_api_alone }}
         env:
           PLATFORM_API_BASE_URL: https://${{ env.VERIFICATION_SLUG }}-marketplace.preview.chasesets.com
           STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
@@ -190,6 +202,7 @@ jobs:
       - name: Apply verification Kubernetes runtime secrets
         id: runtime_secrets
         env:
+          NATIVE_API_ALONE: ${{ inputs.native_api_alone }}
           CHANNELS_CREDENTIAL_KEYRING_JSON: ${{ secrets.CHANNELS_CREDENTIAL_KEYRING_JSON || '' }}
           CATALOG_OPERATOR_SESSION_KEYRING_JSON: ""
           EBAY_ACCOUNT_DELETION_ENDPOINT: ${{ secrets.EBAY_ACCOUNT_DELETION_ENDPOINT || '' }}
@@ -229,11 +242,18 @@ jobs:
           export SES_AWS_ACCESS_KEY_ID="${SES_AWS_ACCESS_KEY_ID:-}"
           export SES_AWS_SECRET_ACCESS_KEY="${SES_AWS_SECRET_ACCESS_KEY:-}"
           export SES_SOURCE_ARN="${SES_SOURCE_ARN:-}"
+          if [ "$NATIVE_API_ALONE" = "true" ]; then
+            # No provider was told of this address, so nothing is signed with these. The Secret needs a value.
+            for name in STRIPE_WEBHOOK_SECRET STRIPE_CONNECT_WEBHOOK_SECRET EASYPOST_WEBHOOK_SECRET; do
+              export "$name=unused_$(openssl rand -hex 24)"
+            done
+          fi
           node ./scripts/platform-kubernetes-secret.mjs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"
 
       - name: Deploy verification Kubernetes release
         id: deploy
         env:
+          NATIVE_API_ALONE: ${{ inputs.native_api_alone }}
           PLATFORM_IMAGE_REF: ${{ steps.image.outputs.image }}@${{ steps.image.outputs.digest }}
         run: |
           set -euo pipefail
@@ -242,6 +262,7 @@ jobs:
           pnpm run platform:kubernetes-deployment -- deploy \
             --image "$PLATFORM_IMAGE_REF" \
             --image-pull-secret chase-sets \
+            --native-api-alone "$NATIVE_API_ALONE" \
             --runtime-env "DEPLOYMENT_ENVIRONMENT=preview" \
             --runtime-env "PREVIEW_IDENTIFIER=${VERIFICATION_SLUG}" \
             --runtime-env "CHASE_SETS_RUNTIME_PROFILE=public" \
@@ -294,8 +315,15 @@ jobs:
           SMOKE_FETCH_RETRY_DELAY_MS: "5000"
         run: pnpm run smoke:platform -- "https://${VERIFICATION_SLUG}.preview.chasesets.com" "https://${VERIFICATION_SLUG}-admin.preview.chasesets.com"
 
+      - name: Prove that the API ran without Node
+        id: native_api_alone
+        if: always() && inputs.native_api_alone && steps.deploy.outcome == 'success'
+        run: node ./scripts/native-api-alone-proof.mjs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --release "$CHASE_SETS_HELM_RELEASE"
+
+      # A preview's native host has no key for Stripe, which this smoke asks.
       - name: Stripe money smoke
         id: stripe
+        if: ${{ !inputs.native_api_alone }}
         env:
           PLATFORM_API_BASE_URL: https://${{ env.VERIFICATION_SLUG }}-marketplace.preview.chasesets.com
           PLATFORM_AUTH_BASE_URL: https://${{ env.VERIFICATION_SLUG }}-marketplace.preview.chasesets.com
@@ -323,6 +351,7 @@ jobs:
 
       - name: Hold for preview census
         id: census_hold
+        if: ${{ !inputs.native_api_alone }}
         timeout-minutes: 70
         run: |
           set -euo pipefail
@@ -352,7 +381,7 @@ jobs:
         run: pnpm run platform:kubernetes-deployment -- teardown --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --release "$CHASE_SETS_HELM_RELEASE" --timeout 5m
 
       - name: Write ephemeral verification evidence
-        if: always()
+        if: always() && !inputs.native_api_alone
         env:
           TRIGGER: manual
           RELEASE_COMMIT: ${{ steps.release.outputs.release_commit }}
@@ -435,7 +464,7 @@ jobs:
           NODE
 
       - name: Upload ephemeral verification evidence
-        if: always()
+        if: always() && !inputs.native_api_alone
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ephemeral-verification-${{ steps.release.outputs.release_commit || 'unknown' }}-${{ github.run_id }}-${{ github.run_attempt }}

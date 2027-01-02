@@ -722,10 +722,9 @@ fn the_policy_is_read_as_the_incumbent_decodes_it() {
 }
 
 /// What the newest export shows of a change, as `showsChange` answered.
-#[cfg(feature = "native-postgres")]
 #[test]
 fn a_change_is_shown_as_the_incumbent_sees_it() {
-    use crate::postgres::{Live, shows};
+    use crate::shown::{Live, shows};
     let publish = |quantity, minor, currency: &str| {
         json!({
             "kind": "publish",
