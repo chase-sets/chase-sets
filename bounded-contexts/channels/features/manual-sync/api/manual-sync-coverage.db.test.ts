@@ -171,6 +171,52 @@ describeDb("manual-sync-connector-coverage / manual-sync-coverage-composition", 
     });
   });
 
+  it.each([
+    { name: "TCGplayer already has it", linked: true, memberKind: "already-satisfied" },
+    { name: "it was left out", linked: false, memberKind: "refused" },
+  ])("ends a sync whose only change has no row, pausing nothing, when $name", async ({ linked, memberKind }) => {
+    await h.enqueue("1001");
+    if (linked) await h.linkTcgplayerRow("1001", "product:1001");
+    await h.revokeAuthGrant();
+    const { manualSync, tcgplayerCsv } = h.services;
+    const receipt = await manualSync.ingest({
+      ...target,
+      surface: "staged",
+      fileName: "staged.csv",
+      bytes: new TextEncoder().encode(
+        "TCGplayer Id,Total Quantity,Add to Quantity,TCG Marketplace Price\n1001,1,0,1.00\n1002,0,0,1.00",
+      ),
+      capturedAt: new Date().toISOString(),
+      capturedAtSource: "operator-declared",
+    });
+    expect(receipt.outcome.kind).toBe("ingested");
+    const panel = await manualSync.compose(target, transportContext);
+    expect(panel).toMatchObject({
+      inboundCoverage: dark,
+      run: { state: "abandoned", members: [{ memberKind }] },
+      actions: ["ingest-live", "ingest-staged", "compose"],
+      listingsPaused: false,
+      composedListingCount: 0,
+    });
+    const paused = await h.db.query("SELECT 1 FROM channels_manual_sync_clamp_status");
+    expect(paused.rows).toEqual([]);
+    await expect(
+      manualSync.claimAndDownload(
+        { ...target, runId: panel.run!.runId, expectedRevision: panel.run!.revision },
+        transportContext,
+      ),
+    ).rejects.toMatchObject({ code: "invalid-action" });
+
+    // The next one can be prepared at once, from the same export.
+    await h.enqueue("1002");
+    await h.linkTcgplayerRow("1002", "product:1002");
+    const next = (await manualSync.compose(target, transportContext)).run!;
+    expect(next).toMatchObject({ state: "composed", members: [{ listingId: "1002", memberKind: "composed" }] });
+    await expect(
+      tcgplayerCsv.endRunWithNothingToSend({ runId: next.runId, expectedRevision: next.revision }, transportContext),
+    ).rejects.toMatchObject({ code: "illegal-transition" });
+  });
+
   it("puts an ended run's listings back only once a paired extension has checked in", async () => {
     await h.enqueue("1001");
     await h.linkTcgplayerRow("1001", "product:1001");

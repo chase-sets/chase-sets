@@ -97,6 +97,7 @@ export class ManualSyncError extends Error {
       | "invalid-input"
       | "invalid-action"
       | "inbound-clamp-recovery"
+      | "nothing-to-send"
       | "export-too-large"
       | "export-record-limit-exceeded",
     message: string = code,

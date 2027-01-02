@@ -224,10 +224,12 @@ Byte and row limits for downloads and ingests
 ### Lease Expiry, Release, Abandon, And The No-Redelivery Rule
 
 A claimed reservation is time-leased. `bounded-contexts/channels/features/tcgplayer-csv/domain/lifecycle.ts`
-defines exactly two ways a run reaches `abandoned`:
+defines two ways a run reaches `abandoned`:
 
 - **Lease expiry** (`reservation-lease-expired`): from `composed` or
   `claimed`, if the lease is not acted on in time, the run auto-abandons.
+  A manual run without a single row to send ends this way at once, when it is
+  composed. Nothing is paused for it, and the next run can be prepared.
 - **Release** (`release`): from `claimed` only, an operator can explicitly
   release the reservation.
 

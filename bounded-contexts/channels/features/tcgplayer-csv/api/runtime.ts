@@ -12,6 +12,7 @@ import type { ClaimedOperationClaimant, OutboundSyncServices } from "../../outbo
 import type { ChannelCompositionProfileRegistry } from "../../listing-composition/domain/contracts";
 import {
   composeTcgplayerReservation,
+  hasNothingToSend,
   linkedTcgplayerExternalKeys,
   tcgplayerExternalListingId,
   type ComposedTcgplayerReservation,
@@ -139,6 +140,8 @@ export interface TcgplayerCsvServices {
   supersedeRun(input: RunFenceInput, context: EventStoreContext): Promise<ChannelSyncRun>;
   observeNewerBasis(input: RunFenceInput, context: EventStoreContext): Promise<ChannelSyncRun>;
   settleReservationLeaseExpiry(input: RunFenceInput): Promise<ChannelSyncRun>;
+  /** Ends a composed run that has no row to send now, as it would end when its lease runs out. */
+  endRunWithNothingToSend(input: RunFenceInput, context: EventStoreContext): Promise<ChannelSyncRun>;
   readLatestSnapshotRows(input: ReadLatestSnapshotRowsInput): ReturnType<typeof readLatestSnapshotRows>;
   readRun(runId: string): ReturnType<typeof readRun>;
   projectors: readonly ProjectionHandlerSet[];
@@ -628,6 +631,14 @@ export function createTcgplayerCsvRuntime(dependencies: TcgplayerCsvRuntimeDepen
     observeNewerBasis: (input, context) => {
       assertClosedRecord(input, ["runId", "expectedRevision"], "newer basis input");
       return transition(input, "observe-newer-basis", context);
+    },
+    endRunWithNothingToSend: async (input, context) => {
+      assertClosedRecord(input, ["runId", "expectedRevision"], "nothing to send input");
+      assertRunFence(input);
+      const run = await readRun(dependencies.db, input.runId);
+      if (!run) throw new ChannelSyncRunError("unknown-run");
+      if (run.state !== "composed" || !hasNothingToSend(run)) throw new ChannelSyncRunError("illegal-transition");
+      return transition(input, "reservation-lease-expired", context);
     },
     settleReservationLeaseExpiry: async (input) => {
       assertClosedRecord(input, ["runId", "expectedRevision"], "lease expiry input");

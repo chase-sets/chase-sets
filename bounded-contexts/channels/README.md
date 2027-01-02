@@ -296,7 +296,10 @@ health from claim heartbeats.
 
 Downloading a manual sync file pauses its listings on Chase Sets only while
 coverage is dark, so the same card cannot sell twice; with live coverage TCGplayer's
-sales arrive on their own and nothing is paused. `channels_manual_sync_clamp_status`
+sales arrive on their own and nothing is paused. A run without a single row to send, because
+TCGplayer has every change already or every change was left out, ends as `abandoned` when it is
+composed and pauses nothing; download and clamp retry end one that is still open and put back
+what was paused for it. `channels_manual_sync_clamp_status`
 records the pause before Marketplace is asked for it. Listings go back on sale when
 the run ends without an upload (release, cancellation, or a claim that loses its
 run), when the seller asks (`POST .../manual-sync/resume-listings`, which also works
