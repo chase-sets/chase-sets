@@ -5,6 +5,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { OfferId } from "@chase-sets/primitives/typed-ids";
+import { isStoreConflict } from "../../../support/request-support/store-conflict";
 import type { MarketplaceOfferServices } from "../api/runtime";
 
 type Work = {
@@ -16,9 +17,6 @@ type Work = {
   availableAt: string;
   kind?: "reaction" | "recovery";
 };
-function conflict(error: unknown) {
-  return typeof error === "object" && error !== null && "code" in error && error.code === "concurrency_conflict";
-}
 
 export function createManagedOfferWork(deps: {
   eventStore: EventStore;
@@ -56,7 +54,7 @@ export function createManagedOfferWork(deps: {
         ],
       });
     } catch (error) {
-      if (!conflict(error)) throw error;
+      if (!isStoreConflict(error)) throw error;
     }
     return workId;
   }
@@ -92,7 +90,7 @@ export function createManagedOfferWork(deps: {
         events: [{ eventType: "marketplace.offer.work-claimed", payload: claim }],
       });
     } catch (error) {
-      if (conflict(error)) return 0;
+      if (isStoreConflict(error)) return 0;
       throw error;
     }
     const claimVersion = latest.streamVersion + 1;
