@@ -47,8 +47,7 @@ function later(left: TurnaroundReceiptEntryFact, right: TurnaroundReceiptEntryFa
  * Corrections are never edited or deleted, so the history rebuilds to the same answer.
  *
  * A corrected card's own receipt is one of them, and later corrections name that receipt. `itemIds` are
- * all items the purchase has been. When the lot had more cards than the one that was corrected, the
- * others keep their part of its cost.
+ * all items the purchase has been.
  */
 export function currentReceiptEntries<T extends TurnaroundReceiptEntryFact>(
   entries: readonly T[],
@@ -72,44 +71,48 @@ export function currentReceiptEntries<T extends TurnaroundReceiptEntryFact>(
     // Visits entries added on the way, too.
     for (const entry of reached.values()) for (const next of following(entry)) reached.set(next.entryId, next);
 
-    let current = original;
-    const others: (readonly [all: T, one: T])[] = [];
-    for (;;) {
-      const next = (corrections.get(current.entryId) ?? [])
-        .filter((entry) => reached.has(entry.entryId))
-        .sort(later)
-        .at(-1);
-      if (!next) break;
-      if (next.quantity < current.quantity) others.push([current, next]);
-      current = next;
-    }
+    const settled = (first: T): T => {
+      // The item's own corrections, and the cards that left it for another item.
+      const own = [first];
+      const left: T[] = [];
+      let current = first;
+      for (const entry of own)
+        for (const next of corrections.get(entry.entryId) ?? [])
+          if (reached.has(next.entryId)) (next.itemId === first.itemId ? own : left).push(next);
+      for (;;) {
+        const next = own
+          .filter((entry) => entry.correctsEntryId === current.entryId)
+          .sort(later)
+          .at(-1);
+        if (!next) break;
+        current = next;
+      }
+      return left.length ? withCorrected(current, left.sort(later), left.map(settled)) : current;
+    };
     return {
       original,
-      current: withOthers(current, others),
+      current: settled(original),
       itemIds: new Set([...reached.values()].map((entry) => entry.itemId)),
     };
   });
 }
 
-/** The cost of the whole lot, when only one of its cards was corrected. Unknown unless every part is a paid amount. */
-function withOthers<T extends TurnaroundReceiptEntryFact>(
-  current: T,
-  others: readonly (readonly [all: T, one: T])[],
-): T {
-  if (!others.length) return current;
-  const parts = [current, ...others.flat()];
-  const quantity = others.reduce((sum, [all, one]) => sum + all.quantity - one.quantity, current.quantity);
-  if (
-    parts.some(
-      (part) => part.costStatus !== "actual" || part.totalCents === null || part.currencyCode !== current.currencyCode,
-    )
-  )
-    return { ...current, quantity, costStatus: "unknown", totalCents: null };
-  const total = others.reduce(
-    (sum, [all, one]) => sum + BigInt(all.totalCents!) - BigInt(one.totalCents!),
-    BigInt(current.totalCents!),
-  );
-  return { ...current, quantity, totalCents: total.toString() };
+/**
+ * The cost of a receipt whose cards were corrected: what each costs now as its new item, and what the
+ * others keep of the receipt. With no others, a later change to the earlier item's cost says nothing
+ * about the card. Unknown unless every part is a paid amount in one currency.
+ */
+function withCorrected<T extends TurnaroundReceiptEntryFact>(receipt: T, left: readonly T[], now: readonly T[]): T {
+  const last = now.at(-1)!;
+  const others = receipt.quantity - left.reduce((sum, card) => sum + card.quantity, 0);
+  const quantity = now.reduce((sum, card) => sum + card.quantity, Math.max(0, others));
+  const parts = others > 0 ? [...now, receipt, ...left] : now;
+  const isPaid = (part: T) =>
+    part.costStatus === "actual" && part.totalCents !== null && part.currencyCode === last.currencyCode;
+  if (!parts.every(isPaid)) return { ...last, quantity, costStatus: "unknown", totalCents: null };
+  const sum = (of: readonly T[]) => of.reduce((cents, part) => cents + BigInt(part.totalCents!), 0n);
+  const kept = others > 0 ? sum([receipt]) - sum(left) : 0n;
+  return { ...last, quantity, totalCents: (sum(now) + (kept > 0n ? kept : 0n)).toString() };
 }
 
 export function composeTurnaround(accountId: string, facts: TurnaroundFacts): TurnaroundSummary {
