@@ -127,30 +127,30 @@ const fn cheap(leaves: i32) -> i32 {
     CHECKS * 10 - leaves * CALLS
 }
 
-/// `censusDeferral`
-pub(crate) fn deferred(used: &Used, intent: Intent, leaves: i32) -> Option<Limit> {
+/// `censusDeferrals`: every limit that refuses this check now, the one a refusal names first.
+pub(crate) fn deferred(used: &Used, intent: Intent, leaves: i32) -> Vec<Limit> {
     let most = match used.calls < cheap(leaves) {
         true => CHECKS * 4,
         false => CHECKS,
     };
-    let is_soon = || {
-        used.since_scan
-            .is_some_and(|since| since < COOLDOWN_SECONDS)
-    };
-    if used.app_calls + CALLS > APP_CALLS {
-        Some(Limit::App)
-    } else if used.checks + leaves >= most {
-        Some(Limit::Seller)
-    } else {
-        (intent == Intent::Scan && is_soon()).then_some(Limit::Cooldown)
-    }
+    let is_soon = used
+        .since_scan
+        .is_some_and(|since| since < COOLDOWN_SECONDS);
+    let all = [
+        (Limit::App, used.app_calls + CALLS > APP_CALLS),
+        (Limit::Seller, used.checks + leaves >= most),
+        (Limit::Cooldown, intent == Intent::Scan && is_soon),
+    ];
+    let refusing = all.into_iter().filter(|(_, refuses)| *refuses);
+    refusing.map(|(limit, _)| limit).collect()
 }
 
 /// A check that can't begin now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Deferred {
+    /// The first of those that refuse it.
     pub limit: Limit,
-    /// When the limit next leaves room for one, where that is known.
+    /// When the last of them leaves room for one, where that is known.
     pub at: Option<String>,
     /// Managing what is matched already could begin now.
     pub can_manage: bool,
@@ -167,7 +167,7 @@ async fn used(handler: &Handler<'_>, binding: &str) -> Result<Used, Error> {
     })
 }
 
-/// `nextCensusAt`
+/// `nextCensusAt`, for one of the limits.
 async fn next(
     handler: &Handler<'_>,
     binding: &str,
@@ -207,23 +207,35 @@ pub async fn refused(
     intent: Intent,
 ) -> Result<Option<Deferred>, Error> {
     let used = used(handler, binding).await?;
-    waits(handler, binding, intent, &used).await
+    let limits = deferred(&used, intent, intent.leaves());
+    waits(handler, binding, intent, &used, &limits).await
 }
 
+/// What is told of a check that these limits refuse (`censusStartsAt`), or nothing if there are none.
 async fn waits(
     handler: &Handler<'_>,
     binding: &str,
     intent: Intent,
     used: &Used,
+    limits: &[Limit],
 ) -> Result<Option<Deferred>, Error> {
-    let leaves = intent.leaves();
-    let Some(limit) = deferred(used, intent, leaves) else {
+    let Some(first) = limits.first() else {
         return Ok(None);
     };
+    let mut at = None;
+    for limit in limits {
+        let next = next(handler, binding, *limit, intent.leaves(), used).await?;
+        if next.is_none() {
+            at = None;
+            break;
+        }
+        // All are written alike, to the millisecond and in UTC, so the later text is the later time.
+        at = at.max(next);
+    }
     Ok(Some(Deferred {
-        limit,
-        at: next(handler, binding, limit, leaves, used).await?,
-        can_manage: deferred(used, Intent::Manage, 0).is_none(),
+        limit: *first,
+        at,
+        can_manage: deferred(used, Intent::Manage, 0).is_empty(),
     }))
 }
 
@@ -236,10 +248,13 @@ async fn reserve(
 ) -> Result<Result<(String, f64), Deferred>, Error> {
     handler.rows(LOCK, &[&LOCKED]).await?;
     let used = used(handler, binding).await?;
+    let mut limits = deferred(&used, intent, intent.leaves());
     let mut begins_in = 0.0;
-    if may_wait && deferred(&used, intent, intent.leaves()) == Some(Limit::Cooldown) {
+    // It refuses nothing to a check that may wait for it.
+    if may_wait && limits.pop_if(|last| *last == Limit::Cooldown).is_some() {
         begins_in = (COOLDOWN_SECONDS - used.since_scan.unwrap_or_default()).ceil();
-    } else if let Some(deferred) = waits(handler, binding, intent, &used).await? {
+    }
+    if let Some(deferred) = waits(handler, binding, intent, &used, &limits).await? {
         return Ok(Err(deferred));
     }
     let made = handler

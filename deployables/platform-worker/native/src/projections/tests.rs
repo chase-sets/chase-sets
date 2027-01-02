@@ -3430,11 +3430,11 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "marketplace.unlisted-stock-work.run"
             ),
             (
-                <wallets::SpendHolds as Job>::SCHEDULE.name,
+                wallets::SpendHolds::SCHEDULE.name,
                 "settlement.spend-hold-sweep.run"
             ),
             (
-                <wallets::SellerFunds as Job>::SCHEDULE.name,
+                wallets::SellerFunds::SCHEDULE.name,
                 "settlement.seller-funds-release.run"
             ),
             (
