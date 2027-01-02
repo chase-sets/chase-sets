@@ -2,7 +2,7 @@ name: Native Platform Image
 
 # Builds the product image without Node (--target native-platform of the Dockerfile) beside the one releases use, and
 # checks what it holds, that its programs start, and how large each image is. By hand only: no release or environment
-# uses the target yet, and a preview that does is its own check. Nothing is pushed, and no secret or environment is
+# uses the target yet. Nothing is pushed, and no secret or environment is
 # reachable. It takes the native hosts main compiled where the inputs are the same, and compiles the others.
 on:
   workflow_dispatch: {}

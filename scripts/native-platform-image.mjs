@@ -34,11 +34,28 @@ const NODE = Buffer.from("NODE_PENDING_DEPRECATION");
 
 const textOf = (buffer) => buffer.subarray(0, (buffer.indexOf(0) + 1 || buffer.length + 1) - 1).toString("utf8");
 
+/** The records of an extended header: "<length> <name>=<value>\n", where the length is of the whole record in bytes. */
+function recordsOf(content) {
+  const records = {};
+  for (let at = 0; at < content.length; ) {
+    const length = Number.parseInt(content.toString("latin1", at, at + 20), 10);
+    const record = content.toString("utf8", at, at + length);
+    const [, name, value] = /^\d+ ([^=]+)=([^]*)\n$/.exec(record) ?? [];
+    if (!name) throw new Error("the image holds a file this check cannot read");
+    records[name] = value;
+    at += length;
+  }
+  return records;
+}
+
 /** What a tar archive holds, as docker export writes it. */
 export function* entriesOf(tar) {
   let named;
-  for (let at = 0; at + 512 <= tar.length && tar[at] !== 0; ) {
+  let further = {};
+  for (let at = 0; at + 512 <= tar.length; ) {
     const header = tar.subarray(at, at + 512);
+    // A name can be empty here and stand in the extended header, so only a block of zeros is the end.
+    if (header.every((byte) => byte === 0)) return;
     const number = (from, length) => Number.parseInt(textOf(header.subarray(from, from + length)).trim() || "0", 8);
     const size = number(124, 12);
     if (!Number.isSafeInteger(size)) throw new Error("the image holds a file this check cannot read");
@@ -47,7 +64,7 @@ export function* entriesOf(tar) {
     at += 512 + Math.ceil(size / 512) * 512;
     if (type === "g") continue;
     if (type === "x") {
-      named = /^\d+ path=(.*)$/m.exec(content.toString("utf8"))?.[1];
+      further = recordsOf(content);
       continue;
     }
     if (type === "L") {
@@ -55,14 +72,17 @@ export function* entriesOf(tar) {
       continue;
     }
     const prefix = textOf(header.subarray(345, 500));
-    const path = named ?? (prefix ? `${prefix}/` : "") + textOf(header.subarray(0, 100));
+    const path = further.path ?? named ?? (prefix ? `${prefix}/` : "") + textOf(header.subarray(0, 100));
+    const hasCapability = "SCHILY.xattr.security.capability" in further;
     named = undefined;
+    further = {};
     yield {
       path: `/${path.replace(/^\.?\//, "").replace(/\/$/, "")}`,
       type: { 0: "file", 1: "hard link", 2: "link", 5: "directory" }[type] ?? "special file",
       mode: number(100, 8),
       uid: number(108, 8),
       gid: number(116, 8),
+      hasCapability,
       content,
     };
   }
@@ -71,12 +91,14 @@ export function* entriesOf(tar) {
 /** What is wrong with the files of an image, in words. */
 export function problemsOf(entries) {
   const problems = [];
-  const missing = new Set([...PROGRAMS, ...DATA]);
-  for (const { path, type, mode, uid, gid, content } of entries) {
+  const missing = new Set([...PROGRAMS, ...DATA, WRITABLE]);
+  for (const { path, type, mode, uid, gid, hasCapability, content } of entries) {
     if (RUNTIME.test(path)) continue;
     const tell = (problem) => problems.push(`${path} ${problem}`);
     missing.delete(path);
     if (mode & 0o6000) tell("changes the user or group it runs as");
+    if (hasCapability) tell("has rights of its own");
+    if (path === WRITABLE && (type !== "directory" || mode !== 0o1777)) tell("is not a folder everybody can write");
     const isWritable = mode & 0o002 || (uid === USER && mode & 0o200) || (gid === USER && mode & 0o020);
     // An owner can give itself the right, too.
     if (path !== WRITABLE && type !== "link" && (isWritable || uid === USER)) tell(`can be changed by user ${USER}`);
@@ -181,6 +203,14 @@ function picturesOf(image) {
 
 const megabytes = (image) => Number(docked(["image", "inspect", "--format", "{{.Size}}", image])) / 1e6;
 
+/** Without this, a Node that no longer has the text would pass under any allowed name. */
+function assertNodeIsKnown(today) {
+  const look = `process.exit(require("node:fs").readFileSync(process.execPath).includes("${NODE}") ? 0 : 3)`;
+  const { status, text } = docker(["run", "--rm", "--network=none", today, "node", "-e", look]);
+  if (status === 3) throw new Error(`Node in ${today} does not contain ${NODE}; look for another text.`);
+  if (status !== 0) throw new Error(`Node in ${today} ended with ${status}: ${text.trim()}`);
+}
+
 export function checkImage(image, today, log = console.log) {
   if (!image) throw new Error("Usage: native-platform-image.mjs <image> [<today's runtime image>]");
   const files = filesOf(image);
@@ -202,6 +232,7 @@ export function checkImage(image, today, log = console.log) {
   log(`The picture maker made 6 sizes: ${made}`);
   log(`Size: ${megabytes(image).toFixed(0)} MB`);
   if (!today) return;
+  assertNodeIsKnown(today);
   if (picturesOf(today) !== made) throw new Error("The picture maker makes other pictures in today's image.");
   log("It makes the same bytes in today's image.");
   log(`Size of today's image: ${megabytes(today).toFixed(0)} MB`);

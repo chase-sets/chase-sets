@@ -57,6 +57,8 @@ describe("the product image without Node", () => {
     ["a folder of the user", directory("/usr/local/bin", { uid: 1000 }), WRITABLE],
     ["a program the user cannot run", file("/bin/sh", { mode: 0o750 }), "cannot be run by user 1000"],
     ["a link", file("/bin/sh", { type: "link", mode: 0o777 }), "is a link"],
+    ["a program with rights of its own", file("/bin/sh", { hasCapability: true }), "has rights of its own"],
+    ["a /tmp nobody else can write", directory("/tmp"), "is not a folder everybody can write"],
   ])("refuses %s", (_name, entry, problem) => {
     const entries = [...image.filter(({ path }) => path !== entry.path), entry];
     expect(problemsOf(entries)).toEqual([`${entry.path} ${problem}`]);
@@ -83,20 +85,36 @@ describe("the product image without Node", () => {
       return Buffer.concat([header, body]);
     };
     const long = `app/${"long/".repeat(30)}name.html`;
-    const record = ` path=${long}\n`;
+    const pax = (name, value) => {
+      const rest = ` ${name}=${value}\n`;
+      const length = Buffer.byteLength(rest);
+      return `${length + String(length + 2).length}${rest}`;
+    };
+    const capability = "SCHILY.xattr.security.capability";
     const archive = Buffer.concat([
       entry("app/", { type: "5", mode: 0o755 }),
       entry("bin/sh", { mode: 0o4755, uid: 1000, content: "shell" }),
-      entry("x", { type: "x", content: `${record.length + 3}${record}` }),
+      entry("x", { type: "x", content: pax("mtime", "1") + pax("path", long) }),
       entry("cut", { content: "page" }),
+      entry("x", { type: "x", content: pax("path", "\u00e9\nx") + pax(capability, "\u0001") }),
+      entry("", { content: "named elsewhere" }),
       entry("bin/link", { type: "2" }),
       Buffer.alloc(1024),
     ]);
     expect([...entriesOf(archive)].map((one) => ({ ...one, content: one.content.toString() }))).toEqual([
-      { path: "/app", type: "directory", mode: 0o755, uid: 0, gid: 0, content: "" },
-      { path: "/bin/sh", type: "file", mode: 0o4755, uid: 1000, gid: 0, content: "shell" },
-      { path: `/${long}`, type: "file", mode: 0o644, uid: 0, gid: 0, content: "page" },
-      { path: "/bin/link", type: "link", mode: 0o644, uid: 0, gid: 0, content: "" },
+      { path: "/app", type: "directory", mode: 0o755, uid: 0, gid: 0, hasCapability: false, content: "" },
+      { path: "/bin/sh", type: "file", mode: 0o4755, uid: 1000, gid: 0, hasCapability: false, content: "shell" },
+      { path: `/${long}`, type: "file", mode: 0o644, uid: 0, gid: 0, hasCapability: false, content: "page" },
+      {
+        path: "/\u00e9\nx",
+        type: "file",
+        mode: 0o644,
+        uid: 0,
+        gid: 0,
+        hasCapability: true,
+        content: "named elsewhere",
+      },
+      { path: "/bin/link", type: "link", mode: 0o644, uid: 0, gid: 0, hasCapability: false, content: "" },
     ]);
   });
 
