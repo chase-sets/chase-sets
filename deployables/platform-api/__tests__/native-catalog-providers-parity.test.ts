@@ -23,7 +23,6 @@ describeParity(
     "what the settings and the versions say": async () => (await readiness()).stopped,
     "a check that cannot be kept": async () => (await readiness()).unkept,
     "where only the TypeScript API asks": async () => (await readiness()).leftAlone,
-    "where there is no key": async () => (await unkeyed()).withoutAKey,
     "both pages of one check": async () => (await overview()).asked,
     "jobs on the page of all providers": async () => (await overview()).worked,
     "profiles and credits on the page of all providers": async () => (await overview()).kept,
@@ -54,5 +53,6 @@ describeParity(
     "what each provider lists, asked for now": async () => (await refresh()).refreshed,
     "a provider that lists nothing, or not now": async () => (await refresh()).unrefreshed,
     "a provider that many ask for at once": async () => (await refresh()).refreshedAtOnce,
+    "where there is no key": async () => (await unkeyed()).withoutAKey,
   },
 );
