@@ -44,6 +44,14 @@ pub const PRINTINGS: &[Synonym] = &[
     ("enchanted", &["Enchanted", "Alternate Art", "Alt Art"]),
 ];
 
+/// A Yu-Gi-Oh! card's printings, which are its editions.
+pub const YUGIOH_PRINTINGS: &[Synonym] = &[
+    ("unlimited", &["Unlimited", "Unlimited Edition"]),
+    ("first-edition", &["1st Edition", "First Edition", "1st"]),
+    ("limited", &["Limited", "Limited Edition"]),
+    ("duel-terminal", &["Duel Terminal"]),
+];
+
 pub const LANGUAGES: &[Synonym] = &[("english", &["English", "EN"])];
 
 /// The printings a Catalog Card Variant label proves.

@@ -245,10 +245,16 @@ pub fn money_to_cents(value: &str) -> Option<u64> {
 /// `turnaroundReceiptEntryFact` for a stock event.
 fn receipt_entry(row: &Fact, data: &Map<String, Value>) -> Result<Option<Statement>, Refusal> {
     // A corrected card was bought once, and the item it was before has that
-    // receipt. Only a missing key is `undefined`.
-    if data.contains_key("correctedFromItemId") {
-        return Ok(None);
-    }
+    // purchase. Its own receipt continues it, where it names the entry it
+    // goes on from. Only a missing key is `undefined`.
+    let continued = match (
+        data.contains_key("correctedFromItemId"),
+        data.get("correctedFromReceipt"),
+    ) {
+        (true, None) => return Ok(None),
+        (true, Some(from)) => Some(from),
+        (false, _) => None,
+    };
     let receipt = match data.get("receipt") {
         None => return Ok(None),
         // `receipt.quantity` on null throws a TypeError.
@@ -269,16 +275,26 @@ fn receipt_entry(row: &Fact, data: &Map<String, Value>) -> Result<Option<Stateme
     if not_positive {
         return Ok(None);
     }
-    // `acquisitionOccurrence?.kind === "occurred"`
+    let (receipt_id, corrects) = match continued {
+        None => (Some(row.id.clone()), None),
+        // `from.receiptId` on null throws a TypeError.
+        Some(Value::Null) => return Err(Refusal::Throws("correctedFromReceipt")),
+        Some(from) => (
+            bind(member(from, "receiptId"), "receiptId")?,
+            bind(member(from, "entryId"), "entryId")?,
+        ),
+    };
+    // `!corrected && acquisitionOccurrence?.kind === "occurred"`
     let occurred = data
         .get("acquisitionOccurrence")
+        .filter(|_| continued.is_none())
         .filter(|o| member(o, "kind") == Some(&Value::String("occurred".into())));
     Ok(Some(Statement {
         sql: RECEIPT_ENTRY,
         values: vec![
             Some(row.id.clone()),
-            Some(row.id.clone()),
-            None,
+            receipt_id,
+            corrects,
             bind(data.get("itemId"), "itemId")?,
             bind(quantity, "quantity")?,
             bind(member(receipt, "status"), "status")?,
