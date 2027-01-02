@@ -2097,7 +2097,7 @@ jobs:
           {
             echo "Marketplace reads since the money smoke began: $(grep -c . <<< "$native" || true) routes answered by the native host. Answered by the TypeScript API:"
             echo
-            sed 's/^/- /' <<< "${typescript:-none}"
+            while IFS= read -r route; do echo "- $route"; done <<< "${typescript:-none}"
             echo
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
