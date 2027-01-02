@@ -1081,10 +1081,11 @@ it.skipIf(!config)(
           [
             7,
             async () => {
-              await native.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
-              let step = "";
-              for (let i = 0; i < 40 && step !== "completed"; i++) step = await probe({ step: "recover" });
-              expect(step).toBe("completed");
+              for (const [db, c] of [
+                [inc, otherControl],
+                [native, control],
+              ] as const)
+                await leased(c, "detail-rebuild", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
             },
           ],
         ] as const) {
