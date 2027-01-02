@@ -41,12 +41,6 @@ describe("wake status contracts", () => {
           expiredReadinessCount: 1,
           latestReadyRecordedAt: "2026-06-11T11:59:45.000Z",
           latestReadyAgeMs: 15000,
-          pendingWaiterCount: 2,
-          expiredPendingWaiterCount: 1,
-          satisfiedWaiterCount: 9,
-          oldestPendingWaiterAt: "2026-06-11T11:57:00.000Z",
-          oldestPendingWaiterAgeMs: 180000,
-          pendingWaiterOrigins: [{ origin: "api-wait", waiterCount: 2 }],
         },
       },
       relay: {
@@ -195,7 +189,7 @@ describe("wake status contracts", () => {
     expect(snapshot.migration.summary.projectionCount).toBe(0);
   });
 
-  it("builds wake attention items for failed intents, stale claims, and expired signals", () => {
+  it("builds wake attention items for failed intents, stale claims, and expired intents", () => {
     const snapshot = normalizeWakeStatusSnapshot({
       wakeStore: {
         available: true,
@@ -206,7 +200,7 @@ describe("wake status contracts", () => {
           expiredCount: 5,
           staleClaimCount: 1,
         },
-        checkpointSignals: { expiredPendingWaiterCount: 3 },
+        checkpointSignals: {},
       },
       relay: {
         available: true,
@@ -221,7 +215,6 @@ describe("wake status contracts", () => {
     expect(ids).toContain("wake-failed-intents");
     expect(ids).toContain("wake-stale-claims");
     expect(ids).toContain("wake-expired-intents");
-    expect(ids).toContain("wake-expired-waiters");
     expect(ids).toContain("wake-relay-lease-expired");
     expect(items.every((item) => item.targetTab === "wake")).toBe(true);
   });
@@ -260,7 +253,7 @@ describe("wake status contracts", () => {
             staleClaimCount: state === "disabled" ? 0 : 1,
             expiredCount: 0,
           },
-          checkpointSignals: { expiredPendingWaiterCount: state === "disabled" ? 0 : 1 },
+          checkpointSignals: {},
         },
         relay: { available: false },
         schedulers: { available: false },
@@ -270,7 +263,7 @@ describe("wake status contracts", () => {
       const snapshot = normalizeWakeStatusSnapshot(body);
 
       expect(deriveWakeAttentionItems(body)).toEqual(buildWakeAttentionItems(snapshot));
-      expect(deriveWakeAttentionItems(body)).toHaveLength(state === "enabled" ? 3 : 0);
+      expect(deriveWakeAttentionItems(body)).toHaveLength(state === "enabled" ? 2 : 0);
     },
   );
 });

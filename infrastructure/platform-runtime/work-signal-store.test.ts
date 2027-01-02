@@ -573,7 +573,7 @@ describe("work signal store", () => {
       checkpointKey: "checkout.checkout-session-projection:catalog",
     };
 
-    // ADR 0010 / #1235: wake intents, readiness rows, and waiter rows are a
+    // ADR 0010 / #1235: wake intents and readiness rows are a
     // privacy boundary for every origin, not just relay-guarded metadata.
     await expect(
       store.enqueueProjectionWakeIntent({
@@ -771,7 +771,7 @@ describe("work signal store", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("records checkpoint readiness and satisfies matching waiters atomically", async () => {
+  it("records checkpoint readiness and its notification atomically", async () => {
     const calls: Array<{ sql: string; values: readonly unknown[] }> = [];
     const store = createPostgresWorkSignalStore(
       {
@@ -809,9 +809,9 @@ describe("work signal store", () => {
       }),
     ).resolves.toMatchObject({ checkpointKey: "checkout.checkout-session-projection:catalog", readyPosition: 42n });
 
-    expect(calls[2].sql).toContain("SELECT pg_notify($1, $2)");
-    expect(calls[2].values[0]).toBe("platform_projection_checkpoint_readiness");
-    expect(JSON.parse(String(calls[2].values[1]))).toMatchObject({
+    expect(calls[1].sql).toContain("SELECT pg_notify($1, $2)");
+    expect(calls[1].values[0]).toBe("platform_projection_checkpoint_readiness");
+    expect(JSON.parse(String(calls[1].values[1]))).toMatchObject({
       kind: "projection.checkpoint-ready",
       payload: {
         checkpointKey: "checkout.checkout-session-projection:catalog",
@@ -824,7 +824,7 @@ describe("work signal store", () => {
     });
   });
 
-  it("never late-satisfies expired waiters and never prunes live ones", async () => {
+  it("never names the table of checkpoint waiters, which a later release drops", async () => {
     const calls: Array<{ sql: string; values: readonly unknown[] }> = [];
     const store = createPostgresWorkSignalStore(
       {
@@ -833,7 +833,7 @@ describe("work signal store", () => {
           if (sql.includes("INSERT INTO platform_projection_checkpoint_readiness")) {
             return { rows: [checkpointReadinessRow()], rowCount: 1 };
           }
-          return { rows: [], rowCount: 0 };
+          return { rows: sql.includes("readiness_count") ? [{}] : [], rowCount: 0 };
         },
       },
       { now: () => NOW },
@@ -847,23 +847,9 @@ describe("work signal store", () => {
       readyPosition: 42,
     });
     await store.cleanupExpiredWorkSignals({ before: NOW, limit: 10 });
+    await store.summarizeCheckpointSignals();
 
-    // Readiness recording must not resurrect waiters that already expired
-    // (their callers have already timed out fail-closed) or re-satisfy
-    // already-satisfied waiters.
-    const satisfyOnReadiness = calls.find(
-      (call) =>
-        call.sql.includes("UPDATE platform_projection_checkpoint_waiters") &&
-        call.sql.includes("required_position <= $3::bigint"),
-    );
-    expect(satisfyOnReadiness?.sql).toContain("expires_at > now()");
-    expect(satisfyOnReadiness?.sql).toContain("satisfied_at IS NULL");
-
-    // Cleanup may only prune waiters that expired or were already satisfied;
-    // a live unsatisfied waiter is never deleted out from under its caller.
-    const waiterPrune = calls.find((call) => call.sql.includes("DELETE FROM platform_projection_checkpoint_waiters"));
-    expect(waiterPrune?.sql).toContain("expires_at <= $1::timestamptz");
-    expect(waiterPrune?.sql).toContain("satisfied_at <= $1::timestamptz");
+    expect(calls.filter((call) => call.sql.includes("waiter"))).toEqual([]);
   });
 
   it("exposes bounded cleanup and queue summary queries", async () => {
@@ -909,7 +895,6 @@ describe("work signal store", () => {
       expiredWakeIntents: 2,
       prunedWakeIntents: 2,
       prunedCheckpointReadiness: 2,
-      prunedCheckpointWaiters: 2,
       reclaimedPinnedWakeIntents: 2,
       reclaimedOrphanTransactions: 1,
       remainingPinnedWakeIntents: 1,
@@ -938,8 +923,7 @@ describe("work signal store", () => {
     expect(calls[2].sql).toContain("AND (wake.state <> 'claimed' OR wake.claimed_until <= $1::timestamptz)");
     expect(calls[2].sql).toContain("activity.backend_xid = wake.xmax");
     expect(calls[2].sql).not.toContain("FOR UPDATE");
-    expect(calls[5].sql).toContain("satisfied_at <= $1::timestamptz");
-    expect(calls[6].sql).toContain("stale_claim_count");
+    expect(calls[5].sql).toContain("stale_claim_count");
   });
 
   it("summarizes wake intents grouped by lane, origin, and state with structural fields only", async () => {
@@ -1014,7 +998,7 @@ describe("work signal store", () => {
     expect(calls[0].sql).not.toContain("last_error");
   });
 
-  it("summarizes checkpoint readiness and waiter health without exposing row payloads", async () => {
+  it("summarizes checkpoint readiness without exposing row payloads", async () => {
     const calls: Array<{ sql: string; values: readonly unknown[] }> = [];
     const store = createPostgresWorkSignalStore({
       query: async (sql: string, values: readonly unknown[] = []) => {
@@ -1031,23 +1015,6 @@ describe("work signal store", () => {
             rowCount: 1,
           };
         }
-        if (sql.includes("pending_waiter_count")) {
-          return {
-            rows: [
-              {
-                pending_waiter_count: "2",
-                expired_pending_waiter_count: "1",
-                satisfied_waiter_count: "7",
-                oldest_pending_waiter_at: "2026-06-10T11:57:00.000Z",
-              },
-            ],
-            rowCount: 1,
-          };
-        }
-        return {
-          rows: [{ origin: "api-wait", waiter_count: "2" }],
-          rowCount: 1,
-        };
       },
     });
 
@@ -1055,16 +1022,9 @@ describe("work signal store", () => {
       readinessCount: 5,
       expiredReadinessCount: 1,
       latestReadyRecordedAt: new Date("2026-06-10T11:59:45.000Z"),
-      pendingWaiterCount: 2,
-      expiredPendingWaiterCount: 1,
-      satisfiedWaiterCount: 7,
-      oldestPendingWaiterAt: new Date("2026-06-10T11:57:00.000Z"),
-      pendingWaiterOrigins: [{ origin: "api-wait", waiterCount: 2 }],
     });
 
     expect(calls.map((call) => call.sql).join("\n")).not.toContain("metadata");
-    expect(calls[2].sql).toContain("WHERE satisfied_at IS NULL");
-    expect(calls[2].sql).toContain("GROUP BY origin");
   });
 });
 
