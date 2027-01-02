@@ -436,6 +436,9 @@ export async function behind(bench: Bench) {
     onChannel(last!),
     toMillisecond(0),
   ]);
+  // Statistics that the server took by itself while the rows above were still coming tell it of a few. It then compares
+  // every change with every lane, some seconds for each of the ten looks.
+  await everywhere(bench, `ANALYZE ${operations}, channel_outbound_lanes, channels_channel_listing_links`, []);
   await comes(bench, "a lower quantity behind many", of, { ...all, history: "granted" }, "update 1@99");
   await alike(bench, "after many that waited");
   for (const table of [operations, "channel_outbound_lanes", "channels_channel_listing_links"])

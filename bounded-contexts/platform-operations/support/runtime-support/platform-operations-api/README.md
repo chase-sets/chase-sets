@@ -82,7 +82,7 @@ account's payouts and knows which accounts are the operator's own. `flows.rs` ho
 
 `policy_console.rs` answers `GET /api/platform/policy-console`, `/{policyKey}` and
 `/{policyKey}/documents/{documentId}`, for `platform-policy.view`, and `POST /{policyKey}/revisions`, for
-`platform-policy.manage`. They read the policies of ten contexts, so the host has a name of its own for them,
+`platform-policy.manage`. They read the policies of eleven contexts, so the host has a name of its own for them,
 `policy-console`, and answers them only where that is named, as in staging and
 previews.
 
@@ -94,16 +94,16 @@ previews.
 3. All three wait for what Platform Operations projects, not for what the other contexts do.
 4. Its login needs `SELECT` on `platform_policy_documents` and `platform_policy_document_history` in the databases of
    Platform Operations, Payments, Identity, Settlement, Commercial Terms, Marketplace, Pricing, Public Presence,
-   Discovery and Ordering, and what a wait for Platform Operations reads. To set a policy it also needs, in the
+   Discovery, Ordering and Channels, and what a wait for Platform Operations reads. To set a policy it also needs, in the
    databases of Platform Operations, Payments, Identity, Settlement, Commercial Terms, Marketplace, Public Presence,
-   Discovery, Pricing and Ordering, `SELECT` and `INSERT` on `event_store_events`, `SELECT`, `INSERT` and
+   Discovery, Pricing, Ordering and Channels, `SELECT` and `INSERT` on `event_store_events`, `SELECT`, `INSERT` and
    `UPDATE` on `event_store_streams`, and `USAGE` on `event_store_events_global_position_seq`.
 
 Setting a policy:
 
-1. This host sets the policies whose values it can judge: those that the crates of ten contexts export as
+1. This host sets the policies whose values it can judge: those that the crates of eleven contexts export as
    `POLICIES`. Each judges a value by its context's own rules, those of Platform Operations in `policies.rs`,
-   `remedy_policy.rs` and `policy_values.rs`. `policy_console.rs` of the host lists the ten. The TypeScript API
+   `remedy_policy.rs` and `policy_values.rs`. `policy_console.rs` of the host lists the eleven. The TypeScript API
    sets every other policy, and is sent the request before its body is read.
 2. What is from now on changes the document in force, or makes one. What is from later on is a new document, and the
    one in force ends where it begins, in one append. While the value in force cannot be read, nothing can be set for

@@ -115,6 +115,7 @@ TCGdex records some printings wrongly for whole sets. The corrections, in `card-
 
 - Early sets that never had reverse foils: a reverse mark is dropped, and unless the card is a holo it stays as its ordinary printing.
 - EX Team Rocket Returns to EX Power Keepers (`ex7` to `ex16`): every reverse foil carries the set's logo, also where TCGdex lists it as a stamped ordinary version or says nothing of the logo. In `ex11` to `ex16` TCGdex can leave the reverse foil unmarked, and then the version stamped with the logo is it.
+- English cards of Base Set (`base1`) with 1999-2000 in the copyright line are its last print, a variant of its own. TCGdex details the same line for cards of Fossil (`base3`), where it is no print of its own: those cards share their products with the Unlimited ones.
 - Legendary Collection (`lc`): every reverse foil has the firework pattern, which TCGdex's API does not name.
 - Two Quick Ball cards of Sword & Shield (`swsh1`): TCGdex names a Quick Ball pattern, which is the card's own artwork and no parallel, so their reverse foil stays a plain one.
 - English cards of the Trainer Galleries (`swsh9tg` to `swsh12tg`) and the Galarian Gallery (`swsh12.5gg`) get their gallery's rarity by number, such as `Galarian Gallery Secret Rare`. TCGdex has the main set's words for them.

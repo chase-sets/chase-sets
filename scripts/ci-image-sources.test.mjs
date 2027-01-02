@@ -1252,11 +1252,8 @@ describe("required-CI image guard", () => {
     // The release rebuilds the stage named runtime each time, so the system files must come from it.
     expect(stages.get("runtime")).toMatchObject({ base: pinned.node, body: expect.stringContaining("apt-get update") });
     // Nothing else of the Node image is shipped.
-    expect(stages.get("minimal")).toMatchObject({
-      base: "scratch",
-      body: expect.stringMatching(/^COPY --link --from=runtime \/out\/ \/\nUSER 1000:1000\n/),
-    });
-    expect(stages.get("minimal").body.match(/^(?:COPY|ADD|RUN) /gm)).toHaveLength(1);
+    expect(stages.get("minimal")).toMatchObject({ base: "scratch", body: expect.stringMatching(/^USER 1000:1000\n/) });
+    expect(stages.get("minimal").body).not.toMatch(/^(?:COPY|ADD|RUN) /m);
     for (const app of ["admin", "marketplace", "public"]) {
       const binary = `corten-pilot-${app}`;
       const build = stages.get(`build-${app}`);
@@ -1265,9 +1262,10 @@ describe("required-CI image guard", () => {
         expect(build.body).toContain(`COPY --from=exported /app/deployables/corten-pilot/${crate}/ ${crate}/`);
       }
       expect(build.body).toContain(`cargo build --release --locked -p ${binary}`);
+      // The app's layer comes first and is the only linked one; otherwise later releases stop finding it.
       expect(stages.get(app)).toEqual({
         base: "minimal",
-        body: `COPY --link --from=build-${app} /app/deployables/corten-pilot/target/release/${binary} /usr/local/bin/${binary}\nCMD ["/usr/local/bin/${binary}"]`,
+        body: `COPY --link --from=build-${app} /app/deployables/corten-pilot/target/release/${binary} /usr/local/bin/${binary}\nCOPY --from=runtime /out/ /\nCMD ["/usr/local/bin/${binary}"]`,
       });
     }
     expect(readRepoFile(".dockerignore")).toContain("\ndeployables/corten-pilot\n");
