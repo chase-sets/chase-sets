@@ -1380,8 +1380,8 @@ it.skipIf(!config)(
         for (const [card, given] of Object.entries<Stocks>({
           product: { epid: "2001" },
           sku: {},
-          exact: {},
-          dearer: { epid: "2002", there: "17.50" },
+          exact: { price: "9.00", there: "15.00" },
+          dearer: { epid: "2002", price: "17.50" },
           fewer: { epid: "2003", total: 3 },
           twin: { epid: "2004" },
           slab: { slab: "81234567" },
