@@ -7,7 +7,7 @@ import { jobs } from "./catalog-overview";
 import { page, surfaces } from "./catalog-workbench";
 import { sides, type Side } from "./databases";
 
-const noKey = { SCRYDEX_API_KEY: "", SCRYDEX_TEAM_ID: "", NATIVE_SCRYDEX_CREDENTIALS: "missing" } as const;
+export const noKey = { SCRYDEX_API_KEY: "", SCRYDEX_TEAM_ID: "", NATIVE_SCRYDEX_CREDENTIALS: "missing" } as const;
 const plane = "/source-observations/integration-control-plane";
 const daily = "/catalog/integrations";
 const counting = "/scope-sync-batches/counts";
