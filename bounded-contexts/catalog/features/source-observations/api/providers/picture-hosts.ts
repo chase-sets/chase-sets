@@ -7,8 +7,9 @@ const PICTURE_HOSTS: ReadonlyMap<string, readonly string[]> = new Map([
   ["lorcast", ["cards.lorcast.io"]],
   ["scrydex", ["images.scrydex.com", "cdn.scrydex.com"]],
   ["scryfall", ["cards.scryfall.io"]],
-  // The second has the pictures listed in `tcgdex/pokemon-tcg-data-pictures.json`, which TCGdex lacks.
-  ["tcgdex", ["assets.tcgdex.net", "images.pokemontcg.io"]],
+  // The others have what TCGdex lacks: the pictures listed in `tcgdex/pokemon-tcg-data-pictures.json`, and those of
+  // single prints listed in `tcgdex/scrydex-print-pictures.json`.
+  ["tcgdex", ["assets.tcgdex.net", "images.pokemontcg.io", "images.scrydex.com"]],
   ["ygojson", ["ms.yugipedia.com"]],
   // The second has the scans listed in `ygoprodeck/ygojson-pictures.json`, of cards with several artworks.
   ["ygoprodeck", ["images.ygoprodeck.com", "ms.yugipedia.com"]],
@@ -59,12 +60,16 @@ function isPictureUrlOn(hosts: readonly string[] | undefined, providerKey: strin
   );
 }
 
+/** Scrydex asks that its pictures are kept and not shown from its own hosts, so no page is given their address. */
+const UNSHOWN_HOSTS: readonly string[] = PICTURE_HOSTS.get("scrydex") ?? [];
+
 /** The record's first picture on a known host. A page shows only this one, so no browser is sent anywhere else. */
 export function knownPictureUrl(record: Readonly<{ provider_key: string; normalized: unknown }>): string | null {
   // A stored record can lack the list, or hold something else in its place.
   const urls: unknown = (record.normalized as Readonly<{ imageUrls?: unknown }> | null)?.imageUrls;
   if (!Array.isArray(urls)) return null;
-  return urls.find((url) => typeof url === "string" && isKnownPictureUrl(record.provider_key, url)) ?? null;
+  const shown = urls.find((url) => typeof url === "string" && isKnownPictureUrl(record.provider_key, url));
+  return shown && !UNSHOWN_HOSTS.includes(new URL(shown).hostname) ? shown : null;
 }
 
 /** Asks for a picture and follows its redirects itself, so that each address is checked before it is asked. */
