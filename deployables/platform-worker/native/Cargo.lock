@@ -3581,6 +3581,7 @@ dependencies = [
  "chase-sets-support-request-page-runner",
  "chase-sets-support-return-label-runner",
  "chase-sets-support-shipment-source-runner",
+ "chase-sets-worker-front",
  "chase-sets-worker-settings",
  "getrandom 0.4.4",
  "libc",
@@ -4400,6 +4401,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-worker-front"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-platform-runtime",
+ "chase-sets-projection-runner",
+ "chase-sets-projection-schedule",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "chase-sets-worker-settings"
 version = "0.1.0"
 
@@ -4823,6 +4840,7 @@ dependencies = [
  "http",
  "http-body",
  "httparse",
+ "httpdate",
  "itoa",
  "pin-project-lite",
  "smallvec",

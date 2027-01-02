@@ -294,6 +294,8 @@ export async function relayed(bench: Bench) {
   await bench.restart();
 }
 
+/** The database copies a file's rows with their numbers as they are written. Both runtimes read the same of them. */
+const read = (row: string) => JSON.stringify(JSON.parse(row));
 const ofJob = "(SELECT created_at FROM inventory_import_batch_jobs job WHERE job.job_id = row.job_id)";
 const ofInput = "(SELECT created_at FROM inventory_import_batch_job_inputs input WHERE input.input_id = row.input_id)";
 
@@ -351,6 +353,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
       table,
       on,
       `SELECT (to_jsonb(row) - '${minted}')::text AS row FROM ${table} row ORDER BY ${key}`,
+      table === "inventory_import_commit_inputs" ? read : undefined,
     );
     compare.note(`${table} at all`, rows > 0 ? null : "none");
   }

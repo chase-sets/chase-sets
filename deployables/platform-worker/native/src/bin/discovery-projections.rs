@@ -58,6 +58,8 @@ use tokio::{
     time::{Instant, timeout},
 };
 
+#[path = "../projections/care.rs"]
+mod care;
 #[path = "../projections/check.rs"]
 mod check;
 #[path = "../projections/config.rs"]
@@ -66,23 +68,37 @@ mod config;
 mod console;
 #[path = "../projections/guard.rs"]
 mod guard;
+#[path = "../projections/heard.rs"]
+mod heard;
 #[path = "../projections/idle.rs"]
 mod idle;
 #[path = "../projections/job_schedule.rs"]
 mod job_schedule;
+#[path = "../projections/known.rs"]
+mod known;
+#[path = "../projections/leased.rs"]
+mod leased;
 #[path = "../projections/operator.rs"]
 mod operator;
 #[path = "../projections/operator_runs.rs"]
 mod operator_runs;
+#[path = "../projections/passes.rs"]
+mod passes;
 #[cfg(windows)]
 #[path = "../projections/pipe.rs"]
 mod pipe;
+#[path = "../projections/program.rs"]
+mod program;
 #[path = "../projections/reach.rs"]
 mod reach;
+#[path = "../projections/relay.rs"]
+mod relay;
 #[path = "../projections/schedule.rs"]
 mod schedule;
 #[path = "../projections/telemetry.rs"]
 mod telemetry;
+#[path = "../projections/turns.rs"]
+mod turns;
 #[path = "../projections/worker.rs"]
 mod worker;
 use chase_sets_platform_worker::{catalog_imports, jobs, shared};
@@ -1397,10 +1413,29 @@ impl Termination {
     }
 }
 
-/// `stage` says what it is at, for the line it ends with.
-async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
+/// Runs until it ends by itself, and is told when the process is asked to end.
+async fn until_asked(
+    run: impl AsyncFnOnce(watch::Receiver<bool>) -> Result<(), ()>,
+) -> Result<(), ()> {
     let mut term = Termination::new()?;
-    let mut config = config::Config::load(|name| std::env::var(name).ok()).ok_or(())?;
+    let (stop, stopping) = watch::channel(false);
+    let mut running = std::pin::pin!(run(stopping));
+    tokio::select! {
+        done = &mut running => return done,
+        () = term.recv() => {}
+    }
+    stop.send_replace(true);
+    running.await
+}
+
+/// `stage` says what it is at, for the line it ends with. `asked`: to drain and end. `program`: the
+/// worker without Node, where no other process asks for anything.
+async fn host(
+    stage: &Cell<&'static str>,
+    mut config: config::Config,
+    asked: watch::Receiver<bool>,
+    program: Option<&program::Program>,
+) -> Result<(), ()> {
     let stripe = config.stripe.take();
     let easypost = config.easypost.take();
     let voyage = config.voyage.take();
@@ -1546,42 +1581,55 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
     let mut hosted = vec![Hosted::new(
         "category",
         path,
-        ["category.run", "category.recover"],
+        [
+            "category.run",
+            "category.recover",
+            "category.rebuild",
+            "category.retry",
+        ],
         attested.clone(),
         &[&chase_sets_discovery_category_runner::REPLAY],
         [],
     )];
     hosted.extend(search_host.iter().map(|host| {
         let replay = &chase_sets_discovery_search_runner::REPLAY;
-        let verbs = ["search.run", "search.recover"];
+        let verbs = [
+            "search.run",
+            "search.recover",
+            "search.rebuild",
+            "search.retry",
+        ];
         let attested = host.attested.clone();
         Hosted::new("search", host.path, verbs, attested, &[replay], [])
     }));
     hosted.extend(picker_host.iter().map(|host| {
-        let verbs = ["picker.run", "picker.recover"];
+        let verbs = [
+            "picker.run",
+            "picker.recover",
+            "picker.rebuild",
+            "picker.retry",
+        ];
         let attested = host.attested.clone();
         Hosted::new("picker", host.path, verbs, attested, &[&picker::REPLAY], [])
     }));
     hosted.extend(shared_hosts.iter().map(|host| {
-        let [run, recover, ..] = host.group.verbs;
         let attested = host.attested.clone();
         Hosted::new(
             host.group.name,
             host.path,
-            [run, recover],
+            host.group.verbs,
             attested,
             &[host.group.replay],
             host.group.further(),
         )
     }));
     hosted.extend(multi_hosts.iter().map(|host| {
-        let [run, recover, ..] = host.group.verbs;
         let attested = host.attested.clone();
         let replays: Vec<_> = host.group.members.iter().map(|m| m.replay).collect();
         Hosted::new(
             host.group.name,
             host.path,
-            [run, recover],
+            host.group.verbs,
             attested,
             &replays,
             host.group.reads.iter().copied(),
@@ -1680,7 +1728,7 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
     };
     tokio::select! {
         biased;
-        _ = term.recv() => return Ok(()),
+        () = wait_stop(asked.clone()) => return Ok(()),
         result = verified => result?,
     }
     stage.set("settings");
@@ -2030,6 +2078,11 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
                     Ok(())
                 })
             }));
+            if let Some(program) = program {
+                services.push(Box::new(move |_, stop| {
+                    Box::pin(async move { program.work(scheduler, config, &stop).await })
+                }));
+            }
         }
         Some(services)
     })();
@@ -2043,7 +2096,7 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
     let served = serve_all(
         stop,
         async {
-            let _ = term.recv().await;
+            wait_stop(asked).await;
             // Before the passes under way end, so that a lane among them gives
             // its claim back with the attempt refunded.
             lane::worker_stopping();
@@ -2066,12 +2119,14 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
     served.into_iter().fold(remove_all(), Result::and)
 }
 
-/// `--check` says what keeps the worker with this environment from running without Node.
+/// `--check` says what keeps the worker with this environment from running without Node, and `--worker`
+/// is that worker. Without either it is the host beside the TypeScript worker, which starts it.
 fn main() -> ExitCode {
     let given: Vec<_> = std::env::args_os().skip(1).collect();
     match given.as_slice() {
         [] => hosting(),
         [one] if one == "--check" => checking(),
+        [one] if one == "--worker" => working(),
         _ => ExitCode::FAILURE,
     }
 }
@@ -2096,15 +2151,57 @@ fn checking() -> ExitCode {
 
 fn hosting() -> ExitCode {
     // Its exporters keep blocking clients, which start and end outside of the runtime.
-    let _exporting = telemetry::start(BUILD);
+    let _exporting = telemetry::start(BUILD, false);
+    let stage = Cell::new("configuration");
+    let done = ending(async |asked| {
+        let config = config::Config::load(|name| std::env::var(name).ok()).ok_or(())?;
+        host(&stage, config, asked, None).await
+    });
+    ended(done, &stage)
+}
+
+fn working() -> ExitCode {
+    let exporting = Cell::new(Some(telemetry::start(BUILD, true)));
+    let stage = Cell::new("configuration");
+    let again = Cell::new(None);
+    let done = ending(async |asked| {
+        let sockets = program::Sockets::new().map_err(drop)?;
+        let env = |name: &str| std::env::var(name).ok();
+        let has_file = |path: &str| Path::new(path).is_file();
+        let directory = sockets.path().to_str().ok_or(())?;
+        let program = program::Program::read(&env, directory, &has_file);
+        let program = program.map_err(|lines| telemetry::missing(&lines))?;
+        let hosting = async |config, asked| host(&stage, config, asked, Some(&program)).await;
+        let done = program.run(asked.clone(), hosting).await;
+        // What it had to tell is sent before another program takes its place.
+        let last = async || {
+            telemetry::ended(done, stage.get());
+            telemetry::sent(exporting.take()).await;
+        };
+        match program.again(&asked, last).await {
+            None if program.is_due() => Ok(()),
+            next => {
+                again.set(next);
+                done
+            }
+        }
+    });
+    match again.take() {
+        Some(again) => again.begin(),
+        None => ended(done, &stage),
+    }
+}
+
+/// Runs the process until it ends or is asked to.
+fn ending(run: impl AsyncFnOnce(watch::Receiver<bool>) -> Result<(), ()>) -> Result<(), ()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build();
-    let stage = Cell::new("configuration");
-    let done = match runtime {
-        Ok(runtime) => runtime.block_on(host(&stage)),
-        Err(_) => Err(()),
-    };
+    runtime.map_err(drop)?.block_on(until_asked(run))
+}
+
+/// Says how it ended.
+fn ended(done: Result<(), ()>, stage: &Cell<&'static str>) -> ExitCode {
     telemetry::ended(done, stage.get());
     match done {
         Ok(()) => ExitCode::SUCCESS,

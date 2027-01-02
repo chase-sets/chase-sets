@@ -406,17 +406,6 @@
     },
     {
       "file": "bounded-contexts/identity/api.ts",
-      "symbol": "buildIdentityApi",
-      "sink": "services.apiKeys.commandHandler",
-      "ordinal": 1,
-      "keys": [],
-      "disposition": "excluded",
-      "sourceSymbol": "bounded-contexts/identity/api.ts::buildIdentityApi",
-      "foldTest": "bounded-contexts/identity/features/accounts/api/owner-epochs.test.ts::excludes non-owner streams including AccountCapabilityAssignment without consuming them",
-      "reason": "Writes another stream family, not an Account/User/Membership consumed field. AccountCapabilityAssignment grants no listing permission."
-    },
-    {
-      "file": "bounded-contexts/identity/api.ts",
       "symbol": "createGuestAccountForAuth",
       "sink": "services.accounts.commandHandler",
       "ordinal": 1,

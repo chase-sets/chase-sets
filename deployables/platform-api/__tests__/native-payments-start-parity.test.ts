@@ -24,6 +24,7 @@ describeParity(
     "what is left to the other host": async () => (await races()).handedBack,
     // From here on the native side is asked for more than the other.
     "steps that are cut short": async () => (await races()).interruptions,
+    "payments there is no room for": async () => (await races()).roomless,
     "many at once": async () => (await races()).races,
     "how often one may ask": async () => (await races()).limited,
   },

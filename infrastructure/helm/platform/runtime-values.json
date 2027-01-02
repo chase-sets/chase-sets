@@ -5,6 +5,8 @@
       "enabled": true,
       "kind": "service",
       "replicas": 1,
+      "terminationGracePeriodSeconds": 45,
+      "preStopSleepSeconds": 5,
       "image": "",
       "command": "exec /usr/local/bin/corten-pilot-admin",
       "env": [
@@ -35,6 +37,8 @@
       "enabled": true,
       "kind": "service",
       "replicas": 1,
+      "terminationGracePeriodSeconds": 45,
+      "preStopSleepSeconds": 5,
       "image": "",
       "command": "exec /usr/local/bin/corten-pilot-marketplace",
       "env": [
@@ -80,6 +84,8 @@
       "enabled": true,
       "kind": "service",
       "replicas": 1,
+      "terminationGracePeriodSeconds": 45,
+      "preStopSleepSeconds": 5,
       "image": "",
       "command": "exec /usr/local/bin/corten-pilot-public",
       "env": [
@@ -163,6 +169,8 @@
       "enabled": true,
       "kind": "service",
       "replicas": 1,
+      "terminationGracePeriodSeconds": 45,
+      "preStopSleepSeconds": 5,
       "image": "",
       "command": "exec /usr/local/bin/corten-pilot-admin",
       "env": [
@@ -193,6 +201,8 @@
       "enabled": true,
       "kind": "service",
       "replicas": 1,
+      "terminationGracePeriodSeconds": 45,
+      "preStopSleepSeconds": 5,
       "image": "",
       "command": "exec /usr/local/bin/corten-pilot-marketplace",
       "env": [
@@ -235,6 +245,8 @@
       "enabled": true,
       "kind": "service",
       "replicas": 1,
+      "terminationGracePeriodSeconds": 45,
+      "preStopSleepSeconds": 5,
       "image": "",
       "command": "exec /usr/local/bin/corten-pilot-public",
       "env": [
@@ -303,7 +315,8 @@
     {
       "name": "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
       "secret": true,
-      "secretKey": "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256"
+      "secretKey": "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
+      "optional": true
     }
   ],
   "productionEbayEnv": [

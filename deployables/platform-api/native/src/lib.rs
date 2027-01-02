@@ -24,6 +24,7 @@ pub mod release_start;
 pub mod schema_apply;
 pub mod schema_look;
 pub mod seed;
+pub mod session_capability;
 pub mod streams;
 pub mod wakes;
 pub mod workers_stopped;
@@ -32,7 +33,7 @@ use chase_sets_api_mounts::Context;
 use chase_sets_platform_control_api::health;
 use corten::{App, Routes};
 use native::Native;
-use observe::Observed;
+use observe::{Handovers, Observed};
 use relay::Relay;
 use std::{io, time::Duration};
 use streams::Streams;
@@ -121,6 +122,12 @@ fn built(config: config::Config, native: Native) -> (App, Option<Streams>) {
             "A route of an enabled context stays with the TypeScript API."
         );
     }
+    if config.is_alone {
+        tracing::warn!(
+            r#type = "platform-api.native.alone",
+            "The TypeScript API is asked nothing. What only it answers is refused."
+        );
+    }
     chase_sets_event_store::watch(observe::stored);
     if let Some(stripe) = config.stripe {
         chase_sets_stripe::keep(stripe);
@@ -158,7 +165,12 @@ fn built(config: config::Config, native: Native) -> (App, Option<Streams>) {
         })
         .layer(Observed::for_service())
         .layer(chase_sets_observability::SpansWithRemoteParent)
-        .layer(Relay::new(config.upstream, config.ownership, native));
+        .layer(Relay::new(
+            config.upstream,
+            config.ownership,
+            native,
+            Handovers::for_service(config.is_alone),
+        ));
     (app, streams)
 }
 

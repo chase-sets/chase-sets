@@ -258,6 +258,12 @@ export async function failingStock(bench: Bench) {
     },
   );
 
+  const origins = "channels_ebay_card_origins";
+  await failing("channels", { table: origins, on: `BEFORE INSERT ON ${origins}`, when: "true" }, () =>
+    became("a card whose listing cannot be noted", add([pick(last + 8)]), { [last + 8]: "nothing" }, 1),
+  );
+  await became("the same once it can be noted", finish, { [last + 8]: "added" });
+
   const ask = at(stockOf("slabs"), "owner", add([pick(last + 4)], { photos: true }));
   await atOnce(bench, "one card at once", [200], [ask, ask, ask, ask]);
   await compare.alone("the same for the TypeScript API", "typescript", ask, "front", 200);
@@ -463,6 +469,7 @@ export async function storedSlabs({ compare, databases }: Bench) {
     ["channels", "channels_ebay_stock_runs", "connection_id", ["asked_at", "read_at", "due_at"], 6],
     ["channels", "channels_ebay_listing_stock", "connection_id, listing_id", ["asked_at", "updated_at"], 42],
     ["channels", "channels_ebay_listing_photos", "connection_id, listing_id", ["asked_at", "due_at"], 9],
+    ["channels", "channels_ebay_card_origins", "account_id, item_id", ["added_at"], 12],
     ["inventory", "inventory_certificate_holders", "told::text", [], 12],
     ["inventory", "inventory_import_draft_listing_outbox", "message_id", [], 12],
   ] as const) {

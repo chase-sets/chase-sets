@@ -26,6 +26,7 @@ macro_rules! reason {
   WHEN line.state='recorded' AND line.detail='quantity-changed' THEN 'quantity-changed' END"
     };
 }
+pub(crate) use reason;
 macro_rules! line {
     () => {
         "connection_id=$1 AND account_id=$2 AND order_id=$3 AND line_item_id=$4 AND checked_at IS NULL"

@@ -48,6 +48,7 @@ mod offer_lifecycle;
 mod offer_payment;
 mod offer_policies;
 mod offers;
+mod outside;
 mod payment_changes;
 mod photos;
 mod policy_changes;
@@ -66,7 +67,7 @@ mod time_away;
 mod unlisted;
 mod unlisted_changes;
 
-pub use routes::CONTEXT;
+pub use routes::{CONTEXT, READ_BY_CHANGES};
 
 /// The policies whose values the policy console can judge here.
 pub static POLICIES: &[chase_sets_policy_documents::governed::Governed] = &[
@@ -82,7 +83,7 @@ use http::StatusCode;
 use serde_json::{Map, Value, json};
 
 /// The context, as events, databases and counters name it.
-const NAME: &str = "marketplace";
+pub const NAME: &str = "marketplace";
 /// Who says what a seller is charged.
 const TERMS: &str = "commercial-terms";
 /// Who has the accounts that Commercial Terms does not have yet.
@@ -93,6 +94,7 @@ const PRICING: &str = "pricing";
 const INVENTORY: &str = "inventory";
 /// Where the order of an accepted offer takes its place.
 const ORDERING: &str = "ordering";
+const CHANNELS: &str = "channels";
 /// Where the platform keeps which workers there are, and what each reads.
 const CONTROL: &str = "control";
 
