@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -30,7 +30,6 @@ const freshReason = "complete staging evidence window contained no staging mutat
 // What the earlier steps leave behind when everything passed.
 const passed = {
   advisory_preflight: { outcome: "success", outputs: { admission_outcome: "admitted", error: "" } },
-  scenario_seed: { outcome: "success" },
   marketplace_e2e: { outcome: "success" },
   post_window: {
     outcome: "success",
@@ -73,11 +72,6 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-function seedRecord(text) {
-  mkdirSync(join(workspace, "artifacts/staging-advisory-evidence"), { recursive: true });
-  writeFileSync(join(workspace, "artifacts/staging-advisory-evidence/scenario-seed.json"), text);
-}
-
 const read = (path) => (existsSync(path) ? readFileSync(path, "utf8") : "");
 
 function summarize(steps = passed, { env = {}, command = [process.execPath, script, workspace], cwd } = {}) {
@@ -104,14 +98,12 @@ function summarize(steps = passed, { env = {}, command = [process.execPath, scri
   };
 }
 
-const seedOutput = (error) => `scenario_seed_error<<SCENARIO_SEED_ERROR_EOF\n${error}\nSCENARIO_SEED_ERROR_EOF\n`;
-
 describe("staging advisory summary", () => {
   it("records fresh evidence that delivery health accepts", () => {
     const { status, stderr, evidence, output, report } = summarize();
     expect(status, stderr).toBe(0);
     expect(evidence).toEqual({
-      schemaVersion: "staging-advisory-evidence/v2",
+      schemaVersion: "staging-advisory-evidence/v3",
       checkedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/u),
       ...identity,
       admission: { outcome: "admitted", error: "none captured" },
@@ -124,21 +116,18 @@ describe("staging advisory summary", () => {
         windowCensus: census,
       },
       postWindow: { outcome: "success", error: "none captured" },
-      scenarioSeed: { outcome: "success" },
       marketplaceE2e: { outcome: "success" },
       failedPhases: [],
     });
     expect(validateStagingAdvisorySummary(evidence)).toEqual([]);
-    expect(output).toBe(seedOutput(""));
+    expect(output).toBe("");
     expect(report).toBe(`## Staging advisory evidence
 
 | Evidence | Outcome | Promotion impact |
 | --- | --- | --- |
-| Scenario seed | success | Advisory |
 | Marketplace deployed E2E | success | Advisory |
 
 Admission: admitted — none captured
-Scenario seed bootstrap error: none captured
 Post-window freshness: fresh — ${freshReason}
 Observed release: ${identity.releaseCommit}@${identity.platformImageDigest}
 Published at (UTC): ${census.publicationAt}
@@ -189,7 +178,6 @@ Failures remain visible here and through the deduplicated advisory incident; the
           observed_platform_image_digest: `sha256:${"d".repeat(64)}`,
         },
       },
-      scenario_seed: skipped,
       marketplace_e2e: skipped,
       post_window: skipped,
     });
@@ -204,7 +192,7 @@ Failures remain visible here and through the deduplicated advisory incident; the
         windowCensus: {},
       },
       postWindow: { outcome: "skipped", error: "none captured" },
-      failedPhases: ["advisory-preflight", "scenario-seed", "marketplace-e2e"],
+      failedPhases: ["advisory-preflight", "marketplace-e2e"],
     });
     expect(validateStagingAdvisorySummary(evidence)).toEqual([]);
     expect(report).toContain("Admission: refused — staging is busy\n");
@@ -233,27 +221,6 @@ Failures remain visible here and through the deduplicated advisory incident; the
       failedPhases: ["marketplace-e2e"],
     });
     expect(validateStagingAdvisorySummary(evidence)).toEqual([]);
-  });
-
-  it("passes the seed's bootstrap error on, but keeps it out of the evidence record", () => {
-    const bootstrapError = 'relation "events" does not exist $(id)';
-    seedRecord(JSON.stringify({ result: "failure", bootstrapError }));
-    const { evidence, output, report } = summarize({ ...passed, scenario_seed: { outcome: "failure" } });
-    expect(output).toBe(seedOutput(bootstrapError));
-    expect(report).toContain(`Scenario seed bootstrap error: ${bootstrapError}\n`);
-    expect(JSON.stringify(evidence)).not.toContain("does not exist");
-  });
-
-  it.each([
-    ["a seed without an error", '{"result":"success"}'],
-    ["a seed whose error could not be read", '{"bootstrapError":null}'],
-    ["an empty record", ""],
-  ])("reports no seed error for %s", (_name, text) => {
-    seedRecord(text);
-    const { status, output, report } = summarize();
-    expect(status).toBe(0);
-    expect(output).toBe(seedOutput(""));
-    expect(report).toContain("Scenario seed bootstrap error: none captured\n");
   });
 
   it.each(["", "--help", "a".repeat(39), `${"a".repeat(40)}\n-e`, `${"a".repeat(40)} `])(

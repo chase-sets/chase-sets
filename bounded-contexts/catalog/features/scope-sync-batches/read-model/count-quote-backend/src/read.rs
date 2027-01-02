@@ -1,13 +1,13 @@
 use std::{collections::HashMap, future::Future};
 
 use serde_json::{
-    from_str, json,
+    from_str,
     value::{RawValue, to_raw_value},
 };
 
 use crate::{
     QuoteOwner, count_fingerprint,
-    fingerprint::{Fields, canonical_object, sha256},
+    fingerprint::{Fields, canonical_object, members_fingerprint},
     schema::{complete_evidence, instant_millis, string, valid_uuid},
     verify_owned_quote,
 };
@@ -34,20 +34,19 @@ pub const QUOTE_STATE_SQL: &str = "SELECT
 pub struct CountAccountSlot {
     pub(crate) fingerprint: String,
     pub(crate) permits_preparation: bool,
+    pub(crate) keeps_usage: bool,
 }
 
 impl CountAccountSlot {
     pub fn from_configuration(environment: &str, account_revision: &str) -> Self {
         Self {
-            fingerprint: sha256(
-                &json!({
-                    "environment": environment,
-                    "provider": "scrydex",
-                    "revision": account_revision,
-                })
-                .to_string(),
-            ),
+            fingerprint: members_fingerprint([
+                ("environment", environment),
+                ("provider", "scrydex"),
+                ("revision", account_revision),
+            ]),
             permits_preparation: environment == "staging",
+            keeps_usage: matches!(environment, "staging" | "production"),
         }
     }
 
@@ -59,6 +58,12 @@ impl CountAccountSlot {
     /// before opening a ledger session. It does not widen write authority.
     pub fn permits_preparation(&self) -> bool {
         self.permits_preparation
+    }
+
+    /// Whether what the provider says of the account is kept for this environment: in staging and
+    /// in production, and nowhere else. It permits no preparation.
+    pub fn keeps_usage(&self) -> bool {
+        self.keeps_usage
     }
 }
 

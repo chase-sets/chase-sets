@@ -79,6 +79,7 @@ import {
   PAID,
   paidFor,
 } from "./integration-jobs-native-runner-parity.test-support";
+import { gatherMergeCandidates } from "../tests/gathered-merge-candidates.test-support";
 import { setsInOneFile } from "./integration-jobs-files-parity.test-support";
 import { setsOfLorcana } from "./integration-jobs-lorcana-parity.test-support";
 import { setsOfTcgdex, type ItemEvent } from "./integration-jobs-tcgdex-parity.test-support";
@@ -761,8 +762,7 @@ it.skipIf(!config)(
         /** Makes the candidates of what other providers said. */
         const gathered = async () => {
           await project();
-          const { sourceObservations } = services.get(inc)!;
-          await sourceObservations.generateCatalogMergeCandidates({ syncRunId: "run_prior", context: others });
+          await gatherMergeCandidates(inc, others, { syncRunId: "run_prior" });
           await project();
         };
         /** The candidate that has an observation. */
@@ -2191,37 +2191,37 @@ const RECEIPTS: readonly string[] = [
   "u-base1=ran 1 1 1 0 | processed 1 | recorded 13 | asked 6",
   "u-base1-says=completed attempt 1 completed 1/1 imported 1 observed 13 requested 1 | base1 imported 13",
   "u-base1-references=16",
-  "u-xy4=ran 1 1 1 0 | processed 1 | recorded 42; source-payload-chunk-recorded 6 | asked 18",
-  "u-xy4-says=completed attempt 1 completed 1/1 imported 1 observed 29 requested 1 | xy4 imported 29",
+  "u-xy4=ran 1 1 1 0 | processed 1 | recorded 43; source-payload-chunk-recorded 6 | asked 18",
+  "u-xy4-says=completed attempt 1 completed 1/1 imported 1 observed 30 requested 1 | xy4 imported 30",
   "u-xy4-references=18",
-  "u-smp=ran 1 1 1 0 | processed 1 | recorded 44; source-payload-chunk-recorded 6 | asked 3",
+  "u-smp=ran 1 1 1 0 | processed 1 | recorded 45; source-payload-chunk-recorded 6 | asked 3",
   "u-smp-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | smp imported 2",
   "u-smp-references=20",
-  "u-swsh12.5gg=ran 1 1 1 0 | processed 1 | recorded 50; source-payload-chunk-recorded 6 | asked 6",
+  "u-swsh12.5gg=ran 1 1 1 0 | processed 1 | recorded 51; source-payload-chunk-recorded 6 | asked 6",
   "u-swsh12.5gg-says=completed attempt 1 completed 1/1 imported 1 observed 6 requested 1 | swsh12.5gg imported 6",
   "u-swsh12.5gg-references=22",
-  "u-ex7=ran 1 1 1 0 | processed 1 | recorded 54; source-payload-chunk-recorded 6 | asked 3",
+  "u-ex7=ran 1 1 1 0 | processed 1 | recorded 55; source-payload-chunk-recorded 6 | asked 3",
   "u-ex7-says=completed attempt 1 completed 1/1 imported 1 observed 4 requested 1 | ex7 imported 4",
   "u-ex7-references=24",
-  "u-swsh1=ran 1 1 1 0 | processed 1 | recorded 56; source-payload-chunk-recorded 6 | asked 2",
+  "u-swsh1=ran 1 1 1 0 | processed 1 | recorded 57; source-payload-chunk-recorded 6 | asked 2",
   "u-swsh1-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | swsh1 imported 2",
   "u-swsh1-references=26",
-  "u-lc=ran 1 1 1 0 | processed 1 | recorded 60; source-payload-chunk-recorded 6 | asked 3",
+  "u-lc=ran 1 1 1 0 | processed 1 | recorded 61; source-payload-chunk-recorded 6 | asked 3",
   "u-lc-says=completed attempt 1 completed 1/1 imported 1 observed 4 requested 1 | lc imported 4",
   "u-lc-references=28",
-  "u-me02.5=ran 1 1 1 0 | processed 1 | recorded 67; source-payload-chunk-recorded 6 | asked 3",
-  "u-me02.5-says=completed attempt 1 completed 1/1 imported 1 observed 7 requested 1 | me02.5 imported 7",
+  "u-me02.5=ran 1 1 1 0 | processed 1 | recorded 73; source-payload-chunk-recorded 6 | asked 4",
+  "u-me02.5-says=completed attempt 1 completed 1/1 imported 1 observed 12 requested 1 | me02.5 imported 12",
   "u-me02.5-references=30",
-  "u-ex13=ran 1 1 1 0 | processed 1 | recorded 71; source-payload-chunk-recorded 6 | asked 3",
+  "u-ex13=ran 1 1 1 0 | processed 1 | recorded 77; source-payload-chunk-recorded 6 | asked 3",
   "u-ex13-says=completed attempt 1 completed 1/1 imported 1 observed 4 requested 1 | ex13 imported 4",
   "u-ex13-references=32",
-  "u-again=ran 1 1 1 0 | processed 1 | recorded 71; refreshed 4; source-payload-chunk-recorded 6 | asked 3",
+  "u-again=ran 1 1 1 0 | processed 1 | recorded 77; refreshed 4; source-payload-chunk-recorded 6 | asked 3",
   "u-again-says=completed attempt 1 completed 1/1 imported 1 observed 4 requested 1 | ex13 imported 4",
   "u-again-references=32",
-  "u-shown=ran 1 1 1 0 | processed 1 | recorded 71; refreshed 8; source-payload-chunk-recorded 6 | asked 3",
+  "u-shown=ran 1 1 1 0 | processed 1 | recorded 77; refreshed 8; source-payload-chunk-recorded 6 | asked 3",
   "u-shown-says=completed attempt 1 completed 1/1 imported 1 observed 4 requested 1 | EX13 imported 4",
   "u-shown-references=32",
-  "u-changed=ran 1 1 1 0 | processed 1 | recorded 75; refreshed 8; source-payload-chunk-recorded 6 | asked 3",
+  "u-changed=ran 1 1 1 0 | processed 1 | recorded 81; refreshed 8; source-payload-chunk-recorded 6 | asked 3",
   "u-changed-says=completed attempt 1 completed 1/1 imported 1 observed 4 requested 1 | ex13 imported 4",
   "u-changed-references=32",
   "u-SV2a=ran 1 1 1 0 | processed 1 | recorded 26 | asked 11",
@@ -2429,13 +2429,13 @@ const RECEIPTS: readonly string[] = [
   "v2-turn-has-names=true",
   "v2-next=ran 1 1 1 0 | completed attempt 1 completed 1/1 imported 1 observed 60 requested 1 | recorded 60 | processed 1",
   "v2-next-names=61",
-  "w-run=ran 1 1 1 0 | processed 1 | recorded 29; source-payload-chunk-recorded 6 | asked 18",
-  "w-run-says=completed attempt 1 completed 1/1 imported 1 observed 29 requested 1 | xy4 imported 29",
+  "w-run=ran 1 1 1 0 | processed 1 | recorded 30; source-payload-chunk-recorded 6 | asked 18",
+  "w-run-says=completed attempt 1 completed 1/1 imported 1 observed 30 requested 1 | xy4 imported 30",
   "w-run-references=16",
-  "w-another-run=ran 1 1 1 0 | processed 1 | recorded 45; refreshed 13; source-payload-chunk-recorded 12 | asked 18",
-  "w-another-run-says=completed attempt 1 completed 1/1 imported 1 observed 29 requested 1 | xy4 imported 29",
+  "w-another-run=ran 1 1 1 0 | processed 1 | recorded 47; refreshed 13; source-payload-chunk-recorded 12 | asked 18",
+  "w-another-run-says=completed attempt 1 completed 1/1 imported 1 observed 30 requested 1 | xy4 imported 30",
   "w-another-run-references=16",
-  "w-kept=ran 1 1 1 0 | asked 2 | completed attempt 1 completed 1/1 imported 1 observed 29 requested 1 | recorded 45; refreshed 13; source-payload-chunk-recorded 12",
+  "w-kept=ran 1 1 1 0 | asked 2 | completed attempt 1 completed 1/1 imported 1 observed 30 requested 1 | recorded 47; refreshed 13; source-payload-chunk-recorded 12",
   "w-kept-incumbent=processed 1 | asked 18",
   "f-first=ran 1 1 1 0 | processed 1 | recorded 10 | asked 11",
   "f-first-says=completed attempt 1 completed 1/1 imported 1 observed 10 requested 1 | xy4 imported 10",

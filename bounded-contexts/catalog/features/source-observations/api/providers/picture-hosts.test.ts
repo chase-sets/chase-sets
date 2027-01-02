@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fetchKnownPicture, isKnownPictureUrl, PictureHostRefusedError } from "./picture-hosts";
+import { fetchKnownPicture, isKnownPictureUrl, knownPictureUrl, PictureHostRefusedError } from "./picture-hosts";
 
 const known: readonly (readonly [string, string])[] = [
   ["lorcanajson", "https://images.lorcanajson.org/cards/en/1/041.webp"],
@@ -10,6 +10,7 @@ const known: readonly (readonly [string, string])[] = [
   ["scryfall", "https://cards.scryfall.io/normal/front/synthetic.jpg?1790000000"],
   ["tcgdex", "https://assets.tcgdex.net/en/base/base1/43/high.webp"],
   ["tcgdex", "https://images.pokemontcg.io/smp/SM170_hires.png"],
+  ["tcgdex", "https://images.scrydex.com/pokemon/base1-4u/large"],
   ["ygojson", "https://ms.yugipedia.com//placeholder/synthetic.png"],
   ["ygoprodeck", "https://images.ygoprodeck.com/images/cards/1.jpg"],
   ["ygoprodeck", "https://ms.yugipedia.com//7/7a/synthetic.png"],
@@ -47,6 +48,15 @@ describe("known picture hosts", () => {
       `https://other.${hostname}${pathname}`,
     ])
       expect(isKnownPictureUrl(providerKey, changed), changed).toBe(false);
+  });
+
+  it("gives a page the first known address, but never one at Scrydex", () => {
+    const shown = (provider_key: string, ...imageUrls: string[]) =>
+      knownPictureUrl({ provider_key, normalized: { imageUrls } });
+    const own = "https://assets.tcgdex.net/en/base/base1/4/high.webp";
+    expect(shown("tcgdex", "https://synthetic.invalid/1.jpg", own)).toBe(own);
+    expect(shown("tcgdex", "https://images.scrydex.com/pokemon/base1-4u/large")).toBeNull();
+    expect(shown("scrydex", "https://cdn.scrydex.com/onepiece/synthetic/large")).toBeNull();
   });
 
   const picture = "https://images.lorcanajson.org/cards/en/1/041.webp";

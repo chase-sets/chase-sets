@@ -20,8 +20,6 @@ Chase Sets uses explicit environment data profiles:
 
 Production and staging deployment bootstrap run only `critical-bootstrap` and `catalog-integration-bootstrap`. TCGdex imports in staging and production are operator-triggered. Bootstrap creates import capability and Catalog structure, but does not import, promote, or publish provider content there.
 
-DOKS staging release verification may reconcile `scenario-seed` only through a separate, bounded post-deploy Job after Helm has completed and the worker fleet is available. This exception exists for the deployed browser E2E contract and does not change the staging bootstrap profiles. The Job is forbidden in production.
-
 ADR 0005 adds `representative-commerce-state` as an explicit staging-only operator action. It does not run as normal deployment bootstrap, remains blocked in production, and layers synthetic accounts/commerce usage over real current Catalog integration output rather than creating fake Catalog Items.
 
 Dev, preview, and test may run all three profiles so they can represent real workflows with a small scenario dataset.

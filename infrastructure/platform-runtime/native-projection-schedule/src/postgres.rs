@@ -641,6 +641,12 @@ const DUE: &str = "SELECT listed.name
            WHERE held.lease_name = listed.lease_name AND held.owner_id <> $3 AND held.expires_at > now()
          )
        ORDER BY scheduled.next_run_at NULLS FIRST, listed.place";
+/// How late the worker's timed jobs are, the latest first. The others may begin no run while they
+/// have no work.
+const LATE: &str = "SELECT runner_name AS name, EXTRACT(EPOCH FROM now() - next_run_at)::double precision AS seconds
+       FROM platform_scheduled_runners
+       WHERE runner_name = ANY($1::text[]) AND interval_ms >= 60000 AND next_run_at <= now()
+       ORDER BY next_run_at, runner_name";
 const CLEAR_READINESS: &str = "DELETE FROM platform_projection_checkpoint_readiness
         WHERE checkpoint_key = ANY($1::text[])";
 
@@ -839,6 +845,20 @@ impl<'a> Control<'a> {
                 let place = names.iter().position(|name| *name == due);
                 place.ok_or_else(|| Cause::Refused.into())
             })
+            .collect()
+    }
+
+    /// Which of these jobs should have begun a run already, and since how many seconds, the latest
+    /// first.
+    pub async fn late(&self, jobs: &[&str]) -> Result<Vec<(String, f64)>, Failure> {
+        let rows = self
+            .pooled
+            .with(TICK_LIMIT, async |db| {
+                query(db, LATE, &[(&jobs, Type::TEXT_ARRAY)]).await
+            })
+            .await?;
+        rows.iter()
+            .map(|row| Ok((cell(row, 0)?, cell(row, 1)?)))
             .collect()
     }
 
