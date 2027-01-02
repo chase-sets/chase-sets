@@ -670,6 +670,11 @@ describe("the platform API's native host in its pod", () => {
     );
     const twice = { componentEnvAs: { NODE_ENV: "STRIPE_SECRET_KEY" } };
     expect(refused(twice)).toContain("nativeHost.componentEnv and nativeHost.componentEnvAs both name NODE_ENV");
+    for (const given of ["HOSTS", "PORT", "PLATFORM_API_NATIVE_CONTEXTS"]) {
+      expect(refused({ componentEnvAs: { [given]: "STRIPE_SECRET_KEY" } })).toContain(
+        `nativeHost.componentEnvAs names ${given}, which the host is given already`,
+      );
+    }
   });
 
   it("leaves every path under /health to the TypeScript API, which the ingress and a canary's analysis ask", () => {
