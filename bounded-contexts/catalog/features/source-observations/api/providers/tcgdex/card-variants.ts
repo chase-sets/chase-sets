@@ -241,7 +241,7 @@ export function tcgdexCardVariants(
 
   const primaryKey = marked.find((key) => normalizeVariantKey(profile, key) === "standard") ?? marked[0] ?? null;
   if (primaryKey === null) {
-    return [
+    return namedByEdition([
       {
         key: "standard",
         displayName: "Standard Set",
@@ -250,20 +250,55 @@ export function tcgdexCardVariants(
         parallelSet: false,
       },
       ...detailed.map((key) => variant(key, false)),
-    ];
+    ]);
   }
   const variantKeyOf = (sourceKey: string) => normalizeVariantKey(profile, sourceKey);
   const notPrinted = new Set(specialCopyFinishes(card, variantKeyOf));
   if (hasOnlyBallReverseFoils(card, versions)) notPrinted.add(variantKeyOf("reverse"));
-  return [...marked.filter((key) => !notPrinted.has(variantKeyOf(key))), ...detailed]
-    .sort(compareVariantSourceKeys(profile))
-    .map((key) => variant(key, key === primaryKey));
+  return namedByEdition(
+    [...marked.filter((key) => !notPrinted.has(variantKeyOf(key))), ...detailed]
+      .sort(compareVariantSourceKeys(profile))
+      .map((key) => variant(key, key === primaryKey)),
+  );
+}
+
+/** The variants that are an edition, which collectors tell the ordinary print of the same card apart from. */
+const editionVariantKeys: ReadonlySet<string> = new Set([
+  "1st-edition",
+  "shadowless",
+  "shadowless-red-cheeks",
+  "1999-2000-print",
+]);
+
+/** What the ordinary print of such a card is called, without and with foil. */
+export const tcgdexUnlimitedPrintLabels = ["Unlimited", "Unlimited Foil"] as const;
+
+/** What an Item of that print is called that was made before, or null for any other variant. */
+export function formerPokemonCardVariantLabel(label: string | null | undefined): string | null {
+  const [unlimited, unlimitedFoil] = tcgdexUnlimitedPrintLabels;
+  if (label === unlimited) return "Standard Set";
+  return label === unlimitedFoil ? "Standard Set Foil" : null;
+}
+
+/**
+ * Names the ordinary print of a card that has another edition by its own, `Unlimited`. It still says the foil,
+ * which tells a seller's SKU of the same product apart. The variant's key stays, so an Item made before keeps to it.
+ */
+function namedByEdition(variants: readonly PokemonCardVariant[]): readonly PokemonCardVariant[] {
+  if (!variants.some((variant) => editionVariantKeys.has(variant.key))) return variants;
+  const [unlimited, unlimitedFoil] = tcgdexUnlimitedPrintLabels;
+  return variants.map((variant) => {
+    if (variant.displayName === "Standard Set") return { ...variant, displayName: unlimited };
+    if (variant.displayName !== "Standard Set Foil") return variant;
+    return { ...variant, displayName: unlimitedFoil };
+  });
 }
 
 /** The TCGplayer printing each variant is sold as when it shares another variant's product. */
 const sharedPrintings: Readonly<Record<string, TcgplayerSharedPrinting>> = {
   holofoil: "foil",
   "1st-edition": "1st-edition",
+  "error-red-cheeks-1st-edition": "1st-edition",
   "reverse-holo": "reverse-holofoil",
 };
 
@@ -288,8 +323,10 @@ export function tcgdexCardReferencesByVariant(input: {
   );
   const versions = cardVersions(profile, card);
   const specialHoloKey = onlyHolo(profile, card) ? normalizeVariantKey(profile, "holo") : null;
-  const sharedProducts = new Set<string>();
   const referencesByVariant = new Map<string, readonly SourceObservationExternalCatalogItemReference[]>();
+  const ordinaryProducts = new Set<string>();
+  const product = (reference: SourceObservationExternalCatalogItemReference) =>
+    `${reference.providerKey}:${reference.externalKey}`;
 
   for (const variant of input.cardVariants) {
     const scope = variantRuleByVariantKey(profile, variant.key) ?? {
@@ -319,17 +356,37 @@ export function tcgdexCardReferencesByVariant(input: {
       const [externalKey, ...others] = new Set(used.map((reference) => reference.externalKey));
       return externalKey && others.length === 0 ? [{ providerKey, externalKey }] : [];
     });
+    referencesByVariant.set(variant.key, references);
+    if (!variant.key.startsWith("error-") && variant.key !== "shadowless-red-cheeks") {
+      for (const reference of references) ordinaryProducts.add(product(reference));
+    }
+  }
+
+  // A SKU's printing cannot distinguish an error from its corrected copy. Existing prints keep their
+  // products. Only TCGplayer can split the Red Cheeks product by edition.
+  const redCheeks = referencesByVariant.get("shadowless-red-cheeks") ?? [];
+  const sharedProducts = new Set<string>();
+  for (const variant of input.cardVariants) {
+    const references = (referencesByVariant.get(variant.key) ?? []).filter((reference) => {
+      if (!variant.key.startsWith("error-") && variant.key !== "shadowless-red-cheeks") return true;
+      if (ordinaryProducts.has(product(reference))) return false;
+      return (
+        variant.key !== "error-red-cheeks-1st-edition" ||
+        reference.providerKey === "tcgplayer" ||
+        !redCheeks.some((other) => product(other) === product(reference))
+      );
+    });
     referencesByVariant.set(
       variant.key,
-      references.flatMap((reference) => {
-        if (reference.providerKey !== "tcgplayer") return [reference];
+      references.map((reference) => {
+        if (reference.providerKey !== "tcgplayer") return reference;
         if (!sharedProducts.has(reference.externalKey)) {
           sharedProducts.add(reference.externalKey);
-          return [reference];
+          return reference;
         }
         const printing = sharedPrintings[variant.key];
         const productId = reference.externalKey.slice("product:".length);
-        return [printing ? { ...reference, externalKey: tcgplayerSharedProductKey(productId, printing) } : reference];
+        return printing ? { ...reference, externalKey: tcgplayerSharedProductKey(productId, printing) } : reference;
       }),
     );
   }

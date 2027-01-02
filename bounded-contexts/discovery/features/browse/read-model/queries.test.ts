@@ -183,7 +183,8 @@ describe("getDiscoveryBrowseSetPageBySlug", () => {
     { value: "1st-edition", label: "1st Edition", items: 102 },
     { value: "red-cheeks", label: "Shadowless - Red Cheeks", items: 1 },
     { value: "shadowless", label: "Shadowless", items: 102 },
-    { value: "standard", label: "Standard Set", items: 86 },
+    { value: "unlimited", label: "Unlimited", items: 80 },
+    { value: "standard", label: "Standard Set", items: 6 },
     { value: "standard-foil", label: "Standard Set Foil", items: 16 },
     { value: "last-print", label: "1999-2000 Print", items: 102 },
   ];
@@ -193,9 +194,10 @@ describe("getDiscoveryBrowseSetPageBySlug", () => {
     expect(release?.edition).toBeNull();
     expect(release?.editions.map(({ key, name, item_count }) => [key, name, item_count])).toEqual([
       ["1st-edition", "1st Edition", 102],
-      ["shadowless", "Shadowless", 103],
+      ["shadowless", "Shadowless", 102],
       ["unlimited", "Unlimited", 102],
       ["1999-2000", "1999-2000 Print", 102],
+      ["error-cards", "Error Cards", 1],
     ]);
     expect(searchDiscoveryItems.mock.calls[0]?.[1]).not.toHaveProperty("fieldFilters");
 
@@ -204,10 +206,7 @@ describe("getDiscoveryBrowseSetPageBySlug", () => {
     expect(db.queries[1]?.values).toEqual([["9:expansionref_01hzx"]]);
     expect(page?.edition?.key).toBe("shadowless");
     expect(searchDiscoveryItems.mock.calls[1]?.[1]).toMatchObject({
-      fieldFilters: [
-        { fieldId: "fld_seed_card_variant", value: "red-cheeks" },
-        { fieldId: "fld_seed_card_variant", value: "shadowless" },
-      ],
+      fieldFilters: [{ fieldId: "fld_seed_card_variant", value: "shadowless" }],
     });
   });
 
@@ -256,6 +255,21 @@ describe("getDiscoveryBrowseSetPageBySlug", () => {
     expect([gallery?.release, gallery?.sections]).toEqual([{ slug: "crown-zenith", name: "Crown Zenith" }, sections]);
   });
 
+  it("groups errors even without editions and filters to their own items", async () => {
+    const rows = [...printings.slice(3, 5), { value: "error-no-symbol", label: "Error - No Symbol", items: 16 }];
+    const db = queryDbSequence([[baseSet], rows]);
+    const page = await getDiscoveryBrowseSetPageBySlug(db, "base-set", "error-cards");
+    expect(page?.editions).toEqual([
+      expect.objectContaining({
+        key: "error-cards",
+        name: "Error Cards",
+        item_count: 16,
+        field_values: ["error-no-symbol"],
+      }),
+    ]);
+    expect(page?.edition?.key).toBe("error-cards");
+  });
+
   it("keeps the prints that did not come in a booster pack apart, with or without editions", async () => {
     const special = [
       { value: "special-cosmos", label: "Special Print - Cosmos Foil", items: 2 },
@@ -263,7 +277,7 @@ describe("getDiscoveryBrowseSetPageBySlug", () => {
     ];
     const own = ["special-prints", "Special Prints", 3];
     for (const [rows, count] of [
-      [printings, 5],
+      [printings, 6],
       [printings.slice(3, 5), 1],
     ] as const) {
       const db = queryDbSequence([[baseSet], [...rows, ...special]]);

@@ -6,9 +6,11 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
+import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { ProviderPayoutReadiness } from "@chase-sets/money-movement";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
+import { ProviderAdapterError } from "@chase-sets/http/provider-errors";
 import { module as settlementModule } from "../../../index";
 import { createSettlementServices } from "../../../support/runtime-support/services";
 
@@ -97,11 +99,15 @@ describeDb("what the provider reports about payout setup, on Postgres", () => {
       await hold?.wait();
       return given;
     };
-    const { payoutReadiness, payouts } = createSettlementServices(pool, {
+    let unreadable = false;
+    const { payoutReadiness, payouts, wallets, projectors } = createSettlementServices(pool, {
       moneyMovementGateway: {
         ...createFakeMoneyMovementGateway(),
         ensurePayoutAccount: async () => provider.now,
-        refreshPayoutReadiness: () => answer("read"),
+        refreshPayoutReadiness: async () => {
+          if (unreadable) throw new ProviderAdapterError("provider_unavailable", "No answer.");
+          return answer("read");
+        },
         parseMoneyMovementWebhook: async ({ rawBody }) => {
           const { id, occurredAt } = JSON.parse(rawBody) as { id: string; occurredAt: string };
           return {
@@ -121,7 +127,44 @@ describeDb("what the provider reports about payout setup, on Postgres", () => {
         context,
       );
     await refresh();
-    return { provider, held, refresh, webhook };
+    /** Money to pay out, on a page that has caught up with everything recorded so far. */
+    const fund = async () => {
+      await wallets.postEntry(
+        {
+          accountId: seller,
+          ledgerEntryId: "led_sale" as const,
+          kind: "sale",
+          direction: "credit",
+          amount: "40.00",
+          currencyCode: "usd",
+          fundsStatus: "available",
+          description: "Sale",
+          postedAt: "2026-04-01T00:00:00.000Z",
+        },
+        context,
+      );
+      const events = await pool.query<{ event_type: string; payload: never }>(
+        "SELECT event_type, payload FROM event_store_events ORDER BY global_position",
+      );
+      for (const { event_type, payload } of events.rows) {
+        for (const { handlers } of projectors) {
+          await handlers[event_type]?.(buildTransportEvent(event_type, payload), { db: pool });
+        }
+      }
+    };
+    const request = (idempotencyKey: string) =>
+      payouts.requestPayout({ accountId: seller, amount: "12.50", idempotencyKey }, context);
+    return {
+      provider,
+      held,
+      refresh,
+      webhook,
+      fund,
+      request,
+      readable: (can: boolean) => {
+        unreadable = !can;
+      },
+    };
   }
 
   const recorded = async () =>
@@ -135,6 +178,92 @@ describeDb("what the provider reports about payout setup, on Postgres", () => {
     (await pool.query<{ channel: string }>("SELECT channel FROM notification_outbox ORDER BY channel")).rows.map(
       ({ channel }) => channel,
     );
+
+  /** What a payout request leaves behind when it goes ahead or is refused. */
+  const started = async () =>
+    (
+      await pool.query<{ payouts: number; debits: number; keys: number }>(
+        `SELECT
+           (SELECT COUNT(*)::int FROM event_store_events WHERE event_type = 'settlement.payout.requested') AS payouts,
+           (SELECT COUNT(*)::int FROM event_store_events
+             WHERE event_type = 'settlement.wallet.ledger-entry-posted' AND payload->>'direction' = 'debit') AS debits,
+           (SELECT COUNT(*)::int FROM settlement_payout_request_idempotency) AS keys`,
+      )
+    ).rows[0];
+  const nothing = { payouts: 0, debits: 0, keys: 0 };
+  const waiting = "Your payout destination changed recently.";
+
+  it("refuses a payout request when the destination changed just before it, and tells the seller", async () => {
+    const { provider, fund, request, webhook } = await setup();
+    await fund();
+    provider.now = { ...ready, payoutDestinationFingerprint: "ba_second" };
+    const before = Date.now();
+
+    await expect(request("key-1")).rejects.toThrow(waiting);
+    expect(await started()).toEqual(nothing);
+    const change = await latest();
+    expect(change).toMatchObject({ payoutDestinationFingerprint: "ba_second" });
+    expect(Date.parse(String(change?.payoutDestinationChangedAt))).toBeGreaterThanOrEqual(before);
+
+    // The page has not caught up, so only the record says that this destination is new.
+    await expect(request("key-1")).rejects.toThrow(waiting);
+    await webhook("evt_changed");
+    expect((await latest())?.payoutDestinationChangedAt).toBe(change?.payoutDestinationChangedAt);
+    expect(await notices()).toEqual(["email", "web"]);
+  });
+
+  it("starts nothing while the destination can't be read, and the same request goes through afterwards", async () => {
+    const { fund, request, readable } = await setup();
+    await fund();
+    readable(false);
+    await expect(request("key-1")).rejects.toMatchObject({ code: "payout_destination_unavailable" });
+    expect(await started()).toEqual(nothing);
+
+    readable(true);
+    const { payout } = await request("key-1");
+    expect(payout.status).toBe("in-transit");
+    expect(await started()).toMatchObject({ payouts: 1, keys: 1 });
+    expect(await notices()).toEqual([]);
+  });
+
+  it("answers a repeated request from its payout, even while the destination can't be read", async () => {
+    const { fund, request, readable } = await setup();
+    await fund();
+    const first = await request("key-1");
+    readable(false);
+    await expect(request("key-1")).resolves.toMatchObject({ payoutId: first.payoutId });
+    expect(await started()).toMatchObject({ payouts: 1, keys: 1 });
+  });
+
+  it("refuses two payout requests at once after a change, and tells the seller once", async () => {
+    const { provider, held, fund, request } = await setup();
+    await fund();
+    provider.now = { ...ready, payoutDestinationFingerprint: "ba_second" };
+    const hold = (held.read = gate());
+    const slower = request("key-1");
+    await hold.arrived;
+    await expect(request("key-2")).rejects.toThrow(waiting);
+    hold.open();
+    await expect(slower).rejects.toThrow(waiting);
+
+    expect(await started()).toEqual(nothing);
+    expect(await notices()).toEqual(["email", "web"]);
+  });
+
+  it("holds no database connection while the provider is asked for the destination", async () => {
+    const { held, fund, request } = await setup();
+    await fund();
+    const hold = (held.read = gate());
+    const requesting = request("key-1");
+    await hold.arrived;
+    const open = await pool.query<{ open: number }>(
+      `SELECT COUNT(*)::int AS open FROM pg_stat_activity
+        WHERE datname = current_database() AND state LIKE 'idle in transaction%'`,
+    );
+    hold.open();
+    await requesting;
+    expect(open.rows[0]?.open).toBe(0);
+  });
 
   it("keeps the newer state when the older of two webhooks is recorded last", async () => {
     const { provider, held, webhook } = await setup();

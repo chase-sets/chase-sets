@@ -749,7 +749,18 @@ fn with_special_prints(card: &mut Value, set: &str) {
             && is_no_subtype(of)
             && (of["type"] == "normal" || of["type"] == "holo")
     });
-    let names: Vec<_> = { details.iter().map(special_print) }
+    let number = number_of(card);
+    let names: Vec<_> = details
+        .iter()
+        .map(|detail| {
+            special_print(detail).or_else(|| {
+                if is_in_packs {
+                    error_print(detail, set, number).map(str::to_owned)
+                } else {
+                    None
+                }
+            })
+        })
         .map(|name| name.filter(|name| is_in_packs || !name.starts_with("foil:")))
         .collect();
     for (detail, name) in details_of(card).zip(&names) {
@@ -764,6 +775,34 @@ fn with_special_prints(card: &mut Value, set: &str) {
         {
             detail["specialPrint"] = name.into();
         }
+    }
+}
+
+/// `errorPrintName`: the checked English printing, not another card with a similar error.
+fn error_print(detail: &Value, set: &str, number: f64) -> Option<&'static str> {
+    if !is_standard(detail) || is_truthy(&detail["foil"]) {
+        return None;
+    }
+    let stamps = stamps(detail);
+    let subtype = text(detail, "subtype")?;
+    if set == "base1"
+        && number == 58.0
+        && detail["type"] == "normal"
+        && subtype == "shadowless-red-cheek"
+    {
+        return matches!(stamps.as_slice(), [stamp] if stamp.as_str().is_some_and(is_first_edition))
+            .then_some("error-red-cheeks-1st-edition");
+    }
+    if !stamps.is_empty() || detail["type"] != "holo" {
+        return None;
+    }
+    match (set, subtype) {
+        ("base2", "missing-expansion-symbol") if (1.0..=16.0).contains(&number) => {
+            Some("error-no-symbol")
+        }
+        ("base3", "evolution-box-error") if number == 15.0 => Some("error-holo-cutout"),
+        ("base5", "no-holo-error") if number == 5.0 => Some("error-no-holo"),
+        _ => None,
     }
 }
 
@@ -814,7 +853,7 @@ pub fn printed(profile: &Value, card: &Value) -> Vec<Variant> {
             is_parallel: false,
         };
         let others = detailed.into_iter().map(|name| rules.variant(name, false));
-        return std::iter::once(card).chain(others).collect();
+        return by_edition(std::iter::once(card).chain(others).collect());
     };
     let mut unprinted = rules.special_copies(card);
     if has_only_balls(card, &versions) {
@@ -845,7 +884,27 @@ pub fn printed(profile: &Value, card: &Value) -> Vec<Variant> {
             },
         }
     };
-    names.into_iter().map(variant).collect()
+    by_edition(names.into_iter().map(variant).collect())
+}
+
+/// `namedByEdition`: the ordinary print of a card that has another edition is its Unlimited one.
+fn by_edition(mut variants: Vec<Variant>) -> Vec<Variant> {
+    let editions = [
+        "1st-edition",
+        "shadowless",
+        "shadowless-red-cheeks",
+        "1999-2000-print",
+    ];
+    if variants.iter().any(|of| editions.contains(&&*of.key)) {
+        for variant in &mut variants {
+            variant.name = match &*variant.name {
+                "Standard Set" => "Unlimited".into(),
+                "Standard Set Foil" => "Unlimited Foil".into(),
+                _ => continue,
+            };
+        }
+    }
+    variants
 }
 
 /// The foils of a card's reverse foils that are no special copy: `isOrdinaryReverseFoil`.

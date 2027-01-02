@@ -5,7 +5,7 @@
 use crate::{
     CONTEXT, WEBHOOK, adjusting, adjustments, attention, holds, memberships, operations, payouts,
     policies::{self, Policy},
-    prepaid, preview,
+    prepaid, preview, request,
     routes::PREPAID_BALANCE,
     rules::Rules,
     support_holds::Kept,
@@ -94,6 +94,7 @@ const DELIVERIES: &str = include_str!("../../../../../../../contracts/outbound-m
 const WIRE: &str = include_str!("../../../../../../../infrastructure/stripe-config/wire.ts");
 const COUNTS: &str = include_str!("../../../../../../../infrastructure/observability/index.ts");
 const PAYOUT_ROUTES: &str = include_str!("../../route.ts");
+const DESTINATION: &str = include_str!("../../../../payout-readiness/domain/payout-destination.ts");
 const PAYOUT_LIFECYCLE: &str = include_str!("../../payout-request-lifecycle.ts");
 const PAYOUT_COMMIT: &str = include_str!("../../payout-request-commit.ts");
 const PAYOUT_RUNTIME: &str = include_str!("../../runtime.ts");
@@ -189,13 +190,13 @@ fn the_typescript_is_the_one_this_follows() {
             PAYOUT_AGENTS,
             "function payoutResourceUri(",
             "\nexport function createSettlementPayoutMcpHandlers(",
-            0x7dc3_8f58_5301_789a,
+            0x38d3_0392_269a_002b,
         ),
         (
             PAYOUT_AGENTS,
             "  const requestPayout: McpToolHandler",
             "\n  const readPayoutResource: McpResourceHandler",
-            0x8007_3222_cd94_d670,
+            0x9058_cc7b_bd2b_d260,
         ),
         (
             SETUP_AGENTS,
@@ -754,7 +755,7 @@ fn the_typescript_is_the_one_this_follows() {
             PAYOUT_LIFECYCLE,
             "function payoutReadinessIsStale(",
             "\nasync function resolvePayoutBoundsPolicy(",
-            0x0db8_1a81_02a6_2833,
+            0xdd8c_c225_f9c9_f36e,
         ),
         (
             PAYOUT_LIFECYCLE,
@@ -778,13 +779,13 @@ fn the_typescript_is_the_one_this_follows() {
             PAYOUT_ROUTES,
             "app.post(\"/payouts\", ",
             "\n  });\n",
-            0xf7df_82e9_ad44_1144,
+            0x7287_1d58_9276_fced,
         ),
         (
             PAYOUT_LIFECYCLE,
             "const MAX_PAYOUT_IDEMPOTENCY_KEY_LENGTH ",
             "\nfunction payoutReadinessIsStale(",
-            0xd708_3706_8cbf_9271,
+            0x30cb_b5a4_cc0c_7559,
         ),
         (
             PAYOUT_LIFECYCLE,
@@ -802,7 +803,7 @@ fn the_typescript_is_the_one_this_follows() {
             PAYOUT_LIFECYCLE,
             "  async function makePayout(",
             "\n  }\n",
-            0x74f2_e870_661f_b8bf,
+            0xcdc1_f0b5_d02d_8e58,
         ),
         (
             PAYOUT_LIFECYCLE,
@@ -991,10 +992,16 @@ fn the_typescript_is_the_one_this_follows() {
             0x0614_4b31_2bc3_0bd6,
         ),
         (
+            DESTINATION,
+            "function withoutStatus(",
+            "",
+            0x6735_8de5_68bb_07b2,
+        ),
+        (
             READINESS_RUNTIME,
             "  function payoutDestinationChange(",
             "\n  }\n",
-            0xf3f8_82ee_d773_3d1d,
+            0xae4e_12dd_ae25_c9ce,
         ),
         (
             READINESS_RUNTIME,
@@ -1036,7 +1043,7 @@ fn the_typescript_is_the_one_this_follows() {
             STRIPE,
             "const OWNER_METADATA_KEY ",
             "\nfunction expiresAtFromStripeTimestamp(",
-            0xf392_4c8d_f3a7_8ad1,
+            0x5858_036d_efcf_0003,
         ),
         (
             STRIPE,
@@ -1048,13 +1055,13 @@ fn the_typescript_is_the_one_this_follows() {
             STRIPE,
             "  function createAccountsV1Strategy(",
             "\n  }\n",
-            0xa74e_cb5d_48bb_d8d5,
+            0x4667_7798_740b_b502,
         ),
         (
             STRIPE,
             "  function createAccountsV2Strategy(",
             "\n  }\n",
-            0x9a1a_adee_c29d_f756,
+            0x5417_fd92_28d6_aff7,
         ),
         (
             STRIPE,
@@ -1192,19 +1199,19 @@ fn the_typescript_is_the_one_this_follows() {
             STRIPE,
             "function providerEventIdFromEvent(",
             "\nfunction providerFailureCategoryFromStripeError(",
-            0x4a72_8a64_a71b_edbd,
+            0xfda7_7c6a_a4e4_87b9,
         ),
         (
             STRIPE,
-            "      handlesReadinessWebhook: (eventType) => eventType === \"account.updated\"",
+            "      handlesReadinessWebhook: isConnectedAccountEvent,",
             "\n",
-            0xadbc_1254_21c4_1a5e,
+            0x34c8_b5ca_619c_e0f9,
         ),
         (
             STRIPE,
             "      handlesReadinessWebhook: (eventType) =>\n",
             "\n    };\n",
-            0xe93e_2598_8894_9f07,
+            0x2347_4fd8_ecd2_ab58,
         ),
         (
             STRIPE,
@@ -1235,7 +1242,7 @@ fn the_typescript_is_the_one_this_follows() {
             STRIPE,
             "async function findOwnersAccount(",
             "\n}\n",
-            0x81ba_b520_835c_642c,
+            0x7d75_ae56_1480_606b,
         ),
         (
             STRIPE,
@@ -2038,6 +2045,10 @@ fn a_caller_reads_the_same_words() {
     }
     for (key, told) in [
         ("payouts.api.route.payout.not.found", payouts::NO_PAYOUT),
+        (
+            "payouts.api.payoutRequest.destination.unavailable",
+            request::UNCHECKED.1,
+        ),
         ("payouts.api.route.job.not.found", operations::NO_JOB),
         (
             "payouts.api.payoutBoundsPolicyRoute.document.not.found",

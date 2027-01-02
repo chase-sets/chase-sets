@@ -2,6 +2,7 @@
 //! text and the same number.
 
 use chase_sets_projection_runner::js;
+use serde::de::IgnoredAny;
 use serde_json::Value;
 use std::fmt::Write as _;
 
@@ -11,6 +12,36 @@ use std::fmt::Write as _;
 pub fn parse(bytes: &[u8]) -> Option<Value> {
     let text = String::from_utf8_lossy(bytes);
     serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)).ok()
+}
+
+/// Whether `JSON.parse` refuses a body's text as well. What [`parse`] refuses besides, it reads.
+pub fn is_no_json(bytes: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(bytes);
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    serde_json::from_str::<IgnoredAny>(text).is_err()
+}
+
+/// A value as `JSON.parse` keeps it: an object's members that are named by a whole number come first, in
+/// their order.
+pub fn ordered(value: &Value) -> Value {
+    let place = |name: &str| {
+        let is_plain = name == "0" || !name.starts_with(['0', '+']);
+        let place = name.parse::<u32>().ok().filter(|_| is_plain);
+        place.filter(|place| *place < u32::MAX)
+    };
+    match value {
+        Value::Array(items) => items.iter().map(ordered).collect(),
+        Value::Object(fields) => {
+            let mut fields: Vec<_> = fields.iter().collect();
+            // A stable sort, so the others stay as they came.
+            fields.sort_by_key(|(name, _)| place(name).map_or(u64::MAX, u64::from));
+            let fields = fields.into_iter();
+            fields
+                .map(|(name, value)| (name.clone(), ordered(value)))
+                .collect()
+        }
+        value => value.clone(),
+    }
 }
 
 /// `isGuestOwnerId`: whether an id names one guest. Its prefix alone names nobody.
@@ -282,6 +313,54 @@ mod tests {
             "acc_1",
         ] {
             assert!(!is_guest(id), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn what_javascript_cannot_read_either_is_no_json() {
+        let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+        for only_there in [r#""\ud800""#, "1e999", &deep] {
+            let sent = only_there.as_bytes();
+            assert_eq!((parse(sent), is_no_json(sent)), (None, false), "{sent:?}");
+        }
+        for read in ["\u{feff}{}", " [1] ", "null"] {
+            assert!(!is_no_json(read.as_bytes()), "{read}");
+        }
+        for not in [
+            "",
+            " ",
+            "{",
+            "{}{}",
+            "01",
+            "NaN",
+            "'a'",
+            "[1,]",
+            "\"a\nb\"",
+            r#""\ud8""#,
+            "\u{feff}\u{feff}1",
+        ] {
+            assert!(is_no_json(not.as_bytes()), "{not}");
+        }
+    }
+
+    #[test]
+    fn members_named_by_a_number_come_first() {
+        for (given, expected) in [
+            (
+                r#"{"b":1,"10":2,"2":3,"a":4}"#,
+                r#"{"2":3,"10":2,"b":1,"a":4}"#,
+            ),
+            (
+                r#"[{"x":{"b":1,"0":2}},"1"]"#,
+                r#"[{"x":{"0":2,"b":1}},"1"]"#,
+            ),
+            (
+                r#"{"b":1,"01":2,"+1":3,"-1":4,"4294967295":5,"4294967294":6}"#,
+                r#"{"4294967294":6,"b":1,"01":2,"+1":3,"-1":4,"4294967295":5}"#,
+            ),
+        ] {
+            let given = parse(given.as_bytes()).unwrap();
+            assert_eq!(js::stringify(&ordered(&given)), expected);
         }
     }
 }

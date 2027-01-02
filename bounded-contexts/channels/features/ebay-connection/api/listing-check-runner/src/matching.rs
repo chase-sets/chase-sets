@@ -181,6 +181,8 @@ pub struct Row {
     pub status: &'static str,
     pub choices: Vec<Choice>,
     pub leave_key: Option<String>,
+    /// How the seller says of an unknown one alone that it is not their stock.
+    pub dismiss_key: Option<String>,
     /// Why it can't be managed, where the listing itself is the reason.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocker: Option<Blocker>,
@@ -200,6 +202,8 @@ pub struct LegacyRow {
     pub matches: usize,
     pub blocker: Option<&'static str>,
     pub adopt_key: Option<String>,
+    /// How the seller says of an unknown one alone that it is not their stock.
+    pub dismiss_key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -346,6 +350,14 @@ fn distinct<'a>(stock: impl Iterator<Item = &'a Stock>) -> Vec<&'a Stock> {
     copies
 }
 
+/// Unknown offers and the titles only the listing search has for them, which the seller's
+/// answers are about.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Titled<'a> {
+    shown_titles: Vec<(&'a str, &'a str)>,
+}
+
 /// An offer beside what it could be.
 struct Compared<'a> {
     observed: &'a Observed,
@@ -478,17 +490,31 @@ impl<'a> Work<'a> {
             status,
             choices: Vec::new(),
             leave_key: None,
+            dismiss_key: None,
             blocker: None,
         };
         let writable = self.scope.writable;
         let nothing = offer.product.is_none() && row.identity.is_empty() && row.previous.is_none();
         if writable && nothing {
-            if self.confirms_unknown() || self.dismissed(&row.dismissal) {
+            let key = (
+                &self.snapshot,
+                &offer.offer_id,
+                "dismiss-unknown",
+                &row.dismissal,
+            );
+            let key = digest(&key);
+            if self.chosen.remove(key.as_str())
+                || self.confirms_unknown()
+                || self.dismissed(&row.dismissal)
+            {
                 self.dismissed.push(row.dismissal.clone());
                 return Ok(shown("unmatched"));
             }
             self.unidentified = true;
-            return Ok(shown("unknown"));
+            return Ok(Row {
+                dismiss_key: Some(key),
+                ..shown("unknown")
+            });
         }
         let own = row
             .previous
@@ -630,14 +656,21 @@ impl<'a> Work<'a> {
         } else {
             "unknown"
         };
+        let mut dismiss_key = None;
         if found == "unknown" {
             let dismissal = digest(&("legacy", listing));
-            let left = self.confirms_unknown() || self.dismissed(&dismissal);
-            if self.scope.writable && left {
+            let key = digest(&(&self.snapshot, "dismiss-unknown", &dismissal));
+            let writable = self.scope.writable;
+            let left = writable
+                && (self.chosen.remove(key.as_str())
+                    || self.confirms_unknown()
+                    || self.dismissed(&dismissal));
+            if left {
                 self.dismissed.push(dismissal);
                 found = "unmatched";
             } else {
                 self.unidentified = true;
+                dismiss_key = writable.then_some(key);
             }
         }
         let blocker = if open {
@@ -668,6 +701,7 @@ impl<'a> Work<'a> {
             matches: it.identity.len(),
             blocker,
             adopt_key,
+            dismiss_key,
         }
     }
 }
@@ -881,10 +915,31 @@ pub fn matched(facts: &Facts<'_>) -> Result<Matched, Refusal> {
     let still_moved = sorted(adopted.iter().cloned());
     // Selling changes what is left out here, which must not undo what the seller reviewed.
     let facts: Vec<&Offer> = observed.iter().map(|it| &it.offer).collect();
-    let snapshot = if outside.is_empty() && adopted.is_empty() {
-        digest(&(scope, &facts, stock))
-    } else {
-        digest(&(scope, &facts, stock, &outside, &still_moved))
+    let shelf = Shelf::new(stock);
+    let searched = census.listings().iter();
+    let searched: HashMap<&str, Option<&str>> = searched
+        .map(|it| (it.listing_id.as_str(), it.title.as_deref()))
+        .collect();
+    let search = |offer: &Offer| searched.get(offer.listing_id.as_str()).copied().flatten();
+    // All a seller may have to tell an unknown listing by is its title from the search, so an
+    // answer is about that title.
+    let shown_title = |offer: &Offer| {
+        let is_unknown =
+            offer.title.is_none() && offer.product.is_none() && shelf.of_offer(offer).is_empty();
+        is_unknown.then(|| search(offer)).flatten()
+    };
+    let titled = Titled {
+        shown_titles: facts
+            .iter()
+            .filter_map(|offer| Some((offer.offer_id.as_str(), shown_title(offer)?)))
+            .collect(),
+    };
+    let is_inventory_only = outside.is_empty() && adopted.is_empty();
+    let snapshot = match (is_inventory_only, titled.shown_titles.is_empty()) {
+        (true, true) => digest(&(scope, &facts, stock)),
+        (true, false) => digest(&(scope, &facts, stock, &titled)),
+        (false, true) => digest(&(scope, &facts, stock, &outside, &still_moved)),
+        (false, false) => digest(&(scope, &facts, stock, &outside, &still_moved, &titled)),
     };
     if let Some(asked) = action.proof() {
         // The answer is about this very state and no other.
@@ -911,18 +966,12 @@ pub fn matched(facts: &Facts<'_>) -> Result<Matched, Refusal> {
         let found = certificate.as_deref().and_then(|it| certificates.get(it));
         found.is_some_and(|times| *times > 1)
     };
-    let searched = census.listings().iter();
-    let searched: HashMap<&str, Option<&str>> = searched
-        .map(|it| (it.listing_id.as_str(), it.title.as_deref()))
-        .collect();
-    let shelf = Shelf::new(stock);
     let compared: Vec<Compared<'_>> = observed
         .iter()
         .map(|observed| {
             let offer = &observed.offer;
             let identity = shelf.of_offer(offer);
-            let search = || searched.get(offer.listing_id.as_str()).copied().flatten();
-            let title = offer.title.as_deref().or_else(search);
+            let title = offer.title.as_deref().or_else(|| search(offer));
             let agrees = |copy: &&Stock| {
                 copy.condition.is_some()
                     && copy.condition == offer.condition
@@ -951,8 +1000,8 @@ pub fn matched(facts: &Facts<'_>) -> Result<Matched, Refusal> {
                 .collect();
             let place = (offer.listing_id.as_str(), offer.variation.as_str());
             // A title from the search can decide a match too, so a corrected one asks again.
-            let is_by_search =
-                offer.title.is_none() && identity.iter().any(|it| it.unnamed_grader.is_some());
+            let is_by_search = shown_title(offer).is_some()
+                || (offer.title.is_none() && identity.iter().any(|it| it.unnamed_grader.is_some()));
             Compared {
                 observed,
                 title,

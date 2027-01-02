@@ -17,6 +17,7 @@ use super::search_page::ItemCards;
 use crate::{
     api::SetPage as Set,
     app::url,
+    items::Market,
     search::{Filter, Kind, Terms},
     text::{Pilot, SearchMsg, pilot},
 };
@@ -31,8 +32,9 @@ pub fn SetPage<'a>(t: SearchMsg, p: Pilot, set: &'a Set) -> impl Render {
     // On an edition's page these links lead to the whole of a set, so none of them is this page.
     let here = move |slug: &str| (own.is_none() && slug == set.slug).then_some("page");
     let is_special = own == Some(SPECIAL_PRINTS);
-    // Special prints alone are no edition: they are one more part of the set.
-    let (special, editions): (Vec<_>, Vec<_>) = set.editions.iter().partition(|of| of.key == SPECIAL_PRINTS);
+    // Without ordinary editions, show the extra prints alongside the set's other sections.
+    let (special, editions): (Vec<_>, Vec<_>) =
+        set.editions.iter().partition(|of| matches!(of.key.as_str(), SPECIAL_PRINTS | ERROR_CARDS));
     let (special, editions) = if editions.is_empty() { (special, editions) } else { (Vec::new(), set.editions.iter().collect()) };
     let release = set.release.as_ref().map_or(set.slug.as_str(), |release| release.slug.as_str());
     let browse = url::Search { terms: Terms::default() }.href();
@@ -84,7 +86,7 @@ pub fn SetPage<'a>(t: SearchMsg, p: Pilot, set: &'a Set) -> impl Render {
                     <p><a class={primary()} href={&browse}>{t.set_browse_marketplace()}</a></p>
                 </EmptyState>
             } else {
-                <ItemCards t={t} items={&set.items} shelf={false} from={None} />
+                <ItemCards t={t} items={&set.items} shelf={false} from={None} market={Market::Buy} />
                 if more {
                     <p class={More}>
                         <a class={outline()} href={&browse_all(set)}>{t.set_browse_all_cards_in_this_set(set.item_count)}</a>
@@ -105,17 +107,18 @@ pub fn name(p: Pilot, set: &Set) -> String {
 
 /// The key of the prints that did not come in a booster pack, which Discovery counts beside the editions.
 const SPECIAL_PRINTS: &str = "special-prints";
+const ERROR_CARDS: &str = "error-cards";
 
-/// What is known of the set, joined by " · ". Its special prints are no part of the checklist, so the whole
-/// set counts them by themselves.
+/// The whole set's checklist excludes special prints and errors. A filtered page counts its own items.
 fn facts(t: SearchMsg, p: Pilot, set: &Set) -> String {
-    let special = set.editions.iter().find(|of| of.key == SPECIAL_PRINTS && set.edition.is_none());
-    let special = special.map_or(0, |of| of.item_count).min(set.item_count);
+    let extra = |key: &str| set.editions.iter().find(|of| of.key == key && set.edition.is_none()).map_or(0, |of| of.item_count);
+    let special = extra(SPECIAL_PRINTS).min(set.item_count);
+    let checklist = (set.item_count - special).saturating_sub(extra(ERROR_CARDS));
     let mut facts = Vec::new();
     if let Some(count) = set.reference_card_count {
         facts.push(t.set_reference_cards_count(count).to_string());
     }
-    facts.push(t.set_cataloged_items_count(set.item_count - special).to_string());
+    facts.push(t.set_cataloged_items_count(checklist).to_string());
     if special > 0 {
         facts.push(p.set_special_prints_count(special).to_string());
     }

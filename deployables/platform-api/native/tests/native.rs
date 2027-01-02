@@ -1129,8 +1129,8 @@ async fn files_are_read_here_or_sent_on_unread() {
     assert_eq!(ask(host, own, &[]).await.0, 502);
 }
 
-/// Agents learn here what there is for them. What they then do with it is the TypeScript API's, which gets
-/// every request this host leaves as it came.
+/// Agents learn here what there is for them, and so do the pages that may ask. What they then do with it is the
+/// TypeScript API's, which gets every request this host leaves as it came.
 #[tokio::test]
 async fn agents_find_their_tools_here_and_call_them_at_the_typescript_api() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1163,8 +1163,59 @@ async fn agents_find_their_tools_here_and_call_them_at_the_typescript_api() {
         (400, &json!(7), &json!(-32004))
     );
 
-    let call = r#"{"id":1.0,"method":"tools/call","params":{"name":"a","arguments":{"a":1e2}}}"#;
-    let number = r#"{"id":1.0,"method":"tools/list"}"#;
+    // An id comes back as JavaScript writes it, and what is no request has none.
+    let unknown = r#"{"id":[1.0,{"b":1,"0":2}],"method":"tools/call","params":{"name":"a"}}"#;
+    for (sent, expected) in [
+        (
+            unknown,
+            r#"200 {"jsonrpc":"2.0","id":[1,{"0":2,"b":1}],"error":{"code":-32602,"message":"Unknown MCP tool 'a'."}}"#,
+        ),
+        (
+            "[]",
+            r#"400 {"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"JSON-RPC batch requests are not supported."}}"#,
+        ),
+        (
+            "{",
+            r#"400 {"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Invalid JSON-RPC request."}}"#,
+        ),
+    ] {
+        let (status, _, told) = ask(host, request("POST /mcp", &[json], sent), &[]).await;
+        assert_eq!(format!("{status} {told}"), expected);
+    }
+
+    let told = ["access-control-allow-origin", "vary"];
+    let [ours, theirs] = ["https://chasesets.com", "https://elsewhere.example"];
+    for (line, body, allowed) in [
+        ("POST /mcp", list, 200),
+        ("GET /mcp/tools", "", 200),
+        ("OPTIONS /mcp", "", 204),
+        ("OPTIONS /mcp/resources", "", 204),
+    ] {
+        for (origin, status) in [(ours, allowed), (theirs, 403)] {
+            let page = [
+                json,
+                "sec-fetch-site: cross-site",
+                &format!("origin: {origin}"),
+            ];
+            let (its, headers, body) = ask(host, request(line, &page, body), &told).await;
+            assert_eq!(its, status, "{line} from {origin}: {body}");
+            let is_allowed = headers.contains(&format!("{}: {origin}", told[0]));
+            assert_eq!(
+                is_allowed,
+                origin == ours,
+                "{line} from {origin}: {headers:?}"
+            );
+            let varies = headers
+                .iter()
+                .any(|line| line.starts_with("vary") && line.contains("Origin"));
+            assert!(varies, "{line} from {origin}: {headers:?}");
+        }
+        // Somebody who is no page is told of none.
+        let (its, headers, _) = ask(host, request(line, &[json], body), &told[..1]).await;
+        assert_eq!((its, headers.len()), (allowed, 0), "{line}");
+    }
+
+    let call = r#"{"id":1.0,"method":"tools/call","params":{"name":"discovery.search-market","arguments":{"a":1e2}}}"#;
     // What a seller's stock may come in: longer than a native route reads, and shorter with far more in it.
     let calling = |rows: &str| format!(r#"{{"id":1,"method":"tools/call","params":{rows}}}"#);
     let long = calling(&format!(r#""{}""#, "a".repeat(1_500_000)));
@@ -1173,20 +1224,20 @@ async fn agents_find_their_tools_here_and_call_them_at_the_typescript_api() {
         ("POST /mcp", vec![json], call),
         ("POST /mcp", vec![json], &long),
         ("POST /mcp", vec![json], &dense),
-        ("POST /mcp", vec![json], number),
-        ("POST /mcp", vec![json], "[]"),
-        ("POST /mcp", vec![json], "{"),
+        // JavaScript reads this, and nothing here does.
+        (
+            "POST /mcp",
+            vec![json],
+            r#"{"id":"\ud800","method":"tools/list"}"#,
+        ),
         (
             "POST /mcp",
             vec![json, "origin: https://chasesets.com"],
-            list,
+            call,
         ),
-        ("POST /mcp", vec![json, "sec-fetch-site: cross-site"], list),
-        ("GET /mcp/tools", vec!["origin: https://chasesets.com"], ""),
         // No widgets were built where this test runs, so this host cannot say which there are.
         ("GET /mcp/resources", vec![], ""),
         ("GET /mcp/services", vec![], ""),
-        ("OPTIONS /mcp", vec![], ""),
         ("GET /mcp", vec![], ""),
     ];
     let bodies: Vec<_> = left.iter().map(|(_, _, body)| (*body).to_owned()).collect();

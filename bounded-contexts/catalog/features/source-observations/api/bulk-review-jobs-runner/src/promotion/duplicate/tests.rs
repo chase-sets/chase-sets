@@ -142,6 +142,49 @@ fn a_card_is_known_by_its_fields_and_its_set() {
 }
 
 #[test]
+fn an_unlimited_print_is_also_looked_for_by_its_former_name() {
+    let rule = json!({
+        "matchKind": "deterministic-pokemon-card-field-match", "normalizedKind": "pokemon-card",
+        "referenceRecord": { "typeKey": "set", "keyPath": "setName", "targetFieldKey": "set" },
+        "fieldMatches": [
+            { "fieldKey": "cardNumber", "valuePath": "cardNumber" },
+            { "fieldKey": "cardName", "valuePath": "cardVariantLabel" },
+        ],
+    });
+    let asked = |label: &str| {
+        let mut world = known();
+        let mut facts = print();
+        facts["kind"] = "pokemon-card".into();
+        facts["cardVariantLabel"] = label.into();
+        let one = Verdict::Matched("cat_1".into());
+        assert_eq!(verdict(&mut world, json!([rule]), facts), one);
+        world.asked
+    };
+    let names = |label: &str| {
+        let asked = asked(label);
+        let named = |name: &&str| {
+            let value = format!(r#"{{"fieldId":"f_name","value":"{name}"}}"#);
+            asked.iter().any(|asked| asked.contains(&value))
+        };
+        let known = [
+            "Unlimited",
+            "Unlimited Foil",
+            "Standard Set",
+            "Standard Set Foil",
+        ];
+        (asked.len(), known.into_iter().filter(named).collect())
+    };
+    let none: Vec<&str> = Vec::new();
+    assert_eq!(names("Unlimited"), (2, vec!["Unlimited", "Standard Set"]));
+    assert_eq!(
+        names("Unlimited Foil"),
+        (2, vec!["Unlimited Foil", "Standard Set Foil"])
+    );
+    assert_eq!(names("Standard Set"), (1, vec!["Standard Set"]));
+    assert_eq!(names("1st Edition"), (1, none));
+}
+
+#[test]
 fn another_printing_of_a_card_is_another_item() {
     let mut world = known();
     let mut foil = print();

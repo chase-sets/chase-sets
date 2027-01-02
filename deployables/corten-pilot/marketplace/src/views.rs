@@ -52,6 +52,7 @@ mod correct_card_page;
 mod decision_card;
 mod desk_page;
 mod form_fields;
+mod game_page;
 mod guest_claim_page;
 mod imports_page;
 mod inventory_item_page;
@@ -103,6 +104,7 @@ mod seller_listing_page;
 mod seller_listings_page;
 mod sessions_page;
 mod set_page;
+mod set_tiles;
 mod ship_to_page;
 mod shipment_page;
 mod shipping_setup_page;
@@ -148,6 +150,7 @@ pub use correct_card_page::CorrectCardPage;
 pub use decision_card::{Decided, DecisionCard, DecisionDraft, DecisionList, NoDecisions, RestockForm, WriteOffForm};
 pub use desk_page::DeskPage;
 pub use form_fields::FormFields;
+pub use game_page::GamePage;
 pub use guest_claim_page::GuestClaimPage;
 pub(crate) use guest_claim_page::title as guest_claim_title;
 pub use imports_page::ImportsPage;
@@ -334,6 +337,7 @@ pub const ITEM: &[Component] = &[
 pub const SEARCH: &[Component] = &[
     platform::ui::motion::gesture::COMPONENT,
     item_tile::ItemTile,
+    set_tiles::SetTiles,
     SearchPage,
     search_page::handlers::COMPONENT,
     item_detail::analytics::COMPONENT,
@@ -342,6 +346,9 @@ pub const SEARCH: &[Component] = &[
     BulkCartSheet,
     corten_ui::dialog::COMPONENT,
 ];
+
+/// A game's page (`/games`). Its items are search's tiles and its sets the home page's, both in `App::components`.
+pub const GAME: &[Component] = &[GamePage];
 
 /// A set's page (`/sets`). Its items are search's tiles (`ItemCards`), in `App::components`.
 pub const SET: &[Component] = &[platform::ui::segmented::Segmented, SetPage];

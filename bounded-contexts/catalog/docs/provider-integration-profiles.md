@@ -162,7 +162,7 @@ A card's reverse foil is named by what TCGdex details of it:
 English cards were also printed for events, shops, decks and blister packs, with a stamp or a foil that no booster pack has. `special-prints.ts` names those that are an Item of the release they were printed in, as `Special Print - Prerelease Stamp`:
 
 - The name comes from all the stamps of a version and its foil, such as `pre-release+staff` or `player-rewards-program+foil:cosmos`. A combination that is not listed stays as it was: it is no variant, and waits until someone adds its name.
-- Left out on purpose are World Championship decks, oversized cards, misprints and prizes for a single place.
+- Left out on purpose are World Championship decks, oversized cards and prizes for a single place. Errors have a separate list below.
 - The card must have an ordinary print. In a Black Star Promos set or a POP series each card is the print it is.
 - Two finishes of one card under the same name are not told apart by it, so neither becomes a variant.
 - A foil without a stamp is one only beside a normal print or a plain holo. Without either, packs had that holo.
@@ -171,6 +171,8 @@ English cards were also printed for events, shops, decks and blister packs, with
 - Each has a TCGplayer product of its own. The product tells the print, and its SKU can have any finish. A product that TCGdex records for the whole card is never a special print's. An Item that only gets the better name keeps the products it has.
 
 Discovery counts them as `Special Prints` beside a release's editions and not as part of its checklist.
+
+[Confirmed English error cards](pokemon-error-cards.md) also have their own Items. The set, number, subtype, finish and stamp must agree with the listed print. Discovery groups them as `Error Cards`, outside the ordinary editions. An error need not have a marketplace product. If it shares one with an ordinary print, only the ordinary prints keep their existing references. TCGplayer product 147229 covers just the two Red Cheeks prints: Shadowless keeps the plain key and the stamped print gets `:1st-edition`. Cardmarket has no such split, so only Shadowless keeps 660170.
 
 Provider option queries are profile-driven. The TCGdex profile declares language,
 Series, and Expansion query aliases, parent value policy, named transport

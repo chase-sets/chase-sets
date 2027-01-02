@@ -24,6 +24,17 @@ function stripeSignature(rawBody: string, secret: string, timestamp = 1_776_000_
   return `t=${timestamp},v1=${signature}`;
 }
 
+/** Answers for an account that has a bank account, so that a test needs only what it is about. */
+function withDestination(answer: typeof fetch): typeof fetch {
+  return async (input, init) =>
+    String(input).endsWith("/external_accounts?limit=100")
+      ? Response.json({
+          data: [{ id: "ba_1", object: "bank_account", country: "US", currency: "usd", last4: "4242", status: "new" }],
+          has_more: false,
+        })
+      : answer(input, init);
+}
+
 describe("money movement adapters", () => {
   it("pins Endive exactly", () => expect(STRIPE_API_VERSION).toBe("2026-10-28.endive"));
 
@@ -35,30 +46,32 @@ describe("money movement adapters", () => {
     ["future_error", undefined, true],
   ])("maps %s with %s by deadline on retrieval and subscribed webhook", async (code, deadline, blocking) => {
     const now = Math.floor(Date.now() / 1000);
-    globalThis.fetch = vi.fn(async () =>
-      Response.json({
-        id: "acct_endive",
-        dashboard: "none",
-        requirements: {
-          entries: [
-            {
-              reference: { type: "person", resource: "person_endive" },
-              minimum_deadline: deadline ? { status: deadline } : undefined,
-              errors: [{ code, description: "Provider verification error" }],
-            },
-          ],
-        },
-        configuration: {
-          recipient: {
-            capabilities: {
-              stripe_balance: {
-                stripe_transfers: { status: "active" },
-                payouts: { status: "active" },
+    globalThis.fetch = withDestination(
+      vi.fn(async () =>
+        Response.json({
+          id: "acct_endive",
+          dashboard: "none",
+          requirements: {
+            entries: [
+              {
+                reference: { type: "person", resource: "person_endive" },
+                minimum_deadline: deadline ? { status: deadline } : undefined,
+                errors: [{ code, description: "Provider verification error" }],
+              },
+            ],
+          },
+          configuration: {
+            recipient: {
+              capabilities: {
+                stripe_balance: {
+                  stripe_transfers: { status: "active" },
+                  payouts: { status: "active" },
+                },
               },
             },
           },
-        },
-      }),
+        }),
+      ),
     );
     const adapter = createStripeConnectMoneyMovementGateway({
       secretKey: "sk_test",
@@ -88,21 +101,23 @@ describe("money movement adapters", () => {
     "keeps %s capabilities inactive without inventing remediable requirements",
     async (code) => {
       const now = Math.floor(Date.now() / 1000);
-      globalThis.fetch = vi.fn(async () =>
-        Response.json({
-          id: "acct_endive",
-          requirements: { entries: [] },
-          configuration: {
-            recipient: {
-              capabilities: {
-                stripe_balance: {
-                  stripe_transfers: { status: "rejected", status_details: [{ code, resolution: "provide_info" }] },
-                  payouts: { status: "rejected", status_details: [{ code, resolution: "provide_info" }] },
+      globalThis.fetch = withDestination(
+        vi.fn(async () =>
+          Response.json({
+            id: "acct_endive",
+            requirements: { entries: [] },
+            configuration: {
+              recipient: {
+                capabilities: {
+                  stripe_balance: {
+                    stripe_transfers: { status: "rejected", status_details: [{ code, resolution: "provide_info" }] },
+                    payouts: { status: "rejected", status_details: [{ code, resolution: "provide_info" }] },
+                  },
                 },
               },
             },
-          },
-        }),
+          }),
+        ),
       );
       const adapter = createStripeConnectMoneyMovementGateway({
         secretKey: "sk_test",
@@ -587,7 +602,7 @@ describe("money movement adapters", () => {
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
     });
-    globalThis.fetch = fetchMock as typeof fetch;
+    globalThis.fetch = withDestination(fetchMock as typeof fetch);
     const adapter = createStripeConnectMoneyMovementGateway({
       secretKey: "sk_test",
       webhookSecret: "whsec_test",
@@ -694,7 +709,7 @@ describe("money movement adapters", () => {
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
     });
-    globalThis.fetch = fetchMock as typeof fetch;
+    globalThis.fetch = withDestination(fetchMock as typeof fetch);
     const adapter = createStripeConnectMoneyMovementGateway({
       secretKey: "sk_test",
       webhookSecret: "whsec_test",
@@ -738,18 +753,20 @@ describe("money movement adapters", () => {
     async (accountsApi) => {
       const opened: string[] = [];
       let owner: string | null = "acc_owner";
-      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const path = new URL(String(input)).pathname;
-        if (path === "/v1/account_sessions" || path === "/v1/account_links") {
-          opened.push(path);
-          return Response.json({ client_secret: "acs_secret", url: "https://connect.stripe.test/x" });
-        }
-        return Response.json({
-          id: "acct_123",
-          metadata: owner ? { chase_sets_account_id: owner } : {},
-          method: init?.method,
-        });
-      }) as typeof fetch;
+      globalThis.fetch = withDestination(
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const path = new URL(String(input)).pathname;
+          if (path === "/v1/account_sessions" || path === "/v1/account_links") {
+            opened.push(path);
+            return Response.json({ client_secret: "acs_secret", url: "https://connect.stripe.test/x" });
+          }
+          return Response.json({
+            id: "acct_123",
+            metadata: owner ? { chase_sets_account_id: owner } : {},
+            method: init?.method,
+          });
+        }) as typeof fetch,
+      );
       const adapter = createStripeConnectMoneyMovementGateway({
         secretKey: "sk_test",
         webhookSecret: "whsec_test",
@@ -855,7 +872,7 @@ describe("money movement adapters", () => {
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
     });
-    globalThis.fetch = fetchMock as typeof fetch;
+    globalThis.fetch = withDestination(fetchMock as typeof fetch);
     const adapter = createStripeConnectMoneyMovementGateway({
       secretKey: "sk_test",
       webhookSecret: "whsec_test",
@@ -1167,7 +1184,7 @@ describe("money movement adapters", () => {
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
     });
-    globalThis.fetch = fetchMock as typeof fetch;
+    globalThis.fetch = withDestination(fetchMock as typeof fetch);
     const adapter = createStripeConnectMoneyMovementGateway({
       secretKey: "sk_test",
       webhookSecret: "whsec_test",
@@ -1194,51 +1211,53 @@ describe("money movement adapters", () => {
   });
 
   it("Stripe adapter maps restricted capabilities to blocked provider-neutral readiness", async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === "https://stripe.test/v1/balance_settings") {
-        return new Response(JSON.stringify({}), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
+    globalThis.fetch = withDestination(
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === "https://stripe.test/v1/balance_settings") {
+          return new Response(JSON.stringify({}), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
 
-      if (String(input) === "https://stripe.test/v2/core/accounts") {
-        expect(init?.method).toBe("POST");
-        return new Response(JSON.stringify({ id: "acct_restricted" }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
+        if (String(input) === "https://stripe.test/v2/core/accounts") {
+          expect(init?.method).toBe("POST");
+          return new Response(JSON.stringify({ id: "acct_restricted" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
 
-      expect(String(input)).toBe(
-        "https://stripe.test/v2/core/accounts/acct_restricted?include%5B0%5D=configuration.recipient&include%5B1%5D=requirements&include%5B2%5D=defaults",
-      );
-      return new Response(
-        JSON.stringify({
-          id: "acct_restricted",
-          dashboard: "none",
-          defaults: {
-            responsibilities: {
-              fees_collector: "application",
-              losses_collector: "application",
-              requirements_collector: "application",
+        expect(String(input)).toBe(
+          "https://stripe.test/v2/core/accounts/acct_restricted?include%5B0%5D=configuration.recipient&include%5B1%5D=requirements&include%5B2%5D=defaults",
+        );
+        return new Response(
+          JSON.stringify({
+            id: "acct_restricted",
+            dashboard: "none",
+            defaults: {
+              responsibilities: {
+                fees_collector: "application",
+                losses_collector: "application",
+                requirements_collector: "application",
+              },
             },
-          },
-          requirements: { currently_due: ["external_account"] },
-          configuration: {
-            recipient: {
-              capabilities: {
-                stripe_balance: {
-                  stripe_transfers: { status: "restricted" },
-                  payouts: { status: "restricted" },
+            requirements: { currently_due: ["external_account"] },
+            configuration: {
+              recipient: {
+                capabilities: {
+                  stripe_balance: {
+                    stripe_transfers: { status: "restricted" },
+                    payouts: { status: "restricted" },
+                  },
                 },
               },
             },
-          },
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      );
-    }) as typeof fetch;
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }) as typeof fetch,
+    );
     const adapter = createStripeConnectMoneyMovementGateway({
       secretKey: "sk_test",
       webhookSecret: "whsec_test",
@@ -1261,72 +1280,74 @@ describe("money movement adapters", () => {
   });
 
   it("Stripe adapter maps Accounts v2 requirement entries into payout setup blockers", async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === "https://stripe.test/v1/balance_settings") {
-        return new Response(JSON.stringify({}), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
+    globalThis.fetch = withDestination(
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === "https://stripe.test/v1/balance_settings") {
+          return new Response(JSON.stringify({}), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
 
-      if (String(input) === "https://stripe.test/v2/core/accounts") {
-        expect(init?.method).toBe("POST");
-        return new Response(JSON.stringify({ id: "acct_entries" }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
+        if (String(input) === "https://stripe.test/v2/core/accounts") {
+          expect(init?.method).toBe("POST");
+          return new Response(JSON.stringify({ id: "acct_entries" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
 
-      expect(String(input)).toBe(
-        "https://stripe.test/v2/core/accounts/acct_entries?include%5B0%5D=configuration.recipient&include%5B1%5D=requirements&include%5B2%5D=defaults",
-      );
-      return new Response(
-        JSON.stringify({
-          id: "acct_entries",
-          dashboard: "none",
-          defaults: {
-            responsibilities: {
-              fees_collector: "application",
-              losses_collector: "application",
-              requirements_collector: "application",
-            },
-          },
-          requirements: {
-            entries: [
-              {
-                minimum_deadline: { status: "currently_due" },
-                reference: { type: "payment_method", resource: "pm_test" },
-                impact: {
-                  restricts_capabilities: [
-                    {
-                      configuration: "recipient",
-                      capability: "stripe_balance.payouts",
-                      deadline: { status: "past_due" },
-                    },
-                  ],
-                },
-              },
-              {
-                minimum_deadline: { status: "currently_due" },
-                reference: { type: "person", resource: "person_test" },
-                requested_reasons: [{ code: "routine_onboarding" }],
-              },
-            ],
-          },
-          configuration: {
-            recipient: {
-              capabilities: {
-                stripe_balance: {
-                  stripe_transfers: { status: "pending" },
-                  payouts: { status: "pending" },
-                },
+        expect(String(input)).toBe(
+          "https://stripe.test/v2/core/accounts/acct_entries?include%5B0%5D=configuration.recipient&include%5B1%5D=requirements&include%5B2%5D=defaults",
+        );
+        return new Response(
+          JSON.stringify({
+            id: "acct_entries",
+            dashboard: "none",
+            defaults: {
+              responsibilities: {
+                fees_collector: "application",
+                losses_collector: "application",
+                requirements_collector: "application",
               },
             },
-          },
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      );
-    }) as typeof fetch;
+            requirements: {
+              entries: [
+                {
+                  minimum_deadline: { status: "currently_due" },
+                  reference: { type: "payment_method", resource: "pm_test" },
+                  impact: {
+                    restricts_capabilities: [
+                      {
+                        configuration: "recipient",
+                        capability: "stripe_balance.payouts",
+                        deadline: { status: "past_due" },
+                      },
+                    ],
+                  },
+                },
+                {
+                  minimum_deadline: { status: "currently_due" },
+                  reference: { type: "person", resource: "person_test" },
+                  requested_reasons: [{ code: "routine_onboarding" }],
+                },
+              ],
+            },
+            configuration: {
+              recipient: {
+                capabilities: {
+                  stripe_balance: {
+                    stripe_transfers: { status: "pending" },
+                    payouts: { status: "pending" },
+                  },
+                },
+              },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }) as typeof fetch,
+    );
     const adapter = createStripeConnectMoneyMovementGateway({
       secretKey: "sk_test",
       webhookSecret: "whsec_test",
@@ -1350,54 +1371,56 @@ describe("money movement adapters", () => {
   });
 
   it("Stripe adapter treats capability status details with required provider info as setup blockers", async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === "https://stripe.test/v1/balance_settings") {
-        return new Response(JSON.stringify({}), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
+    globalThis.fetch = withDestination(
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === "https://stripe.test/v1/balance_settings") {
+          return new Response(JSON.stringify({}), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
 
-      if (String(input) === "https://stripe.test/v2/core/accounts") {
-        expect(init?.method).toBe("POST");
-        return new Response(JSON.stringify({ id: "acct_status_details" }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
+        if (String(input) === "https://stripe.test/v2/core/accounts") {
+          expect(init?.method).toBe("POST");
+          return new Response(JSON.stringify({ id: "acct_status_details" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
 
-      return new Response(
-        JSON.stringify({
-          id: "acct_status_details",
-          dashboard: "none",
-          defaults: {
-            responsibilities: {
-              fees_collector: "application",
-              losses_collector: "application",
-              requirements_collector: "application",
+        return new Response(
+          JSON.stringify({
+            id: "acct_status_details",
+            dashboard: "none",
+            defaults: {
+              responsibilities: {
+                fees_collector: "application",
+                losses_collector: "application",
+                requirements_collector: "application",
+              },
             },
-          },
-          requirements: { entries: [] },
-          configuration: {
-            recipient: {
-              capabilities: {
-                stripe_balance: {
-                  stripe_transfers: {
-                    status: "pending",
-                    status_details: [{ code: "requirements_past_due", resolution: "provide_info" }],
-                  },
-                  payouts: {
-                    status: "pending",
-                    status_details: [{ code: "requirements_past_due", resolution: "provide_info" }],
+            requirements: { entries: [] },
+            configuration: {
+              recipient: {
+                capabilities: {
+                  stripe_balance: {
+                    stripe_transfers: {
+                      status: "pending",
+                      status_details: [{ code: "requirements_past_due", resolution: "provide_info" }],
+                    },
+                    payouts: {
+                      status: "pending",
+                      status_details: [{ code: "requirements_past_due", resolution: "provide_info" }],
+                    },
                   },
                 },
               },
             },
-          },
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      );
-    }) as typeof fetch;
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }) as typeof fetch,
+    );
     const adapter = createStripeConnectMoneyMovementGateway({
       secretKey: "sk_test",
       webhookSecret: "whsec_test",
@@ -1925,7 +1948,7 @@ describe("money movement adapters", () => {
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
     });
-    globalThis.fetch = fetchMock as typeof fetch;
+    globalThis.fetch = withDestination(fetchMock as typeof fetch);
     const adapter = createStripeConnectMoneyMovementGateway({
       secretKey: "sk_test",
       webhookSecret: "whsec_test",
@@ -2020,40 +2043,42 @@ describe("money movement adapters", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-04-12T13:21:00.000Z"));
     const calls: string[] = [];
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      calls.push(String(input));
-      expect(String(input)).toBe(
-        "https://stripe.test/v2/core/accounts/acct_123?include%5B0%5D=configuration.recipient&include%5B1%5D=requirements&include%5B2%5D=defaults",
-      );
-      return new Response(
-        JSON.stringify({
-          id: "acct_123",
-          dashboard: "none",
-          defaults: {
-            responsibilities: {
-              fees_collector: "application",
-              losses_collector: "application",
-              requirements_collector: "application",
+    globalThis.fetch = withDestination(
+      vi.fn(async (input: RequestInfo | URL) => {
+        calls.push(String(input));
+        expect(String(input)).toBe(
+          "https://stripe.test/v2/core/accounts/acct_123?include%5B0%5D=configuration.recipient&include%5B1%5D=requirements&include%5B2%5D=defaults",
+        );
+        return new Response(
+          JSON.stringify({
+            id: "acct_123",
+            dashboard: "none",
+            defaults: {
+              responsibilities: {
+                fees_collector: "application",
+                losses_collector: "application",
+                requirements_collector: "application",
+              },
             },
-          },
-          requirements: {
-            currently_due: ["external_account"],
-            eventually_due: ["individual.verification.document"],
-          },
-          configuration: {
-            recipient: {
-              capabilities: {
-                stripe_balance: {
-                  stripe_transfers: { status: "active" },
-                  payouts: { status: "pending" },
+            requirements: {
+              currently_due: ["external_account"],
+              eventually_due: ["individual.verification.document"],
+            },
+            configuration: {
+              recipient: {
+                capabilities: {
+                  stripe_balance: {
+                    stripe_transfers: { status: "active" },
+                    payouts: { status: "pending" },
+                  },
                 },
               },
             },
-          },
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      );
-    }) as typeof fetch;
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }) as typeof fetch,
+    );
     const adapter = createStripeConnectMoneyMovementGateway({
       secretKey: "sk_test",
       webhookSecret: "whsec_test",
@@ -2085,7 +2110,7 @@ describe("money movement adapters", () => {
         transferCapabilityStatus: "active",
         payoutCapabilityStatus: "pending",
         payoutDestinationStatus: "missing",
-        payoutDestinationFingerprint: null,
+        payoutDestinationFingerprint: "ba_1:bank_account:US:usd:4242:new",
         payoutAccountDashboard: "none",
         lossesCollector: "application",
         feesCollector: "application",
@@ -2236,13 +2261,15 @@ describe("money movement adapters", () => {
     "keeps an account reference inside its own path segment in Accounts %s mode",
     async (accountsApi, path) => {
       const requests: string[] = [];
-      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        requests.push(`${init?.method} ${url}`);
-        return Response.json(
-          url.endsWith("/v1/account_links") ? { url: "https://connect.test/link" } : { id: "acct_a" },
-        );
-      });
+      globalThis.fetch = withDestination(
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          requests.push(`${init?.method} ${url}`);
+          return Response.json(
+            url.endsWith("/v1/account_links") ? { url: "https://connect.test/link" } : { id: "acct_a" },
+          );
+        }) as typeof fetch,
+      );
       const adapter = createStripeConnectMoneyMovementGateway({
         secretKey: "sk_test",
         webhookSecret: "whsec_test",
@@ -2346,30 +2373,32 @@ describe("one payout account per seller", () => {
   ) {
     const requests: string[] = [];
     const queries: Record<string, string>[] = [];
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input));
-      requests.push(`${init?.method} ${url.pathname}`);
-      if (url.pathname === "/v1/balance_settings") {
-        requests.push(`manual payouts on ${(init?.headers as Headers).get("Stripe-Account")}`);
-        return Response.json({});
-      }
-      if (url.pathname === created[api] && init?.method === "POST") {
-        return options.create?.() ?? Response.json({ id: "acct_new" });
-      }
-      if (url.pathname === "/v1/accounts") {
-        queries.push(Object.fromEntries(url.searchParams));
-        await options.list?.(queries.length, init?.signal);
-        return Response.json(options.pages?.[queries.length - 1] ?? listPage([]));
-      }
-      const id = url.pathname.split("/").at(-1)!;
-      const listed = (options.pages ?? []).flatMap((page) => (page as { data?: readonly Listed[] }).data ?? []);
-      return Response.json({
-        id,
-        requirements: {},
-        metadata: options.owner === undefined ? listed.find((entry) => entry.id === id)?.metadata : options.owner,
-        [api === "v1" ? "deleted" : "closed"]: options.closed?.includes(id),
-      });
-    }) as typeof fetch;
+    globalThis.fetch = withDestination(
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input));
+        requests.push(`${init?.method} ${url.pathname}`);
+        if (url.pathname === "/v1/balance_settings") {
+          requests.push(`manual payouts on ${(init?.headers as Headers).get("Stripe-Account")}`);
+          return Response.json({});
+        }
+        if (url.pathname === created[api] && init?.method === "POST") {
+          return options.create?.() ?? Response.json({ id: "acct_new" });
+        }
+        if (url.pathname === "/v1/accounts") {
+          queries.push(Object.fromEntries(url.searchParams));
+          await options.list?.(queries.length, init?.signal);
+          return Response.json(options.pages?.[queries.length - 1] ?? listPage([]));
+        }
+        const id = url.pathname.split("/").at(-1)!;
+        const listed = (options.pages ?? []).flatMap((page) => (page as { data?: readonly Listed[] }).data ?? []);
+        return Response.json({
+          id,
+          requirements: {},
+          metadata: options.owner === undefined ? listed.find((entry) => entry.id === id)?.metadata : options.owner,
+          [api === "v1" ? "deleted" : "closed"]: options.closed?.includes(id),
+        });
+      }) as typeof fetch,
+    );
     const gateway = createStripeConnectMoneyMovementGateway({
       secretKey: "sk_test",
       webhookSecret: "whsec_test",

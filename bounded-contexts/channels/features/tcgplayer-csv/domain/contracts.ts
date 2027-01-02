@@ -62,6 +62,27 @@ export type TcgplayerParsedExportRow = Readonly<{
   rowNumber: number;
 }>;
 
+/**
+ * One of the seller's TCGplayer Listings with Photos, which an export lists under a `C-` number. That number
+ * names the listing, not a SKU, so no such row may ever stand for ordinary stock.
+ */
+export type TcgplayerCustomListing = Readonly<{
+  externalId: string;
+  productLine: string;
+  setName: string;
+  productName: string;
+  title: string;
+  number: string;
+  conditionText: string | null;
+  /** Null where the export gives no readable count. That is never the same as none left. */
+  quantity: number | null;
+  priceAmountText: string;
+  priceAmountMinor: number | null;
+  /** The picture's address without its query; null unless it is an https address. */
+  photoUrl: string | null;
+  rowNumber: number;
+}>;
+
 export type ParsedTcgplayerExport = Readonly<{
   kind: "parsed";
   surface: ChannelExportSurface;
@@ -70,6 +91,8 @@ export type ParsedTcgplayerExport = Readonly<{
   parsedRowCount: number;
   completeness: "unverified";
   rows: readonly TcgplayerParsedExportRow[];
+  /** Absent where the reader did not report them, which is not the same as an empty list. */
+  customListings?: readonly TcgplayerCustomListing[];
 }>;
 
 export type TcgplayerExportParseResult =
@@ -79,6 +102,7 @@ export type TcgplayerExportParseResult =
 export type TcgplayerExportParseDiagnostics = Readonly<{
   parsed: ParsedTcgplayerExport;
   customListingRowCount: number;
+  customListings: readonly TcgplayerCustomListing[];
 }>;
 
 export type ChannelInventorySnapshot = Readonly<{

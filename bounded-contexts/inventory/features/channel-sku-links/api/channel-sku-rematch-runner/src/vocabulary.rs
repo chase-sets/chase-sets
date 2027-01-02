@@ -58,10 +58,19 @@ pub const LANGUAGES: &[Synonym] = &[("english", &["English", "EN"])];
 pub const VARIANTS: &[Synonym] = &[
     ("Standard Set", &["normal", "unlimited"]),
     ("Standard Set Foil", &["holofoil", "unlimited-holofoil"]),
+    ("Unlimited", &["normal", "unlimited"]),
+    ("Unlimited Foil", &["holofoil", "unlimited-holofoil"]),
     ("Shadowless", &["unlimited", "unlimited-holofoil"]),
     (
         "Shadowless - Red Cheeks",
         &["unlimited", "unlimited-holofoil"],
+    ),
+    ("Error - Red Cheeks (1st Edition)", &["first-edition"]),
+    ("Error - No Symbol", &["holofoil", "unlimited-holofoil"]),
+    ("Error - Holo Cutout", &["holofoil", "unlimited-holofoil"]),
+    (
+        "Error - No Holo",
+        &["normal", "unlimited", "holofoil", "unlimited-holofoil"],
     ),
     ("1999-2000 Print", &["unlimited", "unlimited-holofoil"]),
     ("1st Edition", &["first-edition", "first-edition-holofoil"]),

@@ -24,6 +24,10 @@ neither does one connection, listing or run that fails.
    A connection's exports are one pass's at a time: its claim lasts two minutes, and its
    cursor moves last. One that ended keeps no export, also when it ends while one is
    stored.
+   An export may name the seller's listings with photos beside its rows. They count toward
+   the size it may have and are kept with its snapshot, in `custom_listings`, and nothing
+   else is made of them. An export that does not name any leaves that null, which is not
+   the same as an empty list.
 2. **Links.** Every five minutes, twenty stores have each listing manage the TCGplayer
    listing the seller already had, where one SKU of the newest snapshot and one listing
    are the same product. A listing also lets go of a row that is another product after

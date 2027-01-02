@@ -22,7 +22,7 @@ use catalog::{Capability, Catalog, Offer, Scope};
 use chase_sets_agent_documents_api::RESOURCE as METADATA;
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount,
-    Refusals, Relayed, Rule, Setting, Waits, nearest_address,
+    Refusals, Relayed, Rule, Setting, Waits, coerce, nearest_address,
     origin::{self, TRUST_FORWARDED},
 };
 use chase_sets_discovery_api::agents::PICTURES;
@@ -32,7 +32,7 @@ use chase_sets_projection_runner::js;
 use corten::http::{HeaderMap, HeaderValue, Method, StatusCode, header::WWW_AUTHENTICATE};
 pub use grants::{SETTINGS as GRANTED, rule as grants_rule};
 pub use places::{Most, SETTINGS};
-use protocol::Protocol;
+use protocol::{INVALID_PARAMS, Protocol};
 use serde_json::{Map, Value, json};
 use std::{path::Path, sync::Arc};
 
@@ -46,6 +46,12 @@ const READ: &str = "resources/read";
 const SERVICES: &str = "/mcp/services";
 const TOOLS: &str = "/mcp/tools";
 const RESOURCES: &str = "/mcp/resources";
+
+const UNREADABLE: i32 = -32700;
+const INVALID_REQUEST: i32 = -32600;
+const UNKNOWN_METHOD: i32 = -32601;
+const BATCH: &str = "JSON-RPC batch requests are not supported.";
+const INVALID: &str = "Invalid JSON-RPC request.";
 
 /// What asks for a list is a few hundred bytes. Anything longer is a call, and goes to the TypeScript API
 /// as it arrives, which sets it no limit.
@@ -67,14 +73,12 @@ pub const fn optional(method: Method, path: &'static str) -> Rule {
     }
 }
 
-/// Which pages of others may ask, and what their browsers are told, is the TypeScript API's to say.
-/// Agents do not send these headers.
-pub const fn from_a_page(method: Method, path: &'static str, header: &'static str) -> Relayed {
-    Relayed {
-        method,
-        path,
-        asked: Some(Asked::Header(header)),
-    }
+/// What a browser asks before it sends a page's request. pages.rs has the answer, so none of the mount's
+/// handlers sees it.
+pub const fn asked_before(path: &'static str) -> Rule {
+    let mut rule = optional(Method::OPTIONS, path);
+    rule.access = Access::Open;
+    rule
 }
 
 pub static CONTEXT: Context = Context {
@@ -85,19 +89,16 @@ pub static CONTEXT: Context = Context {
             optional(Method::GET, TOOLS),
             optional(Method::GET, RESOURCES),
             optional(Method::POST, TALK),
+            asked_before(SERVICES),
+            asked_before(TOOLS),
+            asked_before(RESOURCES),
+            asked_before(TALK),
         ],
-        relayed: &[
-            from_a_page(Method::GET, SERVICES, "origin"),
-            from_a_page(Method::GET, TOOLS, "origin"),
-            from_a_page(Method::GET, RESOURCES, "origin"),
-            from_a_page(Method::POST, TALK, "origin"),
-            from_a_page(Method::POST, TALK, "sec-fetch-site"),
-            Relayed {
-                method: Method::POST,
-                path: TALK,
-                asked: Some(Asked::Larger(room::Most::fixed(LONGEST))),
-            },
-        ],
+        relayed: &[Relayed {
+            method: Method::POST,
+            path: TALK,
+            asked: Some(Asked::Larger(room::Most::fixed(LONGEST))),
+        }],
         projections: &[],
     },
     reads: &[],
@@ -141,6 +142,15 @@ struct Way {
     origin: Option<String>,
     address: Option<String>,
     trace: Option<Trace>,
+}
+
+/// What there is under the name of a request.
+enum Found<'a> {
+    Here(Target<'a>),
+    /// Nothing, in the words its caller is told.
+    Nothing(String),
+    /// Something only the TypeScript API answers.
+    Elsewhere,
 }
 
 /// What a request names that is answered here.
@@ -220,29 +230,37 @@ impl AgentTools {
         Ok(Answer::written(told.concat()))
     }
 
-    /// The tool or the resource a request names. None for what is not answered here.
-    fn target<'a>(&'a self, method: &str, params: &'a Value, way: &'a Way) -> Option<Target<'a>> {
-        let calls = self.calls.as_ref()?;
-        let origin = way.origin.as_deref()?;
+    /// The tool or the resource a request names.
+    fn target<'a>(&'a self, method: &str, params: &'a Value, way: &'a Way) -> Found<'a> {
         let (name, offer, of) = if method == CALL {
-            let name = params["name"].as_str()?;
-            (name, self.catalog.tool(name)?, None)
-        } else {
-            let uri = params["uri"].as_str()?;
-            let (offer, named) = self.catalog.resource(uri)?;
-            // Only a host that sees where the widgets are built to can say which there are.
-            if offer.widget.is_some() && !self.catalog.knows_widgets {
-                return None;
+            let Some(name) = params["name"].as_str() else {
+                return Found::Nothing("Tool name is required.".into());
+            };
+            if !self.catalog.has_tool(name) {
+                return Found::Nothing(format!("Unknown MCP tool '{name}'."));
             }
-            (uri, offer, Some(named))
+            (name, self.catalog.tool(name), None)
+        } else {
+            let Some(uri) = params["uri"].as_str() else {
+                return Found::Nothing("Resource URI is required.".into());
+            };
+            let Some((offer, named)) = self.catalog.resource(uri) else {
+                return Found::Nothing(format!("Unknown MCP resource '{uri}'."));
+            };
+            // Only a host that sees where the widgets are built to can say which there are.
+            let knows = |offer: &&Offer| offer.widget.is_none() || self.catalog.knows_widgets;
+            (uri, offer.filter(knows), Some(named))
         };
-        Some(Target {
-            calls,
-            origin,
-            name,
-            offer,
-            of,
-        })
+        match (&self.calls, way.origin.as_deref(), offer) {
+            (Some(calls), Some(origin), Some(offer)) => Found::Here(Target {
+                calls,
+                origin,
+                name,
+                offer,
+                of,
+            }),
+            _ => Found::Elsewhere,
+        }
     }
 
     async fn talk(
@@ -252,30 +270,17 @@ impl AgentTools {
         asker: Option<Asker<'_>>,
         way: Way,
     ) -> Result<Answer, Failed> {
-        // What does not read as JSON here may in JavaScript.
-        let Ok(asked) = serde_json::from_slice::<Value>(sent) else {
-            return Ok(Answer::relayed());
+        let asked = match coerce::parse(sent) {
+            Some(Value::Array(_)) => return Ok(to_nobody(INVALID_REQUEST, BATCH)),
+            Some(asked @ Value::Object(_)) => asked,
+            // JavaScript reads some that is no JSON here.
+            None if !coerce::is_no_json(sent) => return Ok(Answer::relayed()),
+            _ => return Ok(to_nobody(UNREADABLE, INVALID)),
         };
-        let Some(id) = echoed(&asked["id"]) else {
-            return Ok(Answer::relayed());
-        };
-        let method = match asked["method"].as_str() {
-            Some(method @ ("server/discover" | "initialize" | "tools/list" | "resources/list")) => {
-                method
-            }
-            Some(method @ (CALL | READ)) => method,
-            _ => return Ok(Answer::relayed()),
-        };
+        let id = coerce::ordered(&asked["id"]);
         let failed = |code: i32, message: String| json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } });
-        let params = &asked["params"];
-        let target = match method {
-            CALL | READ => match self.target(method, params, &way) {
-                Some(target) => Some(target),
-                None => return Ok(Answer::relayed()),
-            },
-            _ => None,
-        };
-        let name = target.as_ref().map(|target| target.name);
+        let (method, params) = (asked["method"].as_str(), &asked["params"]);
+        let name = protocol::target(method, params);
         let protocol = match Protocol::of(headers, method, name, params) {
             Ok(protocol) => protocol,
             Err(protocol::Refused::Unclear) => return Ok(Answer::relayed()),
@@ -288,21 +293,24 @@ impl AgentTools {
             }
         };
         let result = match method {
-            "server/discover" => protocol::discovery(),
-            "initialize" => match protocol.begin(params) {
+            Some("server/discover") => protocol::discovery(),
+            Some("initialize") => match protocol.begin(params) {
                 Ok(begun) => begun,
-                Err(message) => return Ok(Answer::ok(failed(-32601, message))),
+                Err(message) => return Ok(Answer::ok(failed(UNKNOWN_METHOD, message))),
             },
-            CALL | READ => {
-                let Some(Target {
+            Some(method @ (CALL | READ)) => {
+                let Target {
                     calls,
                     origin,
                     name,
                     offer,
                     of,
-                }) = target
-                else {
-                    unreachable!("a call has a target")
+                } = match self.target(method, params, &way) {
+                    Found::Here(target) => target,
+                    Found::Nothing(words) => {
+                        return Ok(Answer::ok(failed(INVALID_PARAMS, words)));
+                    }
+                    Found::Elsewhere => return Ok(Answer::relayed()),
                 };
                 if asker.is_none() && offer.boundary.scope != Scope::Public {
                     let told = failed(-32001, NOBODY.into());
@@ -335,7 +343,7 @@ impl AgentTools {
                     challenged(told, origin, &lacks)
                 };
             }
-            _ => {
+            Some(method @ ("tools/list" | "resources/list")) => {
                 let what = if method == "tools/list" {
                     TOOLS
                 } else {
@@ -343,6 +351,16 @@ impl AgentTools {
                 };
                 let before = format!(r#"{{"jsonrpc":"2.0","id":{},"result":"#, js::stringify(&id));
                 return self.list(what, asker, [&before, "}"]).await;
+            }
+            _ => {
+                let named = match asked.get("method") {
+                    Some(method) => coerce::string(method),
+                    None => Some("undefined".into()),
+                };
+                // JavaScript ends here too, with a failure.
+                let named = named.ok_or_else(|| Failed("a method cannot be named".into()))?;
+                let words = format!("Unsupported MCP method '{named}'.");
+                return Ok(Answer::ok(failed(UNKNOWN_METHOD, words)));
             }
         };
         Ok(Answer::ok(
@@ -365,17 +383,13 @@ fn challenged(mut told: Answer, origin: &str, scopes: &[&str]) -> Result<Answer,
     Ok(told)
 }
 
-/// An id as it is sent back. None for a number JavaScript may write another way, and for what holds one.
-pub(crate) fn echoed(id: &Value) -> Option<Value> {
-    const SAFE: i64 = (1 << 53) - 1;
-    let is_plain = match id {
-        Value::Null | Value::Bool(_) | Value::String(_) => true,
-        Value::Number(number) => number
-            .as_i64()
-            .is_some_and(|id| (-SAFE..=SAFE).contains(&id)),
-        Value::Array(_) | Value::Object(_) => false,
-    };
-    is_plain.then(|| id.clone())
+/// The refusal of what is no request.
+fn to_nobody(code: i32, message: &str) -> Answer {
+    let error = json!({ "code": code, "message": message });
+    Answer::new(
+        StatusCode::BAD_REQUEST,
+        json!({ "jsonrpc": "2.0", "id": null, "error": error }),
+    )
 }
 
 impl Answers for AgentTools {
