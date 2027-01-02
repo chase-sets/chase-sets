@@ -254,6 +254,12 @@ describe("the photos of a Damaged card", () => {
     expect(evaluateEvidenceCoverage(damaged, [side("ph_1", "front"), side("ph_2", "back")]).complete).toBe(true);
   });
 
+  it("count a photo by the slot the seller put it in when it names no view", () => {
+    const placed = (photoId: string, slotId: string) => photo({ photoId, slotId });
+    expect(evaluateEvidenceCoverage(damaged, [placed("ph_1", "front"), placed("ph_2", "back")]).complete).toBe(true);
+    expect(evaluateEvidenceCoverage(damaged, [placed("ph_1", "front"), placed("ph_2", "front")]).complete).toBe(false);
+  });
+
   it.each([
     ["no photo", []],
     ["the front alone", [side("ph_1", "front")]],
