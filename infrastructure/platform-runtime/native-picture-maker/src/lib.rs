@@ -117,29 +117,34 @@ mod tests {
     #[tokio::test]
     async fn a_program_is_given_the_picture_and_answers_in_time_in_its_turn() {
         let of = |program: &str, library: &str| Maker::new(program.into(), library.into()).unwrap();
-        let second = Duration::from_secs(1);
+        // Nothing here takes this long, also where many tests run beside it.
+        let long = Duration::from_secs(20);
         let asked = json!({ "encoded": true });
         // It says again what it is given.
         let echo = of("/bin/cat", "/dev/stdin");
-        let told = echo.ask(&asked, b"picture", second).await.unwrap();
+        let told = echo.ask(&asked, b"picture", long).await.unwrap();
         assert_eq!(said(&told), Some((asked.clone(), &b"picture"[..])));
         for none in [of("/bin/cat", "/nothing/here"), of("/nothing/here", "/")] {
-            let none = none.ask(&asked, b"picture", second).await;
+            let none = none.ask(&asked, b"picture", long).await;
             assert_eq!(none, Err(Miss::Unmade));
         }
+        // One that says nothing is stopped by the time, and one that says too much by its length.
+        let script = std::env::temp_dir().join(format!("says-nothing-{}", std::process::id()));
+        std::fs::write(&script, "exec /bin/sleep 60\n").unwrap();
+        let silent = of("/bin/sh", script.to_str().unwrap());
+        let slow = silent.ask(&asked, b"", Duration::from_millis(50)).await;
+        std::fs::remove_file(&script).unwrap();
+        assert_eq!(slow, Err(Miss::Slow));
         let endless = of("/bin/cat", "/dev/zero");
-        assert_eq!(
-            endless.ask(&asked, b"", Duration::ZERO).await,
-            Err(Miss::Slow)
-        );
-        assert_eq!(
-            endless.ask(&asked, b"", second * 20).await,
-            Err(Miss::Unmade)
-        );
+        assert_eq!(endless.ask(&asked, b"", long).await, Err(Miss::Unmade));
         let turn = TURN.lock().await;
-        let waits = timeout(second / 5, echo.ask(&asked, b"", Duration::ZERO)).await;
+        let waits = timeout(
+            Duration::from_millis(200),
+            echo.ask(&asked, b"", Duration::ZERO),
+        )
+        .await;
         assert!(waits.is_err());
         drop(turn);
-        assert!(echo.ask(&asked, b"", second).await.is_ok());
+        assert!(echo.ask(&asked, b"", long).await.is_ok());
     }
 }

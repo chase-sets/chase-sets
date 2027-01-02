@@ -7835,6 +7835,55 @@ fn discovery_item(stand: &Stand, id: &str) -> Response {
             item["image_fallback"] = Value::Null;
             Json(item).into_response()
         }
+        // A box with a card in every copy and perhaps once more, a pack that may hold something else, and what the page leaves out: a part
+        // nothing is known to be, a draft and one version's own part. Some of their pictures are not as they should be.
+        "box" => {
+            let end = |id: &str, status: &str| {
+                json!({
+                    "catalog_item_id": format!("cat_{id}"), "slug": id, "title": format!("The {id}"), "subtitle": "Base Set",
+                    "status": status, "image_urls": [format!("/fake-cdn/{id}.png")], "product_asset_sets": [], "image_fallback": null,
+                })
+            };
+            let odd = |id: &str| {
+                let mut item = end(id, "active");
+                item["image_fallback"] = json!({ "shape": "box" });
+                item["product_asset_sets"] = json!([{ "variants": [{ "role": "search-card", "density": null }] }]);
+                item
+            };
+            let optional = json!({ "id": "pcp_seed_optional", "label": "Optional" });
+            let line = |container: Value, contained: Value, quantity: Value, policy: Value, options: Value| {
+                json!({
+                    "line_id": "pcl", "container_catalog_item_id": "cat_a", "container_product_id": null,
+                    "contained_catalog_item_id": null, "contained_product_id": null, "contained_selected_options": null,
+                    "container_selected_options": options, "container_item": container, "contained_item": contained,
+                    "quantity": quantity, "content_type_id": "pct_seed_card", "content_type_label": "Card",
+                    "inclusion_policy_id": policy["id"], "inclusion_policy_label": policy["label"],
+                    "resolution_status": "resolved", "target_lifecycle_status": "active", "updated_at": "2027-01-01",
+                })
+            };
+            let sure = json!({ "id": "pcp_seed_guaranteed", "label": "Guaranteed" });
+            let perhaps = json!({ "id": "pcp_seed_randomized", "label": "Randomized" });
+            let mut item = item();
+            item["slug"] = json!("box");
+            item["contents"] = json!([
+                line(end("box", "active"), end("promo", "active"), json!(2), sure.clone(), Value::Null),
+                line(end("box", "active"), odd("pack"), Value::Null, perhaps.clone(), json!([])),
+                line(end("box", "active"), end("promo", "active"), json!(1), perhaps.clone(), Value::Null),
+                line(end("box", "active"), end("coin", "active"), json!(1), sure.clone(), Value::Null),
+                line(end("box", "active"), end("dice", "active"), Value::Null, sure.clone(), Value::Null),
+                json!("not a line"),
+                line(end("box", "active"), Value::Null, json!(1), sure.clone(), Value::Null),
+                line(end("box", "active"), end("hidden", "draft"), json!(1), sure.clone(), Value::Null),
+                line(end("box", "active"), end("other", "active"), json!(1), sure.clone(), json!([{ "dimensionId": "d", "optionId": "o" }])),
+            ]);
+            item["included_in"] = json!([
+                line(odd("case"), end("box", "active"), json!(6), sure.clone(), Value::Null),
+                line(end("tin", "active"), end("box", "active"), json!(1), sure, Value::Null),
+                line(end("bundle", "active"), end("box", "active"), json!(2), optional, Value::Null),
+                line(end("old-case", "archived"), end("box", "active"), json!(6), perhaps, Value::Null),
+            ]);
+            Json(item).into_response()
+        }
         // The same card as two printings, one whose subtitle already says it, and a sealed product,
         // which has a form instead.
         "standard-set" | "master-ball" | "said" | "sealed" => {
@@ -10288,6 +10337,46 @@ async fn similar_items_are_cards_under_the_market_book_and_a_failed_read_leaves_
     let (status, _, html) = pilot.send(get("/items/unlisted", None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(!html.contains("similar-items"), "{html}");
+}
+
+#[tokio::test]
+async fn a_product_shows_what_is_inside_and_a_part_shows_the_products_it_comes_in() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/items/box", None)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let part = |id: &str| {
+        let at = html.find(&format!(r#"aria-labelledby="{id}""#)).unwrap_or_else(|| panic!("{id}: {html}"));
+        (at, &html[at..at + html[at..].find("</section>").unwrap()])
+    };
+    let book = html.find(r#"id="market-book""#).unwrap();
+    let (above, inside) = part("item-contents");
+    let (below, products) = part("item-included-in");
+    assert!(above < book && book < below, "around the market book: {html}");
+    // Each known, public part once, with everything that is known of how many there are.
+    assert_eq!(inside.matches("<li").count(), 4, "{inside}");
+    assert_eq!(hrefs(inside, "The promo"), ["/items/promo"], "{inside}");
+    assert_eq!(hrefs(inside, "The pack"), ["/items/pack"], "{inside}");
+    let words = text(inside);
+    assert!(words.contains("What&#39;s inside") && words.contains("There may be more in the package."), "{words}");
+    let notes = |part: &str, name: &str| {
+        let tile = part.split("<li").find(|tile| text(tile).contains(name)).unwrap();
+        let words = text(tile);
+        words.split_once("Base Set").unwrap().1.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(notes(inside, "The promo"), "Quantity: 2 Randomized: 1 when included");
+    assert_eq!(notes(inside, "The pack"), "Randomized");
+    assert_eq!(notes(inside, "The coin"), "Quantity: 1");
+    assert_eq!(notes(inside, "The dice"), "", "nobody knows how many");
+    assert_eq!(products.matches("<li").count(), 3, "{products}");
+    assert_eq!(hrefs(products, "The case"), ["/items/case"], "{products}");
+    assert!(text(products).contains("Comes in"), "{products}");
+    assert_eq!(notes(products, "The case"), "6 in each");
+    assert_eq!(notes(products, "The tin"), "1 in each");
+    assert_eq!(notes(products, "The bundle"), "Optional: 2 when included");
+    assert!(!inside.contains("similarItem") && !products.contains("similarItem"), "no recommendation: {html}");
+    // Neither part when the catalog has nothing to say.
+    let (_, _, html) = pilot.send(get(ITEM_PAGE, None)).await;
+    assert!(!html.contains("item-contents") && !html.contains("item-included-in"), "{html}");
 }
 
 #[tokio::test]

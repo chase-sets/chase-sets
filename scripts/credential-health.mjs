@@ -13,6 +13,13 @@ import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { REPOSITORY_SCOPE, SPACES_LIVENESS_KINDS, loadCredentialInventory } from "./credential-inventory.mjs";
+import { rotationData as digitalOceanRotation } from "./digitalocean-oauth.mjs";
+
+const digitalOceanSwapTargets = new Set(
+  Object.values(digitalOceanRotation.sets)
+    .filter((set) => set.enabled)
+    .map((set) => set.targetSecret),
+);
 
 export const LEVELS = Object.freeze(["success", "warning", "failure"]);
 export const DEFAULT_ENDPOINTS = Object.freeze({
@@ -317,7 +324,9 @@ function ageReasons(entry, ageDays, remainingDays) {
   const reasons = [];
   const max = entry.maxAgeDays;
   if (entry.rotation === "automatic") {
-    if (ageDays > max + 14) reasons.push(["failure", "older-than-max-age-plus-14"]);
+    if (digitalOceanSwapTargets.has(entry.name) && ageDays >= max)
+      reasons.push(["failure", "digitalocean-swap-overdue"]);
+    else if (ageDays > max + 14) reasons.push(["failure", "older-than-max-age-plus-14"]);
     else if (ageDays > max + 7) reasons.push(["warning", "older-than-max-age-plus-7"]);
     if (remainingDays !== null && remainingDays <= 7) reasons.push(["failure", "provider-expiry-within-7-days"]);
     return reasons;
