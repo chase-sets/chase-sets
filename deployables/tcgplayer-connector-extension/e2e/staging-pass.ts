@@ -12,12 +12,14 @@ import { chromium, type BrowserContext, type Cookie, type Page, type Request } f
 import { build } from "vite";
 import { TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels/client";
 import { linkIntentOrigins } from "@chase-sets/platform-runtime/link-intents";
+import { acquireHeavySlot } from "../../../scripts/lib/heavy-slot.mjs";
 import { syntheticExportHeader } from "../__tests__/harness/origins";
 
 const bearerName = "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_SECRET";
 // Sent to staging once, and never to the browser or the build.
 const bearer = process.env[bearerName];
 delete process.env[bearerName];
+acquireHeavySlot("playwright");
 
 const platform = linkIntentOrigins["marketplace-web"].staging;
 const callbackOrigin = new URL(TCGPLAYER_CONNECTOR_REDIRECT_URI).origin;
