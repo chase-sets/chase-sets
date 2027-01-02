@@ -104,7 +104,7 @@ The Catalog role needs:
 - SELECT on `catalog_dimensions`, `catalog_fields`, `catalog_components`,
   `catalog_blueprints`, `catalog_admin_category_list_pages`, `catalog_reference_types`,
   `catalog_reference_records`, `catalog_admin_catalog_item_list_pages`,
-  `catalog_admin_catalog_item_detail_pages`, `catalog_items`,
+  `catalog_admin_catalog_item_detail_pages`, `catalog_items`, `catalog_product_measure_profiles`,
   `catalog_external_product_references`, `catalog_external_catalog_item_references`,
   `catalog_display_templates`, `catalog_item_aliases` and
   `catalog_reference_record_aliases`

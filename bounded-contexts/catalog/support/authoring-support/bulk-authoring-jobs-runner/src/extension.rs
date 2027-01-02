@@ -187,6 +187,9 @@ mod tests {
             Blueprint::read(events).unwrap()
         };
         let before = read("a", json!(["raw", "slab"]));
+        let mut another = read("b", json!(["raw", "slab"]));
+        another.components.insert("other".into());
+        assert!(!before.same_import_line(&another, "a", "b"));
         let wider = || read("b", json!(["raw", "slab", "wrapped"]));
         let proof = before.extension(&wider(), "a", "b").unwrap();
         assert_eq!(

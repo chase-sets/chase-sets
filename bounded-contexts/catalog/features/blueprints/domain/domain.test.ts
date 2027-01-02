@@ -89,6 +89,7 @@ describe("Blueprint aggregate", () => {
       ),
     ).toBe(true);
     expect(sameImportLine(withField, after)).toBe(false);
+    expect(sameImportLine(before, { ...before, componentIds: [...before.componentIds, compA] })).toBe(false);
     expect(sameImportLine(before, { ...after, canonicalDimensionOrder: [dimB, dimA] })).toBe(false);
     expect(extendsBlueprint(after, before)).toBe(false);
     expect(extendsBlueprint(before, { ...before, id: after.id })).toBe(false);
