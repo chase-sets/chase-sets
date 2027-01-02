@@ -77,6 +77,7 @@ fn facts(change: impl FnOnce(&mut Facts)) -> Facts {
         texts: ["Dragonite 4/62", "Fossil Holofoil Rare", "Excellent"].map(|t| Some(t.into())),
         graded: None,
         price: Some(("20.00".into(), "USD".into())),
+        named_for_channel: false,
         quantity: Quantity::Units(3),
     };
     choose(&mut listing, &RAW);

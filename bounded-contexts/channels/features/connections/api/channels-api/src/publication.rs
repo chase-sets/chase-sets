@@ -21,7 +21,7 @@ pub const CONNECTIONS: &str = "SELECT connection.connection_id,connection.provid
      ORDER BY connection.connection_id";
 
 pub const SETTINGS: &str = "SELECT title_prefix,title_suffix,description_footer,category_allowlist,excluded_listing_ids,publish_quantity_cap,
-            low_stock_withhold_units,price_increase_percent
+            low_stock_withhold_units,price_increase_percent,minimum_price_amount_minor,unmatched_condition
       FROM channels_connection_publication_settings WHERE connection_id=$1";
 
 pub const MESSAGE: &str = "SELECT enabled, template FROM channels_connection_shipped_message_settings WHERE connection_id=$1";
@@ -131,10 +131,10 @@ pub async fn single(db: &Pool, account: &str, id: &str, query: &Query) -> Result
     })))
 }
 
-/// `readSettings`
+/// `readSettings`. The last two are left out while they are off.
 fn settings(row: &Row) -> Result<Value, Failed> {
     let allowed = column(row, "category_allowlist")?;
-    Ok(json!({
+    let mut settings = json!({
         "titlePrefix": told(row, "title_prefix")?,
         "titleSuffix": told(row, "title_suffix")?,
         "descriptionFooter": told(row, "description_footer")?,
@@ -143,7 +143,17 @@ fn settings(row: &Row) -> Result<Value, Failed> {
         "publishQuantityCap": told(row, "publish_quantity_cap")?,
         "lowStockWithholdUnits": told(row, "low_stock_withhold_units")?,
         "priceIncreasePercent": told(row, "price_increase_percent")?,
-    }))
+    });
+    for (name, kept) in [
+        ("minimumPriceAmountMinor", "minimum_price_amount_minor"),
+        ("unmatchedCondition", "unmatched_condition"),
+    ] {
+        let value = told(row, kept)?;
+        if !value.is_null() {
+            settings[name] = value;
+        }
+    }
+    Ok(settings)
 }
 
 fn message(row: Option<&Row>) -> Result<Value, Failed> {

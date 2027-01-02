@@ -38,6 +38,10 @@ node-postgres sends.
 - A category fact without the `marketplaceFacts` member leaves the category's
   eBay game name as it is. One with it sets the name, or clears it where the
   member holds no text for it.
+- A listing's creation or price change may name a price for TCGplayer and for
+  eBay. Of those only amounts written like `5.00` are kept, so a listing whose
+  amounts nobody can read has none on any channel. A fact that names no prices
+  clears the ones named before.
 - A Catalog item fact outside a `catalog.item-` stream, a category revision
   outside a `catalog.category-` stream, a null selected option and
   a certification number that is not a non-empty string throw in the

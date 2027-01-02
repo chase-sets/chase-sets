@@ -169,6 +169,18 @@ export type MarketplaceListingFeeLockPayload = Readonly<{
   feeQuoteFingerprint: string;
 }>;
 
+/**
+ * The same card's price on each connected channel, in the Listing's own currency. `priceAmount` stays the Chase Sets
+ * price. Absent means every channel starts from `priceAmount`. Both amounts are always named, so a channel can never
+ * mistake the lower Chase Sets price for its own.
+ */
+export type MarketplaceListingChannelPricesPayload = Readonly<{
+  /** The channel whose price the seller or repricing sets; the other prices are worked out from it. */
+  reference: "tcgplayer" | "ebay";
+  tcgplayer: string;
+  ebay: string;
+}>;
+
 export type MarketplaceListingCreatedPayload = Readonly<{
   schemaVersion?: 2;
   /** Added in the channel-only Listing schema; absent historical events replay as native. */
@@ -193,6 +205,7 @@ export type MarketplaceListingCreatedPayload = Readonly<{
   priceAmount: string;
   /** Absent only when decoding historical amount-only listing events. */
   priceCurrencyCode?: string | null;
+  channelPrices?: MarketplaceListingChannelPricesPayload;
   marketplaceSalesFeeUnitAmount: string | null;
   sellerNetUnitAmount: string | null;
   shippingAllowancePercentageBps?: number;
@@ -213,6 +226,8 @@ export type MarketplaceListingPriceUpdatedPayload = Readonly<{
   priceAmount: string;
   /** Absent only when decoding historical amount-only listing events. */
   priceCurrencyCode?: string | null;
+  /** Absent also clears the prices an earlier event named. */
+  channelPrices?: MarketplaceListingChannelPricesPayload;
   marketplaceSalesFeeUnitAmount: string;
   sellerNetUnitAmount: string;
   shippingAllowancePercentageBps?: number;

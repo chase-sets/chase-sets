@@ -424,6 +424,8 @@ export const rows: Readonly<Record<string, readonly Row[]>> = {
       publish_quantity_cap: 4,
       low_stock_withhold_units: 1,
       price_increase_percent: 12,
+      minimum_price_amount_minor: 75,
+      unmatched_condition: "near-mint",
       last_stream_version: 3,
     }),
   ],

@@ -81,16 +81,17 @@ export const byOwner = {
   audit: { performedByUserId: id("usr", 1), forAccountId: accounts.owner },
 } as unknown as EventStoreContext;
 
-/** Stores the first events of a connection's configuration on both sides. */
+/** Stores events of a connection's configuration on both sides, the first ones unless they come after a version. */
 async function tell(
   { databases }: Bench,
   connection: number,
   events: readonly (readonly [string, Readonly<Record<string, JsonValue>>])[],
+  expectedVersion: number | "no_stream" = "no_stream",
 ) {
   for (const side of sides)
     await createPostgresEventStore({ pool: databases.on(side, context) }).appendToStream({
       streamId: stream(connection),
-      expectedVersion: "no_stream",
+      expectedVersion,
       context: byOwner,
       events: events.map(([kind, payload]) => ({
         eventType: kindOf(kind),
@@ -164,6 +165,16 @@ export async function configured(bench: Bench) {
   await change("numbers written another way", (seen) =>
     put(bench, settingsOf(selling), `{"settings":${written},"expectedStreamVersion":${seen}.0}`),
   );
+  // What only an event can say of the settings goes with the next ones, and saying it is off says nothing.
+  const event = async (more: Readonly<Record<string, JsonValue>>) => {
+    await tell(bench, selling, [["settings-replaced", { settings: { ...plain, ...more } }]], version);
+    version += 1;
+  };
+  await event({ minimumPriceAmountMinor: 75, unmatchedCondition: "skip" });
+  await change("settings without the rules of an event", (seen) => settings(bench, seen, {}));
+  await event({ minimumPriceAmountMinor: null, unmatchedCondition: null });
+  for (const door of doors)
+    await said(bench, "settings whose rules are off", settings(bench, version, {}), ["unchanged", version], door);
   const events = await count(bench, "SELECT count(*) FROM event_store_events WHERE stream_id = $1", [stream(selling)]);
   bench.compare.note("what was said of a connection", events === version ? null : `is ${events} events`);
 }

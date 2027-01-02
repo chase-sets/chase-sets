@@ -79,6 +79,10 @@ pub struct Settings {
     /// The publish quantity cap and the low-stock withhold.
     pub units: [Option<i32>; 2],
     pub percent: Option<i32>,
+    /// The lowest price to publish, in cents, and what is done with a card in a condition
+    /// the channel has no name for. Nothing acts on them yet.
+    pub minimum: Option<i32>,
+    pub unmatched: Option<String>,
 }
 
 /// `resolveChannelPublishableQuantity`'s answer.
@@ -105,6 +109,8 @@ pub struct Listing {
     pub graded: Option<Value>,
     /// The price's amount and currency.
     pub price: Option<(String, String)>,
+    /// The price is the one the listing names for this channel, so it is published as it is.
+    pub named_for_channel: bool,
     pub quantity: Quantity,
 }
 
@@ -176,8 +182,9 @@ pub fn compose(facts: &Facts<'_>) -> Result<Composed, Stop> {
     let (Some(listing), Some(settings)) = (facts.listing, facts.settings) else {
         return blocked(Vec::new());
     };
+    let percent = settings.percent.filter(|_| !listing.named_for_channel);
     let price = price.map(|price| Price {
-        amount: increased(price.amount, settings.percent),
+        amount: increased(price.amount, percent),
         ..price
     });
     let reasons = facts.refusals(listing, settings, price.as_ref());
@@ -373,7 +380,11 @@ impl Settings {
         for units in self.units.into_iter().flatten() {
             check((1..=1_000).contains(&units))?;
         }
-        check(self.percent.is_none_or(|p| (1..=100).contains(&p)))
+        check(self.percent.is_none_or(|p| (1..=100).contains(&p)))?;
+        let least = 1..=100_000_000;
+        check(self.minimum.is_none_or(|cents| least.contains(&cents)))?;
+        let unmatched = self.unmatched.as_deref();
+        check(unmatched.is_none_or(|choice| ["state", "near-mint", "skip"].contains(&choice)))
     }
 }
 

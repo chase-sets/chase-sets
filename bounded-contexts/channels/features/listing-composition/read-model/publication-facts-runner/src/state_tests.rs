@@ -32,6 +32,8 @@ export function buildChannelListingStateProjectionHandlers(db: PgQueryable): Pro
           settings.priceIncreasePercent ?? null,
           event.timing.recordedAt,
           event.streamVersion,
+          settings.minimumPriceAmountMinor ?? null,
+          settings.unmatchedCondition ?? null,
         ],
       );
     },
@@ -372,15 +374,20 @@ fn a_configuration_fact_binds_its_settings_and_mappings() {
                 s("null"),
                 s("4"),
                 None,
-                s("10")
+                s("10"),
+                None,
+                None,
             ]
         )
     );
+    let ruled = json!({"minimumPriceAmountMinor": 75, "unmatchedCondition": "skip"});
+    let (_, values) = one(settings, json!({"settings": ruled}));
+    assert_eq!(values[9..], [s("75"), s("skip")]);
     // Values without the members read are not a throw.
     for odd in [json!("text"), json!(5), json!(false), json!([])] {
         assert_eq!(
             one(settings, json!({"settings": odd})),
-            (SETTINGS_SQL, vec![None; 9])
+            (SETTINGS_SQL, vec![None; 11])
         );
     }
     assert_eq!(

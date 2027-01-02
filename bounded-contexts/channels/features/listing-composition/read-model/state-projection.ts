@@ -8,14 +8,16 @@ export function buildChannelListingStateProjectionHandlers(db: PgQueryable): Pro
       const settings = record(data.settings);
       await db.query(
         `INSERT INTO channels_connection_publication_settings
-           (connection_id,title_prefix,title_suffix,description_footer,category_allowlist,excluded_listing_ids,publish_quantity_cap,low_stock_withhold_units,price_increase_percent,updated_at,last_stream_version)
-         VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8,$9,$10,$11)
+           (connection_id,title_prefix,title_suffix,description_footer,category_allowlist,excluded_listing_ids,publish_quantity_cap,low_stock_withhold_units,price_increase_percent,updated_at,last_stream_version,minimum_price_amount_minor,unmatched_condition)
+         VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8,$9,$10,$11,$12,$13)
          ON CONFLICT (connection_id) DO UPDATE SET title_prefix=EXCLUDED.title_prefix,title_suffix=EXCLUDED.title_suffix,
            description_footer=EXCLUDED.description_footer,category_allowlist=EXCLUDED.category_allowlist,
            excluded_listing_ids=EXCLUDED.excluded_listing_ids,publish_quantity_cap=EXCLUDED.publish_quantity_cap,
            low_stock_withhold_units=EXCLUDED.low_stock_withhold_units,
            price_increase_percent=EXCLUDED.price_increase_percent,updated_at=EXCLUDED.updated_at,
-           last_stream_version=EXCLUDED.last_stream_version
+           last_stream_version=EXCLUDED.last_stream_version,
+           minimum_price_amount_minor=EXCLUDED.minimum_price_amount_minor,
+           unmatched_condition=EXCLUDED.unmatched_condition
          WHERE channels_connection_publication_settings.last_stream_version < EXCLUDED.last_stream_version`,
         [
           data.connectionId,
@@ -29,6 +31,8 @@ export function buildChannelListingStateProjectionHandlers(db: PgQueryable): Pro
           settings.priceIncreasePercent ?? null,
           event.timing.recordedAt,
           event.streamVersion,
+          settings.minimumPriceAmountMinor ?? null,
+          settings.unmatchedCondition ?? null,
         ],
       );
     },

@@ -16,9 +16,10 @@ pub(crate) const STOCK: &str = r#"SELECT l.listing_id AS "listingId", i.item_id 
        concat_ws(':', l.listing_stream_version, i.item_stream_version, r.reference_stream_version, m.last_stream_version) AS revision,
        pairs."merchantLocationKey" AS location, m.target_key AS target, l.selected_options AS options, l.graded_card IS NOT NULL AS graded,
        l.graded_card->>'certificationNumber' AS certificate,
-       i.total_quantity AS quantity, CASE WHEN l.price_currency_code='USD' THEN l.price_amount END AS "priceUsd",
+       i.total_quantity AS quantity, CASE WHEN l.price_currency_code='USD' THEN
+         CASE WHEN l.channel_prices IS NULL THEN l.price_amount ELSE l.channel_prices->>'ebay' END END AS "priceUsd",
        l.item_title AS title, l.item_subtitle AS subtitle, a.mode, a.partitions, settings.publish_quantity_cap AS cap, settings.low_stock_withhold_units AS withhold,
-       settings.price_increase_percent AS increase
+       CASE WHEN l.channel_prices IS NULL THEN settings.price_increase_percent END AS increase
      FROM channels_listing_publication_facts l
      JOIN channels_inventory_item_facts i ON i.item_id=l.inventory_item_id AND i.account_id=l.account_id
        AND i.catalog_item_id=l.catalog_item_id

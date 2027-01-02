@@ -92,6 +92,27 @@ describe("channel-listing-marketplace-price-source-contract", () => {
     expect(at("20.00", 10, 2_199)).toEqual({ kind: "blocked", reasons: ["price-out-of-range"] });
     expect(at("20.00", 10, 2_200).kind).toBe("publishable");
   });
+
+  it("publishes a price named for the channel as it is, without the connection's increase", () => {
+    const input = listingInput();
+    const listing = present(input);
+    if (input.settings.kind !== "configured") throw new Error("Expected settings.");
+    const settings = {
+      kind: "configured",
+      settings: { ...input.settings.settings, priceIncreasePercent: 10 },
+    } as const;
+    const at = (named: object) =>
+      composeChannelListingPublication({
+        ...input,
+        settings,
+        listing: {
+          ...listing,
+          offer: { ...listing.offer, price: { kind: "present", amount: "20.00", currencyCode: "USD", ...named } },
+        },
+      });
+    expect(at({})).toMatchObject({ draft: { price: { amountMinor: 2_200 } } });
+    expect(at({ namedForChannel: true })).toMatchObject({ draft: { price: { amountMinor: 2_000 } } });
+  });
 });
 
 describe("channel-listing-composition-input-closure", () => {

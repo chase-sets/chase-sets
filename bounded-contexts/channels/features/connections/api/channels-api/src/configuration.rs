@@ -78,7 +78,7 @@ pub async fn settings(
     };
     let said = || {
         closed(&body, &["expectedStreamVersion", "settings"], &[])?;
-        seen(&body).zip(Settings::of(&body["settings"]))
+        seen(&body).zip(Settings::asked(&body["settings"]))
     };
     let Some((seen, settings)) = said() else {
         return Ok(invalid());

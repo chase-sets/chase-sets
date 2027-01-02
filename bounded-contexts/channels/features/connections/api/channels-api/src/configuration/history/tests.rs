@@ -29,6 +29,11 @@ fn settings_hold_what_the_typescript_ones_may() {
         ("publishQuantityCap", json!(1_000)),
         ("lowStockWithholdUnits", json!(null)),
         ("priceIncreasePercent", json!(100)),
+        ("minimumPriceAmountMinor", json!(1)),
+        ("minimumPriceAmountMinor", json!(100_000_000)),
+        ("unmatchedCondition", json!("state")),
+        ("unmatchedCondition", json!("near-mint")),
+        ("unmatchedCondition", json!("skip")),
     ] {
         assert!(Settings::of(&with(name, value)).is_some(), "{name}");
     }
@@ -49,6 +54,13 @@ fn settings_hold_what_the_typescript_ones_may() {
         ("publishQuantityCap", json!("3")),
         ("lowStockWithholdUnits", json!(1_001)),
         ("priceIncreasePercent", json!(101)),
+        ("minimumPriceAmountMinor", json!(0)),
+        ("minimumPriceAmountMinor", json!(1.5)),
+        ("minimumPriceAmountMinor", json!("1")),
+        ("minimumPriceAmountMinor", json!(100_000_001)),
+        ("unmatchedCondition", json!("")),
+        ("unmatchedCondition", json!("lp")),
+        ("unmatchedCondition", json!(1)),
         ("more", json!(1)),
     ] {
         assert!(Settings::of(&with(name, value)).is_none(), "{name}");
@@ -56,6 +68,27 @@ fn settings_hold_what_the_typescript_ones_may() {
     let mut less = settings();
     less.as_object_mut().unwrap().remove("titleSuffix");
     assert!(Settings::of(&less).is_none());
+}
+
+#[test]
+fn a_rule_is_told_only_while_it_is_set_and_no_request_sets_it() {
+    for (name, on) in [
+        ("minimumPriceAmountMinor", json!(75)),
+        ("unmatchedCondition", json!("skip")),
+    ] {
+        let without = Settings::of(&settings()).unwrap();
+        assert!(without.told().get(name).is_none(), "{name}");
+        let off = Settings::of(&with(name, Value::Null)).unwrap();
+        assert_eq!(off, without, "{name}");
+        let set = Settings::of(&with(name, on.clone())).unwrap();
+        assert_eq!(set.told()[name], on, "{name}");
+        assert_ne!(set, without, "{name}");
+        for asked in [on, Value::Null] {
+            assert!(Settings::asked(&with(name, asked)).is_none(), "{name}");
+        }
+    }
+    assert!(Settings::asked(&settings()).is_some());
+    assert!(Settings::asked(&json!("text")).is_none());
 }
 
 #[test]

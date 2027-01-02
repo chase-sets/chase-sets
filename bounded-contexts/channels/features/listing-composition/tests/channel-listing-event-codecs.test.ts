@@ -150,6 +150,53 @@ describe("channel-listing-closed-event-history", () => {
     ).toThrow("Invalid closed Channels desired-state event.");
   });
 
+  describe("the publication rules a later release may save", () => {
+    const type = "channels.channel-publication-configuration.settings-replaced" as const;
+    const settings = {
+      ...legacySettings,
+      publishQuantityCap: null,
+      lowStockWithholdUnits: null,
+      priceIncreasePercent: null,
+    };
+    const decode = (added: Record<string, unknown>) =>
+      channelPublicationConfigurationEventCodec.decode({
+        eventType: type,
+        payload: { connectionId: "connection-1", settings: { ...settings, ...added } } as never,
+      });
+
+    it.each([
+      { minimumPriceAmountMinor: 1 },
+      { minimumPriceAmountMinor: 100_000_000 },
+      { unmatchedCondition: "state" },
+      { unmatchedCondition: "near-mint" },
+      { minimumPriceAmountMinor: 25, unmatchedCondition: "skip" },
+    ] as const)("round-trips %j", (added) => {
+      const original = { type, data: { connectionId: "connection-1", settings: { ...settings, ...added } } };
+      expect(
+        channelPublicationConfigurationEventCodec.decode(channelPublicationConfigurationEventCodec.encode(original)),
+      ).toEqual(original);
+    });
+
+    it("leaves out what is absent or null, so releases that do not know the names still read the event", () => {
+      for (const added of [{}, { minimumPriceAmountMinor: null, unmatchedCondition: null }]) {
+        const event = decode(added);
+        expect(event.data).toStrictEqual({ connectionId: "connection-1", settings });
+        expect(channelPublicationConfigurationEventCodec.encode(event).payload).toStrictEqual(event.data);
+      }
+    });
+
+    it.each([
+      { minimumPriceAmountMinor: 0 },
+      { minimumPriceAmountMinor: 100_000_001 },
+      { minimumPriceAmountMinor: 1.5 },
+      { minimumPriceAmountMinor: "1" },
+      { unmatchedCondition: "" },
+      { unmatchedCondition: "played" },
+    ])("refuses %j", (added) => {
+      expect(() => decode(added)).toThrow("Invalid closed Channels desired-state event.");
+    });
+  });
+
   it("round-trips the dedicated shipped-message event and rejects invalid templates", () => {
     const original = {
       type: "channels.channel-publication-configuration.shipped-message-replaced" as const,

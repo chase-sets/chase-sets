@@ -40,6 +40,8 @@ type Card = Readonly<{
   /** How Marketplace has it, where that is not active. */
   page?: "draft" | null;
   status?: "paused";
+  /** What it is to cost on each channel. */
+  prices?: Readonly<{ tcgplayer?: string; ebay?: string }>;
   /** The card whose stock this listing sells too. */
   of?: string;
   product?: string;
@@ -51,7 +53,7 @@ const named = "category-with-a-game";
 /** What the owner sells here, by what becomes of it at eBay. */
 const cards: Readonly<Record<string, Card>> = {
   raw: { total: 3, subtitle: "Base Set \u732b" },
-  slab: { options: "slab", certificate: "11111111" },
+  slab: { options: "slab", certificate: "11111111", prices: { tcgplayer: "40.00", ebay: "41.50" } },
   reserved: { total: 3, held: 2 },
   game: { filed: [named] },
   asked: {},
@@ -66,6 +68,8 @@ const cards: Readonly<Record<string, Card>> = {
   // What its seller can put right.
   cheap: { price: "0.50" },
   priceless: { price: null },
+  cheapthere: { price: "20.00", prices: { tcgplayer: "20.00", ebay: "0.50" } },
+  pricelessthere: { price: "20.00", prices: { tcgplayer: "20.00" } },
   sealed: { options: "none" },
   othergame: { filed: ["category-of-nobody"] },
   twogames: { filed: [singles, magicCardPrints] },
@@ -94,7 +98,15 @@ const cards: Readonly<Record<string, Card>> = {
   dearer: { photo: null, price: "0.95" },
   abroad: { photo: null, currency: "EUR" },
   sealedunseen: { photo: null, options: "none" },
-  slabunseen: { photo: null, options: "slab", certificate: "33333333" },
+  slabunseen: {
+    photo: null,
+    options: "slab",
+    certificate: "33333333",
+    price: "0.50",
+    prices: { ebay: "0.99" },
+  },
+  cheapthereunseen: { photo: null, price: "20.00", prices: { tcgplayer: "20.00", ebay: "0.98" } },
+  pricelessthereunseen: { photo: null, price: "20.00", prices: { tcgplayer: "20.00" } },
   goneunseen: { photo: null, total: 1, held: 1 },
   reviewunseen: { photo: null, of: "review" },
 };
@@ -220,7 +232,15 @@ export const brokenPlace = { item: "location", key: "warehouse-3", reason: "miss
 
 async function listed(channels: PgQueryable, marketplace: PgQueryable, account: string, name: string, card: Card) {
   const { options = "raw", certificate, price = "15.00", currency = "USD", total = 1, held = 0 } = card;
-  const { storage = "storage-1", filed = [singles], photo, page = "active", status = "active", of = name } = card;
+  const {
+    storage = "storage-1",
+    filed = [singles],
+    photo,
+    page = "active",
+    status = "active",
+    of = name,
+    prices,
+  } = card;
   const { title = `parity-title ${name} 1/99`, subtitle = null, product } = card;
   const listing = listingOf(name);
   const catalog = `cat_${of}`;
@@ -259,6 +279,7 @@ async function listed(channels: PgQueryable, marketplace: PgQueryable, account: 
     catalog_item_id: catalog,
     price_amount: price,
     price_currency_code: currency,
+    channel_prices: prices ?? null,
     quantity_cap: 10,
     selected_options: chosen[options],
     selected_option_key: keyOf(options),

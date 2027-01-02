@@ -748,13 +748,13 @@ fn the_typescript_is_the_one_this_follows() {
             CONFIGURED,
             "export const channelPublicationConfigurationEventCodec",
             "\n};\n",
-            0x6fe2_00a1_8c40_0eeb,
+            0xb939_5592_fcb7_3871,
         ),
         (
             CONFIGURED,
             "export function assertChannelPublicationSettingsPayload(",
             "",
-            0x56f7_97e8_9521_ba5a,
+            0xcf1e_fb3d_be17_ce8f,
         ),
         (
             CANONICAL,
@@ -790,7 +790,7 @@ fn the_typescript_is_the_one_this_follows() {
             PUBLICATION,
             "export async function readSettings(",
             "\n}\n",
-            0x0241_37ba_d1c4_95b6,
+            0xa934_b722_be54_850b,
         ),
         (
             PUBLICATION,
@@ -2015,7 +2015,7 @@ fn a_statement_is_the_typescript_ones() {
         (
             publication::SETTINGS,
             PUBLICATION,
-            "    price_increase_percent: number | null;\n  }>(",
+            "    unmatched_condition: ChannelPublicationSettings[\"unmatchedCondition\"] | null;\n  }>(",
         ),
         (
             publication::MESSAGE,

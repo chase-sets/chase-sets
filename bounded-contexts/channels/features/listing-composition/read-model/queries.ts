@@ -11,6 +11,7 @@ import type {
   ChannelCompositionProfileRegistry,
   ChannelListingCompositionInput,
   ChannelListingLinkState,
+  ChannelListingOffer,
   ChannelMappingResolution,
   ChannelMappingReviewPage,
   ChannelPublicationBlockedListingPage,
@@ -149,6 +150,7 @@ export type ListingFactRow = Readonly<{
   catalog_item_id: string;
   price_amount: string | null;
   price_currency_code: string | null;
+  channel_prices: Readonly<Record<string, unknown>> | null;
   quantity_cap: number;
   selected_options: unknown;
   selected_option_key: string;
@@ -233,8 +235,20 @@ export async function resolveChannelPublishableQuantity(
   return publishableStock(row, input);
 }
 
+function offeredPrice(listing: ListingFactRow, providerKey: string): ChannelListingOffer["price"] {
+  const { price_amount: amount, price_currency_code: currencyCode, channel_prices: channelPrices } = listing;
+  if (currencyCode === null) return { kind: "absent" };
+  if (channelPrices === null) return amount === null ? { kind: "absent" } : { kind: "present", amount, currencyCode };
+  // Never fall back to the Chase Sets price here: it can be the lower one.
+  const named = channelPrices[providerKey];
+  return typeof named === "string"
+    ? { kind: "present", amount: named, currencyCode, namedForChannel: true }
+    : { kind: "absent" };
+}
+
 export function presentListing(
   listing: ListingFactRow,
+  providerKey: string,
   categoryIds: readonly string[],
   quantity: Awaited<ReturnType<typeof resolveChannelPublishableQuantity>>,
 ): Extract<ChannelListingCompositionInput["listing"], { kind: "present" }> {
@@ -259,10 +273,7 @@ export function presentListing(
           : { kind: "present", snapshot: parseGradedCardSnapshot(listing.graded_card)! },
     },
     offer: {
-      price:
-        listing.price_amount !== null && listing.price_currency_code !== null
-          ? { kind: "present", amount: listing.price_amount, currencyCode: listing.price_currency_code }
-          : { kind: "absent" },
+      price: offeredPrice(listing, providerKey),
       publishableQuantity:
         quantity.kind === "resolved"
           ? quantity.lowStockWithheld
@@ -338,7 +349,7 @@ export async function readChannelListingCompositionFacts(
     },
     listing: !listing
       ? { kind: "facts-unavailable", listingId: input.listingId }
-      : presentListing(listing, categoryIds, quantity),
+      : presentListing(listing, connection.provider_key, categoryIds, quantity),
     providerProductReference: references.productReference,
     providerCatalogItemReference: references.catalogItemReference,
     settings: settings ? { kind: "configured", settings } : { kind: "missing" },
@@ -529,9 +540,11 @@ export async function readSettings(db: PgQueryable, connectionId: string): Promi
     publish_quantity_cap: number | null;
     low_stock_withhold_units: number | null;
     price_increase_percent: number | null;
+    minimum_price_amount_minor: number | null;
+    unmatched_condition: ChannelPublicationSettings["unmatchedCondition"] | null;
   }>(
     `SELECT title_prefix,title_suffix,description_footer,category_allowlist,excluded_listing_ids,publish_quantity_cap,
-            low_stock_withhold_units,price_increase_percent
+            low_stock_withhold_units,price_increase_percent,minimum_price_amount_minor,unmatched_condition
       FROM channels_connection_publication_settings WHERE connection_id=$1`,
     [connectionId],
   );
@@ -546,6 +559,8 @@ export async function readSettings(db: PgQueryable, connectionId: string): Promi
         publishQuantityCap: row.publish_quantity_cap,
         lowStockWithholdUnits: row.low_stock_withhold_units,
         priceIncreasePercent: row.price_increase_percent,
+        ...(row.minimum_price_amount_minor === null ? {} : { minimumPriceAmountMinor: row.minimum_price_amount_minor }),
+        ...(row.unmatched_condition === null ? {} : { unmatchedCondition: row.unmatched_condition }),
       }
     : null;
 }

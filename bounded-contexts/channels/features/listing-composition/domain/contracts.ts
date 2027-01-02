@@ -6,6 +6,7 @@ import type {
   ChannelPublicationSuccess,
 } from "../../publication-port/domain/contracts";
 import type { ChannelConnectionStatus, ChannelEnvironment } from "../../connections/domain/contracts";
+import type { ChannelUnmatchedConditionChoice } from "./publication-rules";
 
 export const channelMappingDimensions = ["category", "condition", "attribute"] as const;
 export type ChannelMappingDimension = (typeof channelMappingDimensions)[number];
@@ -35,6 +36,14 @@ export type ChannelPublicationSettings = Readonly<{
   lowStockWithholdUnits: number | null;
   /** Whole percent added to the Chase Sets price on this connection; `null` publishes the same price. */
   priceIncreasePercent: number | null;
+  /**
+   * The next two are absent while off, never `null`, because releases that do not know them refuse an event that
+   * names them. No command saves them yet, and nothing acts on them yet.
+   */
+  /** The lowest price this connection publishes, compared with its final price. */
+  minimumPriceAmountMinor?: number;
+  /** What happens to a card in a condition this channel has no name for; absent is `state`. */
+  unmatchedCondition?: ChannelUnmatchedConditionChoice;
 }>;
 
 export type ChannelShippedMessageSettings = Readonly<{ enabled: boolean; template: string }>;
@@ -108,7 +117,15 @@ export type ChannelListingIdentity = Readonly<{
 }>;
 
 export type ChannelListingOffer = Readonly<{
-  price: Readonly<{ kind: "present"; amount: string; currencyCode: string }> | Readonly<{ kind: "absent" }>;
+  price:
+    | Readonly<{
+        kind: "present";
+        amount: string;
+        currencyCode: string;
+        /** The Listing names this channel's own price, so it is published as it is. */
+        namedForChannel?: true;
+      }>
+    | Readonly<{ kind: "absent" }>;
   publishableQuantity:
     | Readonly<{ kind: "resolved"; value: number }>
     | Readonly<{ kind: "low-stock-withheld" }>

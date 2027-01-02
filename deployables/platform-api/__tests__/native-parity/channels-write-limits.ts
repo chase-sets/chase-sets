@@ -66,6 +66,9 @@ export async function refusals(bench: Bench) {
     ["half a unit", { lowStockWithholdUnits: 0.5 }],
     ["an increase of too much", { priceIncreasePercent: 101 }],
     ["a decrease", { priceIncreasePercent: -1 }],
+    ["a lowest price", { minimumPriceAmountMinor: 75 }],
+    ["no lowest price", { minimumPriceAmountMinor: null }],
+    ["a choice for other conditions", { unmatchedCondition: "skip" }],
     ["something nobody asked", { more: 1 }],
   ] as const)
     await compare.same(`settings with ${name}`, 400, settings(bench, 0, change));

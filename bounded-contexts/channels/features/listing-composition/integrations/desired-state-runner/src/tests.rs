@@ -321,6 +321,7 @@ fn case(provider: &str) -> Case {
             texts: [Some("Card".into()), None, None],
             graded: None,
             price: Some(("20.00".into(), "USD".into())),
+            named_for_channel: false,
             quantity: Quantity::Units(3),
         }),
         reference: Reference::Linked("k".into()),
@@ -699,7 +700,7 @@ fn a_row_the_seller_already_had_on_tcgplayer_stops_unless_they_left_it_out() {
 #[test]
 fn facts_outside_the_incumbents_bounds_are_refused() {
     type Change = fn(&mut Case);
-    let refused: [Change; 22] = [
+    let refused: [Change; 25] = [
         |case| case.connection.account = "a".repeat(129),
         |case| case.connection.provider = "p".repeat(65),
         |case| case.reference = Reference::Linked(String::new()),
@@ -711,6 +712,9 @@ fn facts_outside_the_incumbents_bounds_are_refused() {
         |case| case.set().units[0] = Some(0),
         |case| case.set().units[1] = Some(1_001),
         |case| case.set().percent = Some(101),
+        |case| case.set().minimum = Some(0),
+        |case| case.set().minimum = Some(100_000_001),
+        |case| case.set().unmatched = Some("lp".into()),
         |case| case.listed().revision = -1,
         |case| case.listed().pause = Some("x".repeat(129)),
         |case| case.listed().catalog_item = String::new(),
@@ -787,6 +791,18 @@ fn a_price_rises_to_the_nearest_cent() {
             json!(cents),
             "{amount}"
         );
+    }
+}
+
+#[test]
+fn a_price_named_for_the_channel_is_published_as_it_is() {
+    for (named, cents) in [(false, 2200), (true, 2000)] {
+        let case = changed("tcgplayer", |case| {
+            case.set().percent = Some(10);
+            case.listed().named_for_channel = named;
+        });
+        let (_, data) = case.decided().unwrap();
+        assert_eq!(data["draft"]["price"]["amountMinor"], json!(cents));
     }
 }
 
@@ -1569,12 +1585,12 @@ fn the_decisions_are_the_incumbents() {
                 "export type ListingStockRow = Readonly<{\n",
                 "export async function readChannelListingProviderProductReferences(",
             ),
-            "ef03ffa81e05a999a9200248170134e0e1390bb1b77380f391e3eff3aa0d79b1",
+            "eb67969b485bc9ee3596c1fdbb409b5537f1189e5fc989a9f28cb47b3f12cb2a",
         ),
         (
             "compose.ts",
             include_str!("../../../domain/compose.ts"),
-            "866b5aa7d64b0da439dda097de0a7d2c88457bfba20b5aefd6259847e4a17624",
+            "01b60bf84c8d85384205e31c5c1d5e2eaae94377b0629ba99e1ea3b8247af5ea",
         ),
         (
             "link.ts",
@@ -1584,12 +1600,12 @@ fn the_decisions_are_the_incumbents() {
         (
             "parse.ts",
             include_str!("../../../domain/parse.ts"),
-            "f3acdd57fb47d861b89a3d6b563844f30fec31e23e03d82c66dd13975f5a143a",
+            "6040695f753db728e5181d4dddd3e49363ff77db9a39237f9af3331c70587f80",
         ),
         (
             "codecs.ts",
             include_str!("../../../domain/codecs.ts"),
-            "c9841599666b5ca35110e4cf72f22dfd6a7f534c791b20350baaec415c462df4",
+            "6348ac13adb1741ee5a2aac07208a4767c56b44f77669e89c0b41a3b114aab6a",
         ),
         (
             "reconciliation.ts",

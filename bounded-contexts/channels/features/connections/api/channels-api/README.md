@@ -113,7 +113,9 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
    `channels.channel-publication-configuration-{connectionId}`. The caller names the version they have seen,
    and any other is 409 `stream-version-conflict`. What is said again as it is stores nothing and is
    `unchanged`. A decision the mapping's state does not allow is 200 with `refused` and its code. The whole
-   history is read first, and one that holds an event nobody can read is 500 and stays as it is.
+   history is read first, and one that holds an event nobody can read is 500 and stays as it is. An event may
+   also hold a lowest price and a choice for conditions the channel has no name for. They are shown while they
+   are set, a request that names either is 400, and the next settings a seller saves are without them.
 2. Turning automatic sales on fixes from when they count: now, or the time of the newest live export where
    that is later and known. It is one transaction under the advisory lock that whatever settles the
    connection's history takes. Sales already read since then are marked to be read once more, and the

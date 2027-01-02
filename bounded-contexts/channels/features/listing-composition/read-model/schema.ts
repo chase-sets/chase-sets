@@ -26,7 +26,8 @@ const tables = [
     selected_options jsonb NOT NULL, selected_option_key text NOT NULL,
     listing_status text NOT NULL CHECK (listing_status IN ('draft','active','paused','withdrawn','auto-unlisted')),
     pause_reason text NULL, item_title text NULL, item_subtitle text NULL, product_summary text NULL, graded_card jsonb NULL,
-    updated_at timestamptz NOT NULL, listing_stream_version bigint NOT NULL
+    updated_at timestamptz NOT NULL, listing_stream_version bigint NOT NULL,
+    channel_prices jsonb NULL
   )`,
   `CREATE TABLE IF NOT EXISTS channels_seller_availability_facts (
     account_id text PRIMARY KEY, status text NOT NULL CHECK (status IN ('available','unavailable')),
@@ -77,7 +78,9 @@ const tables = [
     updated_at timestamptz NOT NULL, last_stream_version bigint NOT NULL,
     publish_quantity_cap integer NULL,
     low_stock_withhold_units integer NULL,
-    price_increase_percent integer NULL
+    price_increase_percent integer NULL,
+    minimum_price_amount_minor integer NULL,
+    unmatched_condition text NULL
   )`,
   `CREATE TABLE IF NOT EXISTS channels_channel_mappings (
     connection_id text NOT NULL, dimension text NOT NULL CHECK (dimension IN ('category','condition','attribute')),
@@ -206,6 +209,20 @@ export const channelListingCompositionSchemaMigrations: readonly BcSchemaMigrati
         category_id text PRIMARY KEY, ebay_game_name text NULL,
         updated_at timestamptz NOT NULL, category_stream_version bigint NOT NULL
       )`,
+    ],
+  },
+  {
+    migrationId: "20270102_channels_listing_channel_prices",
+    description: "Retain the price a Listing names for each channel; no earlier event names any.",
+    statements: ["ALTER TABLE channels_listing_publication_facts ADD COLUMN IF NOT EXISTS channel_prices jsonb NULL"],
+  },
+  {
+    migrationId: "20270102_channels_connection_publication_rules",
+    description: "Retain a connection's lowest price and its choice for conditions the channel has no name for.",
+    statements: [
+      `ALTER TABLE channels_connection_publication_settings
+         ADD COLUMN IF NOT EXISTS minimum_price_amount_minor integer NULL,
+         ADD COLUMN IF NOT EXISTS unmatched_condition text NULL`,
     ],
   },
 ];

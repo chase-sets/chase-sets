@@ -279,10 +279,16 @@ describe("committed existing offer links", () => {
        VALUES ($1,'','','','null','[]',now(),1)`,
       [connectionId],
     );
-    for (const [increase, priceUsd] of [
-      [null, "13.64"],
-      [10, "15.00"],
+    for (const [increase, prices, priceUsd] of [
+      [null, null, "13.64"],
+      [10, null, "15.00"],
+      [10, { reference: "tcgplayer", tcgplayer: "16.00", ebay: "16.33" }, "16.33"],
+      [null, null, "13.64"],
     ] as const) {
+      await db.query(
+        "UPDATE channels_listing_publication_facts SET channel_prices=$1::jsonb WHERE listing_id='listing-a'",
+        [prices && JSON.stringify(prices)],
+      );
       await db.query(
         "UPDATE channels_connection_publication_settings SET price_increase_percent=$2 WHERE connection_id=$1",
         [connectionId, increase],
