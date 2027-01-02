@@ -107,12 +107,24 @@ struct Reader {
 }
 
 impl Reader {
-    fn percent(&mut self, name: FieldName<String>, label: &'static str, published: Option<i64>, text: &Option<String>) -> Option<i64> {
+    fn percent(
+        &mut self,
+        name: FieldName<String>,
+        label: &'static str,
+        published: Option<i64>,
+        text: &Option<String>,
+    ) -> Option<i64> {
         let value = typed(text).map(bps);
         self.keep(name, label, published, text, true, value)
     }
 
-    fn amount(&mut self, name: FieldName<String>, label: &'static str, published: Option<i64>, text: &Option<String>) -> Option<i64> {
+    fn amount(
+        &mut self,
+        name: FieldName<String>,
+        label: &'static str,
+        published: Option<i64>,
+        text: &Option<String>,
+    ) -> Option<i64> {
         let value = typed(text).map(|text| {
             let cents = self.p.parse_money(text, Currency::new("USD"))?;
             i64::try_from(cents.0).ok().filter(|cents| (0..=100_000_000).contains(cents))
@@ -270,12 +282,13 @@ pub(crate) async fn page(
             Err(error) => return read_failed(&req, Some(&viewer), error, None),
         }
     }
+    let unreadable = screen.wrong() || screen.refused;
     let page = html! {
         <Layout req={&req} viewer={Some(&viewer)} title={p.same_earnings_title()} head={noindex()}>
             <SameEarningsPage p={p} screen={&screen} />
         </Layout>
     };
-    if screen.wrong() || screen.refused { req.page_with_status(StatusCode::UNPROCESSABLE_ENTITY, page) } else { req.page(page) }
+    if unreadable { req.page_with_status(StatusCode::UNPROCESSABLE_ENTITY, page) } else { req.page(page) }
 }
 
 fn refused(error: &ApiError) -> bool {

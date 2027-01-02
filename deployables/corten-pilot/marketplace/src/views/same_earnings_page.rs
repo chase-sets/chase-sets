@@ -313,7 +313,9 @@ fn Row<'a>(p: Pilot, screen: &'a EarningsScreen, row: &'a EarningsRow) -> impl R
                         <div class={Channel}>
                             <h4 class={Name}>
                                 {channel_name(p, channel)}
-                                if channel == row.reference && earnings.limit.is_none() { {" "}<span class={Muted}>{p.same_earnings_stays()}</span> }
+                                if channel == row.reference && earnings.limit.is_none() {
+                                    {" "}<span class={Muted}>{p.same_earnings_stays()}</span>
+                                }
                             </h4>
                             <Amounts
                                 p={p}
