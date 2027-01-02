@@ -258,7 +258,7 @@ impl Money {
             let asked = request::Asked::read(&body, Some(&needed(call, KEY)?)).map_err(stopped)?;
             room::sends();
             let done = Requester { seller, books }.request(&asked).await;
-            return Ok(receipt(account, done.map_err(stopped)?.body));
+            return Ok(receipt(account, done.map_err(unpaid)?.body));
         }
         if is_dry {
             return Err(told(NO_DRY_SETUP));
@@ -394,6 +394,20 @@ fn stopped(stop: Stop) -> Stopped {
     }
 }
 
+/// `payoutRefusalForAgent`: the host answers a key that was used with the refusal it got, so what may pass by itself
+/// needs another one.
+fn unpaid(stop: Stop) -> Stopped {
+    match stop {
+        Stop::Refused(answer) if answer.body["error"]["code"] == request::UNCHECKED.0 => {
+            told(&format!(
+                "{} Use a new idempotencyKey: this one repeats this answer.",
+                request::UNCHECKED.1
+            ))
+        }
+        stop => stopped(stop),
+    }
+}
+
 /// What keeps the payout account from being set up. The host tells the agent where that leaves them, if Stripe may have
 /// done what it was asked.
 fn troubled(trouble: Trouble) -> Stopped {
@@ -402,6 +416,12 @@ fn troubled(trouble: Trouble) -> Stopped {
         Trouble::Stripe(error) => Stopped::Provider {
             words: Some(words),
             is_unclear: error.is_unclear(),
+            why: Failed(trouble.category()),
+        },
+        // Stripe answered, but not what it was asked.
+        Trouble::Unsaid => Stopped::Provider {
+            words: Some(words),
+            is_unclear: true,
             why: Failed(trouble.category()),
         },
         _ => told(words),

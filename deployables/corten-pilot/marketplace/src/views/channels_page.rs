@@ -1504,6 +1504,19 @@ fn offer_price(t: ChannelsMsg, value: Option<&str>) -> Option<String> {
     Some(t.money(price, Currency::parse("USD")?).to_string())
 }
 
+/// The seller's answer for one listing Chase Sets couldn't identify.
+#[component(css = ChannelsPage)]
+fn NotInStock<'a>(t: ChannelsMsg, key: Option<&'a str>) -> impl Render {
+    html! {
+        if let Some(key) = key {
+            <label class={Row}>
+                <input type="checkbox" name={crate::ebay_matches::Choices::FIELDS.choices} value={key}>
+                <span>{t.ebay_matches_not_ours_single()}</span>
+            </label>
+        }
+    }
+}
+
 #[component(css = ChannelsPage, js = ChannelsPage)]
 fn EbayCheck<'a>(t: ChannelsMsg, p: Pilot, id: &'a str, check: &'a crate::ebay_matches::Matches, compact: bool) -> impl Render {
     let model = matches_url(id, compact);
@@ -1567,6 +1580,7 @@ pub fn EbayMatchesPage<'a>(
 ) -> impl Patch {
     let model = matches_url(id, false);
     let f = crate::ebay_matches::Choices::FIELDS;
+    let each = screen.is_some_and(crate::ebay_matches::Matches::answers_each);
     html! {
         <section id={EbayMatchesId} class={Page}>
             <header class={HeadStack {}}>
@@ -1628,11 +1642,14 @@ pub fn EbayMatchesPage<'a>(
                             <input type="hidden" name={f.proof} value={&screen.proof}>
                             if screen.unknown > 0 {
                                 <h2 class={PartTitle {}}>{t.ebay_matches_unidentified()}</h2>
-                                <p class={Muted}>{t.ebay_matches_unidentified_hold()}</p>
+                                <p class={Muted}>
+                                    {if each { t.ebay_matches_unidentified_each() } else { t.ebay_matches_unidentified_hold() }}
+                                </p>
                                 for row in screen.rows.iter().filter(|r| r.status == "unknown") {
                                     <div class={Card}>
                                         <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
                                         <OfferFacts t={t} row={row} />
+                                        <NotInStock t={t} key={row.dismiss_key.as_deref()} />
                                     </div>
                                 }
                                 for row in screen.legacy.iter().flat_map(|l| &l.rows).filter(|r| r.identity == "unknown") {
@@ -1640,11 +1657,14 @@ pub fn EbayMatchesPage<'a>(
                                         <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
                                         <LegacyFacts t={t} row={row} />
                                         <AddSlab p={p} id={id} row={row} adding={adding} />
+                                        <NotInStock t={t} key={row.dismiss_key.as_deref()} />
                                     </div>
                                 }
                                 <label class={Row}>
                                     <input type="checkbox" name={f.confirm_unknown} value="yes">
-                                    <span class={Strong}>{t.ebay_matches_not_ours()}</span>
+                                    <span class={Strong}>
+                                        {if each { t.ebay_matches_not_ours_all() } else { t.ebay_matches_not_ours() }}
+                                    </span>
                                 </label>
                             }
                             if screen.needs_review > 0 {

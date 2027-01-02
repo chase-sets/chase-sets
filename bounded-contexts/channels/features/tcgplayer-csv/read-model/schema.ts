@@ -355,9 +355,14 @@ const reconciliationIndexes = [
   "CREATE INDEX IF NOT EXISTS channel_sync_run_listing_idx ON channel_sync_run_rows (channel_listing_id,run_id) WHERE member_kind<>'refused'",
 ] as const;
 
+// Null on a snapshot whose reader did not report the seller's listings with photos; an empty list says there were none.
+const customListingsColumnSql =
+  "ALTER TABLE channel_inventory_snapshots ADD COLUMN IF NOT EXISTS custom_listings jsonb NULL CHECK (custom_listings IS NULL OR jsonb_typeof(custom_listings) = 'array')";
+
 export const tcgplayerCsvSchemaSql = `
 ${createChannelExportSchemaPinsSql};
 ${createChannelInventorySnapshotsSql};
+${customListingsColumnSql};
 ${createChannelInventorySnapshotRowsSql};
 ${createChannelSyncRunsSql};
 ${createChannelSyncRunRowsSql};
@@ -417,5 +422,10 @@ export const tcgplayerCsvSchemaMigrations: readonly BcSchemaMigration[] = [
       openRunPerConnectionIndexSql,
       "DROP INDEX CONCURRENTLY IF EXISTS channel_sync_runs_one_non_terminal_per_connection_idx",
     ],
+  },
+  {
+    migrationId: "20270102_channels_tcgplayer_custom_listings",
+    description: "Keep the listings with photos that a seller's TCGplayer export names.",
+    statements: [customListingsColumnSql],
   },
 ];

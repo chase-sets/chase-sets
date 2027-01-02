@@ -796,7 +796,7 @@ fn the_rules_are_the_incumbent_text() {
             "the pictures of single prints",
             0x30d7_ede0_1699_3446,
         ),
-        (TCGDEX_VARIANTS, "", "the variants", 0x8fe4_409f_3a20_6f82),
+        (TCGDEX_VARIANTS, "", "the variants", 0xaf32_339d_3d90_279a),
         (REFERENCES, "", "the references", 0xc47c_6c98_68fe_23ad),
         (
             NAMES_TAKEN,

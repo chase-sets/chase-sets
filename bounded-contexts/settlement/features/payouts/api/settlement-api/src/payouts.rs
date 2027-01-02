@@ -257,6 +257,11 @@ impl Funds {
 /// `loadPayoutQuickAmountContext`
 pub async fn funds(db: &mut Session, account: &str) -> Result<Funds, Stop> {
     let wallet = wallet::read(db, account).await?;
+    held(db, account, wallet).await
+}
+
+/// The same of a wallet that was read before.
+pub async fn held(db: &mut Session, account: &str, wallet: Value) -> Result<Funds, Stop> {
     let currency = wallet["currency_code"].as_str().unwrap_or_default();
     if !js::trim(currency).eq_ignore_ascii_case("usd") {
         return Err(Failed("a wallet is not in US dollars".into()).into());
