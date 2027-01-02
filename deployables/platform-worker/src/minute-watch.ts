@@ -1,5 +1,3 @@
-import type { WorkerRunner } from "@chase-sets/bounded-context-module";
-
 // In TypeScript these two begin their interval anew with each worker and claim a row only then. So after a
 // release it stays due for up to an interval although they run. The native ones go by the row.
 const OWN_CLOCK_JOBS: ReadonlySet<string> = new Set([
@@ -8,10 +6,10 @@ const OWN_CLOCK_JOBS: ReadonlySet<string> = new Set([
 ]);
 
 /** The runners whose row tells when they should run next. */
-export function timedByTheirRow(
-  runners: readonly WorkerRunner[],
-  isHosted: (runner: WorkerRunner) => boolean,
-): readonly WorkerRunner[] {
+export function timedByTheirRow<Runner extends Readonly<{ name: string }>>(
+  runners: readonly Runner[],
+  isHosted: (runner: Runner) => boolean,
+): readonly Runner[] {
   return runners.filter((runner) => isHosted(runner) || !OWN_CLOCK_JOBS.has(runner.name));
 }
 

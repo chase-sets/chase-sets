@@ -40,7 +40,7 @@ it("leaves out a job that goes by a clock of its own, unless the host runs it", 
     "channels.ebay-account-deletion-consumer",
     "channels.ebay-account-deletion-receipt-expiry",
     "marketplace.review-window-sweep",
-  ].map((name) => ({ name, kind: "job" as const, runOnce: vi.fn() }));
+  ].map((name) => ({ name }));
   const named = (hosted: readonly string[]) =>
     timedByTheirRow(runners, ({ name }) => hosted.includes(name)).map(({ name }) => name);
   expect(named([])).toEqual(["marketplace.review-window-sweep"]);
