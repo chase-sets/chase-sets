@@ -146,7 +146,7 @@ export async function openRecordedIncumbent(
     const database = accepts ? (reads ? config.native : undefined) : alone ? undefined : incumbent;
     if (database)
       try {
-        const { rows, rowCount } = await database.query<Row>(sql, values);
+        const { rows, rowCount } = answerOf(await database.query<Row>(sql, values));
         entry.outcome = { kind: "rows", rows: rows.map(toText), changed: rows.length > 0 ? null : (rowCount ?? null) };
       } catch (error) {
         entry.outcome = { kind: "threw", message: messageOf(error) };
@@ -213,6 +213,16 @@ export async function openRecordedIncumbent(
       writeFileSync(file, `${title}\nfrom ${author} on PostgreSQL ${written.join(" ")}\n${body}`);
     },
   };
+}
+
+/** node-postgres answers several statements that are sent as one text with a list, which its types do not say. */
+function answerOf<Row>(
+  sent: PgQueryResult<Row> | readonly PgQueryResult<Row>[],
+): Pick<PgQueryResult<Row>, "rows" | "rowCount"> {
+  if (!("length" in sent)) return sent;
+  if (sent.some(({ rows }) => rows.length > 0))
+    throw new Error("Send a statement that returns rows by itself: the record keeps one answer.");
+  return { rows: [], rowCount: sent.reduce((changed, { rowCount }) => changed + (rowCount ?? 0), 0) };
 }
 
 /** An entry's name without the source events it came after. */

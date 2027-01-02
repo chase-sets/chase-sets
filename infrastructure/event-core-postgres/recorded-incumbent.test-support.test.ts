@@ -106,6 +106,35 @@ describe("a recorded incumbent", () => {
     expect(two.ran).toEqual(["a", "b"]);
   });
 
+  it("keeps what several statements in one text changed, and refuses their rows", async () => {
+    const both = async (mode: string, major: number, rows: unknown[] = []) => {
+      const kept = await openRecordedIncumbent({
+        spec: pathToFileURL(join(folder, "pages-native-runner-parity.db.test.ts")).href,
+        major,
+        mode,
+        source: pool((sql) => (sql.includes("timezone") ? [{ utc: true }] : [{ type: "a", events: "1", digest: "x" }])),
+        native: pool(() => []),
+        incumbent: {
+          ...pool(() => []),
+          query: async () => [
+            { rows: [], rowCount: 2 },
+            { rows, rowCount: 1 },
+          ],
+        } as unknown as PgTransactionalPool,
+      });
+      const { rowCount } = await kept.pool.query("INSERT INTO pages VALUES (1); INSERT INTO notes VALUES (1)");
+      await kept.finish(["a"]);
+      return rowCount;
+    };
+    for (const [mode, major] of [
+      ["write", 16],
+      ["write", 18],
+      ["alone", 18],
+    ] as const)
+      expect(await both(mode, major)).toBe(3);
+    await expect(both("", 16, [{ id: 1 }])).rejects.toThrow("returns rows by itself");
+  });
+
   it("writes each row once, in lines that can be read", async () => {
     await spec("write", 16);
     await spec("write", 18);
