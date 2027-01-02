@@ -181,6 +181,15 @@ export async function files(bench: Bench) {
   const { compare } = bench;
   const whole = file(live, some(3));
   const prices = ["", "0", "0.1", "0.10000", "0.101", "12", "007", "1,000.00", "$1", "-1"];
+  const photographed: readonly Told[] = [
+    { Title: `${words} "a", b`, Number: "232", "Photo URL": "https://pictures.example.test/1.jpg?token=a#b" },
+    { Title: "a\0b", Condition: "", "Total Quantity": "01", "TCG Marketplace Price": "" },
+    { Condition: "a\0", "Total Quantity": "1000001", "TCG Marketplace Price": "90071992547409.92" },
+    { "Total Quantity": "1000000", "TCG Marketplace Price": "$1", "Photo URL": "http://example.test/a" },
+    { "Total Quantity": "-0", "Photo URL": "HTTPS://me:a@Example.test:443/a b/../\u00e9.jpg" },
+    { "Total Quantity": "0", "Photo URL": "https://b\u00fccher.test:8443" },
+    { "TCGplayer Id": `C-${"7".repeat(40)}`, "Photo URL": "no address" },
+  ];
   for (const [name, text, right] of [
     ["three listings", whole, 3],
     ["the same again", whole, 3],
@@ -213,19 +222,7 @@ export async function files(bench: Bench) {
     ],
     [
       "what a listing with photos may say",
-      file(live, [
-        {},
-        ...[
-          { Title: `${words} "a", b`, Number: "232", "Photo URL": "https://pictures.example.test/1.jpg?token=a#b" },
-          { Title: "a\0b", Condition: "", "Total Quantity": "01", "TCG Marketplace Price": "" },
-          { Condition: "a\0", "Total Quantity": "1000001", "TCG Marketplace Price": "90071992547409.92" },
-          { "Total Quantity": "1000000", "TCG Marketplace Price": "$1", "Photo URL": "http://example.test/a" },
-          { "Total Quantity": "-0", "Photo URL": "HTTPS://me:a@Example.test:443/a b/../\u00e9.jpg" },
-          { "Total Quantity": "0", "Photo URL": "https://b\u00fccher.test:8443" },
-          { "TCGplayer Id": `C-${"7".repeat(40)}`, "Photo URL": "no address" },
-        ].map((told, n) => ({ "TCGplayer Id": `C-${700 + n}`, ...told })),
-        {},
-      ]),
+      file(live, [{}, ...photographed.map((told, n) => ({ "TCGplayer Id": `C-${700 + n}`, ...told })), {}]),
       2,
     ],
     [
