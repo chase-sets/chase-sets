@@ -5,7 +5,7 @@ import {
   resolvedGoalEconomics,
   unavailableGoalEconomics,
 } from "../../repricing-policies/tests/fixtures/goal-economics";
-import { evaluateRepricingListing, type RepricingMarketInputSnapshot } from "../domain/evaluate";
+import { evaluateRepricingListing, matchRepricingRule, type RepricingMarketInputSnapshot } from "../domain/evaluate";
 import { demandCurveSource, readsDemandCurve, readsExportPrices } from "../domain/round";
 import {
   readListingsKeptForEbay,
@@ -128,6 +128,26 @@ describe("a rule that prices from the seller's TCGplayer sales", () => {
     expect(source(evidenceFloor, true)).toBe("seller-tcgplayer");
     expect(source(evidenceFloor, false)).toBeUndefined();
     expect(source({}, false)).toBe("chase-sets-baseline");
+  });
+});
+
+describe("a kind of copy Pricing doesn't know", () => {
+  const sealed = { grading: "sealed-wrapper" as unknown as "raw" };
+
+  it("matches neither a rule for raw cards nor the default one, and keeps its price", () => {
+    const directive = goalDirective({ anchorChain: [{ source: "market-estimate" }] });
+    const rules = [{ conditions: [{ type: "item-grading" as const, grading: "raw" as const }], directive }];
+    const snapshot = goalSnapshot({ marketEstimate: { amount: "2.00", currencyCode: "USD", freshUntil } });
+    const listing = goalListing(directive);
+    const priced = { ...listing, rules: [...rules, ...listing.rules] };
+    expect(evaluateRepricingListing(priced, snapshot)).toMatchObject({ action: "update-price", ruleIndex: 0 });
+    for (const unknown of [
+      { ...priced, ...sealed },
+      { ...listing, ...sealed },
+    ]) {
+      expect(matchRepricingRule(unknown, snapshot)).toBeNull();
+      expect(evaluateRepricingListing(unknown, snapshot)).toMatchObject({ action: "hold", targetPriceAmount: null });
+    }
   });
 });
 

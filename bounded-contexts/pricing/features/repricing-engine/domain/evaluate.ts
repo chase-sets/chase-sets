@@ -219,6 +219,9 @@ function evaluateMatchedListing(
   shadowAnchorIndex: number | undefined,
   portfolio: RepricingPortfolioAssignment | undefined,
 ): RepricingListingEvaluation {
+  if (!knownGrading(listing.grading)) {
+    return { ...noReprice(listing, 0, undefined), action: "hold", skipReason: "terminal-hold" };
+  }
   const match = matchRepricingRule(listing, captured);
   if (!match) {
     return noReprice(listing, 0, listing.rules[0]?.directive);
@@ -262,8 +265,11 @@ function evaluateMatchedListing(
   });
 }
 
+/** A kind of copy Pricing doesn't know matches no rule, not even the default one: its rules weren't written for it. */
+const knownGrading = (grading: string | null): boolean => grading === null || grading === "raw" || grading === "graded";
+
 /**
- * The listing's first-match rule, or null when the listing's own currency
+ * The listing's first-match rule, or null when its kind of copy is unknown or its own currency
  * inputs make it a named no-reprice. Pure over the same captured inputs, so
  * the page loader reads the matched chain before the evaluation runs.
  */
@@ -276,6 +282,7 @@ export function matchRepricingRule(
   rule: RepricingRule;
   competingHardAsks: readonly RepricingMarketInputSnapshot["competingAsks"][number][];
 }> | null {
+  if (!knownGrading(listing.grading)) return null;
   const listingCurrencyCode = listing.currentPriceCurrencyCode?.trim().toUpperCase() ?? null;
   const costBasisCurrencyCode = listing.costBasisCurrencyCode?.trim().toUpperCase() ?? null;
   const ruleCurrencyCodes = listing.rules.map((rule) => rule.directive.currencyCode?.trim().toUpperCase() ?? null);
