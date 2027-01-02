@@ -50,7 +50,7 @@ impl LiveExportSnapshots {
     pub const SCHEDULE: Schedule = Schedule {
         name: "channels-live-export-snapshots",
         target: CHANNELS,
-        // An export of a hundred thousand rows is written by one statement.
+        // One statement queues the work of every row of an export.
         statement_seconds: NonZeroU32::new(15).unwrap(),
         idle_transaction_seconds: NonZeroU32::new(30).unwrap(),
         pass_timeout: Duration::from_secs(60),

@@ -10,6 +10,7 @@ pub mod judge;
 pub mod matching;
 pub mod moves;
 pub mod offers;
+pub mod origins;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 #[cfg(test)]

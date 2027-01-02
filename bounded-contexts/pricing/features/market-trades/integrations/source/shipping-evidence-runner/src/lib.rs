@@ -186,80 +186,6 @@ pub fn label_key(label: &str) -> String {
         .collect()
 }
 
-/// node-postgres's `prepareValue` for the subject: NULL for null or
-/// undefined, a string itself, a number or boolean's text, an object's
-/// `JSON.stringify` and an array the literal `arrayString` writes.
-fn subject(value: Option<&Value>) -> Option<String> {
-    match value.map(js_key_order) {
-        None | Some(Value::Null) => None,
-        Some(Value::String(s)) => Some(s),
-        Some(Value::Bool(b)) => Some(b.to_string()),
-        Some(v @ (Value::Number(_) | Value::Object(_))) => Some(js::stringify(&v)),
-        Some(Value::Array(items)) => Some(array_string(&items)),
-    }
-}
-
-/// A parsed value with each object's members in JavaScript's own-key order:
-/// array-index keys ascending, then the rest in payload order.
-fn js_key_order(value: &Value) -> Value {
-    fn index(key: &str) -> Option<u32> {
-        let canonical =
-            key == "0" || (!key.starts_with('0') && key.bytes().all(|b| b.is_ascii_digit()));
-        key.parse::<u32>()
-            .ok()
-            .filter(|n| canonical && *n < u32::MAX)
-    }
-    match value {
-        Value::Array(items) => Value::Array(items.iter().map(js_key_order).collect()),
-        Value::Object(fields) => {
-            let mut indexed: Vec<(u32, &String, &Value)> = Vec::new();
-            let mut named = Vec::new();
-            for (key, item) in fields {
-                match index(key) {
-                    Some(n) => indexed.push((n, key, item)),
-                    None => named.push((key, item)),
-                }
-            }
-            indexed.sort_by_key(|(n, _, _)| *n);
-            Value::Object(
-                indexed
-                    .into_iter()
-                    .map(|(_, k, v)| (k, v))
-                    .chain(named)
-                    .map(|(k, v)| (k.clone(), js_key_order(v)))
-                    .collect(),
-            )
-        }
-        other => other.clone(),
-    }
-}
-
-/// node-postgres's `arrayString`: NULL for null, a nested array in braces, and
-/// any other element its `prepareValue` text, quoted with backslash escapes.
-fn array_string(items: &[Value]) -> String {
-    let mut out = String::from("{");
-    for (i, item) in items.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        match item {
-            Value::Null => out.push_str("NULL"),
-            Value::Array(nested) => out.push_str(&array_string(nested)),
-            Value::String(s) => escape_element(s, &mut out),
-            Value::Bool(b) => escape_element(&b.to_string(), &mut out),
-            other => escape_element(&js::stringify(other), &mut out),
-        }
-    }
-    out.push('}');
-    out
-}
-
-fn escape_element(text: &str, out: &mut String) {
-    out.push('"');
-    out.push_str(&text.replace('\\', "\\\\").replace('"', "\\\""));
-    out.push('"');
-}
-
 /// What `for...of` and `new Set` iterate: an array's elements or a string's
 /// code points (payload text is well formed, so its chars). None for a value
 /// that is not iterable.
@@ -306,7 +232,7 @@ fn record(fact: &Fact, subject_value: Option<&Value>, body: Value) -> Statement 
     Statement {
         sql: RECORD_SQL,
         values: vec![
-            subject(subject_value),
+            js::bound(subject_value),
             Some(fact.id.clone()),
             Some(js::stringify(&body)),
             Some(fact.recorded_at.clone()),

@@ -132,14 +132,21 @@ pub fn pause(listing: &Listing, reason: &str) -> Result<Option<Value>, Decision>
     Ok(Some(json!({ "reason": reason })))
 }
 
-/// The price a listing goes on sale at, or what it lacks of its own for that.
-pub fn offered(listing: &Listing) -> Result<&str, Decision> {
+/// Whether a listing is for sale here at all, and has units to offer. This is asked before
+/// anything of its item is.
+pub(crate) fn offers(listing: &Listing) -> Result<(), Decision> {
     if !listing.native {
         return Err(Decision::refused(price::CHANNEL_ONLY));
     }
     if listing.sold_out() {
         return Err(Decision::refused(SOLD_OUT));
     }
+    Ok(())
+}
+
+/// The price a listing goes on sale at, or what it lacks of its own for that.
+pub fn offered(listing: &Listing) -> Result<&str, Decision> {
+    offers(listing)?;
     if !listing.certified() {
         return Err(Decision::refused(UNCERTIFIED));
     }
