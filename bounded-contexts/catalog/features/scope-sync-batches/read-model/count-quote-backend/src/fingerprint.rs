@@ -1,10 +1,14 @@
-use std::{cmp::Ordering, collections::HashMap, fmt};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, HashMap},
+    fmt,
+};
 
 use serde::{
     Deserialize, Deserializer,
     de::{MapAccess, Visitor},
 };
-use serde_json::{Error, from_str, value::RawValue};
+use serde_json::{Error, from_str, json, value::RawValue};
 use sha2::{Digest, Sha256};
 
 pub(crate) type Fields<'a> = HashMap<String, &'a RawValue>;
@@ -63,6 +67,12 @@ pub(crate) fn sha256(bytes: &str) -> String {
         encoded.push(char::from(HEX[usize::from(byte & 0xf)]));
     }
     encoded
+}
+
+/// The hash of a flat object of texts, its members in key order however a build
+/// of serde_json keeps them.
+pub(crate) fn members_fingerprint<const N: usize>(members: [(&str, &str); N]) -> String {
+    sha256(&json!(BTreeMap::from(members)).to_string())
 }
 
 fn array_index(key: &str) -> Option<u32> {
@@ -183,6 +193,29 @@ mod tests {
         input: String,
         canonical: String,
         sha256: String,
+    }
+
+    /// The hosts keep an object's members as written, and so do these tests. The
+    /// two hashes are the incumbent's, as in tests/retained.rs and current_count.rs.
+    #[test]
+    fn a_flat_object_is_hashed_in_key_order() {
+        assert_eq!(json!({ "b": 1, "a": 2 }).to_string(), r#"{"b":1,"a":2}"#);
+        assert_eq!(
+            members_fingerprint([
+                ("user", "usr_test"),
+                ("tenantId", "tnt_test"),
+                ("account", "acc_test"),
+            ]),
+            "2347f24f100c6059dd5266e7dbb8f6b3f57230a7db77c54583b2a20ed7a96a87"
+        );
+        assert_eq!(
+            members_fingerprint([
+                ("revision", "runtime"),
+                ("provider", "scrydex"),
+                ("environment", "unit"),
+            ]),
+            "9fd28355e07e136fee997307b06d4780cc30acdf1281ad937609930c7cc76d50"
+        );
     }
 
     #[test]

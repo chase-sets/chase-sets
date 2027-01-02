@@ -203,7 +203,7 @@ fn the_rules_are_the_incumbent_text() {
             0x6d66_daa5_ca27_b267,
         ),
         (GATE, "", "", 0xb990_20a2_9e18_ca39),
-        (COPY, "", "", 0x19b9_2879_8118_64b6),
+        (COPY, "", "", 0x4930_528e_9a35_7d28),
         (CARD, "", "", 0x89fe_755d_5c63_2644),
         (
             LINKS,

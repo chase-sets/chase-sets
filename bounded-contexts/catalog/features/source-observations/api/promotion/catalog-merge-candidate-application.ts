@@ -28,6 +28,7 @@ import {
 } from "../../../catalog-items/read-model/display-identity";
 import {
   SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
+  type SourceObservationPokemonCardNormalized,
   type SourceObservationState,
   type SourceObservationYugiohCardPrintNormalized,
 } from "../../domain/domain";
@@ -60,6 +61,7 @@ import { englishSetIdsOf } from "../providers/tcgdex/english-print-rarity";
 import { magicCardFinishes, magicNonfoilLabel, type MagicCardFinish } from "../providers/magic-finishes";
 import { isKnownPictureUrl } from "../providers/picture-hosts";
 import { isUnnamedTcgdexPicture, mayBeUnnamedTcgdexPicture } from "../providers/tcgdex/card-corrections";
+import { isPrintPicture } from "../providers/tcgdex/print-pictures";
 import { createCatalogProviderIntegrationProfileVersionStore } from "../providers/provider-integration-profile-store";
 import {
   catalogProviderProfileVersionsCompete,
@@ -79,6 +81,7 @@ import {
   canSupplyCatalogOwnedPromotionImage,
   extractApprovedLorcanaImageEvidence,
   isCatalogOwnedPromotionImageKind,
+  isMadeFrom,
   predatesCardShape,
   productAssetShape,
   type ProductAssetShape,
@@ -1172,6 +1175,10 @@ async function backfillAppliedCandidateItem(
   const item = history.map(codec.decode).reduce(evolveCatalogItem, initialCatalogItemState);
   const needsPicture = canSupplyPicture && needsCandidatePicture(item, history);
   const uncutPicture = cardShape ? uncutCardPicture(item) : null;
+  const sharedPicture =
+    cardShape === "pokemon-card" && snapshot.membership.some(({ providerKey }) => sameKey(providerKey, "tcgdex"))
+      ? onlyPicture(item)
+      : null;
   const needsCardBack = fallback !== null && needsImageFallback(item, history);
   const cardVariantFieldId = cardVariantProfile
     ? cardVariantField((await loadCatalogItemPromotionProfile(ports.deps, cardVariantProfile)).fieldIds)
@@ -1182,6 +1189,7 @@ async function backfillAppliedCandidateItem(
   if (
     !needsPicture &&
     !uncutPicture &&
+    !sharedPicture &&
     !needsCardBack &&
     !needsCardVariant &&
     !needsScopeReference &&
@@ -1204,6 +1212,14 @@ async function backfillAppliedCandidateItem(
     describing.some(({ current }) => differsFromItem(current, correctable, snapshot, item))
       ? await resolveCurrentAuthors(ports, describing)
       : [];
+  // Those that name the Item's own picture are asked too, so records that disagree leave it as it is.
+  const printMembers = describing.filter(({ current }) => namesPrintPicture(current.normalized));
+  const namesAnother = (normalized: SourceObservationState["normalized"]) =>
+    sharedPicture !== null && hasOtherPrintPicture(normalized, sharedPicture);
+  const namingAuthors = printMembers.some(({ current }) => namesAnother(current.normalized))
+    ? await resolveCurrentAuthors(ports, printMembers)
+    : [];
+  const printAuthors = namingAuthors.some(({ normalized }) => namesAnother(normalized)) ? namingAuthors : [];
   const nameFieldId = correctable.find(({ factKey }) => factKey === "name")?.fieldId;
   const acceptsFact = (state: CatalogItemState, stored: readonly StoredEvent[], correction: FieldCorrection) =>
     acceptsCorrection(state, stored, plan, unit.candidateId, correction) &&
@@ -1223,6 +1239,7 @@ async function backfillAppliedCandidateItem(
   if (
     !needsPicture &&
     !uncutPicture &&
+    printAuthors.length === 0 &&
     !needsCardBack &&
     !needsCardVariant &&
     !needsScopeReference &&
@@ -1254,14 +1271,20 @@ async function backfillAppliedCandidateItem(
   const cardVariant = approvedCardVariant ?? cardVariantFrom(currentAuthors);
   if (
     authors.length === 0 ||
-    (!uncutPicture && !needsCardBack && !cardVariant && corrections.length === 0 && !pictureAuthors.some(imageEvidence))
+    (!uncutPicture &&
+      printAuthors.length === 0 &&
+      !needsCardBack &&
+      !cardVariant &&
+      corrections.length === 0 &&
+      !pictureAuthors.some(imageEvidence))
   )
     return null;
-  // Made before the target is held, so nothing else waits for it.
-  const recut =
+  const cut = async () =>
     uncutPicture && cardShape
-      ? await cutCardPicture(ports.deps, plan.catalogItemId as CatalogItemId, uncutPicture, cardShape)
+      ? cutCardPicture(ports.deps, plan.catalogItemId as CatalogItemId, uncutPicture, cardShape)
       : null;
+  // Made before the target is held, so nothing else waits for it. One that gets another picture needs no new sizes.
+  const earlyCut = printAuthors.length === 0 ? await cut() : null;
   const session = await acquireCandidateTarget(ports, {
     candidateId: unit.candidateId,
     snapshot,
@@ -1273,6 +1296,7 @@ async function backfillAppliedCandidateItem(
         [
           ...authors,
           ...pictureAuthors,
+          ...printAuthors,
           ...(corrections.length > 0 || (cardVariant && !approvedCardVariant) ? currentAuthors : []),
         ].map(({ version }) => version),
       ),
@@ -1287,21 +1311,29 @@ async function backfillAppliedCandidateItem(
   )
     return null;
   verifyBoundTargetHistory(baseline, plan, "applied-prefix");
-  let pictureFailure = recut?.pictureFailure;
+  let pictureFailure = earlyCut?.pictureFailure;
   const noteFailure = (error: unknown) => {
     pictureFailure = pictureFailureWords(error);
   };
-  const assets = needsCandidatePicture(target, baseline)
-    ? await prepareCandidateAssets(ports.deps, pictureAuthors, target.id!, target, noteFailure).catch(
-        (error: unknown): CandidateAssetPlan | null => {
-          // Pictures that disagree or fail add none; the Item's other repairs still apply.
-          if (isAmbiguousPicture(error)) return null;
-          if (!isFailedPicture(error)) throw error;
-          noteFailure(error);
-          return { diagnosticCode: "asset-processing-failed" };
-        },
-      )
-    : null;
+  const prepared = (authoring: readonly ItemAuthor[]) =>
+    prepareCandidateAssets(ports.deps, authoring, target.id!, target, noteFailure).catch(
+      (error: unknown): CandidateAssetPlan | null => {
+        // Pictures that disagree or fail add none; the Item's other repairs still apply.
+        if (isAmbiguousPicture(error)) return null;
+        if (!isFailedPicture(error)) throw error;
+        noteFailure(error);
+        return { diagnosticCode: "asset-processing-failed" };
+      },
+    );
+  const assets = needsCandidatePicture(target, baseline) ? await prepared(pictureAuthors) : null;
+  // An operator's choice stays, and so does a picture that changed meanwhile.
+  const replacesShared =
+    printAuthors.length > 0 &&
+    isDeepStrictEqual(onlyPicture(target), sharedPicture) &&
+    !showsOperatorPicture(String(target.id), session.evidence);
+  const [printPicture] = (replacesShared && (await prepared(printAuthors))?.productAssetSets) || [];
+  const recut = printAuthors.length > 0 && !printPicture ? await cut() : earlyCut;
+  pictureFailure ??= recut?.pictureFailure;
   const diagnostic: Partial<FailedPicture> = pictureFailure
     ? { diagnosticCode: "asset-processing-failed", pictureFailure }
     : {};
@@ -1310,9 +1342,11 @@ async function backfillAppliedCandidateItem(
       ? [{ type: "SetCatalogItemFieldValue", fieldId: cardVariantFieldId, value: cardVariant.value }]
       : [];
   const events = [
-    ...(recut?.picture && uncutPicture && isDeepStrictEqual(uncutCardPicture(target), uncutPicture)
-      ? replacePicture(target, uncutPicture, recut.picture)
-      : []),
+    ...(printPicture && sharedPicture
+      ? replacePicture(target, sharedPicture, printPicture)
+      : recut?.picture && uncutPicture && isDeepStrictEqual(uncutCardPicture(target), uncutPicture)
+        ? replacePicture(target, uncutPicture, recut.picture)
+        : []),
     ...(assets?.productAssetSets
       ? [
           ...(assets.imageUrls
@@ -2009,10 +2043,33 @@ function needsCandidatePicture(
   );
 }
 
+function onlyPicture(item: CatalogItemState): ProductAssetSet | null {
+  const [picture, ...others] = item.productAssetSets;
+  return acceptsBackfill(item) && picture && others.length === 0 ? picture : null;
+}
+
 /** The Item's one picture, when Catalog made its sizes before it cut a card's corners. */
 function uncutCardPicture(item: CatalogItemState): ProductAssetSet | null {
-  const [picture, ...others] = item.productAssetSets;
-  return acceptsBackfill(item) && picture && others.length === 0 && predatesCardShape(picture) ? picture : null;
+  const picture = onlyPicture(item);
+  return picture && predatesCardShape(picture) ? picture : null;
+}
+
+/** Whether the record names a picture of this very print. */
+function namesPrintPicture(
+  normalized: SourceObservationState["normalized"],
+): normalized is SourceObservationPokemonCardNormalized & { imageBaseUrl: string } {
+  return (
+    normalized?.kind === "pokemon-card" && normalized.imageBaseUrl !== null && isPrintPicture(normalized.imageBaseUrl)
+  );
+}
+
+/** Whether the record names a picture of this very print, and the Item's was made from another file. */
+function hasOtherPrintPicture(normalized: SourceObservationState["normalized"], picture: ProductAssetSet): boolean {
+  return (
+    namesPrintPicture(normalized) &&
+    sameKey(picture.sourcePolicy.sourceProviderKey, "tcgdex") &&
+    !isMadeFrom(picture, normalized.imageBaseUrl)
+  );
 }
 
 async function cutCardPicture(

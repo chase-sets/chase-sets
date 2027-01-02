@@ -1,0 +1,156 @@
+# What commercial-terms-account-native-runner-parity.db.test.ts has to leave behind. Written by that spec.
+from TypeScript on PostgreSQL 16 18
+event identity.account.closed 2
+event identity.account.created 8
+event identity.account.founders-window-opened 3
+event identity.account.profile-updated 6
+event identity.account.reactivated 1
+event identity.account.suspended 3
+
+## setup, after 0 events d41d8cd9
+  {"$":"undefined"}
+
+## a, after 15 events 903519b6
+  13
+select commercial_terms_account_pages cc51959a
+  {"account_id":"acc_a","name":"Ann B","display_name":"Alice & Co","account_type":"seller","status":"active","founders_window_started_at":"2026-12-01 04:30:00.123456+00","founders_window_ends_at":"2027-01-30 00:00:00+00","updated_at":"2026-07-01 00:00:10+00"}
+  {"account_id":"acc_b","name":"Bobby","display_name":"true","account_type":"buyer","status":"suspended","founders_window_started_at":null,"founders_window_ends_at":null,"updated_at":"2026-07-01 00:00:05+00"}
+  {"account_id":"acc_c","name":"Carol","display_name":"Carol Ann","account_type":"7","status":"closed","founders_window_started_at":null,"founders_window_ends_at":null,"updated_at":"2026-07-01 00:00:09+00"}
+select event_subscription_applications 6e8f1a69
+  {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000001","stream_id":"identity.account-acc_a","stream_version":"1","global_position":"1","event_type":"identity.account.created","status":"applied","output_global_positions":null}
+  {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000002","stream_id":"identity.account-acc_b","stream_version":"1","global_position":"2","event_type":"identity.account.created","status":"applied","output_global_positions":null}
+  {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000003","stream_id":"identity.account-acc_a","stream_version":"2","global_position":"3","event_type":"identity.account.profile-updated","status":"applied","output_global_positions":null}
+  {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000004","stream_id":"identity.account-acc_a","stream_version":"3","global_position":"4","event_type":"identity.account.founders-window-opened","status":"applied","output_global_positions":null}
+  {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000005","stream_id":"identity.account-acc_b","stream_version":"2","global_position":"5","event_type":"identity.account.suspended","status":"applied","output_global_positions":null}
+  {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000006","stream_id":"identity.account-acc_b","stream_version":"3","global_position":"6","event_type":"identity.account.profile-updated","status":"applied","output_global_positions":null}
+  {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000007","stream_id":"identity.account-acc_c","stream_version":"1","global_position":"7","event_type":"identity.account.profile-updated","status":"applied","output_global_positions":null}
+  {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000008","stream_id":"identity.account-acc_c","stream_version":"2","global_position":"8","event_type":"identity.account.founders-window-opened","status":"applied","output_global_positions":null}
+  {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000009","stream_id":"identity.account-acc_c","stream_version":"3","global_position":"9","event_type":"identity.account.created","status":"applied","output_global_positions":null}
+  {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000010","stream_id":"identity.account-acc_c","stream_version":"4","global_position":"10","event_type":"identity.account.closed","status":"applied","output_global_positions":null}
+  {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000011","stream_id":"identity.account-acc_a","stream_version":"4","global_position":"11","event_type":"identity.account.reactivated","status":"applied","output_global_positions":null}
+  {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000012","stream_id":"identity.account-acc_missing","stream_version":"1","global_position":"12","event_type":"identity.account.suspended","status":"applied","output_global_positions":null}
+  {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000013","stream_id":"other.identity.account-acc_b","stream_version":"1","global_position":"13","event_type":"identity.account.closed","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams 75ba797b
+select event_projection_poison_events 97d3d6c6
+select event_subscription_checkpoints f8382290
+  {"checkpoint_key":"commercial-terms-account-projection:identity:v1","pos":"15","marker":"15"}
+select event_projection_group_generations 0c177aac
+  {"state":"active","rebuilding":false,"projection_revision":1}
+
+## b, after 17 events 5dd8438c
+  2
+select commercial_terms_account_pages cc51959a
+  = 1-2
+  {"account_id":"acc_c","name":"Carol","display_name":"Cee","account_type":"7","status":"suspended","founders_window_started_at":null,"founders_window_ends_at":null,"updated_at":"2026-07-01 00:00:16+00"}
+select event_subscription_applications 6e8f1a69
+  = 1-13
+  {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000016","stream_id":"identity.account-acc_c","stream_version":"5","global_position":"16","event_type":"identity.account.profile-updated","status":"applied","output_global_positions":null}
+  {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000017","stream_id":"identity.account-acc_c","stream_version":"6","global_position":"17","event_type":"identity.account.suspended","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams 75ba797b
+select event_projection_poison_events 97d3d6c6
+select event_subscription_checkpoints f8382290
+  {"checkpoint_key":"commercial-terms-account-projection:identity:v1","pos":"17","marker":"17"}
+select event_projection_group_generations 0c177aac
+  = 1-1
+update event_subscription_checkpoints 192b01c1
+  changed 1
+update event_projection_recovery_markers ec61df7c
+  changed 1
+
+## r, after 17 events 5dd8438c
+  15
+select commercial_terms_account_pages cc51959a
+  = 1-3
+select event_subscription_applications 6e8f1a69
+  = 1-15
+select event_projection_blocked_streams 75ba797b
+select event_projection_poison_events 97d3d6c6
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations 0c177aac
+  = 1-1
+delete event_projection_recovery_markers cbbd744d
+  changed 1
+
+## f, after 17 events 5dd8438c
+  "completed"
+select commercial_terms_account_pages cc51959a
+  = 1-2
+  {"account_id":"acc_c","name":"Carol","display_name":"Cee","account_type":"7","status":"suspended","founders_window_started_at":"2026-12-01 04:30:00.123456+00","founders_window_ends_at":"2027-01-30 00:00:00+00","updated_at":"2026-07-01 00:00:16+00"}
+select event_subscription_applications 6e8f1a69
+  = 1-15
+select event_projection_blocked_streams 75ba797b
+select event_projection_poison_events 97d3d6c6
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations 0c177aac
+  = 1-1
+
+## d, after 25 events 3e4bdf20
+  8
+select commercial_terms_account_pages cc51959a
+  {"account_id":"acc_a","name":"Ann C","display_name":"Alice Again","account_type":"seller","status":"active","founders_window_started_at":"2026-12-01 04:30:00.123456+00","founders_window_ends_at":"2027-01-30 00:00:00+00","updated_at":"2026-07-01 00:00:24+00"}
+  = 2-3
+  {"account_id":"q3","name":"Q","display_name":"Q Three","account_type":"buyer","status":"active","founders_window_started_at":null,"founders_window_ends_at":null,"updated_at":"2026-07-01 00:00:20+00"}
+  {"account_id":"q4","name":"Q","display_name":"Q Four","account_type":"buyer","status":"active","founders_window_started_at":null,"founders_window_ends_at":null,"updated_at":"2026-07-01 00:00:22+00"}
+select event_subscription_applications 6e8f1a69
+  = 1-15
+  {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000018","stream_id":"identity.account-q1","stream_version":"1","global_position":"18","event_type":"identity.account.created","status":"poison","output_global_positions":null}
+  {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000020","stream_id":"identity.account-q2","stream_version":"1","global_position":"20","event_type":"identity.account.created","status":"poison","output_global_positions":null}
+  {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000021","stream_id":"identity.account-q3","stream_version":"1","global_position":"21","event_type":"identity.account.created","status":"applied","output_global_positions":null}
+  {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000022","stream_id":"identity.account-q3","stream_version":"2","global_position":"22","event_type":"identity.account.founders-window-opened","status":"poison","output_global_positions":null}
+  {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000023","stream_id":"identity.account-q4","stream_version":"1","global_position":"23","event_type":"identity.account.created","status":"applied","output_global_positions":null}
+  {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000024","stream_id":"identity.account-q4","stream_version":"2","global_position":"24","event_type":"identity.account.profile-updated","status":"poison","output_global_positions":null}
+  {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000025","stream_id":"identity.account-acc_a","stream_version":"6","global_position":"25","event_type":"identity.account.profile-updated","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams 75ba797b
+  {"stream_id":"identity.account-q1","first_blocked_global_position":"18","first_blocked_stream_version":"1","last_seen_global_position":"19","deferred_event_count":1,"state":"blocked"}
+  {"stream_id":"identity.account-q2","first_blocked_global_position":"20","first_blocked_stream_version":"1","last_seen_global_position":"20","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"identity.account-q3","first_blocked_global_position":"22","first_blocked_stream_version":"2","last_seen_global_position":"22","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"identity.account-q4","first_blocked_global_position":"24","first_blocked_stream_version":"2","last_seen_global_position":"24","deferred_event_count":0,"state":"blocked"}
+select event_projection_poison_events 97d3d6c6
+  {"event_id":"evt_00000000000000000000000018","projection_name":"commercial-terms-account-projection","projection_kind":"subscription","target_context_name":"commercial-terms","source_context_name":"identity","projection_revision":null,"subscription_version":1,"stream_id":"identity.account-q1","stream_version":"1","event_type":"identity.account.created","global_position":"18","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000020","projection_name":"commercial-terms-account-projection","projection_kind":"subscription","target_context_name":"commercial-terms","source_context_name":"identity","projection_revision":null,"subscription_version":1,"stream_id":"identity.account-q2","stream_version":"1","event_type":"identity.account.created","global_position":"20","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000022","projection_name":"commercial-terms-account-projection","projection_kind":"subscription","target_context_name":"commercial-terms","source_context_name":"identity","projection_revision":null,"subscription_version":1,"stream_id":"identity.account-q3","stream_version":"2","event_type":"identity.account.founders-window-opened","global_position":"22","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000024","projection_name":"commercial-terms-account-projection","projection_kind":"subscription","target_context_name":"commercial-terms","source_context_name":"identity","projection_revision":null,"subscription_version":1,"stream_id":"identity.account-q4","stream_version":"2","event_type":"identity.account.profile-updated","global_position":"24","failure_kind":"poison","state":"blocked","retry_count":0}
+select event_subscription_checkpoints f8382290
+  {"checkpoint_key":"commercial-terms-account-projection:identity:v1","pos":"25","marker":"25"}
+select event_projection_group_generations 0c177aac
+  = 1-1
+
+## d-retry, after 25 events 3e4bdf20
+  "still-blocked"
+select commercial_terms_account_pages cc51959a
+  = 1-5
+select event_subscription_applications 6e8f1a69
+  = 1-22
+select event_projection_blocked_streams 75ba797b
+  = 1-4
+select event_projection_poison_events 97d3d6c6
+  = 1-1
+  {"event_id":"evt_00000000000000000000000020","projection_name":"commercial-terms-account-projection","projection_kind":"subscription","target_context_name":"commercial-terms","source_context_name":"identity","projection_revision":null,"subscription_version":1,"stream_id":"identity.account-q2","stream_version":"1","event_type":"identity.account.created","global_position":"20","failure_kind":"poison","state":"blocked","retry_count":1}
+  = 3-4
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations 0c177aac
+  = 1-1
+delete event_projection_recovery_markers cbbd744d
+  changed 1
+
+## e, after 25 events 3e4bdf20
+  threw "Projection group 'commercial-terms.commercial-terms-account-projection' cannot complete rebuild with blocked streams."
+select commercial_terms_account_pages cc51959a
+  = 1-5
+select event_subscription_applications 6e8f1a69
+  = 1-22
+select event_projection_blocked_streams 75ba797b
+  {"stream_id":"identity.account-q1","first_blocked_global_position":"18","first_blocked_stream_version":"1","last_seen_global_position":"19","deferred_event_count":2,"state":"blocked"}
+  = 2-4
+select event_projection_poison_events 97d3d6c6
+  = 1-4
+select event_subscription_checkpoints f8382290
+  = 1-1
+select event_projection_group_generations 0c177aac
+  {"state":"rebuilding","rebuilding":true,"projection_revision":1}
+
+## end, after 25 events 3e4bdf20
+  null
