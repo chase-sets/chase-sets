@@ -6,16 +6,18 @@
  *
  *   node scripts/generate-yugioh-single-editions.mjs <sets.json> --commit=<sha> --date=<yyyy-mm-dd> [--check]
  *
- * `--check` writes nothing and fails when the file is not what that copy gives.
+ * It writes the same file into the native rematch runner, whose images are built without `contracts/`.
+ * `--check` writes nothing and fails when either file is not what that copy gives.
  */
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-export const outputUrl = new URL(
+/** The contract's file, then the native runner's copy of it. */
+export const outputUrls = [
   "../contracts/tcgplayer-market-observations/yugioh-single-editions.json",
-  import.meta.url,
-);
+  "../bounded-contexts/inventory/features/channel-sku-links/api/channel-sku-rematch-runner/src/yugioh-single-editions.json",
+].map((path) => new URL(path, import.meta.url));
 /** YGOJSON's edition names, as the TCGplayer printing keys in option-vocabulary.ts. */
 const editionKeys = { "1st": "first-edition", unlimited: "unlimited", limited: "limited" };
 /** A printed number that is not a letter-and-digit code ending in digits (`LART-EN0??`) is left out. */
@@ -117,7 +119,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     throw new Error("Usage: <sets.json> --commit=<40 hex digits> --date=<yyyy-mm-dd> [--check]");
   }
   const text = `${JSON.stringify(document(readFileSync(file), { commit, date }), null, 2)}\n`;
-  if (!options.includes("--check")) writeFileSync(outputUrl, text);
-  else if (readFileSync(outputUrl, "utf8") !== text)
-    throw new Error("The file is not what this copy of YGOJSON gives.");
+  for (const url of outputUrls) {
+    if (!options.includes("--check")) writeFileSync(url, text);
+    else if (readFileSync(url, "utf8") !== text)
+      throw new Error(`${fileURLToPath(url)} is not what this copy of YGOJSON gives.`);
+  }
 }

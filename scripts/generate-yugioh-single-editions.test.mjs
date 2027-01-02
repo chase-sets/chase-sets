@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
-import { document, outputUrl, sha256, singleEditions } from "./generate-yugioh-single-editions.mjs";
+import { document, outputUrls, sha256, singleEditions } from "./generate-yugioh-single-editions.mjs";
 
 const cards = (...suffixes) => suffixes.map((suffix) => ({ id: `print-${suffix}`, suffix }));
 const set = (prefix, editions, suffixes, { language = "en", contentEditions = editions, cardImages } = {}) => ({
@@ -61,9 +61,14 @@ test("the file says where it came from and carries the licence", () => {
   const source = JSON.stringify({ a: set("A-EN", ["1st"], ["001"]) });
   const made = document(source, { commit: "0".repeat(40), date: "2026-01-01" });
   assert.equal(made.source.sha256, sha256(source));
-  const committed = JSON.parse(readFileSync(outputUrl, "utf8"));
+  const committed = JSON.parse(readFileSync(outputUrls[0], "utf8"));
   assert.deepEqual(Object.keys(committed), Object.keys(made));
   assert.deepEqual(committed.source.notice, made.source.notice);
   assert.match(committed.source.notice.join(" "), /^Copyright 2024 iconmaster Permission is hereby granted/);
   assert.equal(committed.printedNumbersSha256, sha256(JSON.stringify(committed.printedNumbers)));
+});
+
+test("the native runner's copy is the contract's file", () => {
+  const [contract, copy] = outputUrls.map((url) => readFileSync(url, "utf8"));
+  assert.ok(copy === contract, "Run scripts/generate-yugioh-single-editions.mjs, which writes both files.");
 });

@@ -24,8 +24,8 @@ of another edition, and a number that is not on the list, are asked about as bef
 
 `src/yugioh-single-editions.json` is a copy of
 `contracts/tcgplayer-market-observations/yugioh-single-editions.json`, because the hosts are built
-without that folder. A test compares the two. After `scripts/generate-yugioh-single-editions.mjs` has
-written a new list, copy that file over this crate's.
+without that folder. `scripts/generate-yugioh-single-editions.mjs` writes both, and a test compares
+them.
 
 ## Differences from the incumbent
 
