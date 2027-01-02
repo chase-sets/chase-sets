@@ -14,7 +14,7 @@ use chase_sets_event_store::{Pool, room};
 use chase_sets_inventory_channel_sku_read_port::postgres::decided;
 use chase_sets_projection_runner::postgres::{Error, Handler};
 use serde_json::{Map, Value};
-use std::collections::HashMap;
+use std::{collections::HashMap, future::Future};
 
 /// The SKUs of the export, and the seller's own price of each, highest first.
 pub const STOCKED: &str = "SELECT sku_id, max(COALESCE(price_amount_minor, 0))::text AS price_minor
@@ -94,6 +94,25 @@ impl Stock {
         Ok(Self(on(inventory, INVENTORY, look).await?.0))
     }
 
+    /// For a claim, which goes on without what `look` could not read. What was counted for that is given back, also
+    /// where there was no room for it, so that the claim's next statements have theirs.
+    pub async fn or_none(
+        look: impl Future<Output = Result<Self, Failed>>,
+        connection: &str,
+    ) -> Self {
+        let keeps =
+            |found: &Result<Self, Failed>| found.as_ref().map_or(0, |stock| stock.0.len() * SKU);
+        room::aside(look, keeps).await.unwrap_or_else(|why| {
+            tracing::warn!(
+                r#type = "channel-connector.without-stock",
+                %why,
+                connection,
+                "A claim went without the SKUs that Inventory matched."
+            );
+            Self::default()
+        })
+    }
+
     /// `matchedSkuColumns`, each as the server writes an array.
     pub fn columns(&self) -> [String; 3] {
         let of: [fn(&Matched) -> &str; 3] = [|one| &one.item, |one| &one.sku, |one| &one.price];
@@ -123,7 +142,9 @@ impl Stock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chase_sets_event_store::room::{Room, SIZES};
     use serde_json::json;
+    use std::time::Duration;
 
     fn sku(item: &str, sku: &str, printing: Option<&str>, language: Option<&str>) -> Matched {
         Matched {
@@ -157,6 +178,31 @@ mod tests {
         for none in ["unknown", "odd", "another"] {
             assert_eq!(only(none), json!({}), "{none}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_claim_goes_on_where_the_skus_have_no_room() {
+        let room = Room::new(SIZES, Duration::from_millis(50));
+        let claim = async {
+            let look = async {
+                room::makes(SIZES.large + SKU).await?;
+                Ok::<_, Failed>(Stock(vec![sku("one", "1", None, None)]))
+            };
+            let stock = Stock::or_none(look, "connection").await;
+            assert!(stock.0.is_empty());
+            // What the claim reads after that.
+            room::makes(SIZES.small_each / 2).await.is_ok()
+        };
+        assert!(room.write(claim).await.0);
+
+        let claim = async {
+            let look = async {
+                room::makes(SIZES.small_each / 2).await?;
+                Ok::<_, Failed>(Stock(vec![sku("one", "1", None, None)]))
+            };
+            Stock::or_none(look, "connection").await.0.len()
+        };
+        assert_eq!(room.write(claim).await.0, 1);
     }
 
     #[test]

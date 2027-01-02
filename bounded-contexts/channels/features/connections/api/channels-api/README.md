@@ -396,9 +396,9 @@ What the extension relies on, and so what a change here must keep:
 38. A card's prices are read for the SKUs Channels knows and for those of the seller's newest Live export that are in
     stock and that Inventory has matched to it, whatever its listing's state, the dearest card first. They are looked
     up before the claim's transaction, and only where prices may be asked for. Where all of a card's SKUs have one
-    printing or one language, `X-Channel-Market-Evidence-Listings` names it beside the request. Where Inventory fails
-    the claim goes on with the SKUs Channels knows. An export with more SKUs than there is room for in memory is
-    answered as anything else is that needs too much.
+    printing or one language, `X-Channel-Market-Evidence-Listings` names it beside the request. Where Inventory fails,
+    or memory has no room for an export's SKUs, the claim goes on with those Channels knows. The seller's own page of
+    what was read is answered then as anything else is that needs too much.
 39. A claim of changes for which there is no room in memory goes on as it came. By then only how many wait has been
     counted, and nothing has been changed.
 

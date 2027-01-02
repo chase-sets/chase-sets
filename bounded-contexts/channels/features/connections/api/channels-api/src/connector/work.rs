@@ -382,16 +382,8 @@ impl Connector {
                 return Ok(Stock::default());
             }
         }
-        let stock = Stock::of(&self.db, &self.inventory, by.which()).await;
-        Ok(stock.unwrap_or_else(|why| {
-            tracing::warn!(
-                r#type = "channel-connector.without-stock",
-                %why,
-                connection = by.of.connection,
-                "A claim went without the SKUs that Inventory matched."
-            );
-            Stock::default()
-        }))
+        let look = Stock::of(&self.db, &self.inventory, by.which());
+        Ok(Stock::or_none(look, by.of.connection).await)
     }
 
     /// Something to read, looked for with the connection held. None for what is no connection of TCGplayer's.
