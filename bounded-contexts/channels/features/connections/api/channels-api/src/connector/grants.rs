@@ -2,7 +2,7 @@
 //! only its SHA-256 is kept.
 
 use super::{
-    BRIEFLY, Refusal, finish,
+    Refusal, finish,
     said::{self, Asked, Fields},
 };
 use crate::{Row, column, millis, read_on, text};
@@ -19,6 +19,7 @@ use chase_sets_event_store::{Param, Pool, Session, Type, now};
 use chase_sets_projection_runner::time;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::time::{Duration, Instant};
 
 /// Where an extension may be sent back to: the seller's, and the one the platform's operators use.
 pub const REDIRECTS: [&str; 2] = [
@@ -306,29 +307,50 @@ impl Exchange {
     }
 }
 
+/// How long the rest of an exchange may have taken before Auth is asked for new tokens. The extension waits 30 seconds,
+/// and tokens that nobody waits for any more would only end the ones it has.
+const IN_TIME: Duration = Duration::from_secs(20);
+const QUICKLY: &str = "SET LOCAL lock_timeout = '5s'; SET LOCAL statement_timeout = '5s'";
+
+/// Whether an exchange may be read only, or is made now.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum For {
+    Looking,
+    Changing,
+}
+
+/// The grant an exchange is for, if what it shows is good now. Nothing is changed, so it stays good.
+pub async fn shown(auth: &Pool, exchange: &Exchange) -> Result<Grant, Refusal> {
+    let mut db = auth.session().await?;
+    Ok(good(&mut db, exchange, For::Looking).await?.0)
+}
+
 /// `exchange`: new tokens for a code or a refresh token, which is good only once. What it answers is
 /// committed, so whoever fails after it has cost the extension its access.
 pub async fn exchange(
     auth: &Pool,
     exchange: &Exchange,
     lifetimes: Lifetimes,
-) -> Result<(Grant, Value), Refusal> {
+    begun: Instant,
+) -> Result<Value, Refusal> {
     let mut db = auth.session().await?;
+    if begun.elapsed() > IN_TIME {
+        return Err(Refusal::Unavailable);
+    }
     db.begin().await?;
     let done = rotated(&mut db, exchange, lifetimes).await;
     finish(db, done).await
 }
 
-async fn rotated(
-    db: &mut Session,
-    exchange: &Exchange,
-    lifetimes: Lifetimes,
-) -> Result<(Grant, Value), Refusal> {
+async fn good(db: &mut Session, exchange: &Exchange, what: For) -> Result<(Grant, i64), Refusal> {
     let (client, by) = exchange.read()?;
-    db.batch(BRIEFLY).await?;
     let (sql, secret) = match by {
         By::Refresh(token) => (BY_REFRESH, token),
         By::Code { code, .. } => (BY_CODE, code),
+    };
+    let sql = match what {
+        For::Looking => sql.trim_end_matches(" FOR UPDATE"),
+        For::Changing => sql,
     };
     let grant = one(db, sql, &hashed(secret)).await?;
     let grant = grant.ok_or(Refusal::InvalidCredential)?;
@@ -353,6 +375,16 @@ async fn rotated(
             return Err(Refusal::InvalidCredential);
         }
     }
+    Ok((grant, now))
+}
+
+async fn rotated(
+    db: &mut Session,
+    exchange: &Exchange,
+    lifetimes: Lifetimes,
+) -> Result<Value, Refusal> {
+    db.batch(QUICKLY).await?;
+    let (grant, now) = good(db, exchange, For::Changing).await?;
     let (access, refresh) = (opaque("cc_at")?, opaque("cc_rt")?);
     let params: [Param<'_>; 6] = [
         (&hashed(&access), Type::TEXT),
@@ -365,14 +397,13 @@ async fn rotated(
     if db.query(ROTATE, &params).await?.len() != 1 {
         return Err(Refusal::InvalidCredential);
     }
-    let tokens = json!({
+    Ok(json!({
         "access_token": access,
         "refresh_token": refresh,
         "token_type": "Bearer",
         "expires_in": seconds(lifetimes.access_ms),
         "scope": SCOPES,
-    });
-    Ok((grant, tokens))
+    }))
 }
 
 /// Milliseconds as the seconds a JavaScript number has for them.

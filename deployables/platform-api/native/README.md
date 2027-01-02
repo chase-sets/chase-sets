@@ -280,7 +280,9 @@ that is to show what is still missing. No environment sets it.
    `REALTIME_STREAM_LEASE_RENEW_INTERVAL_MS`: the TypeScript API's settings of the same names. Without the
    first, or where the second is anything but `postgres`, every route that answers with a stream stays with the
    TypeScript API. So an environment that sets the first for `platform-control` turns on the streams of its enabled
-   contexts too, unless it sets the second to something else, for example `local`.
+   contexts too, unless it sets the second to something else, for example `local`. Then no call of an agent's tool
+   is answered here either. To answer those calls and no stream, leave the second as it is and name the streams in
+   `PLATFORM_API_NATIVE_EXCEPT`, as `nativeApiStreamRoutes` in `scripts/render-platform-helm-values.mjs` does.
 9. `CHASE_SETS_TRUST_FORWARDED_HEADERS`: the TypeScript API's setting of the same name. `realtime` requires it, since
    the streams of callers who are not signed in are counted by their address. `agent-authorizations`,
    `agent-documents` and `operator-session` believe a proxy's headers only where it is `true`.
@@ -382,7 +384,8 @@ it then says itself how it is, and is ready only once its databases have answere
 ## What agents find
 
 The mount `agent-tools` (`src/agent_tools.rs`) tells an agent which tools and resources there are for it, and
-answers some of them. No environment names it, so the TypeScript API goes on answering all of `/mcp`.
+answers some of them. Previews name it. In staging and in production the TypeScript API goes on answering all of
+`/mcp`.
 
 | Request                                                                     | Answer                                           |
 | --------------------------------------------------------------------------- | ------------------------------------------------ |
