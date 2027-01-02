@@ -80,6 +80,7 @@
           "discovery:discovery-google-shopping-feed-row-projection",
           "discovery:discovery-item-detail-projection",
           "discovery:discovery-market-projection",
+          "discovery:discovery-reference-artwork-projection",
           "discovery:discovery-search-item-projection",
           "inventory:inventory-catalog-item-projection",
           "marketplace:marketplace-catalog-item-projection",
@@ -568,9 +569,9 @@
   },
   "migration": {
     "summary": {
-      "projectionCount": 221,
+      "projectionCount": 222,
       "statusCounts": [
-        { "status": "push-enabled", "count": 166 },
+        { "status": "push-enabled", "count": 167 },
         { "status": "push-eligible", "count": 55 },
         { "status": "disabled", "count": 0 },
         { "status": "opted-out", "count": 0 }
@@ -1448,6 +1449,19 @@
         "enabledSourceContextCount": 0,
         "sourceContextNames": ["discovery"],
         "consumesDurableWakeIntents": false,
+        "optOutReason": null,
+        "optOutReviewBy": null
+      },
+      {
+        "projectionKey": "discovery:discovery-reference-artwork-projection",
+        "targetContextName": "discovery",
+        "projectionName": "discovery-reference-artwork-projection",
+        "owner": "Discovery",
+        "status": "push-enabled",
+        "sourceContextCount": 1,
+        "enabledSourceContextCount": 1,
+        "sourceContextNames": ["catalog"],
+        "consumesDurableWakeIntents": true,
         "optOutReason": null,
         "optOutReviewBy": null
       },

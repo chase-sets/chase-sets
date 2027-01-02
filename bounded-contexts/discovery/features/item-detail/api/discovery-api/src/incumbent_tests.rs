@@ -360,7 +360,7 @@ fn the_typescript_is_the_one_this_follows() {
             SET_DIRECTORY,
             "export type DiscoverySetSummary",
             "",
-            0x614c_b319_99a7_6827,
+            0xc718_048e_eccd_a629,
         ),
         (
             SET_ROUTES,
@@ -372,7 +372,7 @@ fn the_typescript_is_the_one_this_follows() {
             SET_QUERIES,
             "export const BROWSE_SET_ITEM_GRID_LIMIT",
             "",
-            0xdf8e_9930_524f_0137,
+            0xafee_00d2_bca5_322f,
         ),
         (
             SET_EDITIONS,

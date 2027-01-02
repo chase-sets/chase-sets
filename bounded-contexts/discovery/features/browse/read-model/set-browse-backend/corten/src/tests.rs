@@ -1,6 +1,6 @@
 use super::*;
 use chase_sets_discovery_set_browse::{
-    GridResult, PrintingCount, ReferenceBatch, ReferenceRecord, SectionRow, SetGrid, SetLookup,
+    GridResult, Picture, PrintingCount, ReferenceBatch, ReferenceRecord, SectionRow, SetGrid, SetLookup,
     SetPrintings, SetRecord, SetSections,
 };
 use corten::http::{Body, Request, Response, header};
@@ -44,6 +44,12 @@ impl SetBrowseReads for Fixture {
                 slug: "surging-sparks".into(),
                 name: "Surging Sparks".into(),
                 attributes: json!({"release-date": "2024-11-08"}),
+                logo: None,
+                symbol: Some(Picture {
+                    url: "https://assets.test/symbol.webp".into(),
+                    width: 256,
+                    height: 240,
+                }),
                 status: if matches!(self.outcome, Outcome::Inactive) {
                     "inactive".into()
                 } else {
@@ -144,6 +150,7 @@ async fn an_alias_returns_the_canonical_page_without_a_redirect_or_count_coercio
         json!({
             "reference_record_id": "ref_1", "type_key": "expansion", "key": "surging-sparks",
             "slug": "surging-sparks", "name": "Surging Sparks", "code": null, "game": null,
+            "logo": null, "symbol": {"url": "https://assets.test/symbol.webp", "width": 256, "height": 240},
             "release_date": "2024-11-08", "status": "active", "item_count": 3,
             "reference_card_count": null, "edition": null, "release": null, "sections": [], "items": [],
             "editions": [{"key": "1st-edition", "name": "1st Edition", "item_count": 3,

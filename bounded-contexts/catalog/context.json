@@ -158,6 +158,7 @@
     "provider-scope-mapping",
     "reference-type",
     "reference-record",
+    "reference-artwork",
     "scope-record",
     "scope-sync-batch",
     "operator-session"
@@ -180,6 +181,7 @@
     "product-measures",
     "provider-scope-discovery",
     "provider-scope-mapping",
+    "reference-artwork",
     "reference-data",
     "scope-registry",
     "scope-sync-batches",
@@ -623,6 +625,10 @@
       {
         "name": "catalog.publish-reference-record",
         "ownerSlice": "reference-data"
+      },
+      {
+        "name": "catalog.set-reference-artwork",
+        "ownerSlice": "reference-artwork"
       },
       {
         "name": "catalog.list-scope-records",
@@ -1568,6 +1574,14 @@
         "Internal catalog module composition"
       ]
     },
+    "reference-artwork": {
+      "classification": "slice",
+      "purpose": "Own the logo and symbol that identify a Reference Record, such as a set or a game, as copies in Catalog's asset storage.",
+      "expectedConsumers": [
+        "Internal catalog module composition",
+        "Discovery reference artwork projection"
+      ]
+    },
     "reference-data": {
       "classification": "slice",
       "purpose": "Own reference types and reference records that attach rich reusable facts to catalog item field values.",
@@ -1594,6 +1608,7 @@
         "product-measures",
         "provider-scope-discovery",
         "provider-scope-mapping",
+        "reference-artwork",
         "reference-data",
         "scope-registry",
         "scope-sync-batches",
@@ -1657,6 +1672,7 @@
         "product-measures",
         "provider-scope-discovery",
         "provider-scope-mapping",
+        "reference-artwork",
         "reference-data",
         "scope-registry",
         "scope-sync-batches",
@@ -2231,6 +2247,24 @@
           "bounded-contexts/catalog/features/source-observations/api/route-modules/route-integration-jobs.test.ts",
           "bounded-contexts/catalog/features/source-observations/api/route-modules/route-provider-profile-admin.test.ts",
           "bounded-contexts/catalog/features/source-observations/api/route-modules/route-review-controls.test.ts"
+        ]
+      }
+    },
+    {
+      "id": "catalog.reference-artwork-command-snapshot",
+      "owner": "catalog",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/catalog/features/reference-artwork/api/route.ts:PUT /reference-records/:id/artwork"
+      ],
+      "visibleDestination": {
+        "description": "The caller receives the logo and symbol the Reference Record now has, with the version of its artwork. Marketplace pages show them once Discovery has applied the event."
+      },
+      "proof": {
+        "authoritativeResponse": "The route responds with the command handler's evolved state, after the pictures are stored. No projection is read.",
+        "tests": [
+          "bounded-contexts/catalog/features/reference-artwork/api/route.test.ts"
         ]
       }
     },

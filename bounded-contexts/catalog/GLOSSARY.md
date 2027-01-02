@@ -157,6 +157,7 @@ The current implementation also uses four supporting authoring concepts:
 - `Source Asset` — the highest-quality imported image retained for provenance and future variant regeneration
 - `Reference Type` — a reusable kind of rich descriptive value, such as Expansion, Set, Series, or Product Line
 - `Reference Record` — one rich reusable value under a Reference Type, such as Ascended Heroes under Expansion or Time Spiral under Set
+- `Reference Artwork` — the logo and the symbol of a Reference Record, such as a set or a game, each a picture stored by Catalog; it has its own event stream, so a change of a picture does not refresh the cards of the set
 - `Display Template` — a reusable rule that resolves Catalog Item title and subtitle copy from Fields, Reference Records, Categories, Blueprints, or item-specific overrides
 - `Resolved Display Identity` — the Catalog-owned item-level title/subtitle fact produced from Display Templates and fallback metadata for downstream consumption
 - `External Catalog Item Reference` — a provider-scoped product identifier mapped to one Catalog Item

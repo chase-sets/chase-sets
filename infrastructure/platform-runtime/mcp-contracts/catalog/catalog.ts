@@ -933,6 +933,23 @@ const tools: readonly McpToolDescriptor[] = [
     ["referenceRecordId", ...writeRequired],
     "reference-record",
   ),
+  opWrite(
+    "set-reference-artwork",
+    "Set Reference Artwork",
+    "catalog.manage",
+    {
+      referenceRecordId: stringProperty("Reference Record identifier of the set or game."),
+      logo: nullableProperty(
+        stringProperty("Address of the logo at Scrydex. Leave it out to keep the logo, or send null to remove it."),
+      ),
+      symbol: nullableProperty(
+        stringProperty("Address of the symbol at Scrydex. Leave it out to keep the symbol, or send null to remove it."),
+      ),
+      ...writeFields,
+    },
+    ["referenceRecordId", ...writeRequired],
+    "reference-record",
+  ),
   opRead(
     "list-scope-records",
     "List Scope Records",
@@ -1129,6 +1146,8 @@ const workflowGuidance: Readonly<Record<string, string>> = {
     "Stop using a Product Measure Profile. Items no other profile matches lose their size and can no longer be listed. An archived profile does not come back. Preview it first.",
   "catalog.publish-reference-record":
     "Publish a Reference Record. The Catalog Scope Record appears after projection; poll catalog.get-scope-record before mapping it.",
+  "catalog.set-reference-artwork":
+    "Set the logo and symbol of a set or game. Catalog downloads each picture from Scrydex and keeps its own copy. Look at the picture first: for some sets Scrydex has the logo of the game.",
   "catalog.create-scopes-from-proposals":
     "Create and publish a Scope Record from each proposal and accept its own provider mappings. TCGdex is asked for a Pokemon set's missing date and code. The answer names what happened to each; send the same proposals again with a new idempotencyKey to finish any that failed or did not start. New Scope Records appear after projection.",
   "catalog.propose-scope-mapping":

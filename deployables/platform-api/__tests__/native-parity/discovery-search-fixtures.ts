@@ -234,6 +234,7 @@ const rules: readonly Row[] = [
   },
 ];
 
+const pictured = (name: string) => ({ url: `https://cdn.example/${name}.webp`, width: 640, height: 231 });
 const related = (referenceId: unknown) => ({ relationshipType: "part-of", referenceId });
 const reference = (key: string, type_key: string, change: Row = {}): Row => ({
   reference_record_id: `ref-${key}`,
@@ -347,6 +348,15 @@ export async function seedSearch(db: PgQueryable) {
       })),
     ],
     ["discovery_search_catalog_reference_records", references],
+    [
+      "discovery_reference_artwork",
+      // The others have no row, as every set has none before its first picture.
+      [
+        { reference_record_id: "ref-sv1", logo: pictured("sv1-logo"), symbol: pictured("sv1-symbol") },
+        { reference_record_id: "ref-game", logo: pictured("game-logo") },
+        { reference_record_id: "ref-other", logo: null, symbol: null },
+      ],
+    ],
     ["discovery_search_item_identity_terms", terms.map(([n, term]) => ({ catalog_item_id: item(n), term }))],
     ["discovery_market_listings", listings],
     [

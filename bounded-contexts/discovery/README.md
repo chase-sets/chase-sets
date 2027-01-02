@@ -239,6 +239,7 @@ Run `pnpm --filter @chase-sets/discovery run test:watch` for the sub-second watc
 ## Structure Notes
 
 - `features/home` owns marketplace home merchandising composed from Discovery's existing category and search read models.
+- `features/browse` owns the set pages and the list of sets. The logos and symbols they show come from a small projection of Catalog's `catalog.reference-artwork.set` event alone; a set or game without a picture has none there and is listed all the same.
 - `features/item-detail` and `features/search` keep their own slice-local runtime, projection, schema, query, route, and UI files.
 - `features/saved-list-addition` owns the Collections-fed local picker projection that Add to List reads on Search and Item Detail.
 - Context-local reusable code should live under `support/*-support/` with purpose-specific names such as `client-support`, `item-support`, or `market-support`.

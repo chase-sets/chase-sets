@@ -163,12 +163,16 @@ impl Shared {
             collation,
         }
     }
+
+    pub fn turns(&self) -> Statements {
+        self.statements.clone()
+    }
 }
 
 /// How many statements of counts run at once. One count has several and they are slow, so they leave a
 /// connection to everything else that reads the database, where there are two.
 #[derive(Clone)]
-struct Statements(Arc<Semaphore>);
+pub struct Statements(Arc<Semaphore>);
 
 impl Statements {
     fn beside(connections: usize) -> Self {
@@ -178,9 +182,9 @@ impl Statements {
     }
 
     /// Waits for its turn without a limit of its own: a count has one.
-    async fn next<T>(&self, read: impl Future<Output = Result<T, Failed>>) -> Result<T, Failed> {
+    pub async fn next<T>(&self, read: impl Future<Output = Result<T, Failed>>) -> Result<T, Failed> {
         let turn = self.0.acquire().await;
-        let _turn = turn.map_err(|_| Failed("no more filters are counted".into()))?;
+        let _turn = turn.map_err(|_| Failed("nothing more is counted".into()))?;
         read.await
     }
 }

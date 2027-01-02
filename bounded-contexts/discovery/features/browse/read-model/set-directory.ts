@@ -4,6 +4,7 @@ import {
   SET_LIKE_REFERENCE_TYPE_KEYS,
   setCodeFromReferenceAttributes,
 } from "../../../support/item-support/reference-records";
+import type { DiscoveryReferencePicture } from "../integrations/catalog/reference-artwork";
 import { buyerVisibleListingPredicateSql } from "../../../support/market-support/listing-visibility";
 
 /** A set that has something to look at, as a list of a game's sets shows it. */
@@ -13,7 +14,7 @@ export type DiscoverySetSummary = Readonly<{
   slug: string;
   name: string;
   code: string | null;
-  game: Readonly<{ id: string; key: string; name: string }> | null;
+  game: Readonly<{ id: string; key: string; name: string; logo: DiscoveryReferencePicture | null }> | null;
   series: string | null;
   release_date: string | null;
   item_count: number;
@@ -21,6 +22,8 @@ export type DiscoverySetSummary = Readonly<{
   for_sale_count: number;
   /** The set this one is a section of, as a gallery is. Its items are counted there too. */
   release_id: string | null;
+  logo: DiscoveryReferencePicture | null;
+  symbol: DiscoveryReferencePicture | null;
 }>;
 
 type SetRow = Readonly<{
@@ -36,6 +39,9 @@ type SetRow = Readonly<{
   items: number;
   listed: number;
   release_id: string | null;
+  logo: DiscoveryReferencePicture | null;
+  symbol: DiscoveryReferencePicture | null;
+  game_logo: DiscoveryReferencePicture | null;
 }>;
 
 // The items of a set mostly have the same references, so those are read once for all items that share them. A set's
@@ -88,7 +94,8 @@ const SET_DIRECTORY = `WITH RECURSIVE listed AS (
      SELECT sets.reference_record_id, sets.type_key, sets.slug, sets.name, sets.attributes,
        game.reference_record_id AS game_id, game.key AS game_key, game.name AS game_name, series.name AS series,
        sets.items, sets.listed,
-       release.reference_record_id AS release_id
+       release.reference_record_id AS release_id,
+       artwork.logo, artwork.symbol, game_artwork.logo AS game_logo
      FROM sets
      LEFT JOIN discovery_search_catalog_reference_records AS release
        ON release.reference_record_id = jsonb_path_query_first(
@@ -98,6 +105,8 @@ const SET_DIRECTORY = `WITH RECURSIVE listed AS (
        AND release.slug <> '' AND release.type_key = ANY($1::text[])
      LEFT JOIN nearest AS game ON game.set_id = sets.reference_record_id AND game.type_key = 'product-line'
      LEFT JOIN nearest AS series ON series.set_id = sets.reference_record_id AND series.type_key = 'series'
+     LEFT JOIN discovery_reference_artwork AS artwork ON artwork.reference_record_id = sets.reference_record_id
+     LEFT JOIN discovery_reference_artwork AS game_artwork ON game_artwork.reference_record_id = game.reference_record_id
      ORDER BY sets.attributes ->> 'release-date' DESC NULLS LAST, sets.name, sets.reference_record_id`;
 
 /** Every set with an active item, the latest first and those without a date last. */
@@ -111,13 +120,15 @@ export async function readSetDirectory(db: PgQueryable): Promise<readonly Discov
     code: setCodeFromReferenceAttributes(row.attributes),
     game:
       row.game_id !== null && row.game_key !== null && row.game_name !== null
-        ? { id: row.game_id, key: row.game_key, name: row.game_name }
+        ? { id: row.game_id, key: row.game_key, name: row.game_name, logo: row.game_logo }
         : null,
     series: row.series,
     release_date: releaseDateFromAttributes(row.attributes),
     item_count: row.items,
     for_sale_count: row.listed,
     release_id: row.release_id,
+    logo: row.logo,
+    symbol: row.symbol,
   }));
 }
 

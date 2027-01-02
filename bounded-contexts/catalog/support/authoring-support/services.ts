@@ -20,6 +20,7 @@ import { createProductMeasureRuntime } from "../../features/product-measures/api
 import { createCatalogAttentionQueueRuntime } from "../../features/attention-queue/api/runtime";
 import { createProviderScopeDiscoveryRuntime } from "../../features/provider-scope-discovery/api/runtime";
 import { createProviderScopeMappingRuntime } from "../../features/provider-scope-mapping/api/runtime";
+import { createReferenceArtworkRuntime } from "../../features/reference-artwork/api/runtime";
 import { createReferenceDataRuntime } from "../../features/reference-data/api/runtime";
 import { createCatalogScopeRegistryRuntime } from "../../features/scope-registry/api/runtime";
 import { createCatalogProviderIntegrationProfileVersionStore } from "../../features/source-observations/api/provider-integration-profile-store";
@@ -51,6 +52,7 @@ export type CatalogServices = Readonly<{
   displayTemplates: ReturnType<typeof createDisplayTemplateRuntime>;
   fields: ReturnType<typeof createFieldRuntime>;
   referenceData: ReturnType<typeof createReferenceDataRuntime>;
+  referenceArtwork: ReturnType<typeof createReferenceArtworkRuntime>;
   components: ReturnType<typeof createComponentRuntime>;
   blueprints: ReturnType<typeof createBlueprintRuntime>;
   categories: ReturnType<typeof createCategoryRuntime>;
@@ -151,6 +153,7 @@ export function createCatalogServices(
   const displayTemplates = createDisplayTemplateRuntime(deps);
   const fields = createFieldRuntime(deps);
   const referenceData = createReferenceDataRuntime(deps);
+  const referenceArtwork = createReferenceArtworkRuntime(deps);
   const components = createComponentRuntime(deps);
   const blueprints = createBlueprintRuntime(deps);
   const categories = createCategoryRuntime(deps);
@@ -262,6 +265,7 @@ export function createCatalogServices(
     displayTemplates,
     fields,
     referenceData,
+    referenceArtwork,
     components,
     blueprints,
     categories,

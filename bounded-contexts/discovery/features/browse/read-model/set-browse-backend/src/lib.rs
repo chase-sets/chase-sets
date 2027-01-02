@@ -18,9 +18,12 @@ const LOOKUP_SET: &str = "SELECT
        record.slug,
        record.name,
        record.attributes,
+       artwork.logo,
+       artwork.symbol,
        record.status,
        record.updated_at::text AS updated_at
      FROM discovery_search_catalog_reference_records AS record
+     LEFT JOIN discovery_reference_artwork AS artwork ON artwork.reference_record_id = record.reference_record_id
      LEFT JOIN discovery_slug_redirects AS redirect
        ON redirect.entity_kind = 'reference-record'
       AND redirect.slug = $1
@@ -81,6 +84,14 @@ pub struct SetGrid<'a> {
     pub load_market_summaries: bool,
 }
 
+/// A picture of a set or a game: `DiscoveryReferencePicture`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Picture {
+    pub url: String,
+    pub width: u32,
+    pub height: u32,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct SetRecord {
     pub reference_record_id: String,
@@ -89,6 +100,8 @@ pub struct SetRecord {
     pub slug: String,
     pub name: String,
     pub attributes: Value,
+    pub logo: Option<Picture>,
+    pub symbol: Option<Picture>,
     pub status: String,
     pub updated_at: String,
 }
@@ -232,6 +245,8 @@ pub struct SetPage<Item> {
     pub name: String,
     pub code: Option<String>,
     pub game: Option<String>,
+    pub logo: Option<Picture>,
+    pub symbol: Option<Picture>,
     pub release_date: Option<String>,
     pub reference_card_count: Option<u64>,
     pub status: String,
@@ -315,6 +330,8 @@ pub async fn browse_set<S: SetBrowseReads>(
         name: set.name,
         code: set_code(&set.attributes).map(str::to_owned),
         game,
+        logo: set.logo,
+        symbol: set.symbol,
         release_date: release_date(&set.attributes).map(str::to_owned),
         reference_card_count: card_count(set.attributes.get("card-count")),
         status: set.status,

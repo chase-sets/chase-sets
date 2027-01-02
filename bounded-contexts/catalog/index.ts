@@ -32,6 +32,7 @@ import { createProductMeasureProfileMcpHandlers } from "./features/product-measu
 import { operatorSessionPublicRoutes } from "./features/operator-session/api/route";
 import { createProviderScopeDiscoveryMcpHandlers } from "./features/provider-scope-discovery/api/mcp";
 import { createProviderScopeMappingMcpHandlers } from "./features/provider-scope-mapping/api/mcp";
+import { createReferenceArtworkMcpHandlers } from "./features/reference-artwork/api/mcp";
 import { createReferenceDataMcpHandlers } from "./features/reference-data/api/mcp";
 import { createScopeRegistryMcpHandlers } from "./features/scope-registry/api/mcp";
 import { createScopeSyncBatchMcpHandlers } from "./features/scope-sync-batches/api/mcp";
@@ -65,6 +66,7 @@ const baseModule = defineBoundedContextModule<CatalogServices, PgTransactionalPo
     const discovery = createProviderScopeDiscoveryMcpHandlers(services.providerScopeDiscovery);
     const mappings = createProviderScopeMappingMcpHandlers(services.providerScopeMappings);
     const references = createReferenceDataMcpHandlers(services.referenceData);
+    const artwork = createReferenceArtworkMcpHandlers(services.referenceArtwork);
     const registry = createScopeRegistryMcpHandlers(services.scopeRegistry);
     const batches = createScopeSyncBatchMcpHandlers(services.scopeSyncBatches);
     const observations = createSourceObservationsMcpHandlers(services.sourceObservations);
@@ -79,6 +81,7 @@ const baseModule = defineBoundedContextModule<CatalogServices, PgTransactionalPo
         ...discovery.toolHandlers,
         ...mappings.toolHandlers,
         ...references.toolHandlers,
+        ...artwork.toolHandlers,
         ...registry.toolHandlers,
         ...batches.toolHandlers,
         ...observations.toolHandlers,

@@ -7,6 +7,7 @@ import {
 } from "../../../support/item-support/reference-records";
 import { EMPTY_QUERY_VOCABULARY } from "../../search/domain/query-vocabulary-policy";
 import { searchDiscoveryItems, type DiscoverySearchItemRow } from "../../search/read-model/queries";
+import type { DiscoveryReferencePicture } from "../integrations/catalog/reference-artwork";
 import { releaseDateFromAttributes } from "./set-directory";
 import { readSetEditions, type DiscoverySetEdition } from "./set-editions";
 import { readSetSections, type DiscoverySetRelease, type DiscoverySetSection } from "./set-sections";
@@ -33,6 +34,8 @@ export type DiscoveryBrowseSetPageRow = Readonly<{
   name: string;
   code: string | null;
   game: string | null;
+  logo: DiscoveryReferencePicture | null;
+  symbol: DiscoveryReferencePicture | null;
   release_date: string | null;
   reference_card_count: number | null;
   status: string;
@@ -56,6 +59,8 @@ type ReferenceRecordPageRow = Readonly<{
   slug: string;
   name: string;
   attributes: unknown;
+  logo: DiscoveryReferencePicture | null;
+  symbol: DiscoveryReferencePicture | null;
   status: string;
   updated_at: string;
 }>;
@@ -74,9 +79,12 @@ export async function getDiscoveryBrowseSetPageBySlug(
        record.slug,
        record.name,
        record.attributes,
+       artwork.logo,
+       artwork.symbol,
        record.status,
        record.updated_at::text AS updated_at
      FROM ${SEARCH_REFERENCE_RECORDS_TABLE} AS record
+     LEFT JOIN discovery_reference_artwork AS artwork ON artwork.reference_record_id = record.reference_record_id
      LEFT JOIN discovery_slug_redirects AS redirect
        ON redirect.entity_kind = 'reference-record'
       AND redirect.slug = $1
@@ -133,6 +141,8 @@ export async function getDiscoveryBrowseSetPageBySlug(
     name: row.name,
     code,
     game,
+    logo: row.logo,
+    symbol: row.symbol,
     release_date: releaseDate,
     reference_card_count: referenceCardCount,
     status: row.status,
