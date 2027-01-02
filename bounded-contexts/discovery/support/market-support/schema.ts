@@ -256,17 +256,6 @@ CREATE TABLE IF NOT EXISTS discovery_market_supply_locations (
 CREATE INDEX IF NOT EXISTS discovery_market_supply_locations_account_idx
   ON discovery_market_supply_locations (account_id, is_archived);
 
-CREATE TABLE IF NOT EXISTS discovery_market_product_measures (
-  catalog_item_id text NOT NULL,
-  product_id text NOT NULL,
-  measure_snapshot jsonb NOT NULL,
-  updated_at timestamptz NOT NULL,
-  PRIMARY KEY (catalog_item_id, product_id)
-);
-
-CREATE INDEX IF NOT EXISTS discovery_market_product_measures_catalog_idx
-  ON discovery_market_product_measures (catalog_item_id);
-
 CREATE TABLE IF NOT EXISTS discovery_offer_demand_matches (
   offer_id text PRIMARY KEY,
   buyer_account_id text NOT NULL,
@@ -331,6 +320,12 @@ CREATE INDEX IF NOT EXISTS discovery_listing_photo_notification_decisions_record
   ON discovery_listing_photo_notification_decisions (recorded_at);`;
 
 export const discoveryMarketSchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20270103_discovery_market_product_measures_dropped",
+    description:
+      "Drop the table with one shipping measure row per product: a listing takes its measure from its own event, and later ones from Catalog's.",
+    statements: ["SET LOCAL lock_timeout = '5s';", "DROP TABLE IF EXISTS discovery_market_product_measures;"],
+  },
   {
     migrationId: "20261225_discovery_market_listings_inventory_item_idx",
     description: "Find an inventory item's latest listing without scanning every Discovery market listing.",

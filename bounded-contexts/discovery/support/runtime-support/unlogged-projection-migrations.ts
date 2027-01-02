@@ -23,7 +23,7 @@ export const discoveryUnloggedProjectionSchemaMigrations: readonly BcSchemaMigra
       "ALTER TABLE discovery_market_account_reviews SET UNLOGGED;",
       "ALTER TABLE discovery_market_accounts SET UNLOGGED;",
       "ALTER TABLE discovery_market_listings SET UNLOGGED;",
-      "ALTER TABLE discovery_market_product_measures SET UNLOGGED;",
+      "ALTER TABLE IF EXISTS discovery_market_product_measures SET UNLOGGED;",
       "ALTER TABLE discovery_market_supply_holds SET UNLOGGED;",
       "ALTER TABLE discovery_market_supply_items SET UNLOGGED;",
       "ALTER TABLE discovery_market_supply_locations SET UNLOGGED;",
