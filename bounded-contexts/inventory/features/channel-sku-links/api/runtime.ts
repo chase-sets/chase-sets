@@ -303,7 +303,12 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         ...fence,
         assertionRevision: statement.revision,
         catalogEvidence: target
-          ? { catalogItemId: target.catalogItemId, cardVariant: target.cardVariant, cardNumber: target.cardNumber }
+          ? {
+              catalogItemId: target.catalogItemId,
+              languageCode: target.languageCode,
+              cardVariant: target.cardVariant,
+              cardNumber: target.cardNumber,
+            }
           : null,
         now: now(),
       });

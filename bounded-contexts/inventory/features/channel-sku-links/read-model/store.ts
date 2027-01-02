@@ -736,6 +736,7 @@ export async function holdsGradedChannelSkuUnit(
 /** The Catalog Item evidence a resolution was computed from, beyond its product schema. */
 export type ChannelSkuCatalogEvidence = Readonly<{
   catalogItemId: string;
+  languageCode: string;
   cardVariant: string | null;
   cardNumber: string | null;
 }>;
@@ -759,12 +760,22 @@ export async function writeChannelSkuResolutionUnderAssertion(
     if (!sameAssertion(current, input.assertionRevision)) return "assertion-changed";
     if (input.catalogEvidence) {
       const evidence = input.catalogEvidence;
-      const item = await db.query<{ card_variant: string | null; card_number: string | null }>(
-        `SELECT card_variant, card_number FROM inventory_catalog_items WHERE catalog_item_id = $1 FOR SHARE`,
+      const item = await db.query<{
+        language_code: string;
+        card_variant: string | null;
+        card_number: string | null;
+      }>(
+        `SELECT language_code, card_variant, card_number FROM inventory_catalog_items
+         WHERE catalog_item_id = $1 FOR SHARE`,
         [evidence.catalogItemId],
       );
       const row = item.rows[0];
-      if (!row || row.card_variant !== evidence.cardVariant || row.card_number !== evidence.cardNumber) {
+      if (
+        !row ||
+        row.language_code !== evidence.languageCode ||
+        row.card_variant !== evidence.cardVariant ||
+        row.card_number !== evidence.cardNumber
+      ) {
         return "catalog-changed";
       }
     }

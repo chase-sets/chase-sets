@@ -324,21 +324,23 @@ export function resolveChannelSku(
         return null;
       }
       // Unanswered, or the seller is still marking slabs: held on the one account-level question,
-      // carrying the Product it becomes once raw is confirmed.
-      const ifRaw = rawOption
-        ? resolveChannelSku(
-            facts,
-            target,
-            sellerSelection,
-            {
-              assertion: "all-raw",
-              assertedAt: "1970-01-01T00:00:00.000Z",
-              holdsGradedUnit: false,
-              sellerMarkedSlab: false,
-            },
-            listingNumber,
-          )
-        : null;
+      // carrying the Product it becomes once raw is confirmed. A card that settles its own printing
+      // carries none: it is matched then from the card as it is then.
+      const ifRaw =
+        rawOption && !provesOnlyEdition(target, listingNumber, facts.printing)
+          ? resolveChannelSku(
+              facts,
+              target,
+              sellerSelection,
+              {
+                assertion: "all-raw",
+                assertedAt: "1970-01-01T00:00:00.000Z",
+                holdsGradedUnit: false,
+                sellerMarkedSlab: false,
+              },
+              listingNumber,
+            )
+          : null;
       return ask(
         "confirm-raw-listings",
         dimension.dimensionId,

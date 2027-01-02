@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import test from "node:test";
+import { test } from "vitest";
 import { document, outputUrl, sha256, singleEditions } from "./generate-yugioh-single-editions.mjs";
 
 const cards = (...suffixes) => suffixes.map((suffix) => ({ id: `print-${suffix}`, suffix }));
