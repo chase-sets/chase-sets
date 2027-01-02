@@ -494,7 +494,6 @@ describe("release health report", () => {
                   p95Ms: 420,
                   p99Ms: 710,
                   timeoutRate: 0,
-                  workSignalErrorRate: 0,
                 },
               },
               {
@@ -507,7 +506,6 @@ describe("release health report", () => {
                   p95Ms: 300,
                   p99Ms: 500,
                   timeoutRate: 0,
-                  workSignalErrorRate: 0,
                 },
               },
               {
@@ -520,7 +518,6 @@ describe("release health report", () => {
                   p95Ms: 510,
                   p99Ms: 900,
                   timeoutRate: 0,
-                  workSignalErrorRate: 0,
                 },
               },
               {
@@ -533,7 +530,6 @@ describe("release health report", () => {
                   p95Ms: 610,
                   p99Ms: 950,
                   timeoutRate: 0,
-                  workSignalErrorRate: 0,
                 },
               },
               {
@@ -546,7 +542,6 @@ describe("release health report", () => {
                   p95Ms: 450,
                   p99Ms: 720,
                   timeoutRate: 0,
-                  workSignalErrorRate: 0,
                 },
               },
               {
@@ -559,7 +554,6 @@ describe("release health report", () => {
                   p95Ms: 380,
                   p99Ms: 680,
                   timeoutRate: 0,
-                  workSignalErrorRate: 0,
                 },
               },
             ],
@@ -579,7 +573,7 @@ describe("release health report", () => {
     });
     expect(result.markdown).toContain("Route matrix failures: 0");
     expect(result.markdown).toContain(
-      "| wake-route-matrix | staging | /checkout/buy/session/:sessionid | pass | wake pass; samples 24; p95 420ms; p99 710ms; timeout 0%; errors 0%; missing-receipt 0; plain-read-missing-receipt 0; missing-target 0; fallback 0; target checkout; projection checkout.session-projection | pass |",
+      "| wake-route-matrix | staging | /checkout/buy/session/:sessionid | pass | wake pass; samples 24; p95 420ms; p99 710ms; timeout 0%; missing-receipt 0; plain-read-missing-receipt 0; missing-target 0; fallback 0; target checkout; projection checkout.session-projection | pass |",
     );
     expect(result.markdown).toContain(
       "| wake-route-matrix | staging | coverage | complete | 6/6 required routes | pass |",
@@ -598,7 +592,7 @@ describe("release health report", () => {
       routeTemplate,
       targetContext,
       projectionName,
-      wakeBeforeWait: { status: "pass", sampleCount, p95Ms: 420, p99Ms: 710, timeoutRate: 0, workSignalErrorRate: 0 },
+      wakeBeforeWait: { status: "pass", sampleCount, p95Ms: 420, p99Ms: 710, timeoutRate: 0 },
     }));
 
     const result = buildReleaseHealthReport({
@@ -621,7 +615,7 @@ describe("release health report", () => {
       routeMatrixFailureCount: 1,
     });
     expect(result.markdown).toContain(
-      "| wake-route-matrix | staging | /account/payouts/:payoutid | pass | wake pass; samples 0; p95 420ms; p99 710ms; timeout 0%; errors 0%; missing-receipt 0; plain-read-missing-receipt 0; missing-target 0; fallback 0; target settlement; projection settlement.payout-projection | fail |",
+      "| wake-route-matrix | staging | /account/payouts/:payoutid | pass | wake pass; samples 0; p95 420ms; p99 710ms; timeout 0%; missing-receipt 0; plain-read-missing-receipt 0; missing-target 0; fallback 0; target settlement; projection settlement.payout-projection | fail |",
     );
     expect(result.markdown).toContain(
       "| wake-route-matrix | staging | coverage | complete | 6/6 required routes | pass |",
@@ -675,7 +669,7 @@ describe("release health report", () => {
               {
                 routeTemplate: "/account/cart",
                 projectionName: "checkout.cart-projection",
-                wakeBeforeWait: { status: "pass", p95Ms: 300, p99Ms: 500, timeoutRate: 0, workSignalErrorRate: 0 },
+                wakeBeforeWait: { status: "pass", p95Ms: 300, p99Ms: 500, timeoutRate: 0 },
               },
             ],
           },
@@ -710,7 +704,6 @@ describe("release health report", () => {
           p95Ms: 420,
           p99Ms: 710,
           timeoutRate: 0,
-          workSignalErrorRate: 0,
         },
       },
       {
@@ -723,7 +716,6 @@ describe("release health report", () => {
           p95Ms: 300,
           p99Ms: 500,
           timeoutRate: 0,
-          workSignalErrorRate: 0,
         },
       },
       {
@@ -736,7 +728,6 @@ describe("release health report", () => {
           p95Ms: 510,
           p99Ms: 900,
           timeoutRate: 0,
-          workSignalErrorRate: 0,
         },
       },
       {
@@ -751,7 +742,6 @@ describe("release health report", () => {
           p95Ms: null,
           p99Ms: null,
           timeoutRate: 0,
-          workSignalErrorRate: 0,
         },
       },
       {
@@ -766,7 +756,6 @@ describe("release health report", () => {
           p95Ms: null,
           p99Ms: null,
           timeoutRate: 0,
-          workSignalErrorRate: 0,
         },
       },
       {
@@ -779,7 +768,6 @@ describe("release health report", () => {
           p95Ms: 380,
           p99Ms: 680,
           timeoutRate: 0,
-          workSignalErrorRate: 0,
         },
       },
     ];
@@ -805,10 +793,10 @@ describe("release health report", () => {
       routeMatrixFailureCount: 0,
     });
     expect(result.markdown).toContain(
-      "| wake-route-matrix | staging | /account/payouts/:payoutid | blocked | wake blocked; samples 0; p95 unknown; p99 unknown; timeout 0%; errors 0%; missing-receipt 0; plain-read-missing-receipt 0; missing-target 0; fallback 0; target settlement; projection settlement.payout-projection | blocked |",
+      "| wake-route-matrix | staging | /account/payouts/:payoutid | blocked | wake blocked; samples 0; p95 unknown; p99 unknown; timeout 0%; missing-receipt 0; plain-read-missing-receipt 0; missing-target 0; fallback 0; target settlement; projection settlement.payout-projection | blocked |",
     );
     expect(result.markdown).toContain(
-      "| wake-route-matrix | staging | /account/payments/:paymentid | skipped | wake skipped; samples 0; p95 unknown; p99 unknown; timeout 0%; errors 0%; missing-receipt 0; plain-read-missing-receipt 0; missing-target 0; fallback 0; target payments; projection payments.payment-projection | skipped |",
+      "| wake-route-matrix | staging | /account/payments/:paymentid | skipped | wake skipped; samples 0; p95 unknown; p99 unknown; timeout 0%; missing-receipt 0; plain-read-missing-receipt 0; missing-target 0; fallback 0; target payments; projection payments.payment-projection | skipped |",
     );
     expect(evaluateSegmentSloRegressionGate(result)).toMatchObject({
       blocked: false,
@@ -840,7 +828,6 @@ describe("release health report", () => {
                   p95Ms: 9800,
                   p99Ms: 12500,
                   timeoutRate: 0.2,
-                  workSignalErrorRate: 0,
                 },
               },
             ],

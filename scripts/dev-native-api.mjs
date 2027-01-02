@@ -63,7 +63,8 @@ export function putNativeApiInFront(definitions, { host, ca, sandbox, settings }
       `DATABASE_URL_${context.toUpperCase().replaceAll("-", "_")}`,
       verifiedSandboxDatabaseUrl(url, ca),
     ]);
-    const given = { ...settings, ...definition.env };
+    // The host has to be told whether a proxy is in front. Where the API isn't, callers reach both directly.
+    const given = { CHASE_SETS_TRUST_FORWARDED_HEADERS: "false", ...settings, ...definition.env };
     const native = {
       name: "platform-api-native",
       command: host.binary,
@@ -79,8 +80,6 @@ export function putNativeApiInFront(definitions, { host, ca, sandbox, settings }
         HOSTS: "localhost,127.0.0.1",
         PLATFORM_API_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
         PLATFORM_API_NATIVE_CONTEXTS: host.contexts.join(","),
-        // Streams stay with the TypeScript API, as in a preview.
-        REALTIME_STREAM_LIMITER: "memory",
       },
       port: definition.port,
     };

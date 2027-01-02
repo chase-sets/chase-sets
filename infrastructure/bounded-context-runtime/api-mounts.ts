@@ -159,9 +159,6 @@ export type ReadConsistencyAuditRecord = Readonly<{
   receiptSourceCount: number;
   receiptEventCount: number;
   dependencies: readonly ResolvedReadConsistencyDependency[];
-  /** Nothing asks for a wake any more. The native host writes both fields too, so they stay until both drop them. */
-  wakeRequestCount: 0;
-  workSignalError: null;
   /** Whether the read was to wait by handled events: the setting, not what came of it. */
   handledEventsOnly: boolean;
   /** Present when it was, and something was behind at the first look. */
@@ -882,8 +879,6 @@ export function attachReadConsistencyMiddleware(
             receiptSourceCount: 0,
             receiptEventCount: 0,
             dependencies: exactDependencies ?? [],
-            wakeRequestCount: 0,
-            workSignalError: null,
             handledEventsOnly: options.handledEventsOnly ?? false,
             pending: [],
           });
@@ -924,8 +919,6 @@ export function attachReadConsistencyMiddleware(
             receiptSourceCount: receipt.sources.length,
             receiptEventCount: receipt.sources.reduce((count, source) => count + source.eventIds.length, 0),
             dependencies: error.details.dependencies,
-            wakeRequestCount: 0,
-            workSignalError: null,
             handledEventsOnly: options.handledEventsOnly ?? false,
             ...(error.details.handledEventWaits ? { handledEventWaits: error.details.handledEventWaits } : {}),
             pending: error.details.pending.map((pending) => ({
@@ -981,8 +974,6 @@ export function attachReadConsistencyMiddleware(
         receiptSourceCount: receipt.sources.length,
         receiptEventCount: receipt.sources.reduce((count, source) => count + source.eventIds.length, 0),
         dependencies: exactDependencies ?? [],
-        wakeRequestCount: 0,
-        workSignalError: null,
         handledEventsOnly: options.handledEventsOnly ?? false,
         ...(waitOutcome.handledEventWaits ? { handledEventWaits: waitOutcome.handledEventWaits } : {}),
         pending: [],

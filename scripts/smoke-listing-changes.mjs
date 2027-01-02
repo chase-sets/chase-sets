@@ -160,7 +160,12 @@ async function sell({ send, ask }, accountId, listing, pause) {
   await putOnSale("putting the listing on sale", { send, page, pause });
   await shows("readsUntilOnSale", "the listing on sale", { status: "active", price: PRICE, quantity: 1 });
   await change("changing the price", "price", { priceAmount: LOWER_PRICE, priceCurrencyCode: "USD" });
-  await change("changing the quantity", "quantity-cap", { quantityCap: UNITS });
+  // A unit that is added pays the fee of now, which the seller has to have been shown.
+  const preview = { body: { listingId: listing.id, priceAmount: LOWER_PRICE } };
+  const quote = await ask("the fee at the new price", `${LISTINGS}/preview`, preview);
+  const feeQuoteFingerprint = quote?.fee_quote_fingerprint;
+  assert(feeQuoteFingerprint, "Expected the fee at the new price to be quoted.");
+  await change("changing the quantity", "quantity-cap", { quantityCap: UNITS, feeQuoteFingerprint });
   const changed = { price: LOWER_PRICE, quantity: UNITS };
   await shows("readsUntilChanged", "the changed listing", { ...changed, status: "active" });
   await change("pausing the listing", "pause");

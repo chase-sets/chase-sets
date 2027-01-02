@@ -2,6 +2,8 @@
 //! `catalog.create-scopes-from-proposals` of `features/provider-scope-discovery/api/mcp.ts`. It ends in
 //! what the route does, and tells by a code why nothing was done. The host keeps the keys.
 
+pub mod syncs;
+
 use crate::{NAME, scopes::Desk};
 use chase_sets_api_mounts::{
     Commits, Failed,
