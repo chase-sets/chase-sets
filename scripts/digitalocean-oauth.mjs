@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { parseBundle, validTeamId } from "./digitalocean-token-refresh.mjs";
 
 const OAUTH = "https://cloud.digitalocean.com/v1/oauth";
-export const CALLBACK = "http://127.0.0.1:53682/callback";
+export const CALLBACK = "http://127.0.0.1:38682/callback";
 
 export function clientFingerprint({ clientId, clientSecret }) {
   return createHash("sha256")

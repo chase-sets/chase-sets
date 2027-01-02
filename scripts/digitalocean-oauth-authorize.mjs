@@ -83,7 +83,7 @@ export async function consent({ set, chain, config, clientId, write = console.lo
     }, timeout);
     server.once("error", () => {
       clearTimeout(deadline);
-      reject(new Error("OAuth loopback listener could not start"));
+      reject(new Error(`OAuth loopback listener could not start on port ${CALLBACK_URL.port}`));
     });
     server.listen(Number(CALLBACK_URL.port), CALLBACK_URL.hostname, () => {
       write(`${set}/${chain}`);

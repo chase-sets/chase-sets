@@ -34,13 +34,13 @@ const REFRESH = "dor_v1_SENTINEL_REFRESH";
 const TEAM = rotationData.teamId;
 const CODE = "SENTINEL_AUTHORIZATION_CODE";
 const STATE = "only-the-generated-state";
-const HOST = "127.0.0.1:53682";
+const HOST = "127.0.0.1:38682";
 
 it("requires the loopback callback, one exact state and one code", () => {
   expect(authorizationCode("GET", HOST, `/callback?state=${STATE}&code=${CODE}`, STATE)).toBe(CODE);
   for (const [method, host, target] of [
     ["POST", HOST, `/callback?state=${STATE}&code=${CODE}`],
-    ["GET", "localhost:53682", `/callback?state=${STATE}&code=${CODE}`],
+    ["GET", "localhost:38682", `/callback?state=${STATE}&code=${CODE}`],
     ["GET", HOST, `/bad?state=${STATE}&code=${CODE}`],
     ["GET", HOST, `/callback?state=not-matching&code=${CODE}`],
     ["GET", HOST, `/callback?state=${STATE}&state=${STATE}&code=${CODE}`],
@@ -49,6 +49,9 @@ it("requires the loopback callback, one exact state and one code", () => {
   ])
     expect(authorizationCode(method, host, target, STATE)).toBeNull();
   const authorize = { clientId: CLIENT.clientId, state: STATE, challenge: "pkce" };
+  expect(new URL(authorizeUrl({ ...authorize, scopes: ["account:read"] })).searchParams.get("redirect_uri")).toBe(
+    "http://127.0.0.1:38682/callback",
+  );
   expect(
     new URL(authorizeUrl({ ...authorize, scopes: ["account:read", "database:read"] })).searchParams.get("scope"),
   ).toBe("account:read database:read");
