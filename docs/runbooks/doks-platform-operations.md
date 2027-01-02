@@ -159,7 +159,7 @@ Since the native host (`platform-api-native`) runs beside the TypeScript API in 
 - `prepare` and `check-rollback` then read Identity's state from the native host (`chase-sets-platform-api activate-agent-grant-revocation --status`). If it refuses, as an image without that command does, so does the script.
 - `activate` stops with `revocation_activation_command_missing` before it fences anything, because only the TypeScript command turns revocations on.
 - The native host's log is plain text. Its lines count as unparsed, and its errors are not in the error counts.
-- A worker pod without its `platform-worker` container cannot answer yet, and the admission policy does not look at it. Port the worker's answer before that container goes.
+- A worker pod without its `platform-worker` container cannot answer yet, so the census is incomplete without one. Before that container goes, port its answer and name the native one in the census and in the admission policy.
 
 A refusal prints one `revocation_*` code and fails the run. It never aborts or rolls back the healthy release. The incident is classified `agent-grant-revocation-activation-refused`. A real deploy failure before activation keeps the floor-checked abort and rollback.
 
