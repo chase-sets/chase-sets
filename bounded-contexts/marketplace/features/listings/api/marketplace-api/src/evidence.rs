@@ -1,16 +1,15 @@
 //! What a buyer is promised of a listing: the photos and the standing of its seller that the policy in
-//! force asks for, and what of it there is. `getListingEvidenceReadiness` and
-//! `getListingEvidenceCoverage` of `runtime.ts`.
+//! force asks for, and what of it there is. `getListingEvidenceReadiness` of `runtime.ts`.
 
 use crate::{
     Row, counted, documents,
-    listing::{self, Owned, unread},
+    listing::{Owned, unread},
     photos,
     streams::History,
     supply, text, texts,
 };
 use chase_sets_api_mounts::{
-    Answer, Failed,
+    Failed,
     rows::{self, Bind},
 };
 use chase_sets_event_store::{Pool, now};
@@ -29,9 +28,6 @@ const CATALOG: &str =
 
 const SELLER: &str = "SELECT rating_count_as_seller AS review_count, badges \
     FROM marketplace_account_pages WHERE account_id = $1";
-
-const UPDATED: &str = "SELECT updated_at::text AS updated_at FROM marketplace_listing_pages \
-    WHERE listing_id = $1 AND account_id = $2";
 
 /// Of a seller whose standing is not enough, which no photo makes up for.
 const UNTRUSTED: &str = "seller-trust-requirement-unmet";
@@ -366,61 +362,6 @@ fn at(time: &str) -> Result<Option<i64>, Failed> {
     }
 }
 
-/// `parseMoment`: the time a caller names, with a date, a time to the second and its offset. The parser
-/// also takes a small letter and a space.
-fn moment(given: &str) -> Option<i64> {
-    let is_plain = given.as_bytes().get(10) == Some(&b'T') && !given.ends_with('z');
-    match time::parse(given) {
-        Parsed::Ms(at) if is_plain => Some(at),
-        _ => None,
-    }
-}
-
-/// `GET /account/listings/{id}/evidence-coverage`, as of the time a caller names or of none.
-pub async fn coverage(
-    db: &Pool,
-    account: &str,
-    id: &str,
-    given: Option<&str>,
-) -> Result<Answer, Failed> {
-    let at = match given.filter(|time| !time.is_empty()).map(moment) {
-        Some(None) => return Ok(crate::unread()),
-        Some(at) => at,
-        None => None,
-    };
-    let Some(owned) = listing::owned(db, id, account, None).await? else {
-        return Ok(listing::not_found());
-    };
-    let Owned { history, listing } = &owned;
-    let now = now();
-    let (policy, id_in_force) = in_force(db, &now).await?;
-    let document = Document {
-        id: id_in_force,
-        version: None,
-    };
-    let offered = Offered::of(listing)?;
-    let asked = asked(db, &policy, &document, &offered, &now, Catalog::Known).await;
-    let (snapshot, _) = asked.map_err(untold)?;
-    let binds = [Bind::Text(id), Bind::Text(account)];
-    let updated = rows::all(db, UPDATED, &binds).await?;
-    let updated = match updated.first() {
-        Some(row) => text(row, "updated_at")?,
-        None => &now,
-    };
-    let photos = readiness::photos(&history.facts).map_err(unread)?;
-    let coverage = readiness::coverage(&snapshot.requirements, &photos, at).map_err(unread)?;
-    Ok(Answer::ok(json!({
-        "listingId": id,
-        "listingStatus": listing::status(listing),
-        "evidence": photos::folded(&history.facts)?,
-        "policyHash": snapshot.stored["policyHash"],
-        "policyVersion": null,
-        "requirements": snapshot.stored["requirements"],
-        "coverage": covered(&coverage, snapshot.requirements.minimum_photo_count),
-        "updatedAt": updated,
-    })))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -554,21 +495,6 @@ mod tests {
         assert_eq!(at(" "), Ok(None));
         for unread in ["2026-12-01", "tomorrow", "0"] {
             assert!(at(unread).is_err(), "{unread}");
-        }
-        for (given, read) in [
-            (NOW, Some(1_796_169_600_000)),
-            ("2026-12-02T02:00:00+02:00", Some(1_796_169_600_000)),
-            ("2026-12-02T00:00:00.1239Z", Some(1_796_169_600_123)),
-            ("2026-12-02T00:00Z", None),
-            ("2026-12-02T00:00:00", None),
-            ("2026-12-02t00:00:00Z", None),
-            ("2026-12-02T00:00:00z", None),
-            ("2026-12-02 00:00:00+00:00", None),
-            ("2026-12-02T24:00:00Z", None),
-            ("2026-02-29T00:00:00Z", None),
-            (" ", None),
-        ] {
-            assert_eq!(moment(given), read, "{given}");
         }
     }
 

@@ -9,7 +9,6 @@ use http::StatusCode;
 use serde_json::{Map, Value, json};
 
 pub const KEY: &str = "marketplace.listing-gate";
-pub const MISSING: &str = "Policy document not found.";
 
 pub const INVALID: &str = "Check the listing policy settings and try again.";
 
@@ -145,16 +144,6 @@ pub async fn in_force(db: &Pool) -> Result<Answer, Failed> {
         "value": value,
         "history": document.remove("history").unwrap_or_else(|| json!([])),
     })))
-}
-
-/// `GET /listing-gate-policy/{id}`: one document of this policy, whatever became of it.
-pub async fn single(db: &Pool, id: &str) -> Result<Answer, Failed> {
-    let document = documents::single(db, id).await?;
-    let document = document.filter(|document| document.get("policy_key") == Some(&KEY.into()));
-    Ok(match document {
-        Some(document) => Answer::ok(document.into()),
-        None => Answer::error(StatusCode::NOT_FOUND, "not_found", MISSING),
-    })
 }
 
 /// `POST /listing-gate-policy`, and `PUT` of the document that has `id`. Every refusal has the same words. A field
