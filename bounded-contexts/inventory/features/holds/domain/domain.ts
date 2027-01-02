@@ -347,7 +347,7 @@ function validateHoldPurpose(purpose: InventoryHoldPurpose) {
     `Unsupported inventory hold purpose: ${String(purpose)}.`,
   );
   assert(
-    purpose === "order" || purpose === "manual" || purpose === "checkout",
+    purpose === "order" || purpose === "manual" || purpose === "checkout" || purpose === "channel",
     `Inventory hold purpose ${purpose} is planned but not active yet.`,
   );
 }
@@ -382,11 +382,18 @@ function validateHoldSourceRef(purpose: InventoryHoldPurpose, sourceRef: Invento
     return;
   }
 
+  if (purpose === "channel") {
+    assert(sourceRef !== null, "Channel inventory holds require a source reference.");
+    assert("channelSaleId" in sourceRef, "Channel inventory holds require a channel sale reference.");
+    assert(normalizeLabel(sourceRef.channelSaleId).length > 0, "Channel inventory holds require a channel sale id.");
+    return;
+  }
+
   assert(sourceRef === null, "Manual inventory holds cannot carry a source reference.");
 }
 
 function validateHoldExpiry(purpose: InventoryHoldPurpose, expiresAt: string | null) {
-  if (purpose === "order" || purpose === "manual") {
+  if (purpose === "order" || purpose === "manual" || purpose === "channel") {
     assert(expiresAt === null, `${purpose} inventory holds do not expire automatically.`);
     return;
   }
@@ -412,6 +419,10 @@ function normalizeHoldSourceRef(sourceRef: InventoryHoldSourceRef): InventoryHol
       checkoutSessionId: normalizeLabel(sourceRef.checkoutSessionId) as never,
       lineKey: normalizeLabel(sourceRef.lineKey),
     };
+  }
+
+  if ("channelSaleId" in sourceRef) {
+    return { channelSaleId: normalizeLabel(sourceRef.channelSaleId) };
   }
 
   return normalizeOrderSourceRef(sourceRef);

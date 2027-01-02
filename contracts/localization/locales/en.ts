@@ -7041,6 +7041,8 @@ export const englishTranslations = {
   "fulfillment.features.channelFulfillment.picks.variant": "The exact card version could not be confirmed.",
   "fulfillment.features.channelFulfillment.picks.variantAction": "Check the item match in Inventory.",
   "fulfillment.features.channelFulfillment.picks.verify": "Verify the item match in Inventory before packing.",
+  "fulfillment.features.channelFulfillment.picks.whichCard": "Check which card sold.",
+  "fulfillment.features.channelFulfillment.picks.whichCardAction": "Open your TCGplayer connection and choose it.",
   "fulfillment.features.channelFulfillment.postage.address": "We couldn't get the address for order {order} from {channel}.",
   "fulfillment.features.channelFulfillment.postage.addressAction": "Review again in a moment.",
   "fulfillment.features.channelFulfillment.postage.addressChanged": "The address for order {order} changed on {channel} after it was corrected here.",

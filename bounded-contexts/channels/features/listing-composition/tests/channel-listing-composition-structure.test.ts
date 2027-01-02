@@ -244,6 +244,12 @@ describe("channel-listing-composition-scope-fence", () => {
           "Tell Inventory that eBay or TCGplayer cancelled a recorded sale, so its units return to their Listing's quantity; absent, a cancelled order read fails and is retried.",
       },
       {
+        portName: "channelSaleHolds",
+        providedBy: "platform-worker",
+        purpose:
+          "Hold stock while only the seller can say which card a TCGplayer order sold, and give it back; absent, an order that could be one of several cards fails and is retried.",
+      },
+      {
         portName: "channelCredentialKeyring",
         providedBy: "platform-api, platform-worker",
         purpose:

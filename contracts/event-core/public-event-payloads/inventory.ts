@@ -48,7 +48,16 @@ export type InventoryHoldCheckoutSourceRef = Readonly<{
   lineKey: string;
 }>;
 
-export type InventoryHoldSourceRef = InventoryHoldOrderSourceRef | InventoryHoldCheckoutSourceRef | null;
+/** The order line of another channel, by the id its sale has in Inventory once it is recorded. */
+export type InventoryHoldChannelSourceRef = Readonly<{
+  channelSaleId: string;
+}>;
+
+export type InventoryHoldSourceRef =
+  | InventoryHoldOrderSourceRef
+  | InventoryHoldCheckoutSourceRef
+  | InventoryHoldChannelSourceRef
+  | null;
 
 export type InventoryHoldPlacedPayload = Readonly<{
   holdId: string;

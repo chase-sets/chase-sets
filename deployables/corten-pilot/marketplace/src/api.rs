@@ -12628,11 +12628,35 @@ pub struct OrdersToCheck {
 pub struct OrderToCheck {
     pub order_number: String,
     pub sold_at: Option<String>,
-    /// `unmapped`, `location`, `unidentified`, `refused`, `in-check`, `cancelled`, `late` or `sale-absent`.
+    /// `unmapped`, `location`, `unidentified`, `refused`, `in-check`, `cancelled`, `late`, `sale-absent`
+    /// or `which-card`.
     pub reasons: Vec<String>,
     pub items: Vec<OrderToCheckItem>,
     /// Items of the order beyond the ones listed.
     pub more_items: u64,
+    /// Each sold line that could be one of several cards.
+    pub cards: Vec<SoldCardQuestion>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SoldCardQuestion {
+    pub product_id: String,
+    pub sku_id: String,
+    pub choices: Vec<SoldCardChoice>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SoldCardChoice {
+    pub inventory_item_id: String,
+    pub title: Option<String>,
+    /// The grading company and grade of a graded card.
+    pub grade: Option<String>,
+    /// Whether it is the one listed with its own photo.
+    pub photo: bool,
+    /// Whether the whole line can be recorded on it.
+    pub can_choose: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -13277,9 +13301,10 @@ pub trait ChannelCalls {
     /// `keep` leaves the channel's.
     async fn settle_listing_differences(&self, id: &str, decision: &str, keys: &[String])
     -> Result<SettledDifferences, ApiError>;
-    /// The seller's answer for one order to check (`orders.manage`): `handled`, or `record` to take
-    /// a sale made while stock was being read out of stock. The switch's state, read again.
-    async fn answer_order(&self, id: &str, order_number: &str, outcome: &str) -> Result<AutomaticSales, ApiError>;
+    /// The seller's answer for one order to check (`orders.manage`): `handled`, `record` to take a sale
+    /// made while stock was being read out of stock, or `card` to say which one sold. The switch's state,
+    /// read again.
+    async fn answer_order(&self, id: &str, answer: &crate::channels::OrderAnswerForm) -> Result<AutomaticSales, ApiError>;
     /// A connection's browser-extension pairing (`channels.manage`).
     async fn connector_pairing(&self, id: &str) -> Result<ConnectorPairing, ApiError>;
     /// Open a ten-minute request for the seller's extension to pair with a connection
@@ -13375,8 +13400,13 @@ impl ChannelCalls for Caller<'_> {
         Ok(self.write(self.request(Method::POST, &path, CHANNELS).json(&body)).await?.0)
     }
 
-    async fn answer_order(&self, id: &str, order_number: &str, outcome: &str) -> Result<AutomaticSales, ApiError> {
-        let body = serde_json::json!({ "orderNumber": order_number, "outcome": outcome });
+    async fn answer_order(&self, id: &str, answer: &crate::channels::OrderAnswerForm) -> Result<AutomaticSales, ApiError> {
+        let mut body = serde_json::json!({ "orderNumber": answer.order_number, "outcome": answer.outcome });
+        if answer.outcome == "card" {
+            body["productId"] = serde_json::json!(answer.product_id);
+            body["skuId"] = serde_json::json!(answer.sku_id);
+            body["inventoryItemId"] = serde_json::json!(answer.inventory_item_id);
+        }
         let path = format!("{CHANNEL_CONNECTIONS}/{}/orders-to-check", segment(id));
         Ok(self.write(self.request(Method::POST, &path, CHANNELS).json(&body)).await?.0)
     }

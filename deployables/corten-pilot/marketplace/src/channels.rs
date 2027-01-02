@@ -211,8 +211,11 @@ pub struct UnpairForm {
 #[serde(rename_all = "camelCase", default)]
 pub struct OrderAnswerForm {
     pub order_number: String,
-    /// `handled` or `record`.
+    /// `handled`, `record`, or `card` with the line and the stock it was.
     pub outcome: String,
+    pub product_id: Option<String>,
+    pub sku_id: Option<String>,
+    pub inventory_item_id: Option<String>,
 }
 
 /// A change to a connection's sales that was refused, said where the seller made it.
@@ -824,7 +827,7 @@ pub(crate) async fn answer_order(
     }
     let id: &str = &route.id;
     let caller = config.platform.caller(&headers, config.proto, None);
-    let (answered, status) = match caller.answer_order(id, &form.order_number, &form.outcome).await {
+    let (answered, status) = match caller.answer_order(id, &form).await {
         Ok(sales) => (Some(sales), StatusCode::OK),
         Err(error) => match error.status() {
             Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),

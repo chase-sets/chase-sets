@@ -244,7 +244,7 @@ import {
   channelConnectionSchemaSql,
 } from "./features/connections/read-model/schema";
 import type { RecordExternalChannelSale } from "@chase-sets/inventory/server";
-import type { ChannelSaleCanceller } from "./features/reconciliation/domain/contracts";
+import type { ChannelSaleCanceller, ChannelSaleHolds } from "./features/reconciliation/domain/contracts";
 import { createChannelReconciliationRuntime } from "./features/reconciliation/api/runtime";
 import { readPersistedClaimedState } from "./features/reconciliation/read-model/claimed";
 import { readReconciliationConnection } from "./features/reconciliation/read-model/source";
@@ -303,6 +303,7 @@ import {
 import { createConnectorTransportRoutes } from "./features/connector-feed/api/transport-routes";
 import { connectorTransportPolicy, decodeConnectorPolicy } from "./features/connector-feed/domain/policy";
 import { createTcgplayerOrderRuntime } from "./features/tcgplayer-orders/api/runtime";
+import { tcgplayerLineCardRetention } from "./features/tcgplayer-orders/read-model/retention-policy";
 import { tcgplayerSellerAccountClosed } from "./features/tcgplayer-orders/read-model/seller-binding";
 import { createLiveExportListingLinks } from "./features/live-export-snapshot/api/listing-links";
 import { createTcgplayerLiveExportSnapshotRuntime } from "./features/live-export-snapshot/api/runtime";
@@ -353,6 +354,8 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     channelSaleRecorder: RecordExternalChannelSale;
     /** Hears of recorded sales whose channel cancelled the order; a host that reads channel orders has to supply it. */
     channelSaleCanceller?: ChannelSaleCanceller;
+    /** Holds stock while the seller is asked which card sold; a host that reads TCGplayer orders has to supply it. */
+    channelSaleHolds?: ChannelSaleHolds;
     readChannelHealthHold?: (connectionId: string) => Promise<boolean>;
     connectorOAuth?: ConnectorOAuthService;
     /** For a host that ends pairings but never serves an extension. */
@@ -445,6 +448,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...ebayListingStockRetention,
     ...ebayListingPhotoRetention,
     ...ebayCardOriginRetention,
+    ...tcgplayerLineCardRetention,
     ...ebayOrderRetentionExemptions,
     ...ebayListingLookRetentionExemptions,
   ],
@@ -464,6 +468,9 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       (async () => {
         throw new Error("Cancelled channel sales require the typed Inventory channelSaleCanceller host port.");
       });
+    const holdsMissing = async () => {
+      throw new Error("Asking which card sold requires the typed Inventory channelSaleHolds host port.");
+    };
     const connectionEpochs = createConnectionEpochs(pool, ports.connectionConsumers);
     const connectionStore = createConnectionPersistence(eventStore, connectionEpochs);
     const connectionHealth = createConnectionHealthRuntime({
@@ -810,6 +817,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         readAdmittedConnectorInboundEvents: createConnectorInboundReader(pool),
         channelSaleRecorder: ports.channelSaleRecorder,
         channelSaleCanceller,
+        channelSaleHolds: ports.channelSaleHolds ?? { hold: holdsMissing, release: holdsMissing },
         ...(ports.channelSkuReads ? { readStockCount: ports.channelSkuReads.stockCount } : {}),
         backdatingAttentionAfterMs: async () =>
           (await policies.resolvePolicy(channelReconciliationPolicy)).value.backdatingAttentionAfterMs,

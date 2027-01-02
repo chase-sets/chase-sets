@@ -1,5 +1,6 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { assertTcgplayerOrderRecord, tcgplayerSaleKey } from "../domain/contracts";
+import { photoCardLineKey, readPhotoCardLines } from "./line-cards";
 import { channelSaleFingerprint } from "../../reconciliation/api/sale-recorder";
 import { hashChannelDesiredState } from "../../listing-composition/domain/canonical";
 import { assertRfc3339Instant, assertClosedRecord } from "../../connections/domain/validation";
@@ -37,7 +38,10 @@ export async function readRecordedTcgplayerSaleFacts(
       [input.connectionId, new Date(Date.parse(input.from) - RECEIPT_CLOCK_SKEW_MS).toISOString(), input.maxLines + 1],
     );
     if (observations.rows.length > input.maxLines) return { kind: "unknown" };
-    const found = new Map<string, { fingerprint: string; skuId: string; quantity: number }>();
+    const found = new Map<
+      string,
+      { fingerprint: string; skuId: string; quantity: number; order: string; identity: string }
+    >();
     let scannedLines = 0;
     for (const observation of observations.rows) {
       try {
@@ -60,7 +64,13 @@ export async function readRecordedTcgplayerSaleFacts(
         );
         const fingerprint = hashChannelDesiredState({ ...line, soldAt, currencyCode: "USD" });
         if (found.has(key) && found.get(key)!.fingerprint !== fingerprint) return { kind: "unknown" };
-        found.set(key, { fingerprint, skuId: line.skuId, quantity: line.quantity });
+        found.set(key, {
+          fingerprint,
+          skuId: line.skuId,
+          quantity: line.quantity,
+          order: order.orderNumber,
+          identity: JSON.stringify([line.productId, line.skuId]),
+        });
       }
     }
     if (found.size === 0) return { kind: "known", quantities: [] };
@@ -74,10 +84,17 @@ export async function readRecordedTcgplayerSaleFacts(
     const committed = new Map(commits.rows.map((row) => [row.sale_key_fingerprint, row.facts_fingerprint]));
     if (committed.size !== commits.rows.length || [...committed.keys()].some((key) => !found.has(key)))
       return { kind: "unknown" };
+    // A card listed with its photo has a row of its own, so its sale moved nothing on the SKU's ordinary row.
+    const photoCards = await readPhotoCardLines(
+      db,
+      input.connectionId,
+      [...found.values()].map((fact) => fact.order),
+    );
     const quantities = new Map<string, number>();
     for (const [key, fact] of found) {
       if (!committed.has(key)) continue;
       if (committed.get(key) !== fact.fingerprint) return { kind: "unknown" };
+      if (photoCards.has(photoCardLineKey(fact.order, fact.identity))) continue;
       const quantity = (quantities.get(fact.skuId) ?? 0) + fact.quantity;
       if (!Number.isSafeInteger(quantity)) return { kind: "unknown" };
       quantities.set(fact.skuId, quantity);

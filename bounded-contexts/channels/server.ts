@@ -131,6 +131,7 @@ export {
   createChannelsOutboundRunners,
   createChannelsReconciliationRunners,
   accountScopedWorkerContext,
+  createChannelsWorkerChannelSaleHolds,
   createChannelsWorkerExternalChannelSaleCanceller,
   createChannelsWorkerExternalChannelSaleRecorder,
   createChannelsScheduledReconciliationRunners,

@@ -37871,6 +37871,7 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
         | "conn_confirming"
         | "conn_sales_on"
         | "conn_to_check"
+        | "conn_which_card"
         | "conn_sales_wrong"
         | "conn_sales_down"
         | "conn_sales_refused"
@@ -38088,6 +38089,18 @@ fn automatic_sales_api(method: &str, id: &str, body: &str) -> Response {
             let mut off = state(false);
             off["toCheck"] = orders_to_check(None);
             Json(off).into_response()
+        }
+        ("GET", "conn_which_card") => {
+            let mut on = state(true);
+            let choice = |id: &str, title: &str, grade: Option<&str>| json!({ "inventoryItemId": id, "title": title, "grade": grade, "photo": grade.is_some(), "canChoose": id != "itm_part" });
+            on["toCheck"] = json!({ "count": 1, "orders": [{
+                "orderNumber": "T-CARD", "soldAt": "2026-12-21T14:30:00.000Z", "reasons": ["which-card"], "moreItems": 0,
+                "items": [{ "title": "Dragonite", "description": null, "productId": "8801", "quantity": 1, "inventoryItemId": null }],
+                "cards": [{ "productId": "8801", "skuId": "9901", "choices": [
+                    choice("itm_slab", "Dragonite Fossil", Some("PSA 9")), choice("itm_raw", "Dragonite", None),
+                    choice("itm_part", "Dragonite Jungle", Some("PSA 8"))] }]
+            }] });
+            Json(on).into_response()
         }
         ("GET", "conn_sales_wrong") => {
             let mut on = state(true);
@@ -39667,6 +39680,40 @@ async fn tcgplayer_orders_to_check_say_what_sold_why_and_what_to_do_about_it() {
     assert!(!html.contains("tcgplayer-listings") && !html.contains("itm_charizard"), "{html}");
     let (_, _, html) = pilot.send(get(page, Some("channeler"))).await;
     assert!(!text(&html).contains("Orders to check"), "{html}");
+}
+
+#[tokio::test]
+async fn a_seller_says_which_of_several_cards_tcgplayer_sold() {
+    let pilot = Pilot::new().await;
+    let page = "/account/channels/conn_which_card";
+    let (status, _, html) = pilot.send(get(page, Some("sales_stocker"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for expected in [
+        "More than one of your cards could be the one that sold.",
+        "Dragonite Fossil PSA 9 · Listed with its own photo This one sold",
+        "Dragonite Listed without a photo This one sold",
+        "Dragonite Jungle PSA 8 · Listed with its own photo A card without a button can’t be the whole order line.",
+        "these cards go back on sale right away. If one of them is gone, change its stock straight after. None of these, I’ll",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(html.contains(r#"aria-label="This one sold: Dragonite Fossil""#), "{html}");
+    assert!(html.contains(r#"href="/account/inventory/items/itm_slab""#), "{html}");
+    // Who may not change orders sees the cards and no answer.
+    let (_, _, html) = pilot.send(get(page, Some("sales_reader"))).await;
+    assert!(text(&html).contains("Dragonite Fossil") && !html.contains(r#"name="outcome""#), "{html}");
+
+    let form = "orderNumber=T-CARD&productId=8801&skuId=9901&inventoryItemId=itm_slab&outcome=card";
+    let answer = "/account/channels/conn_which_card/orders-to-check";
+    let (status, _, _) = pilot.send(post(answer, "sales_switcher", form, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let sent: Vec<Value> = {
+        let calls = pilot.stand.calls.lock().unwrap();
+        calls.iter().filter(|c| c.path.ends_with("/orders-to-check")).map(|c| serde_json::from_str(&c.body).unwrap()).collect()
+    };
+    let expected = json!({ "orderNumber": "T-CARD", "outcome": "card", "productId": "8801", "skuId": "9901", "inventoryItemId": "itm_slab" });
+    assert_eq!(sent, [expected]);
 }
 
 #[tokio::test]

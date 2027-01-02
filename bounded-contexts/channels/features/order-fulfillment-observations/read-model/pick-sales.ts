@@ -8,7 +8,7 @@ type PickSale = Pick<ChannelOrderFulfillmentAcceptedPayload, "connectionId" | "e
     ChannelOrderFulfillmentAcceptedPayload["lines"][number],
     "saleKey" | "inventoryItemId" | "storageLocationId" | "quantity"
   >;
-export type HeldPickReason = "cancel-requested" | "check-sale" | "on-ebay";
+export type HeldPickReason = "cancel-requested" | "check-sale" | "on-ebay" | "which-card";
 
 export const acceptedReadyToShipSql = `accepted_at IS NOT NULL
   AND provider_order_status IN ('{"surface":"list","value":"Ready to Ship"}'::jsonb,
@@ -29,13 +29,18 @@ export async function listReadyChannelPickOrders(db: PgQueryable, seller: string
   return result.rows;
 }
 
-/** Orders that wait for the seller to do something on eBay, or about their sale, before they ship. */
+/**
+ * Orders that wait for the seller to do something on eBay, or about their sale, before they ship. `which-card`: only
+ * the seller can say which of several cards a TCGplayer order sold.
+ */
 export async function listHeldChannelPickOrders(db: PgQueryable, seller: string) {
   const result = await db.query<{ externalOrderReference: string; reason: HeldPickReason }>(
     `SELECT order_reference AS "externalOrderReference",provider_order_status->>'value' AS reason
      FROM channel_fulfillment_orders WHERE account_id=$1 AND ${openEbayOrderSql}
        AND provider_order_status->>'value' IN ('cancel-requested','check-sale','on-ebay')
-     ORDER BY order_reference`,
+     UNION ALL SELECT order_reference,'which-card' FROM channel_order_attention
+       WHERE account_id=$1 AND reason='tcgplayer-order-card-unclear' AND resolved_at IS NULL
+     ORDER BY 1`,
     [seller],
   );
   return result.rows;

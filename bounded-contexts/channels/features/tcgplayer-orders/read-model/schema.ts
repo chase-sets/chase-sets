@@ -4,6 +4,7 @@ import {
   tcgplayerSellerBindingBackfill,
   tcgplayerSellerBindingSchema,
 } from "./seller-binding";
+import { orderLineCardsTable, photoListingsTable, photoListingSkuIndex } from "./line-cards";
 
 // The SKU a listing identity names. TCGplayer exports key each row `product:<sku>`; the bare form is older.
 const decoder = `CREATE OR REPLACE FUNCTION channel_tcgplayer_listing_sku(identity text) RETURNS text
@@ -166,6 +167,9 @@ export const tcgplayerOrdersSchemaSql =
     memberReadColumn,
     newOrdersReadColumn,
     failedAtColumn,
+    photoListingsTable,
+    photoListingSkuIndex,
+    orderLineCardsTable,
   ].join(";\n") + ";";
 export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
   {
@@ -256,5 +260,11 @@ export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
     migrationId: "20261231_channels_order_failed_at",
     description: "Keep when interpreting an order last failed, so the orders after it are not held back.",
     statements: ["SET LOCAL lock_timeout = '5s'", failedAtColumn],
+  },
+  {
+    migrationId: "20270101_channels_order_line_cards",
+    description:
+      "Keep the TCGplayer listings with photos, and which card each order line that could be one of them was.",
+    statements: [photoListingsTable, photoListingSkuIndex, orderLineCardsTable],
   },
 ];

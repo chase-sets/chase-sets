@@ -329,6 +329,25 @@ export type ChannelSaleCanceller = (
   command: Pick<Parameters<RecordExternalChannelSale>[0], "accountId" | "saleKey">,
 ) => Promise<void>;
 
+type SaleKey = Parameters<RecordExternalChannelSale>[0]["saleKey"];
+/**
+ * Keeps stock back in Inventory while only the seller knows which item a channel sold. Recording the sale ends the
+ * hold on its item. The caller makes the calls for one order line one at a time.
+ */
+export type ChannelSaleHolds = Readonly<{
+  hold: (
+    command: Readonly<{ accountId: string; saleKey: SaleKey; itemId: string; quantity: number }>,
+  ) => Promise<Readonly<{ status: "active" | "nothing-free" | "recorded" | "ended"; heldQuantity: number }>>;
+  release: (
+    command: Readonly<{
+      accountId: string;
+      saleKey: SaleKey;
+      itemIds: readonly string[];
+      because: "another-item-sold" | "order-cancelled";
+    }>,
+  ) => Promise<void>;
+}>;
+
 export type ChannelReconciliationRuntimeDependencies = Readonly<{
   db: PgTransactionalPool;
   eventStore: Pick<PostgresEventStore, "appendToStreamInTransaction" | "readStream">;

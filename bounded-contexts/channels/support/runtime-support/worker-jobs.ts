@@ -14,6 +14,8 @@ import {
   createInventoryExternalChannelSaleCancellationForPool,
   type CancelExternalChannelSale,
   type RecordExternalChannelSale,
+  createInventoryChannelSaleHoldsForPool,
+  type InventoryChannelSaleHolds,
 } from "@chase-sets/inventory/server";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { sellerInventoryTenantId } from "../../features/reconciliation/api/sale-recorder";
@@ -395,6 +397,23 @@ export function createChannelsWorkerExternalChannelSaleCanceller(
       { ...accountScopedWorkerContext(command.accountId), tenantId: sellerInventoryTenantId },
       consumerPool,
     )(command);
+}
+
+/** Holds stock for a sale the recorder above will record once the seller says which card it was. */
+export function createChannelsWorkerChannelSaleHolds(
+  pool: PgTransactionalPool,
+  consumerPool?: PgTransactionalPool,
+): InventoryChannelSaleHolds {
+  const holds = (accountId: string) =>
+    createInventoryChannelSaleHoldsForPool(
+      pool,
+      { ...accountScopedWorkerContext(accountId), tenantId: sellerInventoryTenantId },
+      consumerPool,
+    );
+  return {
+    hold: (command) => holds(command.accountId).hold(command),
+    release: (command) => holds(command.accountId).release(command),
+  };
 }
 type CreateChannelsScheduledReconciliationRunnersConfig = Readonly<{}>;
 export function createChannelsScheduledReconciliationRunners({

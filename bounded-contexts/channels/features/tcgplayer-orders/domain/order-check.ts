@@ -18,6 +18,8 @@ export function orderCheckReason(
       return "cancelled";
     case "tcgplayer-order-in-snapshot-interval":
       return "in-check";
+    case "tcgplayer-order-card-unclear":
+      return "which-card";
     case "backdated-sale":
       return "late";
     case "channel-order-sale-absent":

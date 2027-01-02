@@ -4,12 +4,12 @@ import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@
 import type {
   ChannelReconciliationRuntimeDependencies,
   ChannelSaleCanceller,
+  ChannelSaleHolds,
 } from "../../reconciliation/domain/contracts";
 type RecordExternalChannelSale = ChannelReconciliationRuntimeDependencies["channelSaleRecorder"];
 import type { ConnectorTransportServices } from "../../connector-feed/api/transport";
 import type { ChannelSkuReadPort } from "../../connector-feed/domain/sku-reads";
 import { hashChannelDesiredState } from "../../listing-composition/domain/canonical";
-import { resolveTcgplayerOrderSaleTarget } from "../../reconciliation/read-model/sale-target";
 import {
   channelSaleFingerprint,
   recordMappedChannelSale,
@@ -39,13 +39,17 @@ import {
   type SaleAbsorptionClass,
 } from "../domain/absorption";
 import { readSaleAbsorption } from "../read-model/absorption";
+import { readLineCards, resolveCardTarget } from "../read-model/line-cards";
 import { readSellerOrderAnswer } from "../read-model/orders-to-check";
+import { resolveTcgplayerOrderSaleTarget } from "../../reconciliation/read-model/sale-target";
+import { findSoldCard, releaseLineCards } from "./sold-card";
 
 type Dependencies = Readonly<{
   db: PgTransactionalPool;
   readAdmittedConnectorInboundEvents: ConnectorTransportServices["readAdmittedConnectorInboundEvents"];
   channelSaleRecorder: RecordExternalChannelSale;
   channelSaleCanceller: ChannelSaleCanceller;
+  channelSaleHolds: ChannelSaleHolds;
   /** When Inventory last counted an item's stock; absent, every sale is taken out of it. */
   readStockCount?: ChannelSkuReadPort["stockCount"];
   backdatingAttentionAfterMs: () => Promise<number>;
@@ -442,10 +446,6 @@ async function interpretOrder(
   const started = new Set(observation.sale_started);
   // Read after the order was marked as processing: an answer given since then was refused as busy.
   const seller = await readSellerOrderAnswer(deps.db, connectionId, order.orderNumber);
-  if (!superseded && !order.lines.length && !order.cancelled)
-    return seller.leave
-      ? []
-      : [{ identity: "order", state: "gap", reason: "tcgplayer-order-identity-ambiguous", detail: null }];
   const absorbed = history ? (seller.record ? "sale" : history.absorbed) : null;
   const cancellation = await readCancellation(deps.db, accountId, connectionId, order.orderNumber);
   // Before anything says the read is done, so a stop in between only tells Inventory again.
@@ -455,6 +455,38 @@ async function interpretOrder(
         accountId,
         saleKey: tcgplayerSaleKey(accountId, connectionId, order.orderNumber, line),
       });
+  const scope = { accountId, connectionId, orderNumber: order.orderNumber };
+  let cards = await readLineCards(deps.db, scope);
+  const begun = new Set(cancellation.started.map((line) => JSON.stringify([line.productId, line.skuId])));
+  const giveBack = (
+    line: Pick<TcgplayerSaleLine, "productId" | "skuId">,
+    because: "another-item-sold" | "order-cancelled",
+    outcome: Readonly<{ recordedOn?: string; gone?: boolean }> = {},
+  ) => releaseLineCards(deps, fenced, scope, line, cards, because, outcome);
+  const releasing = cards.filter((card) => card.state === "releasing");
+  if (releasing.length) {
+    for (const identity of new Set(releasing.map((card) => card.lineIdentity))) {
+      const [productId, skuId] = JSON.parse(identity) as [string, string];
+      const because = cancellation.cancelled ? "order-cancelled" : "another-item-sold";
+      await releaseLineCards(deps, fenced, scope, { productId, skuId }, releasing, because);
+    }
+    cards = await readLineCards(deps.db, scope);
+  }
+  if (cards.length) {
+    const shown = new Set(order.lines.map((line) => JSON.stringify([line.productId, line.skuId])));
+    // Nobody will say which card a line was once the order is cancelled, settled by hand or without that line.
+    for (const identity of new Set(cards.map((card) => card.lineIdentity)))
+      if (!begun.has(identity) && (cancellation.cancelled || seller.leave || (!superseded && !shown.has(identity)))) {
+        const [productId, skuId] = JSON.parse(identity) as [string, string];
+        await giveBack({ productId, skuId }, cancellation.cancelled ? "order-cancelled" : "another-item-sold", {
+          gone: true,
+        });
+      }
+  }
+  if (!superseded && !order.lines.length && !order.cancelled)
+    return seller.leave
+      ? []
+      : [{ identity: "order", state: "gap", reason: "tcgplayer-order-identity-ambiguous", detail: null }];
   // A sale the seller just asked to record needs no second look for being late.
   const backdated = !seller.record && Date.parse(now) - Date.parse(order.soldAt) >= threshold;
   let recordedLines = history?.recorded.size ?? 0;
@@ -508,14 +540,26 @@ async function interpretOrder(
     }
     if (step === "leave" || saleKey === null || fingerprint === null) {
       if (!order.cancelled) leftLines += 1;
+      if (step === "leave")
+        await giveBack(line, order.cancelled ? "order-cancelled" : "another-item-sold", { gone: true });
       continue;
     }
     // Inventory may already hold a sale an earlier attempt sent, so it is finished on that item
     // whatever the listing is linked to now.
     const sentTo = observation.sale_targets.find((sent) => sent.identity === identity);
+    const sold = sentTo
+      ? null
+      : await findSoldCard(deps, fenced, scope, { ...line, skuId: line.skuId! }, soldAt, cards, cancellation.cancelled);
+    if (sold?.kind === "cancelled") continue;
+    if (sold?.kind === "unclear") {
+      outcomes.push({ identity, state: "gap", reason: "tcgplayer-order-card-unclear", detail: null });
+      continue;
+    }
     const target = sentTo
       ? { kind: "mapped" as const, ...sentTo }
-      : await resolveTcgplayerOrderSaleTarget(deps.db, { accountId, connectionId, skuId: line.skuId!, soldAt });
+      : sold?.kind === "card"
+        ? await resolveCardTarget(deps.db, scope, sold.card)
+        : await resolveTcgplayerOrderSaleTarget(deps.db, { accountId, connectionId, skuId: line.skuId!, soldAt });
     if (target.kind === "unmappable") {
       outcomes.push({ identity, state: "gap", reason: "tcgplayer-order-unmapped", detail: target.reason });
       continue;
@@ -528,8 +572,11 @@ async function interpretOrder(
         continue;
       }
       const counted = classifyStockCount(count, order.soldAt);
-      if (counted === "in-count") continue;
-      if (counted === "unsure" && !seller.record) {
+      if (counted === "in-count") {
+        await giveBack(line, "another-item-sold");
+        continue;
+      }
+      if (counted === "unsure" && !seller.record && !(sold?.kind === "card" && sold.card.bySeller)) {
         unsureLines += 1;
         continue;
       }
@@ -575,6 +622,7 @@ async function interpretOrder(
       outcomes.push({ identity, state: "gap", reason: "tcgplayer-order-recording-refused", detail: null });
       continue;
     }
+    await giveBack(line, "another-item-sold", { recordedOn: target.inventoryItemId });
     // An earlier read of the order can be the last to finish, after the one that says it was cancelled.
     if (cancellation.cancelled) await deps.channelSaleCanceller({ accountId, saleKey });
     await fenced(async (db) => {
