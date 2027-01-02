@@ -1,5 +1,6 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import {
+  MAX_REFERENCE_EXPANSION_DEPTH,
   SET_LIKE_REFERENCE_TYPE_KEYS,
   setCodeFromReferenceAttributes,
 } from "../../../support/item-support/reference-records";
@@ -12,7 +13,7 @@ export type DiscoverySetSummary = Readonly<{
   slug: string;
   name: string;
   code: string | null;
-  game: Readonly<{ id: string; slug: string; name: string }> | null;
+  game: Readonly<{ id: string; key: string; name: string }> | null;
   series: string | null;
   release_date: string | null;
   item_count: number;
@@ -29,7 +30,7 @@ type SetRow = Readonly<{
   name: string;
   attributes: unknown;
   game_id: string | null;
-  game_slug: string | null;
+  game_key: string | null;
   game_name: string | null;
   series: string | null;
   items: number;
@@ -37,8 +38,9 @@ type SetRow = Readonly<{
   release_id: string | null;
 }>;
 
-// The items of a set mostly have the same references, so those are read once for all items that share them.
-const SET_DIRECTORY = `WITH listed AS (
+// The items of a set mostly have the same references, so those are read once for all items that share them. A set's
+// game and series are looked for as far up as its own page looks.
+const SET_DIRECTORY = `WITH RECURSIVE listed AS (
        SELECT DISTINCT listing.catalog_catalog_item_id AS catalog_item_id
        FROM discovery_market_listings AS listing
        INNER JOIN discovery_market_accounts AS account ON account.account_id = listing.account_id
@@ -50,28 +52,52 @@ const SET_DIRECTORY = `WITH listed AS (
        WHERE item.status = 'active'
        GROUP BY item.reference_filter_values
      ), counted AS (
-       SELECT part ->> 'typeKey' AS type_key, lower(part ->> 'referenceId') AS id,
-         sum(items)::int AS items, sum(listed)::int AS listed,
-         min(jsonb_path_query_first(found_in, 'strict $[*] ? (@.typeKey == "product-line")', '{}', true) ->> 'referenceId') AS game_id,
-         min(jsonb_path_query_first(found_in, 'strict $[*] ? (@.typeKey == "series")', '{}', true) ->> 'referenceId') AS series_id
+       SELECT part.type_key, part.id, sum(same.items)::int AS items, sum(same.listed)::int AS listed
        FROM same
-       CROSS JOIN LATERAL jsonb_path_query(found_in, 'strict $[*]', '{}', true) AS part
-       WHERE part ->> 'typeKey' = ANY($1::text[])
-       GROUP BY 1, 2
+       CROSS JOIN LATERAL (
+         SELECT DISTINCT part ->> 'typeKey' AS type_key, lower(part ->> 'referenceId') AS id
+         FROM jsonb_path_query(same.found_in, 'strict $[*]', '{}', true) AS part
+       ) AS part
+       WHERE part.type_key = ANY($1::text[])
+       GROUP BY part.type_key, part.id
+     ), sets AS (
+       SELECT record.reference_record_id, record.type_key, record.slug, record.name, record.attributes,
+         record.relationships, counted.items, counted.listed
+       FROM counted
+       INNER JOIN discovery_search_catalog_reference_records AS record
+         ON lower(record.reference_record_id) = counted.id AND record.type_key = counted.type_key
+       WHERE record.status = 'active' AND record.slug <> ''
+     ), above AS (
+       SELECT reference_record_id AS set_id, reference_record_id AS id, type_key, 0 AS steps FROM sets
+       UNION
+       SELECT above.set_id, next.reference_record_id, next.type_key, above.steps + 1
+       FROM above
+       INNER JOIN discovery_search_catalog_reference_records AS record ON record.reference_record_id = above.id
+       CROSS JOIN LATERAL jsonb_path_query(record.relationships, 'strict $[*]', '{}', true) AS relationship
+       INNER JOIN discovery_search_catalog_reference_records AS next
+         ON next.reference_record_id = relationship ->> 'referenceId'
+       WHERE above.steps < ${MAX_REFERENCE_EXPANSION_DEPTH} AND above.type_key <> 'product-line'
+     ), nearest AS (
+       SELECT DISTINCT ON (above.set_id, above.type_key) above.set_id, above.type_key, record.reference_record_id,
+         record.key, record.name
+       FROM above
+       INNER JOIN discovery_search_catalog_reference_records AS record ON record.reference_record_id = above.id
+       WHERE above.type_key IN ('product-line', 'series') AND record.status = 'active'
+       ORDER BY above.set_id, above.type_key, above.steps, record.reference_record_id
      )
-     SELECT record.reference_record_id, record.type_key, record.slug, record.name, record.attributes,
-       game.reference_record_id AS game_id, game.slug AS game_slug, game.name AS game_name, series.name AS series,
-       counted.items, counted.listed,
-       jsonb_path_query_first(
-         record.relationships, 'strict $[*] ? (@.relationshipType == "section-of")', '{}', true
-       ) ->> 'referenceId' AS release_id
-     FROM counted
-     INNER JOIN discovery_search_catalog_reference_records AS record
-       ON lower(record.reference_record_id) = counted.id AND record.type_key = counted.type_key
-     LEFT JOIN discovery_search_catalog_reference_records AS game ON game.reference_record_id = counted.game_id
-     LEFT JOIN discovery_search_catalog_reference_records AS series ON series.reference_record_id = counted.series_id
-     WHERE record.status = 'active' AND record.slug <> ''
-     ORDER BY record.attributes ->> 'release-date' DESC NULLS LAST, record.name, record.reference_record_id`;
+     SELECT sets.reference_record_id, sets.type_key, sets.slug, sets.name, sets.attributes,
+       game.reference_record_id AS game_id, game.key AS game_key, game.name AS game_name, series.name AS series,
+       sets.items, sets.listed,
+       release.reference_record_id AS release_id
+     FROM sets
+     LEFT JOIN discovery_search_catalog_reference_records AS release
+       ON release.reference_record_id = jsonb_path_query_first(
+         sets.relationships, 'strict $[*] ? (@.relationshipType == "section-of")', '{}', true
+       ) ->> 'referenceId'
+       AND release.reference_record_id <> sets.reference_record_id AND release.status = 'active'
+     LEFT JOIN nearest AS game ON game.set_id = sets.reference_record_id AND game.type_key = 'product-line'
+     LEFT JOIN nearest AS series ON series.set_id = sets.reference_record_id AND series.type_key = 'series'
+     ORDER BY sets.attributes ->> 'release-date' DESC NULLS LAST, sets.name, sets.reference_record_id`;
 
 /** Every set with an active item, the latest first and those without a date last. */
 export async function readSetDirectory(db: PgQueryable): Promise<readonly DiscoverySetSummary[]> {
@@ -83,8 +109,8 @@ export async function readSetDirectory(db: PgQueryable): Promise<readonly Discov
     name: row.name,
     code: setCodeFromReferenceAttributes(row.attributes),
     game:
-      row.game_id !== null && row.game_slug !== null && row.game_name !== null
-        ? { id: row.game_id, slug: row.game_slug, name: row.game_name }
+      row.game_id !== null && row.game_key !== null && row.game_name !== null
+        ? { id: row.game_id, key: row.game_key, name: row.game_name }
         : null,
     series: row.series,
     release_date: releaseDateFromAttributes(row.attributes),

@@ -5,11 +5,11 @@ export type SearchFacets = Readonly<{
   category_counts: DiscoveryCategoryCount[];
 }>;
 
-export type SearchFacetCache = Readonly<{
-  read: (key: string, load: () => Promise<SearchFacets>) => Promise<SearchFacets>;
+export type SearchFacetCache<V = SearchFacets> = Readonly<{
+  read: (key: string, load: () => Promise<V>) => Promise<V>;
 }>;
 
-type Entry = { value?: SearchFacets; loadedAt: number; loading?: Promise<SearchFacets> };
+type Entry<V> = { value?: V; loadedAt: number; loading?: Promise<V> };
 
 /**
  * Shares filter counts between the requests of one process. Counting reads every matching
@@ -17,13 +17,13 @@ type Entry = { value?: SearchFacets; loadedAt: number; loading?: Promise<SearchF
  * `freshMs` is still answered while one request's replacement is counted. Only the counts
  * can be that old: the items of a page are always read anew.
  */
-export function createSearchFacetCache(
+export function createSearchFacetCache<V = SearchFacets>(
   options: Readonly<{ maxEntries?: number; freshMs?: number; staleMs?: number; now?: () => number }> = {},
-): SearchFacetCache {
+): SearchFacetCache<V> {
   const { maxEntries = 200, freshMs = 60_000, staleMs = 600_000, now = () => performance.now() } = options;
-  const entries = new Map<string, Entry>();
+  const entries = new Map<string, Entry<V>>();
 
-  const refresh = (key: string, entry: Entry, load: () => Promise<SearchFacets>) => {
+  const refresh = (key: string, entry: Entry<V>, load: () => Promise<V>) => {
     entry.loading ??= load()
       .then((value) => {
         entry.value = value;
@@ -42,7 +42,7 @@ export function createSearchFacetCache(
 
   return {
     async read(key, load) {
-      const entry: Entry = entries.get(key) ?? { loadedAt: 0 };
+      const entry: Entry<V> = entries.get(key) ?? { loadedAt: 0 };
       // The most recently read key is kept longest.
       entries.delete(key);
       entries.set(key, entry);

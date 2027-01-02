@@ -10,7 +10,7 @@ describe("the list of sets", () => {
     return { query, services: createDiscoveryBrowseRuntime({ db: { query } } as unknown as DiscoveryRuntimeDeps) };
   }
 
-  it("is counted once a minute, however many ask", async () => {
+  it("is counted once a minute, and told from before while it is counted again", async () => {
     vi.useFakeTimers({ toFake: ["performance"] });
     const { query, services } = runtime();
 
@@ -20,8 +20,11 @@ describe("the list of sets", () => {
     expect(query).toHaveBeenCalledTimes(1);
 
     vi.advanceTimersByTime(1_000);
-    await services.listSets();
-    expect(query).toHaveBeenCalledTimes(2);
+    query.mockRejectedValueOnce(new Error("no connection"));
+    await expect(services.listSets()).resolves.toEqual([]);
+    await new Promise((resolve) => setImmediate(resolve));
+    await expect(services.listSets()).resolves.toEqual([]);
+    expect(query).toHaveBeenCalledTimes(3);
   });
 
   it("is counted again after a count that failed", async () => {

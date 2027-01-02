@@ -249,9 +249,9 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             COUNTS,
-            "export type SearchFacetCache = ",
+            "export type SearchFacetCache<V = SearchFacets> = ",
             "",
-            0xf2a2_8a02_e9f1_36fc,
+            0xb413_3b37_c599_2986,
         ),
         (
             COUNT_ORDER,
@@ -352,15 +352,15 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             SET_RUNTIME,
-            "const SETS_FRESH_MS",
-            "export type",
-            0x4071_520e_bac4_124a,
+            "export function createDiscoveryBrowseRuntime(",
+            "",
+            0x6d1c_0afc_4b84_3858,
         ),
         (
             SET_DIRECTORY,
             "export type DiscoverySetSummary",
             "",
-            0x0e5d_d1af_aa6f_23f5,
+            0xe166_f026_00a3_50b2,
         ),
         (
             SET_ROUTES,

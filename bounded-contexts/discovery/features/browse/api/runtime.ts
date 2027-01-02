@@ -1,9 +1,7 @@
 import type { DiscoveryRuntimeDeps } from "../../../support/runtime-support";
 import { getDiscoveryBrowseSetPageBySlug, type DiscoveryBrowseSetPageRow } from "../read-model/queries";
+import { createSearchFacetCache } from "../../search/read-model/search-facet-cache";
 import { readSetDirectory, type DiscoverySetSummary } from "../read-model/set-directory";
-
-/** Counting reads every item, so everybody shares what was counted less than a minute ago. */
-const SETS_FRESH_MS = 60_000;
 
 export type DiscoveryBrowseServices = Readonly<{
   getSetBySlug: (slug: string, editionKey: string | null) => Promise<DiscoveryBrowseSetPageRow | null>;
@@ -11,17 +9,10 @@ export type DiscoveryBrowseServices = Readonly<{
 }>;
 
 export function createDiscoveryBrowseRuntime(deps: DiscoveryRuntimeDeps): DiscoveryBrowseServices {
-  let counted: Readonly<{ at: number; sets: Promise<readonly DiscoverySetSummary[]> }> | null = null;
+  // Counting reads every item, so it is shared like search's filter counts.
+  const counted = createSearchFacetCache<readonly DiscoverySetSummary[]>();
   return {
     getSetBySlug: (slug, editionKey) => getDiscoveryBrowseSetPageBySlug(deps.db, slug, editionKey),
-    listSets() {
-      if (counted && performance.now() - counted.at < SETS_FRESH_MS) return counted.sets;
-      const counting = { at: performance.now(), sets: readSetDirectory(deps.db) };
-      counted = counting;
-      counting.sets.catch(() => {
-        if (counted === counting) counted = null;
-      });
-      return counting.sets;
-    },
+    listSets: () => counted.read("sets", () => readSetDirectory(deps.db)),
   };
 }
