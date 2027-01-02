@@ -182,7 +182,7 @@ impl Operation {
             return Ok(Err(UNCREATED.into()));
         }
         if let AssignBlueprint(blueprint) = self {
-            let reason = match state.status.as_str() {
+            let reason = match state.status {
                 "draft" => None,
                 "active" => Extension::refusal(proof, state.blueprint.as_deref(), blueprint),
                 _ => Some(CLOSED),
