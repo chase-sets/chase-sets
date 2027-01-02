@@ -2073,7 +2073,7 @@ jobs:
               tee -a "$GITHUB_STEP_SUMMARY"
             echo >> "$GITHUB_STEP_SUMMARY"
           }
-          tell "the open order limit" 2 /api/marketplace/account/order-capacity
+          tell "the open order limit" "2, or up to 4 after a second try," /api/marketplace/account/order-capacity
           tell "notification settings" 3 /api/notifications/preferences/
           tell "which notifications were read" 2 /api/notifications/center/
           tell "saved lists" 6 /api/collections/

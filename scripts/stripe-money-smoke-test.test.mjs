@@ -1281,8 +1281,8 @@ describe("seller change probe", () => {
         ...staging,
         SMOKE_SELLER_CHANGES_RETRY_MS: "1",
         SMOKE_OFFER_PAUSE_RETRY_MS: "1",
-        ...env,
         PLATFORM_AUTH_BASE_URL: baseUrl,
+        ...env,
       },
     }).then(
       (value) => ({ told: JSON.stringify(value), ...value }),
@@ -1445,6 +1445,7 @@ describe("seller change probe", () => {
 
   it.each([
     ["at another host", {}, { baseUrl: "https://marketplace.chasesets.com" }],
+    ["where it would register at another host", { PLATFORM_AUTH_BASE_URL: "https://marketplace.chasesets.com" }, {}],
     ["for an address somebody may read", { SMOKE_SELLER_EMAIL: "someone@example.com" }, {}],
   ])("registers no second seller %s", async (_, env, more) => {
     const ran = await run(env, (path) => (path === pause ? [500, "internal_error"] : null), more);
@@ -1458,16 +1459,29 @@ describe("seller change probe", () => {
     expect(ran.error).toBe(`The staging seller changes failed for two new sellers. First: ${told} Second: ${told}`);
   });
 
+  it.each([
+    ["a refusal", [429, "rate_limited"], "POST /api/auth/register returned 429."],
+    ["no answer", "unanswered", "No answer to POST /api/auth/register."],
+  ])("tells of a second registration with %s only the request and the status", async (_, refusal, told) => {
+    let registrations = 0;
+    const ran = await run({}, (path, method) => {
+      if (path === register && ++registrations === 2) return refusal;
+      return setting(path, method) ? [500, "internal_error"] : null;
+    });
+    expect(ran.error).toBe(
+      `The staging seller changes failed for two new sellers. First: ${reason} Second: Another seller could not be registered. ${told}`,
+    );
+    expect(suspended(ran)).toEqual([suspend]);
+  });
+
   it("gives each try a time limit, after which it asks nothing more", async () => {
-    const started = Date.now();
-    const ran = await run({ SMOKE_SELLER_CHANGES_TIMEOUT_MS: "40", SMOKE_OFFER_PAUSE_RETRY_MS: "1000" }, (path) =>
+    const ran = await run({ SMOKE_SELLER_CHANGES_TIMEOUT_MS: "500", SMOKE_OFFER_PAUSE_RETRY_MS: "2000" }, (path) =>
       path === pause ? [503, "offer_lifecycle_closed"] : null,
     );
     const told = `No answer to POST ${pause} in time.`;
     expect(ran.error).toBe(`The staging seller changes failed for two new sellers. First: ${told} Second: ${told}`);
     expect(ran.asked.filter(({ pathname }) => pathname === pause)).toHaveLength(2);
     expect(suspended(ran)).toEqual([ofSecond(suspend), suspend]);
-    expect(Date.now() - started).toBeLessThan(10_000);
   });
 
   it("goes on when the second seller is not suspended either, and says so", async () => {

@@ -47,6 +47,12 @@ function authHeaders(env = process.env) {
   return headers;
 }
 
+/** Where the smoke signs in and registers. */
+const authAddress = (env) =>
+  readEnv("PLATFORM_AUTH_BASE_URL", env) ??
+  readEnv("PLATFORM_ADMIN_BASE_URL", env) ??
+  readEnv("PLATFORM_API_BASE_URL", env);
+
 /** The headers of whom the smoke acts for, and the account it registered for that in this run, if it did. */
 async function resolveCaller(env, fetchImpl) {
   const headers = authHeaders(env);
@@ -57,10 +63,7 @@ async function resolveCaller(env, fetchImpl) {
 
   const sellerEmail = readEnv("SMOKE_SELLER_EMAIL", env);
   const sellerPassword = readEnv("SMOKE_SELLER_PASSWORD", env);
-  const authBaseUrl =
-    readEnv("PLATFORM_AUTH_BASE_URL", env) ??
-    readEnv("PLATFORM_ADMIN_BASE_URL", env) ??
-    readEnv("PLATFORM_API_BASE_URL", env);
+  const authBaseUrl = authAddress(env);
   if (sellerEmail && authBaseUrl && readEnv("SMOKE_REGISTER_SELLER", env) === "true") {
     const registration = await registerSellerAccount(
       {
@@ -957,7 +960,8 @@ async function runSellerChangeProbe(baseUrl, options) {
   try {
     return await changeAsSeller(baseUrl, { ...options, fetchImpl: withinTry(options) });
   } catch (error) {
-    const mayRepeat = isStagingMarketplace(baseUrl, env) && isUnread(registered.email) && !(error instanceof Refusal);
+    const isStagingAlone = [baseUrl, authAddress(env)].every((address) => isStagingMarketplace(address, env));
+    const mayRepeat = isStagingAlone && isUnread(registered.email) && !(error instanceof Refusal);
     if (stops && !mayRepeat) {
       throw error;
     }
@@ -982,7 +986,7 @@ async function changeAsAnotherSeller(baseUrl, options, firstReason) {
   let changes;
   let sellerSuspension;
   try {
-    another = await resolveCaller(env, fetchImpl);
+    another = await registerAnother(env, fetchImpl);
     changes = await changeAsSeller(baseUrl, { ...options, ...another, env, fetchImpl });
   } catch (error) {
     throw new Error(
@@ -994,13 +998,36 @@ async function changeAsAnotherSeller(baseUrl, options, firstReason) {
   return { ...changes, sellerSuspension };
 }
 
+/** A registration that fails may tell the server's own words, so only its last request and status are told. */
+async function registerAnother(env, fetchImpl) {
+  let last = "Nothing was asked.";
+  const asked = async (url, init) => {
+    try {
+      const response = await fetchImpl(url, init);
+      last = `${requestName(url, init)} returned ${response.status}.`;
+      return response;
+    } catch (error) {
+      last = reasonOf(error);
+      throw error;
+    }
+  };
+  try {
+    return await resolveCaller(env, asked);
+  } catch {
+    throw new Error(`Another seller could not be registered. ${last}`);
+  }
+}
+
 const reasonOf = (error) => (error instanceof Error ? error.message : "unknown");
 
 /** How one try asks. All its requests have one time limit together. */
 const withinTry = ({ env, fetchImpl }) =>
   within(positiveIntegerEnv("SMOKE_SELLER_CHANGES_TIMEOUT_MS", 300_000, env), fetchImpl);
 
-/** What is told of a request without an answer names the request, but no user. */
+/** Names no user and no invitation. */
+const requestName = (url, init) =>
+  `${init?.method ?? "GET"} ${new URL(String(url)).pathname.replace(/(?:usr|ivt)_[A-Za-z0-9_-]+/g, ":id")}`;
+
 function within(ms, fetchImpl) {
   const signal = AbortSignal.timeout(ms);
   return async (url, init = {}) => {
@@ -1010,8 +1037,7 @@ function within(ms, fetchImpl) {
       const text = await response.text();
       return new Response(text || null, { status: response.status, headers: response.headers });
     } catch {
-      const path = new URL(String(url)).pathname.replace(/usr_[A-Za-z0-9_-]+/g, ":id");
-      throw new Error(`No answer to ${init.method ?? "GET"} ${path}${signal.aborted ? " in time" : ""}.`);
+      throw new Error(`No answer to ${requestName(url, init)}${signal.aborted ? " in time" : ""}.`);
     }
   };
 }
