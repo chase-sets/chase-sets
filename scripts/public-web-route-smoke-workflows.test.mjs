@@ -78,7 +78,12 @@ function withChangedFileEnvironmentCleared(action) {
   }
 }
 
-async function startCompositionServer({ deliberatelyBroken = true, adminSignIn = false, waitlistAnswer = null } = {}) {
+async function startCompositionServer({
+  deliberatelyBroken = true,
+  adminSignIn = false,
+  waitlistAnswer = null,
+  hasRealtime = false,
+} = {}) {
   const requests = [];
   const sockets = new Set();
   const server = createServer((request, response) => {
@@ -92,6 +97,12 @@ async function startCompositionServer({ deliberatelyBroken = true, adminSignIn =
     if (pathname === "/api/health/ready") {
       response.writeHead(200, { "Content-Type": "application/json" });
       response.end('{"ready":true}');
+      return;
+    }
+    if (hasRealtime && pathname === "/api/realtime/public/events") {
+      // It stays open, as the real one does.
+      response.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8" });
+      response.write("event: heartbeat\ndata: {}\n\n");
       return;
     }
     if (waitlistAnswer && pathname === "/api/public-presence/waitlist") {
@@ -983,6 +994,28 @@ describe("public route smoke workflow composition", () => {
       expect(scope.clusterPreviewRequired).toBe(false);
       expect(scope.composeSmokeRequired).toBe(false);
     });
+  });
+});
+
+describe("platform smoke realtime", () => {
+  const ofLanding = { PLATFORM_ADMIN_EMAIL: "", PLATFORM_ADMIN_PASSWORD: "", SMOKE_LANDING_WEB: "absent" };
+  it.each([
+    { hasRealtime: true, code: 0 },
+    { hasRealtime: false, code: 1 },
+  ])("ends with $code where a stream that tells an event is there: $hasRealtime", async ({ hasRealtime, code }) => {
+    const fixture = await startCompositionServer({ hasRealtime });
+    const result = await runPlatformSmoke(fixture.baseUrl, {
+      env: {
+        ...ofLanding,
+        SMOKE_CHECK_ADMIN_SURFACE: "false",
+        SMOKE_REQUIRE_REALTIME: "true",
+        SMOKE_FETCH_ATTEMPTS: "1",
+      },
+    });
+
+    expect(result.code, result.stderr).toBe(code);
+    expect(fixture.requests).toEqual(["/api/health/ready", "/api/realtime/public/events"]);
+    expect(result.stderr.includes("Realtime stream answered 200 text/html")).toBe(!hasRealtime);
   });
 });
 

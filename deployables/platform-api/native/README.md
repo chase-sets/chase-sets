@@ -280,7 +280,7 @@ that is to show what is still missing. No environment sets it.
    TypeScript API. So an environment that sets the first for `platform-control` turns on the streams of its enabled
    contexts too, unless it sets the second to something else, for example `local`. Then no call of an agent's tool
    is answered here either. To answer those calls and no stream, leave the second as it is and name the streams in
-   `PLATFORM_API_NATIVE_EXCEPT`, as `nativeApiStreamRoutes` in `scripts/render-platform-helm-values.mjs` does.
+   `PLATFORM_API_NATIVE_EXCEPT`. `nativeApiStreamRoutes` in `scripts/render-platform-helm-values.mjs` lists them.
 9. `CHASE_SETS_TRUST_FORWARDED_HEADERS`: the TypeScript API's setting of the same name. `realtime` requires it, since
    the streams of callers who are not signed in are counted by their address. `agent-authorizations`,
    `agent-documents` and `operator-session` believe a proxy's headers only where it is `true`.
@@ -814,7 +814,8 @@ Besides the routes that are left to it, this host needs first:
 contexts it names; `preview` stands for all that a preview's host answers. Unset, the stack has the
 TypeScript API alone. Build the host first with `cargo build` here, or name another build with
 `PLATFORM_API_NATIVE_BINARY`. `PLATFORM_API_RELAYS=refused` is passed on to it, and then it also answers
-`platform-health`: the browser tests wait until the API says that it is ready.
+`platform-health`: the browser tests wait until the API says that it is ready. Streams of events are counted
+where the TypeScript API counts them, so the host answers those of the contexts it has too.
 
 The required browser tests have the TypeScript API alone. The workflow "Native Browser" runs the same specs
 through this host each day on main, and by hand
@@ -870,7 +871,8 @@ One test needs a database and is ignored without being asked for:
 
 ## Streams
 
-Server-sent events of the routes in `streams::ROUTES` (`src/streams.rs`):
+Server-sent events of the routes in `streams::ROUTES` (`src/streams.rs`). Previews answer all of them here. In staging
+and in production they stay with the TypeScript API.
 
 1. A stream takes a place in the platform's own database, where the TypeScript API counts its own
    ([leases](../../../infrastructure/platform-runtime/native-realtime-lease/README.md)). Both are held to the same

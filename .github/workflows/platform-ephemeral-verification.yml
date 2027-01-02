@@ -431,6 +431,7 @@ jobs:
           SMOKE_LANDING_WEB: absent
           SMOKE_ADMIN_WEB: absent
           SMOKE_WAITLIST_EMAIL: ops+verification-${{ github.run_id }}-${{ github.run_attempt }}@chasesets.com
+          SMOKE_REQUIRE_REALTIME: "true"
           SMOKE_SOURCE: ephemeral-verification
           SMOKE_UTM_CAMPAIGN: release-${{ steps.release.outputs.release_commit }}
           SMOKE_FETCH_ATTEMPTS: "24"

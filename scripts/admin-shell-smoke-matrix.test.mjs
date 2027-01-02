@@ -208,12 +208,14 @@ describe("admin shell smoke matrix", () => {
   it("reads as a signed-in caller from every context the native API host answers, and documents each read", () => {
     const read = new Set(ADMIN_DEPLOYED_SIGNED_IN_READS.map(({ context }) => context));
     // Agents ask at one address by POST: the smoke signs in there too, lists the tools and calls one. A seller's
-    // extension has a token of its own, which no smoke has.
-    expect(Object.keys(nativeApiPreviewContexts).filter((context) => !read.has(context))).toEqual([
-      "agent-tools",
-      "channel-connector",
-    ]);
+    // extension has a token of its own, which no smoke has. An answer of `realtime` never ends, so the smoke takes the
+    // first event of one and leaves.
+    const apart = ["agent-tools", "realtime", "channel-connector"];
+    expect(Object.keys(nativeApiPreviewContexts).filter((context) => !read.has(context))).toEqual(apart);
     expect(platformSmoke).toContain("await expectNativeMcpInventoryRead({");
+    expect(platformSmoke).toContain("await expectRealtimeEvents(");
+    const previews = readFileSync(resolve(".github/workflows/platform-pr.yml"), "utf8");
+    expect(previews).toContain('SMOKE_REQUIRE_REALTIME: "true"');
     // Contexts share a prefix, so a read is held to the routes of the crate that answers it.
     const host = "deployables/platform-api/native/Cargo.toml";
     const crates = readFileSync(resolve(host), "utf8").matchAll(/^chase-sets-([a-z-]+)-api = \{ path = "([^"]+)"/gmu);
