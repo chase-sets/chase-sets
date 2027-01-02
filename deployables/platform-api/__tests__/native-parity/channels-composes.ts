@@ -239,8 +239,11 @@ export async function runs(bench: Bench) {
 
     // Of a listing that has two, the first one alone. At the same moment that is its own. The repair here asks for
     // what the file says already.
-    const twice = await ready(bench, [{}, {}, {}]);
-    for (const [at, [, after]] of besides.entries()) await repaired(bench, twice.listings[at]!, 3, after, 150);
+    const twice = await ready(bench, [{}, {}, {}, { own: far }]);
+    for (const [at, [, after]] of besides.entries())
+      await repaired(bench, twice.listings[at]!, 3, after, { price: 150 });
+    // The first change of the last one is not due, and the second does not go before it.
+    await repaired(bench, twice.listings[3]!, 3, 100, { change: { next_attempt_at: ago(minute) } });
     const one = await composes(bench, "a run of one of two changes", twice.connection, { door });
     is(bench, "a run of one of two changes", became(one, twice.listings), [
       [0, "already-satisfied"],

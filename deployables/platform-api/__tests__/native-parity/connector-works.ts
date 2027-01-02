@@ -238,6 +238,10 @@ export async function given(bench: Bench) {
     for (const [at, [, after]] of besides.entries()) await repaired(bench, mended[at]!, 1, after);
     await comes(bench, "one of two changes", twice, all, "update 1@105, update 6@105, update 7@105");
     await comes(bench, "the other of two changes", twice, all, "nothing");
+    // The first one is tried later, and the second does not go before it.
+    const [first] = await wants(bench, twice, [{ change: { next_attempt_at: ago(-hour) } }]);
+    await repaired(bench, first!, 1, 100, { change: { next_attempt_at: ago(hour) } });
+    await comes(bench, "one behind a change that is tried later", twice, all, "nothing");
 
     const later = (code: string): Row => ({
       next_attempt_at: ago(-hour),
