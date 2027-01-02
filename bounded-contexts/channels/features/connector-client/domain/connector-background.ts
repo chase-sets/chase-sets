@@ -14,6 +14,7 @@ import {
 } from "./extension-credential-custody";
 import {
   boundCredential,
+  closedRecord,
   credentialState,
   parseExtensionProfile,
   type ExtensionCredential,
@@ -29,6 +30,7 @@ import {
   pairingSessionKey,
   parsePairingSession,
   pollWindow,
+  refreshWaitSessionKey,
   workRefusedSessionKey,
 } from "./connector-pairing";
 import { createExternalPairing } from "./connector-external-pairing";
@@ -45,6 +47,15 @@ import type { CoordinatorResult } from "./operation-coordinator";
 const workAlarm = "connector-work";
 const refreshAlarm = "connector-token-refresh";
 const refreshLeadMs = 60_000;
+/** The first and the longest wait before a token refresh that got no answer is asked for again. */
+const refreshRetrySeconds = { first: 30, longest: 300 };
+/** The answers of Chase Sets that end an access. Anything else, such as a server that is busy or restarting, may pass. */
+const refreshRefusals: readonly unknown[] = [
+  "invalid-request",
+  "invalid-credential",
+  "authorization-refused",
+  "connection-not-found",
+];
 // The feed rechecks the actual policy at reservation time, including later claims in a batch.
 const defaultClaimLeaseMs = 1_800_000;
 const claimMarginMs = 30_000;
@@ -255,6 +266,39 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
     if ((await ports.alarms.get(refreshAlarm))?.scheduledTime !== when)
       await ports.alarms.create(refreshAlarm, { when });
   }
+  /** The wait before the next try of a refresh without an answer. Lost with the browser session, which asks at once. */
+  async function refreshWait(): Promise<{ until: number; seconds: number } | null> {
+    try {
+      const value = (await ports.session.get([refreshWaitSessionKey]))[refreshWaitSessionKey];
+      const { until, seconds } = closedRecord(value, ["until", "seconds"]);
+      if (typeof until !== "number" || typeof seconds !== "number") return null;
+      // A clock that was set back must not hold the next try for longer than the wait itself.
+      return until <= ports.clock.now() + seconds * 1000 ? { until, seconds } : null;
+    } catch {
+      return null;
+    }
+  }
+  async function endRefreshWait() {
+    try {
+      await ports.session.remove([refreshWaitSessionKey]);
+    } catch {
+      // A wait that stays only delays the first retry of a later refresh, by minutes at most.
+    }
+  }
+  /** Asks again later, and says so. Work waits meanwhile: the old access ends if Auth did give a new one. */
+  async function retryRefreshLater(profile: ExtensionProfile) {
+    const last = (await refreshWait())?.seconds;
+    const seconds = last ? Math.min(refreshRetrySeconds.longest, last * 2) : refreshRetrySeconds.first;
+    const until = ports.clock.now() + seconds * 1000;
+    try {
+      await ports.session.set({ [refreshWaitSessionKey]: { until, seconds } });
+    } catch {
+      // The alarm below still asks again, after the first wait each time.
+    }
+    if (profile.state === "paired-idle") await ports.alarms.create(refreshAlarm, { when: until });
+    if (profile.connectionId !== null) await recordEvents(profile.connectionId, ["chase-sets-unavailable"]);
+    await display();
+  }
   async function stopWork() {
     await ports.alarms.clear(workAlarm);
     await ports.alarms.clear(refreshAlarm);
@@ -264,7 +308,9 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
     missingOnly = false,
   ) {
     const { credential } = await custody.capture(profile.connectionId);
-    if (credential && !credential.refreshPending) await scheduleRefresh(credential);
+    if (credential?.refreshPending)
+      await ports.alarms.create(refreshAlarm, { when: Math.max(ports.clock.now(), (await refreshWait())?.until ?? 0) });
+    else if (credential) await scheduleRefresh(credential);
     if (missingOnly && (await ports.alarms.get(workAlarm))) return;
     await ports.alarms.create(workAlarm, { periodInMinutes: (profile.servedPollWindowSeconds ?? 60) / 60 });
   }
@@ -337,7 +383,12 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
     try {
       // Custody removes a failed deletion's null tombstone without restoring authority.
       await custody.inspect();
-      await ports.session.remove([pairingSessionKey, workRefusedSessionKey, lastFailureSessionKey]);
+      await ports.session.remove([
+        pairingSessionKey,
+        workRefusedSessionKey,
+        lastFailureSessionKey,
+        refreshWaitSessionKey,
+      ]);
       workRefused = null;
       lastFailure = null;
     } catch {
@@ -407,7 +458,8 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
    * When someone on the account pairs again from the connection page, the platform ends the pairing
    * this browser holds, and only its answer to a claim says so. Without asking, the profile stays
    * paired until its next wake and Pair does nothing. A pairing the platform has not ended stays as
-   * it is, and a profile whose work is not refused asks nothing.
+   * it is, and a profile whose work is not refused asks nothing. A token refresh that waits for its
+   * next try is asked for now, for the same reason.
    */
   async function settleRefused(connectionId?: string) {
     const captured = await serial(async () => {
@@ -416,11 +468,15 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
         !profile ||
         !["paired-idle", "paused"].includes(profile.state) ||
         profile.connectionId === null ||
-        (connectionId !== undefined && profile.connectionId !== connectionId) ||
-        (await refusedConnection()) !== profile.connectionId ||
-        !(await sweep(profile, "work"))
+        (connectionId !== undefined && profile.connectionId !== connectionId)
       )
         return null;
+      const waiting =
+        profile.state === "paired-idle" &&
+        (await custody.capture(profile.connectionId)).credential?.refreshPending === true;
+      if (!waiting && (await refusedConnection()) !== profile.connectionId) return null;
+      if (!(await sweep(profile, "work"))) return null;
+      if (waiting) await endRefreshWait();
       return profile;
     });
     if (!captured || !ports.transport.coordinate) return;
@@ -670,13 +726,19 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
     await ports.alarms.clear(retryAlarm);
     await recordWorkRefused(null);
     await recordFailure(null);
+    await endRefreshWait();
     await display();
     const next = await read();
     if (next?.state === "re-pair-required") await sweep(next, "unpair", true);
   }
+  /**
+   * One try of a token refresh. Chase Sets takes a refresh token once, so without an answer nobody here knows
+   * whether it was taken. Asking again is safe either way: a token that was taken is refused, which ends the
+   * access as a lost answer always did, and one that was not still gives new tokens.
+   */
   async function rotate(previous: ExtensionCredential, pending: ExtensionFence) {
     const started = new Date(ports.clock.now()).toISOString();
-    let tokens: unknown;
+    let answer: { tokens: unknown } | null = null;
     try {
       const response = await ports.transport.request(
         new Request(`${origin.origin}/channel-connector/oauth/token`, {
@@ -691,9 +753,12 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
           }),
         }),
       );
-      if (response.ok) tokens = await response.json();
+      const body: unknown = await response.json();
+      if (response.ok) answer = { tokens: body };
+      else if (body && typeof body === "object" && "error" in body && refreshRefusals.includes(body.error))
+        answer = { tokens: null };
     } catch {
-      // Even an unavailable response may follow Auth's commit. Never retry this grant.
+      // No answer, or none of Chase Sets' own.
     }
     return serial(async () => {
       const profile = await read();
@@ -701,7 +766,12 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
       // Pause and unpair can rebind the pending credential. Never adopt a different rotation.
       const { credential } = await custody.capture(profile.connectionId);
       if (!credential?.refreshPending || credential.refreshToken !== previous.refreshToken) return;
-      const result = await custody.refresh(profile, tokens, started);
+      if (!answer) {
+        if (profile.state !== "unpairing") await retryRefreshLater(profile);
+        return;
+      }
+      const result = await custody.refresh(profile, answer.tokens, started);
+      if (result === "committed") await endRefreshWait();
       if (result === "refused") {
         if (profile.state !== "unpairing") await requirePairing(profile);
       } else if (result === "committed" && profile.state === "paired-idle") {
@@ -719,15 +789,19 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
       const capture = await custody.capture(profile.connectionId);
       const { credential } = capture;
       if (!credential) return null;
-      if (
-        credential.issuer !== origin.origin ||
-        credential.clientId !== ports.transport.clientId ||
-        (credential.refreshPending && profile.state !== "unpairing")
-      ) {
+      if (credential.issuer !== origin.origin || credential.clientId !== ports.transport.clientId) {
         await requirePairing(profile);
         return null;
       }
-      if (credential.refreshPending) return null;
+      if (credential.refreshPending) {
+        // An earlier try got no answer, or this worker ended before one came. A paused extension asks after it resumes.
+        if (profile.state !== "paired-idle") return null;
+        if (ports.clock.now() < ((await refreshWait())?.until ?? 0)) return null;
+        rotating = rotate(credential, capture.fence).finally(() => {
+          rotating = undefined;
+        });
+        return { pending: rotating };
+      }
       if (profile.state !== "paired-idle") return reason === "work" ? { capture } : null;
       const expiresAt = Date.parse(credential.accessExpiresAt);
       const lifetime = expiresAt - Date.parse(credential.rotatedAt);

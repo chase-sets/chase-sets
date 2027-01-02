@@ -477,12 +477,6 @@ async function readWakeStoreStatus(workSignalStore: ProjectionWakeStatusWorkSign
       expiredReadinessCount: checkpointSignals.expiredReadinessCount,
       latestReadyRecordedAt: toIsoTimestamp(checkpointSignals.latestReadyRecordedAt),
       latestReadyAgeMs: toAgeMs(checkpointSignals.latestReadyRecordedAt, now),
-      pendingWaiterCount: checkpointSignals.pendingWaiterCount,
-      expiredPendingWaiterCount: checkpointSignals.expiredPendingWaiterCount,
-      satisfiedWaiterCount: checkpointSignals.satisfiedWaiterCount,
-      oldestPendingWaiterAt: toIsoTimestamp(checkpointSignals.oldestPendingWaiterAt),
-      oldestPendingWaiterAgeMs: toAgeMs(checkpointSignals.oldestPendingWaiterAt, now),
-      pendingWaiterOrigins: checkpointSignals.pendingWaiterOrigins,
     },
   } as const;
 }

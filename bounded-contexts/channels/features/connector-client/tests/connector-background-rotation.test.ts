@@ -193,40 +193,184 @@ describe("seller connector access-token rotation", () => {
     );
   });
 
-  it.each(["lost", "unavailable", "refused", "malformed"])(
-    "requires sign-in after %s response without replay",
-    async (failure) => {
+  it.each(["refused", "malformed"])("requires sign-in after %s response without replay", async (failure) => {
+    const f = backgroundFixture("paired-idle");
+    f.setTime(due);
+    const request = vi.mocked(f.ports.transport.request);
+    request.mockResolvedValueOnce(
+      failure === "malformed"
+        ? Response.json(wire("connection_B"))
+        : Response.json({ error: "invalid-credential" }, { status: 400 }),
+    );
+    await f.alarm("connector-work");
+    expect(f.ports.action.setBadge).toHaveBeenLastCalledWith(expect.objectContaining({ state: "re-pair-required" }));
+    expect(f.alarms.has("connector-work")).toBe(false);
+    await createConnectorBackground(f.ports).boot();
+    await f.alarm("connector-work");
+    expect((await f.background.status()).state).toBe("re-pair-required");
+    expect(f.fake.rows()[extensionCredentialKey]).toBeUndefined();
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(f.ports.transport.coordinate).not.toHaveBeenCalled();
+  });
+
+  describe("a refresh without an answer", () => {
+    const unanswered: Record<string, () => Promise<Response>> = {
+      lost: () => Promise.reject(new Error("synthetic response lost")),
+      "cut off": async () => new Response('{"access_token":"cc_at_', { status: 200 }),
+      busy: async () => Response.json({ error: "rate-limited" }, { status: 429 }),
+      unavailable: async () => Response.json({ error: "unavailable" }, { status: 503 }),
+      conflict: async () => Response.json({ error: "conflict" }, { status: 409 }),
+      "a proxy's page": async () => new Response("<html>Bad gateway</html>", { status: 502 }),
+      "a missing route": async () => new Response("404 Not Found", { status: 404 }),
+    };
+    const sentTokens = (f: ReturnType<typeof backgroundFixture>) =>
+      Promise.all(
+        vi
+          .mocked(f.ports.transport.request)
+          .mock.calls.map(async ([sent]) => (await sent.clone().json()).refresh_token as string),
+      );
+
+    it.each(Object.keys(unanswered))("%s: keeps the access and asks again with the same token", async (kind) => {
       const f = backgroundFixture("paired-idle");
-      f.setTime(due);
+      const initial = (await f.fake.custody.capture("connection_A")).credential!;
       const request = vi.mocked(f.ports.transport.request);
-      if (failure === "lost") request.mockRejectedValueOnce(new Error("synthetic response lost"));
-      else if (failure === "malformed") request.mockResolvedValueOnce(Response.json(wire("connection_B")));
-      else
-        request.mockResolvedValueOnce(
-          Response.json(
-            { error: failure === "refused" ? "invalid-credential" : "unavailable" },
-            { status: failure === "refused" ? 400 : 503 },
-          ),
-        );
+      request.mockImplementationOnce(unanswered[kind]);
+      f.setTime(due);
       await f.alarm("connector-work");
-      expect(f.ports.action.setBadge).toHaveBeenLastCalledWith(expect.objectContaining({ state: "re-pair-required" }));
-      expect(f.alarms.has("connector-work")).toBe(false);
+      expect(await f.background.status()).toMatchObject({
+        state: "paired-idle",
+        connectionId: "connection_A",
+        lastFailure: { kind: "chase-sets-unavailable" },
+      });
+      expect(f.alarms.get("connector-token-refresh")).toEqual({ when: due + 30_000 });
+
+      // The old access may have ended, so nothing uses it, and no wake asks before its time.
+      f.setTime(due + 29_999);
+      await f.alarm("connector-work");
       await createConnectorBackground(f.ports).boot();
-      await f.alarm("connector-work");
-      expect((await f.background.status()).state).toBe("re-pair-required");
-      expect(f.fake.rows()[extensionCredentialKey]).toBeUndefined();
       expect(request).toHaveBeenCalledTimes(1);
       expect(f.ports.transport.coordinate).not.toHaveBeenCalled();
-    },
-  );
 
-  it("does not replay on restart or overwrite a newer pairing with the late response", async () => {
+      const rotated = wire();
+      request.mockResolvedValueOnce(Response.json(rotated));
+      f.setTime(due + 30_000);
+      await f.alarm("connector-token-refresh");
+      expect(await sentTokens(f)).toEqual([initial.refreshToken, initial.refreshToken]);
+      await f.alarm("connector-work");
+      expect(f.ports.transport.coordinate).toHaveBeenCalledWith(
+        expect.objectContaining({ accessToken: rotated.access_token }),
+      );
+      expect(f.session.rows()).not.toHaveProperty("channel-connector-refresh-wait");
+      expect(f.fake.rows()[extensionCredentialKey]).toMatchObject({ refreshToken: rotated.refresh_token });
+    });
+
+    it("waits longer each time, also when the worker is restarted in between, and starts over after an answer", async () => {
+      const f = backgroundFixture("paired-idle");
+      const request = vi.mocked(f.ports.transport.request);
+      let at = due;
+      const waits: number[] = [];
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        request.mockImplementationOnce(unanswered.unavailable);
+        f.setTime(at);
+        await createConnectorBackground(f.ports).boot();
+        expect(request).toHaveBeenCalledTimes(attempt + 1);
+        const { when } = f.alarms.get("connector-token-refresh")!;
+        waits.push((when! - at) / 1000);
+        at = when!;
+      }
+      expect(waits).toEqual([30, 60, 120, 240, 300, 300]);
+      f.setTime(at);
+      await createConnectorBackground(f.ports).boot();
+      expect((await f.background.status()).state).toBe("paired-idle");
+
+      request.mockImplementationOnce(unanswered.unavailable);
+      at += 3_600_000;
+      f.setTime(at);
+      await createConnectorBackground(f.ports).boot();
+      expect(f.alarms.get("connector-token-refresh")).toEqual({ when: at + 30_000 });
+    });
+
+    it("ends the access when the next try is refused", async () => {
+      const f = backgroundFixture("paired-idle");
+      const request = vi.mocked(f.ports.transport.request);
+      request
+        .mockImplementationOnce(unanswered.lost)
+        .mockResolvedValueOnce(Response.json({ error: "invalid-credential" }, { status: 400 }));
+      f.setTime(due);
+      await f.alarm("connector-work");
+      f.setTime(due + 30_000);
+      await f.alarm("connector-token-refresh");
+      expect((await f.background.status()).state).toBe("re-pair-required");
+      expect(f.fake.rows()[extensionCredentialKey]).toBeUndefined();
+      expect(f.session.rows()).toEqual({});
+      expect(f.alarms.has("connector-token-refresh")).toBe(false);
+      expect(request).toHaveBeenCalledTimes(2);
+    });
+
+    it("waits through a pause and asks again after the seller resumes", async () => {
+      const f = backgroundFixture("paired-idle");
+      const request = vi.mocked(f.ports.transport.request);
+      request.mockImplementationOnce(unanswered.unavailable);
+      f.setTime(due);
+      await f.alarm("connector-work");
+      await f.command("pause");
+      expect(f.alarms.has("connector-token-refresh")).toBe(false);
+      f.setTime(due + 30_000);
+      await f.alarm("connector-token-refresh");
+      await f.alarm("connector-work");
+      await createConnectorBackground(f.ports).boot();
+      await f.command("start-pairing");
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(await f.background.status()).toMatchObject({ state: "paused", pauseReason: "operator" });
+      await f.command("resume");
+      expect(f.alarms.get("connector-token-refresh")).toEqual({ when: due + 30_000 });
+      await f.alarm("connector-token-refresh");
+      expect(request).toHaveBeenCalledTimes(2);
+      expect((await f.background.status()).state).toBe("paired-idle");
+    });
+
+    it("asks at once when the seller pairs again, and pairs when the old access has ended", async () => {
+      const f = backgroundFixture("paired-idle");
+      const request = vi.mocked(f.ports.transport.request);
+      request.mockImplementationOnce(unanswered.unavailable);
+      f.setTime(due);
+      await f.alarm("connector-work");
+      const paired = wire();
+      request
+        .mockResolvedValueOnce(Response.json({ error: "invalid-credential" }, { status: 400 }))
+        .mockResolvedValueOnce(Response.json(paired));
+      await f.command("start-pairing");
+      expect(request).toHaveBeenCalledTimes(3);
+      expect(await request.mock.calls[2][0].json()).toMatchObject({ grant_type: "authorization_code" });
+      expect((await f.background.status()).state).toBe("paired-idle");
+      expect(f.fake.rows()[extensionCredentialKey]).toMatchObject({ refreshToken: paired.refresh_token });
+    });
+
+    it("unpair ends the access that is still good", async () => {
+      const f = backgroundFixture("paired-idle");
+      const initial = (await f.fake.custody.capture("connection_A")).credential!;
+      const request = vi.mocked(f.ports.transport.request);
+      request.mockImplementationOnce(unanswered.unavailable);
+      f.setTime(due);
+      await f.alarm("connector-work");
+      await f.command("unpair");
+      expect(await request.mock.calls[1][0].json()).toEqual({ token: initial.accessToken });
+      expect((await f.background.status()).state).toBe("unpaired");
+      expect(f.session.rows()).toEqual({});
+    });
+  });
+
+  it("asks again after a restart and never overwrites a newer pairing with the late response", async () => {
     const f = rotatingFixture();
     const wake = f.alarm("connector-work");
     await vi.waitFor(() => expect(f.ports.transport.request).toHaveBeenCalledTimes(1));
     const restart = createConnectorBackground(f.ports);
+    // Auth took the token for the first request, whose answer this browser has not seen.
+    vi.mocked(f.ports.transport.request).mockResolvedValueOnce(
+      Response.json({ error: "invalid-credential" }, { status: 400 }),
+    );
     expect((await restart.boot()).state).toBe("re-pair-required");
-    expect(f.ports.transport.request).toHaveBeenCalledTimes(1);
+    expect(f.ports.transport.request).toHaveBeenCalledTimes(2);
     await f.command("start-pairing");
     const winner = f.fake.rows();
     expect(winner[extensionCredentialKey]).toBeDefined();

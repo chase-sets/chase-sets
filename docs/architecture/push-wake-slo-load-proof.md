@@ -37,7 +37,7 @@ Classes: **ratified** (numeric gate enforced today; see Dual-SLO Ratification), 
 | Control-plane store enqueue/claim | instrumented | `chase_sets_projection_wake_intent_enqueue_outcomes_total` by enqueue outcome/lane/origin/routing mode; `chase_sets_projection_wake_intents_total` by scheduler outcome; intent processing p95 |
 | Worker queue age (hot lane) | **alert-gated: hot-lane queue age p95 SLO alert** | `chase_sets_projection_wake_intent_queue_age_ms{priority_lane="hot"}` |
 | Projection execution → checkpoint advance | instrumented + drill-audited | Projection group lag surfaces; reconciliation drill checkpoint gaps |
-| Checkpoint readiness (persistence-to-wake) + waiter registration | instrumented | Wake-status `checkpointSignals` (readiness/waiter counts and ages) |
+| Checkpoint readiness (persistence-to-wake) | instrumented | Wake-status `checkpointSignals` (readiness counts and ages) |
 | Wake-before-wait enqueue latency | removed | The API enqueues no wakes, so this segment no longer exists |
 | API wait completion (route-wait) | **ratified per route**: checkout-session route budget 900 ms inside the 2,500 ms global timeout | Route tuning pinned in code; freshness audits |
 | Durable job SSE wake/replay | fallback-classed | Replay from durable job-event rows; composite waiter with bounded polling fallback ([Work-Signal Composite](./work-signal-composite.md)) |

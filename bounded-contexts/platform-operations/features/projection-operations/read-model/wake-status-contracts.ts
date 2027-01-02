@@ -30,12 +30,6 @@ export type WakeCheckpointSignals = Readonly<{
   expiredReadinessCount: number;
   latestReadyRecordedAt: string | null;
   latestReadyAgeMs: number | null;
-  pendingWaiterCount: number;
-  expiredPendingWaiterCount: number;
-  satisfiedWaiterCount: number;
-  oldestPendingWaiterAt: string | null;
-  oldestPendingWaiterAgeMs: number | null;
-  pendingWaiterOrigins: readonly Readonly<{ origin: string; waiterCount: number }>[];
 }>;
 
 export type WakeStoreStatus = Readonly<{
@@ -207,17 +201,6 @@ export function buildWakeAttentionItems(snapshot: WakeStatusSnapshot | null): re
     });
   }
 
-  if (snapshot.wakeStore.available && snapshot.wakeStore.checkpointSignals.expiredPendingWaiterCount > 0) {
-    items.push({
-      id: "wake-expired-waiters",
-      label: "Expired checkpoint waiters",
-      detail: "Readiness waiters timed out before their checkpoint advanced; those reads fell back to bounded polls.",
-      tone: "accent",
-      count: snapshot.wakeStore.checkpointSignals.expiredPendingWaiterCount,
-      targetTab: "wake",
-    });
-  }
-
   if (snapshot.relay.available && snapshot.relay.lease && snapshot.relay.lease.state === "expired") {
     items.push({
       id: "wake-relay-lease-expired",
@@ -285,15 +268,6 @@ function normalizeWakeStoreStatus(value: unknown): WakeStoreStatus {
       expiredReadinessCount: readNumber(checkpointSignals.expiredReadinessCount),
       latestReadyRecordedAt: readNullableString(checkpointSignals.latestReadyRecordedAt),
       latestReadyAgeMs: readNullableNumber(checkpointSignals.latestReadyAgeMs),
-      pendingWaiterCount: readNumber(checkpointSignals.pendingWaiterCount),
-      expiredPendingWaiterCount: readNumber(checkpointSignals.expiredPendingWaiterCount),
-      satisfiedWaiterCount: readNumber(checkpointSignals.satisfiedWaiterCount),
-      oldestPendingWaiterAt: readNullableString(checkpointSignals.oldestPendingWaiterAt),
-      oldestPendingWaiterAgeMs: readNullableNumber(checkpointSignals.oldestPendingWaiterAgeMs),
-      pendingWaiterOrigins: readArray(checkpointSignals.pendingWaiterOrigins).map((entry) => {
-        const row = isRecord(entry) ? entry : {};
-        return { origin: readString(row.origin), waiterCount: readNumber(row.waiterCount) };
-      }),
     },
   };
 }
