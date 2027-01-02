@@ -354,7 +354,9 @@ describe.skipIf(config === undefined)("Scrydex usage-ledger same-target parity",
         expect(await history()).toEqual([...staged, kept]);
         const native = (await summaries()).filter((summary) => summary.account_slot === productionSlot);
         expect(native).toHaveLength(1);
-        expect((await summaries()).filter((summary) => summary.account_slot !== productionSlot)).toEqual(stagedSummaries);
+        expect((await summaries()).filter((summary) => summary.account_slot !== productionSlot)).toEqual(
+          stagedSummaries,
+        );
         await keeper.query("DELETE FROM catalog_scope_sync_count_usage_authority WHERE account_slot = $1", [
           productionSlot,
         ]);
