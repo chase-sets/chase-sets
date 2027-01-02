@@ -69,7 +69,9 @@ type StripeAccountResponse = Readonly<{
   closed?: boolean | null;
   metadata?: Readonly<Record<string, string>> | null;
   dashboard?: string | null;
+  /** A v1 account calls it `email`, a v2 account `contact_email`. */
   email?: string | null;
+  contact_email?: string | null;
   payouts_enabled?: boolean | null;
   external_accounts?: Readonly<{
     data?: readonly StripeExternalAccount[] | null;
@@ -479,7 +481,7 @@ function mapAccountReadiness(account: StripeAccountResponse): ProviderPayoutRead
   return {
     providerReference,
     ownerAccountId: metadataValue(account, OWNER_METADATA_KEY),
-    contactEmail: normalizeContactEmail(account.email),
+    contactEmail: normalizeContactEmail(account.contact_email ?? account.email),
     onboardingStatus: blockingRequirements.length === 0 ? "complete" : "pending",
     transferCapabilityStatus,
     payoutCapabilityStatus,

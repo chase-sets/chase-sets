@@ -53,6 +53,12 @@ describe.each(["v1", "v2"] as const)("payout destination of an Accounts %s accou
     expect((await read()).payoutDestinationFingerprint).toBe(expected);
   });
 
+  it("comes with the email address Stripe has for the account", async () => {
+    const email = { [accountsApi === "v1" ? "email" : "contact_email"]: " seller@example.test " };
+    const { read } = stripe(accountsApi, () => ({ data: [bank], has_more: false }), email);
+    expect((await read()).contactEmail).toBe("seller@example.test");
+  });
+
   it("is none for an account without a bank account or card", async () => {
     const { read } = stripe(accountsApi, () => ({ data: [], has_more: false }));
     expect((await read()).payoutDestinationFingerprint).toBeNull();
