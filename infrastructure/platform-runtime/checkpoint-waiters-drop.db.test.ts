@@ -11,13 +11,13 @@ import { bootstrapPlatformControlPlane } from "./control-plane";
 
 const adminDatabaseUrl = process.env.TEST_DATABASE_URL;
 const migrationId = "20270102_drop_projection_checkpoint_waiters";
-// What a process of an earlier release makes at its start.
+// What a process of an earlier release makes at its start, in short: the drop does not look at the columns.
 const earlierBootSql = `CREATE TABLE IF NOT EXISTS platform_projection_checkpoint_waiters (
   waiter_id text PRIMARY KEY,
-  expires_at timestamptz NOT NULL
+  checkpoint_key text NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_platform_projection_checkpoint_waiters_expiry
-  ON platform_projection_checkpoint_waiters (expires_at);`;
+CREATE INDEX IF NOT EXISTS idx_platform_projection_checkpoint_waiters_ready
+  ON platform_projection_checkpoint_waiters (checkpoint_key);`;
 
 describe("dropping the projection checkpoint waiters table against Postgres", () => {
   let pools: Readonly<Record<"control", PgTransactionalPool>>;
@@ -38,7 +38,7 @@ describe("dropping the projection checkpoint waiters table against Postgres", ()
   // The database as the release before left it: the table with a row in it, and no ledger row.
   const asTheReleaseBeforeLeftIt = async () => {
     await pools.control.query(earlierBootSql);
-    await pools.control.query(`INSERT INTO platform_projection_checkpoint_waiters VALUES ('waiter-1', now())`);
+    await pools.control.query(`INSERT INTO platform_projection_checkpoint_waiters VALUES ('waiter-1', 'key-1')`);
     await pools.control.query(`DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1`, [migrationId]);
   };
 
