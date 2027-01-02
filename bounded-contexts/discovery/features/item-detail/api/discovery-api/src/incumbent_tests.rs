@@ -360,7 +360,7 @@ fn the_typescript_is_the_one_this_follows() {
             SET_DIRECTORY,
             "export type DiscoverySetSummary",
             "",
-            0xe166_f026_00a3_50b2,
+            0x614c_b319_99a7_6827,
         ),
         (
             SET_ROUTES,

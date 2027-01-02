@@ -38,7 +38,7 @@ describeDb("the sets with something to look at", () => {
          ('ref_old', 'expansion', 'old', 'old-set', 'Old Set', '{"release-date":"1999-01-09"}',
           '[{"relationshipType":"part-of","referenceId":"ref_Series"}]', 'active', now()),
          ('ref_new', 'set', 'new', 'new-set', 'New Set', '{"code":"NEW","release-date":"2024-11-08"}',
-          '[{"relationshipType":"part-of","referenceId":"ref_other"}]', 'active', now()),
+          '[{"relationshipType":"section-of","referenceId":"ref_other"},{"relationshipType":"part-of","referenceId":"ref_other"}]', 'active', now()),
          ('ref_part', 'expansion', 'part', 'part', 'A Gallery', '{"release-date":"1999-01-09"}',
           '[{"relationshipType":"section-of","referenceId":"ref_old"}]', 'active', now()),
          ('ref_undated', 'expansion', 'undated', 'undated', 'Undated', '{}',

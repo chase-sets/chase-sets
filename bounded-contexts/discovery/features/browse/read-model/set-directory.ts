@@ -95,6 +95,7 @@ const SET_DIRECTORY = `WITH RECURSIVE listed AS (
          sets.relationships, 'strict $[*] ? (@.relationshipType == "section-of")', '{}', true
        ) ->> 'referenceId'
        AND release.reference_record_id <> sets.reference_record_id AND release.status = 'active'
+       AND release.slug <> '' AND release.type_key = ANY($1::text[])
      LEFT JOIN nearest AS game ON game.set_id = sets.reference_record_id AND game.type_key = 'product-line'
      LEFT JOIN nearest AS series ON series.set_id = sets.reference_record_id AND series.type_key = 'series'
      ORDER BY sets.attributes ->> 'release-date' DESC NULLS LAST, sets.name, sets.reference_record_id`;
