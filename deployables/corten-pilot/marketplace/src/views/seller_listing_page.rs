@@ -291,6 +291,8 @@ enum Paused<'a> {
     NoPrices,
     /// Chase Sets could not see another channel's orders, so it could have sold twice.
     ChannelUnseen,
+    /// Chase Sets asks for photos it doesn't have. The seller's channels keep it.
+    NoPhotos,
     /// Every unit offered has sold, and publishing is refused until there is a new quantity. That puts it
     /// back on sale unless the named reason keeps it paused too.
     Sold(Option<&'a str>),
@@ -305,6 +307,7 @@ impl<'a> Paused<'a> {
             (Some("inventory-capacity"), Some(block)) => Self::StockBack(block),
             (Some("policy-input-missing"), _) => Self::NoPrices,
             (Some("channel-inbound-dark"), _) => Self::ChannelUnseen,
+            (Some("photos-missing"), _) => Self::NoPhotos,
             (Some("quantity-sold"), _) => Self::Sold(l.pause_reason_before_sold.as_deref()),
             _ => Self::Unknown,
         })
@@ -312,7 +315,7 @@ impl<'a> Paused<'a> {
 
     /// Publishing is the seller's next step, not a way around a pause that ends by itself.
     fn publish_next(self) -> bool {
-        matches!(self, Self::Seller | Self::StockBack(_))
+        matches!(self, Self::Seller | Self::StockBack(_) | Self::NoPhotos)
     }
 }
 
@@ -333,9 +336,12 @@ fn PausedBecause<'a>(
                 Paused::StockBack(_) => p.listing_page_paused_stock_back(),
                 Paused::NoPrices => p.listing_page_paused_prices(),
                 Paused::ChannelUnseen => p.listing_page_paused_channel(),
+                Paused::NoPhotos if ready => p.listing_page_paused_photos_ready(),
+                Paused::NoPhotos => p.listing_page_paused_photos(),
                 Paused::Sold(Some("seller")) => p.listing_page_paused_sold_seller(),
                 Paused::Sold(Some("channel-inbound-dark")) => p.listing_page_paused_sold_channel(),
                 Paused::Sold(Some("policy-input-missing")) => p.listing_page_paused_sold_prices(),
+                Paused::Sold(Some("photos-missing")) => p.listing_page_paused_sold_photos(),
                 Paused::Sold(_) => p.listing_page_paused_sold(),
                 Paused::Unknown => p.listing_page_paused(),
             }}

@@ -1,5 +1,5 @@
 use super::*;
-use crate::listing::{Listing, SELLER, SOLD, Status};
+use crate::listing::{Listing, PHOTOS, SELLER, SOLD, Status};
 use crate::policy::{Digits, Document, Facts, Policy, Snapshot};
 use serde_json::json;
 
@@ -387,6 +387,28 @@ fn a_sold_out_listing_is_not_one_a_shortage_paused() {
         let ended = listed(json!({}), vec![first, event(ends, json!({}))]);
         assert!(!ended.sold_out() && !ended.waits_for("seller"));
     }
+}
+
+#[test]
+fn a_listing_that_waits_for_photos_is_offered_and_has_no_shortage() {
+    let none = || json!({});
+    let paused = |reason: &str| event("paused", json!({ "reason": reason }));
+    for (after, offered) in [
+        (vec![], true),
+        (vec![paused(PHOTOS)], true),
+        (vec![paused(PHOTOS), short(none())], false),
+        (vec![paused(PHOTOS), paused(SOLD)], false),
+        (vec![paused(PHOTOS), event("withdrawn", none())], false),
+        (vec![paused(SELLER)], false),
+        (vec![event("paused", none())], false),
+    ] {
+        let listing = listed(none(), after);
+        assert_eq!(listing.offered(), offered, "{listing:?}");
+    }
+    assert!(!listed(none(), vec![paused(PHOTOS)]).recovers());
+    // A draft is offered nowhere.
+    let draft = over(vec![created(none())]).unwrap().unwrap();
+    assert!(!draft.offered());
 }
 
 #[test]

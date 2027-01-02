@@ -187,6 +187,37 @@ within about a minute of the run ending while a paired extension is checking in.
 If the run ended while coverage was dark, first check that TCGplayer sales made
 since the upload are reflected in stock, then put the listings back.
 
+### Listings That Wait For Photos
+
+A listing paused with reason `photos-missing` is off sale on Chase Sets only because
+photos are missing that Chase Sets asks for. The seller still wants it sold, so it
+counts as offered on their channels, and each channel applies its own photo rules. Its
+stock is held for real orders, and a listing that offers everything in stock keeps
+following the stock. Its units count as offered, so another listing of the same item
+can't offer them too. Other pauses work on the channels as they did before.
+
+A release that does not know the reason reads it as an ordinary pause. It would take a
+listing that is already on a channel down from it. So the order matters:
+
+1. Release the readers everywhere first, native jobs included. They change nothing by
+   themselves, because nothing records this reason yet.
+2. Only then release what records it.
+3. To go back, roll back what records it first. Keep the readers for as long as any
+   listing has this reason, also one that sold out while it waited: new stock or a
+   cancelled order makes it wait again. Count both before rolling back the readers:
+
+```sql
+SELECT count(*) FROM marketplace_listing_pages AS listing
+CROSS JOIN LATERAL (
+  SELECT paused.payload FROM event_store_events AS paused
+  WHERE paused.stream_id = 'marketplace.listing-' || listing.listing_id
+    AND paused.event_type = 'marketplace.listing.paused'
+  ORDER BY paused.stream_version DESC LIMIT 1
+) AS latest
+WHERE listing.status = 'paused'
+  AND 'photos-missing' IN (latest.payload->>'reason', latest.payload->>'reasonBeforeSold');
+```
+
 ### Manual-Sync Round Trip
 
 The Manual Sync Panel

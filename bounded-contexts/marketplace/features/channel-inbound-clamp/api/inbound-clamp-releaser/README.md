@@ -24,8 +24,8 @@ listing moved meanwhile:
    again.
 5. A listing goes back on sale at the version its pause stands at, when it has a price, a
    certified Item and a shipping measure, its photos and seller satisfy the Listing
-   Evidence Policy, and its item's stock has room for it beside the others on sale. Its
-   requirements are recorded first unless it has the same ones on record, then the item's
+   Evidence Policy, and its item's stock has room for it beside the others on sale or
+   waiting for photos. Its requirements are recorded first unless it has the same ones on record, then the item's
    capacity and the publication. One that is refused stays held and is asked again. While
    a rule of the policy waits for the item's Catalog facts nothing is written, and the
    listing is looked at again with the run.

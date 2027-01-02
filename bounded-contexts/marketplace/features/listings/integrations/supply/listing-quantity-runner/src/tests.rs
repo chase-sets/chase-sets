@@ -1,6 +1,6 @@
 use super::*;
 use crate::quantity::{Offer, UPDATED};
-use chase_sets_marketplace_inventory_supply_runner::listing::{CAPACITY, PAUSED, SOLD};
+use chase_sets_marketplace_inventory_supply_runner::listing::{CAPACITY, PAUSED, PHOTOS, SOLD};
 
 const AT: &str = "2026-12-01T00:00:00.000Z";
 const HANDLERS: &str = include_str!("../../listing-quantity-reaction.ts");
@@ -164,13 +164,13 @@ fn the_rules_are_the_incumbents_text() {
             RUNTIME,
             "function unitsThatFit(",
             "function createMarketplaceSystemContext(",
-            0x3786_9f7a_f6a2_90df,
+            0x48c0_5523_fa5c_d43b,
         ),
         (
             RUNTIME,
             "      } else if (command.type === \"SellListingQuantity\" ||",
             "      try {\n        const results = await appendToStreams([",
-            0x95fe_27d1_26f0_1980,
+            0xb490_0b0e_8fde_6746,
         ),
         (
             RUNTIME,
@@ -531,6 +531,39 @@ fn units_another_listing_offers_already_stay_away() {
     assert_eq!(offers(&[2], 5), Some(json!(3)));
     assert_eq!(offers(&[2], 3), None);
     assert_eq!(offers(&[9], 3), None);
+}
+
+#[test]
+fn a_listing_that_waits_for_photos_gives_its_units_back_as_far_as_they_fit() {
+    let waits = (PAUSED, json!({ "reason": PHOTOS }));
+    let waiting = offer(json!({}), two_terms(), &[waits]);
+    let sold = waiting.sell("ord_1", &json!(3)).unwrap();
+    let next = waiting.after(&sold).unwrap();
+    assert!(next.listing.paused_for(PHOTOS));
+    let offers = |others: &[i64], supply| {
+        let back = next.give_back("ord_1", others, supply).unwrap();
+        back.first().map(|(_, data)| data["quantityCap"].clone())
+    };
+    assert_eq!(offers(&[2], 6), Some(json!(4)));
+    assert_eq!(offers(&[2], 5), Some(json!(3)));
+    assert_eq!(offers(&[2], 3), None);
+
+    // Sold out, it waits for photos again and has to fit whole.
+    let sold = waiting.sell("ord_1", &json!(4)).unwrap();
+    assert_eq!(sold[0].1["reasonBeforeSold"], json!(PHOTOS));
+    let next = waiting.after(&sold).unwrap();
+    let back = next.give_back("ord_1", &[2], 5).unwrap();
+    let returned = next.after(&back).unwrap();
+    assert_eq!(returned.listing.cap, 4);
+    assert!(returned.listing.paused_for(PHOTOS));
+    assert!(!next.returns_to_sale(&returned, &[], 4));
+    assert!(next.overfills(&returned, &[2], 5));
+    assert!(!next.overfills(&returned, &[2], 6));
+    // One listing alone offers what is left.
+    assert!(!next.overfills(&returned, &[], 1));
+    assert!(next.overfills(&returned, &[], 0));
+    // One that was not sold out is not paused for it.
+    assert!(!waiting.overfills(&returned, &[2], 5));
 }
 
 #[test]

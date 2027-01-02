@@ -899,9 +899,16 @@ export type MarketplaceEventPayloads = Readonly<{
   "marketplace.listing.published": MarketplaceListingPublishedPayload;
   "marketplace.listing.paused": Readonly<{
     /** `quantity-sold`: Orders used up the typed quantity, so nothing is offered whatever the last cap was. */
-    reason?: "seller" | "policy-input-missing" | "channel-inbound-dark" | "inventory-capacity" | "quantity-sold";
+    reason?:
+      | "seller"
+      | "policy-input-missing"
+      | "channel-inbound-dark"
+      /** Off sale here for want of photos alone, and still wanted on the seller's channels. */
+      | "photos-missing"
+      | "inventory-capacity"
+      | "quantity-sold";
     /** Present only with `quantity-sold`, when something else keeps the Listing off sale too. */
-    reasonBeforeSold?: "seller" | "policy-input-missing" | "channel-inbound-dark";
+    reasonBeforeSold?: "seller" | "policy-input-missing" | "channel-inbound-dark" | "photos-missing";
     quantityUse?: MarketplaceListingQuantityUsePayload;
     inventoryCapacityRecoveryBlock?:
       | "evidence-incomplete"

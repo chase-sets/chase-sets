@@ -380,7 +380,7 @@ struct Room {
 }
 
 /// `commitCapacityBoundListingCommand` for the listing: none when its item has no
-/// stock left for it beside the others on sale.
+/// stock left for it beside the others that are offered.
 async fn room(
     handler: &Handler<'_>,
     listing: &Listing,
@@ -405,11 +405,8 @@ async fn room(
     for id in ids.iter().filter(|id| **id != listing.id) {
         let history = handler.target_stream(&format!("{STREAM}{id}")).await?;
         let other = Listing::fold(&history, id, item).map_err(stopped)?;
-        caps.extend(
-            other
-                .filter(|other| other.status == Status::Active)
-                .map(|other| other.cap),
-        );
+        let other = other.filter(Listing::offered);
+        caps.extend(other.map(|other| other.cap));
     }
     let supply = rows(handler, SUPPLY, &[&item]).await?;
     let Some(supply) = supply.first() else {

@@ -21,7 +21,7 @@ use chase_sets_projection_runner::{
     },
     recovery::Reset,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio_postgres::Row;
 
 // The incumbent's statements; the tests compare them with its text.
@@ -331,6 +331,12 @@ async fn commit(
     let mut decided: Vec<_> = events.into_iter().map(named).collect();
     if offer.returns_to_sale(&next, &others, supply) {
         decided.extend(recovered(handler, &next.listing, &next.history).await?);
+    }
+    if offer.overfills(&next, &others, supply) {
+        decided.push(Decided {
+            kind: listing::PAUSED,
+            payload: json!({ "reason": listing::CAPACITY }),
+        });
     }
     let writes = [
         Append {

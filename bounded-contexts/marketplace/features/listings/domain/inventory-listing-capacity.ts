@@ -1,3 +1,4 @@
+import { isListingOffered } from "./domain";
 import { MarketplaceListingDomainError } from "./listing-error";
 import type { AggregateDecider, AggregateEvolver, DomainEvent } from "@chase-sets/event-core/domain";
 
@@ -113,23 +114,24 @@ export function inventoryListingCapacityStreamId(inventoryItemId: string): strin
   return `marketplace.inventory-listing-capacity-${inventoryItemId.trim()}`;
 }
 
-type ListedQuantity = Readonly<{ status: string; quantityCap: number }>;
+type ListedQuantity = Readonly<{ status: string; pauseReason?: string | null; quantityCap: number }>;
 
-const activeQuantityCaps = (listings: readonly ListedQuantity[]) =>
-  listings.filter((listing) => listing.status === "active").map((listing) => listing.quantityCap);
+/** A Listing that waits for photos offers its units too, on its seller's channels. */
+const offeredQuantityCaps = (listings: readonly ListedQuantity[]) =>
+  listings.filter(isListingOffered).map((listing) => listing.quantityCap);
 
 /**
- * Whether an item's active Listings can all stay on sale. Every cap is in stock, or one Listing is on sale and
+ * Whether an item's offered Listings can all stay on sale. Every cap is in stock, or one Listing is on sale and
  * some stock is left: a Listing sells the lower of its cap and that stock, so a partly sold one sells the rest.
  */
 export function activeListingsFit(listings: readonly ListedQuantity[], sellableQuantity: number): boolean {
-  const caps = activeQuantityCaps(listings);
+  const caps = offeredQuantityCaps(listings);
   return caps.reduce((total, cap) => total + cap, 0) <= sellableQuantity || (caps.length === 1 && sellableQuantity > 0);
 }
 
-/** What an item's active Listings leave unoffered. Below zero when they already offer more than is left. */
+/** What an item's offered Listings leave unoffered. Below zero when they already offer more than is left. */
 export function unofferedQuantity(activeListings: readonly ListedQuantity[], sellableQuantity: number): number {
-  return activeQuantityCaps(activeListings).reduce((left, cap) => left - cap, sellableQuantity);
+  return offeredQuantityCaps(activeListings).reduce((left, cap) => left - cap, sellableQuantity);
 }
 
 /** `offersMore` is a command that puts units on sale for the first time, and those must all be in stock. */
@@ -139,7 +141,7 @@ export function assertActiveListingCapacity(
   offersMore: boolean,
 ): void {
   const fits = offersMore
-    ? activeQuantityCaps(listings).reduce((total, cap) => total + cap, 0) <= sellableQuantity
+    ? offeredQuantityCaps(listings).reduce((total, cap) => total + cap, 0) <= sellableQuantity
     : activeListingsFit(listings, sellableQuantity);
   if (!fits) {
     throw new MarketplaceListingDomainError(

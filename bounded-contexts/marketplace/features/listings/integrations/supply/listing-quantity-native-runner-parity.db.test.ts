@@ -965,6 +965,58 @@ it.skipIf(!config)(
         expect(await shows("J", "K")).toEqual(["1@1 on", "5@1 on"]);
         console.info("d: listings beside each other");
 
+        // One that waits for photos sells on its seller's channels. Units that come back have to fit beside the
+        // item's others, whichever of them waits, and one that was sold out waits for stock where they do not.
+        const unseen = async (...labels: string[]) => {
+          for (const label of labels) await did(label, ["paused", { reason: "photos-missing" }]);
+        };
+        await alone("M1", 4, [lock(4)]);
+        await beside("M2", 4, ["M2", 2], ["M3", 2]);
+        await beside("M4", 4, ["M4", 2], ["M5", 2]);
+        await beside("M6", 6, ["M6", 3], ["M7", 3]);
+        await beside("M8", 6, ["M8", 3], ["M9", 3]);
+        await unseen("M1", "M2", "M4", "M6", "M8");
+        await sells("m1", ["M1", "M1", 1]);
+        await sells("m2", ["M2", "M2", 2]);
+        await sells("m3", ["M4", "M4", 2]);
+        await sells("m4", ["M7", "M6", 2]);
+        await sells("m5", ["M8", "M8", 2]);
+        await both("m");
+        const shared = ["M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "M9"];
+        expect(await shows(...shared)).toEqual([
+          "3@1 photos-missing",
+          "2@1 quantity-sold over photos-missing",
+          "2@1 on",
+          "2@1 quantity-sold over photos-missing",
+          "2@1 on",
+          "3@1 photos-missing",
+          "1@1 on",
+          "1@1 photos-missing",
+          "3@1 on",
+        ]);
+        for (const label of ["M5", "M6", "M9"]) await did(label, typedAgain(lock(4)));
+        for (const [order, stockLabel] of [
+          ["m1", "M1"],
+          ["m2", "M2"],
+          ["m3", "M4"],
+          ["m4", "M6"],
+          ["m5", "M8"],
+        ] as const)
+          await cancels(order, stockLabel);
+        await both("m-back");
+        expect(await shows(...shared)).toEqual([
+          "4@1 photos-missing",
+          "2@1 photos-missing",
+          "2@1 on",
+          "2@1 inventory-capacity",
+          "4@1 on",
+          "4@1 photos-missing",
+          "2@1 on",
+          "2@1 photos-missing",
+          "4@1 on",
+        ]);
+        console.info("m: listings that wait for photos");
+
         // Nothing is used up of a listing that follows stock, is withdrawn, sells on a
         // channel only or was never created, nor by a line without a listing. A release
         // for another reason gives nothing back. A listing its item's registry misses is
@@ -1443,56 +1495,58 @@ it.skipIf(!config)(
         "d-back=applied 19:0:0 1090:3:0",
         "d-again=applied 20:1:0 1092:1:0",
         "d-full=applied 20:0:0 1094:1:0",
-        "e=applied 28:8:0 1114:8:0",
-        "w=applied 28:0:0 1115:0:0",
+        "m=applied 25:5:0 1109:5:0",
+        "m-back=applied 25:0:0 1119:5:0",
+        "e=applied 33:8:0 1139:8:0",
+        "w=applied 33:0:0 1140:0:0",
         "w-order=waiting",
-        "w-ordered=applied 29:1:0 1117:1:0",
-        "w-recorded=applied 30:1:0 1117:0:0",
+        "w-ordered=applied 34:1:0 1142:1:0",
+        "w-recorded=applied 35:1:0 1142:0:0",
         "w-hold=waiting",
-        "w-held=applied 30:0:0 1119:1:0",
+        "w-held=applied 35:0:0 1144:1:0",
         "w-end=waiting",
-        "w-ended=applied 30:0:0 1121:1:0",
-        "i=applied 32:1:0 1127:2:0",
-        "f-steps=reset,completed 32:32:0 1127:55:0",
+        "w-ended=applied 35:0:0 1146:1:0",
+        "i=applied 37:1:0 1152:2:0",
+        "f-steps=reset,completed 37:37:0 1152:65:0",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
-        "g-steps=reset,completed 32:32:0 1127:55:0",
-        "g-after=applied 32:0:0 1127:0:0",
+        "g-steps=reset,completed 37:37:0 1152:65:0",
+        "g-after=applied 37:0:0 1152:0:0",
         "j-refused=page refused",
-        "j-again=applied 33:1:0 1129:1:0",
+        "j-again=applied 38:1:0 1154:1:0",
         "s=page refused",
-        "s-corrected=applied 34:1:0 1131:1:0",
-        "r=applied 35:1:0 1135:1:0",
-        "r-refused=applied 38:3:0 1143:4:4",
-        "r-deferred=applied 38:0:0 1146:1:4",
+        "s-corrected=applied 39:1:0 1156:1:0",
+        "r=applied 40:1:0 1160:1:0",
+        "r-refused=applied 43:3:0 1168:4:4",
+        "r-deferred=applied 43:0:0 1171:1:4",
         "r-retry-r0-W=still blocked",
         "r-retry-incumbent-r0-W=still-blocked",
         "r-retry-r1-W=resolved",
         "r-retry-incumbent-r1-W=resolved",
         "r-retry-w1-W=already resolved",
         "r-retry-incumbent-w1-W=already-resolved",
-        "r-order=applied 39:1:1",
+        "r-order=applied 44:1:1",
         "x-steps=reset,recovery stalled",
         "x-incumbent=Projection group 'marketplace.marketplace-listing-quantity-reaction' cannot complete rebuild with blocked streams.",
         'x-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
-        "n=applied 1152 5",
-        "n-late=applied 1153 1",
-        "n-typed=applied 1156 3",
-        "o=applied 1161 3",
+        "n=applied 1177 5",
+        "n-late=applied 1178 1",
+        "n-typed=applied 1181 3",
+        "o=applied 1186 3",
         "p=waiting",
-        "p-supplied=applied 1163 2",
-        "q=applied 1165 1",
+        "p-supplied=applied 1188 2",
+        "q=applied 1190 1",
         "q-steps=reset,completed",
         "q-incumbent=completed",
         "q-rebuilt=reset,completed",
-        "u=applied 1175 5",
-        "u-back=applied 1180 5",
-        "u-again=applied 1181 1",
+        "u=applied 1200 5",
+        "u-back=applied 1205 5",
+        "u-again=applied 1206 1",
         "v=waiting",
-        "v-supplied=applied 1183 1",
-        "y=applied 1187 4",
-        "y-stocked=applied 1188 0",
+        "v-supplied=applied 1208 1",
+        "y=applied 1212 4",
+        "y-stocked=applied 1213 0",
         "y-retry-early=still blocked",
         "y-retry-incumbent-early=still-blocked",
         "y-retry-item=resolved",
@@ -1502,8 +1556,8 @@ it.skipIf(!config)(
         "y-steps=reset,completed",
         "y-incumbent=completed",
         "t=page refused",
-        "t-refused=applied 1192 3",
-        "t-deferred=applied 1194 1",
+        "t-refused=applied 1217 3",
+        "t-deferred=applied 1219 1",
         "t-retry-7=resolved",
         "t-retry-incumbent-7=resolved",
         "t-retry-9=still blocked",

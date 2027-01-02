@@ -366,7 +366,7 @@ fn the_decisions_are_the_incumbents() {
                 "async function commitCapacityBoundListingCommand(",
                 "async function registeredInventoryListingIds(",
             ),
-            "ed9808ef20979ea35bac7f3c34a2bb8745358206e499a636639def2b76ade5b6",
+            "d7c0c46d70d09b63bf1a46b64225b6acc080667b2805d19c7b0cb114594872cb",
         ),
         (
             "readAuthoritativeListing",
@@ -402,7 +402,7 @@ fn the_decisions_are_the_incumbents() {
                 "export function isListingInboundDark(",
                 "/** Orders use up",
             ),
-            "ac802628a54f88d92c14205d58f97b4b73a6a6f2b3c9fc25ac5596d9ca3e9aa0",
+            "32aca6f554355051187315a893ed9ee3754ba09fea06e93f69c7f5d659faeb73",
         ),
         (
             "EndChannelInboundDark",

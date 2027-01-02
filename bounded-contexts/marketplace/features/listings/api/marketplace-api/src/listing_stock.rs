@@ -258,7 +258,7 @@ impl Change<'_> {
         if is_sold && listing.reason_before_sold() != Some(stock::SELLER) {
             self.only_here(item).await?;
         }
-        if listing.status == Status::Active || is_sold {
+        if listing.offered() || is_sold {
             return self.commit(attempt, &command, Some(version)).await;
         }
         let events = command.decide(facts, &listing)?;
@@ -393,6 +393,9 @@ impl Change<'_> {
                         told = after(&facts, &events);
                         next = self.owned(&told)?;
                     }
+                } else if next.offered() && shelf.with(next.cap).iter().sum::<i64>() > left {
+                    // It goes on waiting for photos, and its seller's channels offer the units.
+                    return Err(Refused::Full.into());
                 }
             } else if !shelf.takes(&listing, &next, &facts, left) {
                 return Err(Refused::Full.into());
@@ -775,8 +778,9 @@ pub struct Shelf {
     pub version: i64,
     /// The listings the stream does not name yet, in order, with the one that changes.
     unnamed: Vec<String>,
-    /// How many units each of the others offers that is on sale.
-    on_sale: Vec<i64>,
+    /// How many units each of the others offers that is on sale here, or on its seller's channels while it
+    /// waits for photos.
+    offered: Vec<i64>,
 }
 
 impl Shelf {
@@ -796,15 +800,15 @@ impl Shelf {
         let unnamed = stock::listings(unnamed).map_err(unread)?;
         let others = named.iter().chain(&unnamed).filter(|other| *other != id);
         let others: Vec<_> = others.map(|other| format!("{STREAM}{other}")).collect();
-        let mut on_sale = Vec::new();
+        let mut offered = Vec::new();
         for some in others.chunks(AT_ONCE) {
             let some: Vec<_> = some.iter().map(String::as_str).collect();
             for (stream, facts) in streams::several(db, &some, usize::MAX).await? {
                 let facts = facts.ok_or_else(rows::unread)?;
                 let other = stream.strip_prefix(STREAM).unwrap_or_default();
                 let other = listing::folded(&facts, other)?;
-                let other = other.filter(|other| other.status == Status::Active);
-                on_sale.extend(other.map(|other| other.cap));
+                let other = other.filter(Listing::offered);
+                offered.extend(other.map(|other| other.cap));
             }
         }
         Ok(Self {
@@ -812,13 +816,13 @@ impl Shelf {
             stream,
             version: facts.len() as i64,
             unnamed,
-            on_sale,
+            offered,
         })
     }
 
     /// How many of the `left` units no other listing offers.
     pub fn beside(&self, left: i64) -> i64 {
-        left - self.on_sale.iter().sum::<i64>()
+        left - self.offered.iter().sum::<i64>()
     }
 
     /// What the item's stream is told of the listings it does not name.
@@ -827,9 +831,9 @@ impl Shelf {
         (!self.unnamed.is_empty()).then_some((REGISTERED, data))
     }
 
-    /// The units of every listing on sale, once one of `cap` is among them.
+    /// The units of every offered listing, once one of `cap` is among them.
     fn with(&self, cap: i64) -> Vec<i64> {
-        let mut caps = self.on_sale.clone();
+        let mut caps = self.offered.clone();
         caps.push(cap);
         caps
     }
@@ -837,9 +841,9 @@ impl Shelf {
     /// `assertActiveListingCapacity`: whether `left` units do for a listing that becomes `next`. Units that
     /// go on sale for the first time must all be there.
     fn takes(&self, listing: &Listing, next: &Listing, facts: &[Fact], left: i64) -> bool {
-        let caps = match next.status {
-            Status::Active => self.with(next.cap),
-            _ => self.on_sale.clone(),
+        let caps = match next.offered() {
+            true => self.with(next.cap),
+            false => self.offered.clone(),
         };
         let is_first = listing.status == Status::Draft && !follows(facts);
         match next.cap > listing.cap || is_first {
@@ -1079,12 +1083,12 @@ mod tests {
 
     #[test]
     fn units_on_sale_for_the_first_time_must_all_be_there() {
-        let shelf = |on_sale: &[i64]| Shelf {
+        let shelf = |offered: &[i64]| Shelf {
             item: "inv_1".into(),
             stream: "s".into(),
             version: 1,
             unnamed: Vec::new(),
-            on_sale: on_sale.to_vec(),
+            offered: offered.to_vec(),
         };
         let draft = history(&[], &[]);
         let follows = history(&[("followsStock", true.into())], &[]);
@@ -1119,13 +1123,43 @@ mod tests {
     }
 
     #[test]
+    fn units_of_a_listing_that_waits_for_photos_are_offered() {
+        let shelf = |offered: &[i64]| Shelf {
+            item: "inv_1".into(),
+            stream: "s".into(),
+            version: 1,
+            unnamed: Vec::new(),
+            offered: offered.to_vec(),
+        };
+        let paused = |reason: &str| {
+            let paused = json!({ "reason": reason });
+            history(&[], &[("published", json!({})), ("paused", paused)])
+        };
+        // It offers two, and is to offer three.
+        for (reason, others, left, is_enough) in [
+            ("photos-missing", &[][..], 3, true),
+            ("photos-missing", &[], 2, false),
+            ("photos-missing", &[1], 4, true),
+            ("photos-missing", &[1], 3, false),
+            ("seller", &[1], 1, true),
+        ] {
+            let facts = paused(reason);
+            let had = folded(&facts);
+            let mut more = had.clone();
+            more.cap = 3;
+            let takes = shelf(others).takes(&had, &more, &facts, left);
+            assert_eq!(takes, is_enough, "{reason} {others:?} {left}");
+        }
+    }
+
+    #[test]
     fn an_items_stream_is_told_the_listings_it_does_not_name() {
         let mut shelf = Shelf {
             item: "inv_1".into(),
             stream: "s".into(),
             version: 0,
             unnamed: vec![ID.into()],
-            on_sale: Vec::new(),
+            offered: Vec::new(),
         };
         let registered = json!({ "inventoryItemId": "inv_1", "listingIds": [ID] });
         let committed = json!({ "inventoryItemId": "inv_1", "listingId": ID, "quantityCap": 3 });

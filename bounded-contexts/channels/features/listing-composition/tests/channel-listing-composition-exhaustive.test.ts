@@ -496,8 +496,8 @@ describe("channel-listing-blocking-reason-matrix", () => {
   });
 });
 
-describe("clamp-paused-listing-composes-seller-intent", () => {
-  const clampPauseReason = "channel-inbound-dark";
+const chaseSetsOnlyPauses = ["channel-inbound-dark", "photos-missing"] as const;
+describe.each(chaseSetsOnlyPauses)("clamp-paused-listing-composes-seller-intent: %s", (clampPauseReason) => {
   const retainedPauseReasons = [
     "seller",
     "policy-input-missing",
@@ -505,6 +505,7 @@ describe("clamp-paused-listing-composes-seller-intent", () => {
     "",
     "channel-inbound-dark ",
     "Channel-Inbound-Dark",
+    "photos-missing ",
     "channel-inbound",
     "future-pause-reason",
   ] as const;

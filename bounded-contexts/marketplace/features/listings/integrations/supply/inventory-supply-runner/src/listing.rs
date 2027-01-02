@@ -19,6 +19,10 @@ pub const CAPACITY: &str = "inventory-capacity";
 /// keeps the last number, which is nothing for sale.
 pub const SOLD: &str = "quantity-sold";
 
+/// The reason of a listing that is off sale here for want of photos alone. Its seller's
+/// channels still offer it.
+pub const PHOTOS: &str = "photos-missing";
+
 /// The reason of a pause its seller asked for.
 pub const SELLER: &str = "seller";
 
@@ -71,7 +75,7 @@ pub fn listings(mut ids: Vec<String>) -> Result<Vec<String>, Stop> {
     Ok(ids)
 }
 
-/// `activeListingsFit`: every cap on sale is in stock, or one listing sells
+/// `activeListingsFit`: every cap offered is in stock, or one listing sells
 /// what is left.
 pub fn fit(caps: &[i64], supply: i64) -> bool {
     caps.iter().sum::<i64>() <= supply || (caps.len() == 1 && supply > 0)
@@ -268,6 +272,12 @@ impl Listing {
     /// Whether it is paused, and for this reason.
     pub fn paused_for(&self, reason: &str) -> bool {
         self.reason() == Some(reason)
+    }
+
+    /// `isListingOffered`: to buyers here or, while it waits for photos, on its
+    /// seller's channels alone.
+    pub fn offered(&self) -> bool {
+        self.status == Status::Active || self.paused_for(PHOTOS)
     }
 
     /// `isListingQuantitySold`.
