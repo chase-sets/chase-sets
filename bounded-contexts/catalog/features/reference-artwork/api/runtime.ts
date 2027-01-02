@@ -36,7 +36,7 @@ export function createReferenceArtworkRuntime(
   deps: Pick<CatalogRuntimeDeps, "eventStore" | "assetStorage">,
   options: Readonly<{ fetcher?: typeof globalThis.fetch }> = {},
 ): ReferenceArtworkServices {
-  const { commandHandler } = createAggregateCommandHandler({
+  const { commandHandler, repository } = createAggregateCommandHandler({
     eventStore: deps.eventStore,
     codec: createPassthroughDomainEventCodec<ReferenceArtworkSetEvent>(),
     initialState: () => initialReferenceArtworkState,
@@ -63,14 +63,21 @@ export function createReferenceArtworkRuntime(
       for (const { kind, url } of named) prepared.push(await prepareReferencePicture({ kind, url, fetcher }));
       const pictures: Partial<Record<ReferenceArtworkKind, ReferencePicture | null>> = {};
       for (const kind of REFERENCE_ARTWORK_KINDS) if (sources[kind] === null) pictures[kind] = null;
+      const streamId = referenceArtworkStreamId(referenceRecordId);
+      const { state: current } = await repository.load(streamId);
       for (const picture of prepared) {
+        const kept = current[picture.kind];
+        if (kept?.sourceHash === picture.sourceHash) {
+          pictures[picture.kind] = { ...kept, sourceUrl: picture.sourceUrl };
+          continue;
+        }
         if (!deps.assetStorage)
           throw new Error("Catalog asset storage is required to keep a Reference Record's picture.");
         pictures[picture.kind] = await storeReferencePicture(deps.assetStorage, referenceRecordId, picture);
       }
 
       return commandHandler({
-        streamId: referenceArtworkStreamId(referenceRecordId),
+        streamId,
         command: { type: "SetReferenceArtwork", referenceRecordId, ...pictures },
         context,
       });

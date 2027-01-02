@@ -117,9 +117,10 @@ async function download({
   fetcher,
 }: Readonly<{ kind: ReferenceArtworkKind; url: string; fetcher: typeof globalThis.fetch }>) {
   try {
-    // Without a provider it follows no redirect, and Scrydex makes none.
     return await readBoundedHttpObject({
-      fetch: fetcher,
+      // No redirect is followed either way. Asked like this, its status comes back, so that it can be told from
+      // an address that does not answer.
+      fetch: (address, init) => fetcher(address, { ...init, redirect: "manual" }),
       url,
       maxBytes: MAX_SOURCE_BYTES,
       deadlineMs: SOURCE_TIMEOUT_MS,

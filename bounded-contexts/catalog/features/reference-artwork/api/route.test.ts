@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { Hono } from "hono";
 import sharp from "sharp";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -72,11 +74,15 @@ async function catalog(
       },
     },
     {
-      fetcher: async (url) => {
+      fetcher: async (url, init) => {
         asked.push(String(url));
         const found = answers[String(url)];
         if (!found) throw new TypeError("fetch failed");
-        return found();
+        const response = await found();
+        // As `fetch` does: only "manual" hands a redirect on.
+        if (response.status >= 300 && response.status < 400 && init?.redirect !== "manual")
+          throw new TypeError("fetch failed");
+        return response;
       },
     },
   );
@@ -150,15 +156,41 @@ describe("setting the artwork of a Reference Record", () => {
     expect([alpha(2, 2), alpha(20, 20)]).toEqual([255, 0]);
   });
 
-  it("records nothing for the same pictures again, and changes only the one that is named", async () => {
-    const { put, events } = await catalog({ [LOGO]: answer(logo), [SYMBOL]: answer(symbol, "image/svg+xml") });
+  it("stores and records nothing for the same pictures again, and changes only the one that is named", async () => {
+    const { put, events, stored } = await catalog({ [LOGO]: answer(logo), [SYMBOL]: answer(symbol, "image/svg+xml") });
     await put({ logo: LOGO, symbol: SYMBOL });
 
     expect((await put({ logo: LOGO, symbol: SYMBOL })).body.version).toBe(1);
     expect((await put({ symbol: SYMBOL })).body.version).toBe(1);
+    expect(stored).toHaveLength(2);
     const removed = await put({ logo: null });
     expect(removed.body).toMatchObject({ version: 2, snapshot: { logo: null, symbol: { sourceUrl: SYMBOL } } });
     expect(await events()).toHaveLength(2);
+    expect(stored).toHaveLength(2);
+
+    // One that was taken away is stored again: its file may be gone.
+    expect((await put({ logo: LOGO })).body).toMatchObject({ version: 3, snapshot: { logo: { sourceUrl: LOGO } } });
+    expect(stored).toHaveLength(3);
+  });
+
+  it("keeps the file it has when another address answers with the same picture, and stores another picture", async () => {
+    const moved = "https://images.scrydex.com/pokemon/sv08-logo/logo";
+    const other = "https://images.scrydex.com/pokemon/sv9-logo/logo";
+    const turned = new Uint8Array(await sharp(logo).rotate(90).png().toBuffer());
+    const { put, stored } = await catalog({
+      [LOGO]: answer(logo),
+      [moved]: answer(logo),
+      [other]: answer(turned),
+    });
+    const { url } = (await put({ logo: LOGO })).body.snapshot.logo;
+
+    const same = await put({ logo: moved });
+    expect(same.body).toMatchObject({ version: 2, snapshot: { logo: { url, sourceUrl: moved } } });
+    expect(stored).toHaveLength(1);
+
+    const changed = await put({ logo: other });
+    expect(changed.body).toMatchObject({ version: 3, snapshot: { logo: { width: 20, height: 60 } } });
+    expect(stored).toHaveLength(2);
   });
 
   it.each([
@@ -249,6 +281,27 @@ it("refuses the picture Scrydex answers with for a set it has none for", async (
   );
   await expect(prepareReferencePicture({ kind: "logo", url: LOGO, fetcher })).resolves.toMatchObject({ width: 60 });
 });
+
+it("refuses a real redirect without asking where it leads", async () => {
+  const asked: (string | undefined)[] = [];
+  const server = createServer((request, response) => {
+    asked.push(request.url);
+    response.writeHead(302, { Location: "/elsewhere" }).end();
+  });
+  await new Promise<void>((listening) => server.listen(0, "127.0.0.1", listening));
+  try {
+    const { port } = server.address() as AddressInfo;
+    const fetcher: typeof fetch = (_url, init) => fetch(`http://127.0.0.1:${port}/logo`, init);
+    await expect(prepareReferencePicture({ kind: "logo", url: LOGO, fetcher })).rejects.toThrow(
+      "leads to another address, which Catalog does not follow",
+    );
+    expect(asked).toEqual(["/logo"]);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((closed) => server.close(closed));
+  }
+});
+
 describe("catalog.set-reference-artwork", () => {
   const operator = {
     sessionId: "sess_operator",

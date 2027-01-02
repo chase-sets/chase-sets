@@ -47,7 +47,9 @@ A picture that is left out of the request stays as it is, and `null` takes it aw
 
 **Look at each picture before you set it.** The set codes are Scrydex's own and distinguish upper and lower case. For a set it does not know, Scrydex answers with the logo of the game and status 200. Catalog knows those files by their hash and refuses them. It cannot tell when Scrydex gives a real set a file of its own that shows only the game's logo, as it does for Base Set (`pokemon/base1-logo`) and The Lord of the Rings (`magicthegathering/LTR-logo`). Leave the logo of such a set out.
 
-Catalog refuses another host or path, a redirect, a file over 2 MB or 16 megapixels, and anything that is not a picture, with `400`. When Scrydex does not answer within 15 seconds or fails, the answer is `502` and the same request can be sent again. Nothing is changed in any of these cases. Setting a picture that is already there stores and records nothing.
+Catalog refuses another host or path, a redirect, a file over 2 MB or 16 megapixels, and anything that is not a picture, with `400`. When Scrydex does not answer within 15 seconds or fails, the answer is `502` and the same request can be sent again. Nothing is changed in any of these cases. A file that Catalog already has for that picture is not stored again, and the same request again records nothing. A picture that is replaced or cleared keeps its file in the bucket until somebody deletes it, and so does one that was stored by a request that then failed.
+
+A change can take up to ten minutes to show in the list of sets, because that list is kept as a whole between two counts, and a browser may show its own copy for a few minutes more. The page of a set shows it as soon as Discovery has read the event.
 
 ## Retention And Removal
 
@@ -58,7 +60,7 @@ Takedown, source revocation, or policy/legal removal requests use the Catalog as
 1. Freeze new imports or promotions for the affected provider/unit if the source approval is in doubt.
 2. Locate Product Asset Sets by source provider key, source URL hash or host, source hash, storage key, public URL, Catalog Item id, or Source Observation id.
 3. Remove the Catalog Item image URLs and Product Asset Sets through Catalog commands so projections drop the public references.
-4. Delete the source and generated variant objects from the environment bucket/CDN origin. For a Catalog Item, delete everything under `catalog/items/{catalogItemId}/product-image/`: variants made by an earlier normalization policy stay public there and no Product Asset Set names them any more. For the logo or symbol of a set or a game, set it to `null` first, then delete everything under `catalog/reference-artwork/{referenceRecordId}/`.
+4. Delete the source and generated variant objects from the environment bucket/CDN origin. For a Catalog Item, delete everything under `catalog/items/{catalogItemId}/product-image/`: variants made by an earlier normalization policy stay public there and no Product Asset Set names them any more. For the logo or symbol of a set or a game, set that picture to `null` first. Then, under `catalog/reference-artwork/{referenceRecordId}/`, delete only the objects whose names begin with `logo-` or with `symbol-`, whichever was cleared. Delete both only when both were cleared, because the other picture is still shown.
 5. Record redacted audit evidence with the source provider key, Catalog-owned storage keys or hashes, actor, reason, and removal timestamp.
 
 The target removal SLA is 30 days after an approved takedown/removal request, or sooner when legal/security requires it. Do not retain provider image bytes, screenshots, raw payload bodies, cookies, seller/account facts, prices, inventory, quantities, listings, or provider console captures in issue comments, fixtures, logs, metrics, traces, PR bodies, or UAT evidence.
