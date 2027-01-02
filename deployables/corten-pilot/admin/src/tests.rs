@@ -16612,21 +16612,25 @@ async fn a_rules_card_is_found_by_a_search_that_writes_nothing() {
     assert!(html.contains(search) && html.contains(r#"<option value="itm_1">Abra, Base Set #43</option>"#), "{html}");
     assert!(html.contains("These are the first 50."), "there are more: {html}");
 
-    // Enter in the field sends the form as its first button does, which may be the one that writes.
-    let (status, _, html) = send(format!("intent=create-draft&search=Jungle&searched=&{}", rule("itm_1"))).await;
-    assert_eq!(status, StatusCode::OK, "drawn again: {html}");
+    // Enter in the field presses the form's first button.
+    let form = html.split("Guided policy draft").nth(1).expect("the draft's form");
+    let first = form.split("<button").nth(1).unwrap().split('>').next().unwrap();
+    assert!(first.contains(r#"name="rerow" value="refresh""#), "the one that searches: {first}");
+
+    let (status, _, html) = send(format!("intent=create-draft&rerow=refresh&search=Jungle&{}", rule("itm_1"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(r#"<option value="itm_2">Electrode, Jungle #2</option>"#), "what was found: {html}");
     assert!(html.contains(r#"<option value="itm_1" selected>"#), "and the card the rule names: {html}");
-    assert!(html.contains(r#"name="searched" value="Jungle""#) && !html.contains("These are the first 50."), "{html}");
+    assert!(html.contains(r#"name="search" value="Jungle""#) && !html.contains("These are the first 50."), "{html}");
 
-    let (_, _, html) = send(format!("rerow=refresh&search=nobody&searched=Jungle&{}", rule(""))).await;
+    let (_, _, html) = send(format!("rerow=refresh&search=nobody&{}", rule(""))).await;
     assert!(html.contains("Nothing matches.") && html.contains(r#"<select name="selectorValue">"#), "never typed: {html}");
-    let (status, _, html) = send(format!("intent=create-draft&search=Jungle&searched=Jungle&{}", rule("itm_9"))).await;
+    let (status, _, html) = send(format!("intent=create-draft&search=Jungle&{}", rule("itm_9"))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "a rule of no card would be one of every listing: {html}");
     assert!(html.contains("Choose a value for every rule that needs one.") && html.contains(r#"value="Slabs""#), "{html}");
     assert!(pilot.calls_to_path("/api/marketplace/listing-evidence-policy/drafts").is_empty(), "nothing written");
 
-    let (status, _, _) = send(format!("intent=create-draft&search=Jungle&searched=Jungle&{}", rule("itm_1"))).await;
+    let (status, _, _) = send(format!("intent=create-draft&search=Jungle&{}", rule("itm_1"))).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     let sent = pilot.calls_to_path("/api/marketplace/listing-evidence-policy/drafts");
     let body: Value = serde_json::from_str(&sent[0].body).unwrap();

@@ -203,6 +203,7 @@ pub fn ListingEvidencePage<'a>(o: Ops, p: Pilot, here: &'a Here, zone: &'a DrawZ
     let current = &screen.overview.current;
     let at = |value: Option<&str>, otherwise: &str| value.map_or_else(|| otherwise.to_owned(), |v| when(o, here, v));
     let removable = screen.draft.rows.len() > 1;
+    let searches = screen.draft.rows.iter().any(|row| is_searched(&row.selector_kind));
     let rewritable = |lifecycle: &str| matches!(lifecycle, "draft" | "validated");
     html! {
         <div class={Page}>
@@ -315,13 +316,28 @@ pub fn ListingEvidencePage<'a>(o: Ops, p: Pilot, here: &'a Here, zone: &'a DrawZ
                 <section class={Card} aria-labelledby="lep-draft">
                     <h2 class={PartTitle {}} id="lep-draft">{o.lep_draft_title()}</h2>
                     <form class={Form} method="post" action={url::Evidence::default()} data-patch>
-                        <button class={Default} type="submit" tabindex="-1" aria-hidden="true">{o.lep_create_draft()}</button>
+                        // Enter in a field presses the form's first button.
+                        if searches {
+                            <button
+                                class={Default}
+                                type="submit"
+                                name={f.rerow}
+                                value="refresh"
+                                formnovalidate
+                                tabindex="-1"
+                                aria-hidden="true"
+                            >
+                                {p.evidence_search_apply()}
+                            </button>
+                        } else {
+                            <button class={Default} type="submit" tabindex="-1" aria-hidden="true">{o.lep_create_draft()}</button>
+                        }
                         <input type="hidden" name={f.intent} value="create-draft">
                         <label class={Field}>
                             <span>{o.lep_policy_name()}</span>
                             <input name={f.policy_name} value={&screen.draft.policy_name} required>
                         </label>
-                        if screen.draft.rows.iter().any(|row| is_searched(&row.selector_kind)) {
+                        if searches {
                             <div class={(Fields, Two)}>
                                 <label class={Field}>
                                     <span>{p.evidence_search()}</span>
@@ -332,7 +348,6 @@ pub fn ListingEvidencePage<'a>(o: Ops, p: Pilot, here: &'a Here, zone: &'a DrawZ
                                     <small class={Muted}>{p.evidence_search_hint()}</small>
                                 </label>
                             </div>
-                            <input type="hidden" name={f.searched} value={&screen.draft.search}>
                             <button
                                 class={small::outline()}
                                 type="submit"

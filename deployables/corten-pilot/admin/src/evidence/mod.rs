@@ -16,8 +16,8 @@
 //! sends its rule's index.
 //!
 //! There are too many cards and products to list: the API lists 50 of each that match a search, and
-//! those the rules name. One search serves every rule of the form. A form sent with a search that its
-//! lists don't show yet is drawn again with them and writes nothing, as Enter in the field sends it.
+//! those the rules name. One search serves every rule of the form. While the form has it, Enter in any
+//! field searches, and only Create draft writes.
 //!
 //! An invalid draft's diagnostics are shown, Validate is offered for a validated draft as well as
 //! a draft so a validated one can still be activated, and a write comes back here, under
@@ -278,9 +278,8 @@ pub struct Posted {
     pub buyer_acknowledgment: Vec<String>,
     /// `add`, `refresh` or a rule's index to remove: draw the form again and write nothing.
     pub rerow: Option<String>,
-    /// What the cards and products are searched by, and what those the form lists were.
+    /// What the cards and products are searched by.
     pub search: String,
-    pub searched: String,
     pub effective_from: Entry<LocalDateTime>,
     pub effective_until: Entry<LocalDateTime>,
     /// The zone the Activate form was drawn in, which its times are read in.
@@ -350,11 +349,10 @@ impl Draft {
 
     /// The draft after a `rerow` button: a rule more (numbered after the highest `rule-N`, so
     /// its id is new), a rule less (never the last), or as it was, to show the values of the
-    /// selectors chosen. So is a draft sent with a search its lists don't show yet. None for a write.
+    /// selectors chosen. None for a write.
     pub fn rerowed(posted: &Posted) -> Option<Self> {
         let mut draft = Draft::of(posted);
-        let is_new_search = posted.intent == "create-draft" && draft.search != posted.searched.trim();
-        match posted.rerow.as_deref().or_else(|| is_new_search.then_some("refresh"))? {
+        match posted.rerow.as_deref()? {
             "add" => {
                 let highest = draft
                     .rows
@@ -390,30 +388,32 @@ fn number(text: &str) -> Option<f64> {
     text.trim().parse::<f64>().ok().filter(|n| n.is_finite())
 }
 
-/// The selector value a rule has. One that is not one of its kind's values counts as none, as
-/// admin-web clears the value when the kind changes. Where a kind has no values listed the value was
-/// typed, but for a card and a product.
-fn chosen<'a>(row: &'a Row, selectors: &'a Selectors) -> Option<&'a str> {
-    let (kind, value) = (row.selector_kind.as_str(), row.selector_value.trim());
+/// Whether a rule names nothing it is of. Written so, it would apply to every listing, which is what
+/// the kind `all` is for.
+fn lacks_its_value(row: &Row, selectors: &Selectors) -> bool {
+    fn is_blank(value: &Value) -> bool {
+        match value {
+            Value::Null => true,
+            Value::Array(list) => list.is_empty(),
+            Value::Object(members) => members.values().all(is_blank),
+            _ => false,
+        }
+    }
+    row.selector_kind != "all" && is_blank(&rule(row, selectors)["selector"])
+}
+
+/// A rule as admin-web's `toPolicyRule` writes it. A selector value that is not one of its kind's
+/// values counts as none, as admin-web clears the value when the kind changes. Where a kind has no
+/// values listed the value was typed, but for a card and a product.
+pub fn rule(row: &Row, selectors: &Selectors) -> Value {
+    let kind = row.selector_kind.as_str();
+    let value = row.selector_value.trim();
     let listed = selectors.of(kind);
-    if listed.is_empty() && !is_searched(kind) {
+    let chosen = if listed.is_empty() && !is_searched(kind) {
         Some(value).filter(|v| !v.is_empty())
     } else {
         listed.iter().find(|c| c.id == value).map(|c| c.id.as_str())
-    }
-}
-
-/// Whether a rule is of a listed value and has none. Written so, it would apply to every listing.
-fn lacks_its_value(row: &Row, selectors: &Selectors) -> bool {
-    let kinds = ["catalog-item", "product", "blueprint", "category", "option", "seller-risk"];
-    kinds.contains(&row.selector_kind.as_str()) && chosen(row, selectors).is_none()
-}
-
-/// A rule as admin-web's `toPolicyRule` writes it.
-pub fn rule(row: &Row, selectors: &Selectors) -> Value {
-    let kind = row.selector_kind.as_str();
-    let listed = selectors.of(kind);
-    let chosen = chosen(row, selectors);
+    };
     let one = |k: &str| match chosen {
         Some(v) if kind == k => vec![v],
         _ => vec![],
@@ -744,7 +744,13 @@ mod tests {
         };
         assert!(lacks("catalog-item", "cat_gone"), "a card is never typed");
         assert!(lacks("category", "") && lacks("option", "cat_1") && lacks("blueprint", " "));
-        assert!(!lacks("category", "cat_1") && !lacks("blueprint", "typed") && !lacks("all", "") && !lacks("price", ""));
+        assert!(lacks("price", "") && lacks("seller-reviews", "many") && lacks("seller-badge", "") && lacks("seller-risk", ""));
+        let untold = Row { selector_kind: "option".into(), selector_value: "opt_mint".into(), ..Row::new(1) };
+        assert!(lacks_its_value(&untold, &Selectors::default()), "an option whose Dimension nobody told");
+        assert!(!lacks("category", "cat_1") && !lacks("blueprint", "typed") && !lacks("seller-reviews", "5"));
+        assert!(!lacks("all", "") && !lacks("graded-item", ""));
+        let price = Row { selector_kind: "price".into(), maximum_price: "5.00".into(), ..Row::new(1) };
+        assert!(!lacks_its_value(&price, &selectors()));
         let reviews = Row { selector_kind: "seller-reviews".into(), selector_value: "x".into(), ..Row::new(1) };
         assert_eq!(rule_of(&reviews)["selector"]["seller"]["minimumReviewCount"], Value::Null);
     }
@@ -763,20 +769,6 @@ mod tests {
             draft("Mime #64 & co", rows).selectors_path(),
             format!("{BASE}/selectors?search=Mime%20%2364%20%26%20co&catalogItemId=cat_1&productId=cat_1%3A%3Aa%3Ab%7Cc%3A-")
         );
-    }
-
-    #[test]
-    fn a_draft_sent_with_a_new_search_is_drawn_again() {
-        let posted = |intent: &str, search: &str, searched: &str| Posted {
-            intent: intent.into(),
-            search: search.into(),
-            searched: searched.into(),
-            ..Posted::default()
-        };
-        assert_eq!(Draft::rerowed(&posted("create-draft", " Jungle ", "")).unwrap().search, "Jungle");
-        assert!(Draft::rerowed(&posted("create-draft", "", "Jungle")).is_some(), "cleared");
-        assert!(Draft::rerowed(&posted("create-draft", "Jungle ", "Jungle")).is_none(), "a write");
-        assert!(Draft::rerowed(&posted("reject", "Jungle", "")).is_none(), "another write");
     }
 
     #[test]
