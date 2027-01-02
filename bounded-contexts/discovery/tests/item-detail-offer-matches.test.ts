@@ -204,14 +204,12 @@ describe("item detail offer matches", () => {
     });
 
     expect(calls.shift()?.sql).toContain("DELETE FROM event_projection_measure_publication_parts");
-    expect(calls[0].sql).toContain("DELETE FROM discovery_market_product_measures");
-    expect(calls[1].sql).toContain("INSERT INTO discovery_market_product_measures");
+    expect(calls[0].sql).toContain("UPDATE discovery_market_listings AS listing");
+    expect(calls[0].sql).toContain("product_measure_snapshot");
+    expect(calls[1].sql).toContain("INSERT INTO discovery_market_supply_items");
     expect(calls[2].sql).toContain("UPDATE discovery_market_listings AS listing");
-    expect(calls[2].sql).toContain("product_measure_snapshot");
-    expect(calls[3].sql).toContain("INSERT INTO discovery_market_supply_items");
-    expect(calls[4].sql).toContain("UPDATE discovery_market_listings AS listing");
-    expect(calls[4].sql).toContain("supply_total_quantity = supply.total_quantity");
-    expect(calls[4].sql).toContain("active_held_quantity = COALESCE(holds.held_quantity, 0)");
+    expect(calls[2].sql).toContain("supply_total_quantity = supply.total_quantity");
+    expect(calls[2].sql).toContain("active_held_quantity = COALESCE(holds.held_quantity, 0)");
   });
 
   it("projects seller overlay support rows from Inventory and Checkout events", async () => {
