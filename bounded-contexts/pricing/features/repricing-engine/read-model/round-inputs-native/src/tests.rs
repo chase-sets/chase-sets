@@ -869,6 +869,17 @@ fn the_incumbent_sources_are_the_ones_ported() {
 
 #[cfg(feature = "native-postgres")]
 #[test]
+fn a_wrapped_product_overrides_a_raw_grading_from_an_older_projector() {
+    let mut listing = json!({
+        "productId": "item::dim_seed_form:chc_seed_form_wrapped",
+        "grading": "raw"
+    });
+    crate::postgres::correct_grading(&mut listing);
+    assert_eq!(listing["grading"], "sealed-wrapper");
+}
+
+#[cfg(feature = "native-postgres")]
+#[test]
 fn a_policy_from_before_it_said_how_long_baskets_count_has_the_launch_value() {
     let policy = include_str!("../../../domain/policy.ts");
     let days = crate::postgres::launch_basket_days();

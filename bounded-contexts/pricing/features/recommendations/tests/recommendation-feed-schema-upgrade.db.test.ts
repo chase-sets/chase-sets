@@ -191,6 +191,21 @@ describeDb("Pricing recommendation-feed retained-schema upgrades", () => {
     throw new Error("Expected PostgreSQL to reject the candidate boot SQL.");
   }
 
+  it("upgrades the old listing grading check to accept cards sealed in their original wrappers", async () => {
+    const pool = pools.pricing;
+    await installRetainedState(pool);
+    const setGrading = (grading: string) =>
+      pool.query(
+        `UPDATE pricing_market_listing_inputs SET grading = $1
+         WHERE listing_id = 'synthetic-7751-listing-legacy' RETURNING grading`,
+        [grading],
+      );
+    await expect(setGrading("sealed-wrapper")).rejects.toMatchObject({ code: "23514" });
+    await bootTwice(pool);
+    expect((await setGrading("sealed-wrapper")).rows).toEqual([{ grading: "sealed-wrapper" }]);
+    await expect(setGrading("other")).rejects.toMatchObject({ code: "23514" });
+  });
+
   it("upgrades the deployed 3edef pricing schema to the currency-aware recommendation feed", async () => {
     const pool = pools.pricing;
     await installRetainedState(pool);

@@ -413,10 +413,7 @@ async fn page(
     for draft in &mut drafts {
         let listings = draft.json["listings"].as_array_mut();
         for listing in listings.into_iter().flatten() {
-            // Opening stock can still arrive as raw, as can a row left by an older projector.
-            if grading::wrapped(text(listing, "productId")) {
-                listing["grading"] = json!("sealed-wrapper");
-            }
+            correct_grading(listing);
             let policy_id = text(listing, "policyId").to_owned();
             let rules = policies
                 .entry(policy_id.clone())
@@ -604,6 +601,13 @@ fn read(draft: &Draft) -> Result<Document<Round>, Error> {
 /// A value as `JSON.parse` reads it, to which PostgreSQL's 5.00 is 5.
 fn parse<T: DeserializeOwned>(value: &Value) -> serde_json::Result<T> {
     serde_json::from_str(&js::stringify(value))
+}
+
+/// Opening stock can still arrive as raw, as can a row left by an older projector.
+pub(crate) fn correct_grading(listing: &mut Value) {
+    if grading::wrapped(text(listing, "productId")) {
+        listing["grading"] = json!("sealed-wrapper");
+    }
 }
 
 /// A member that is a text.
