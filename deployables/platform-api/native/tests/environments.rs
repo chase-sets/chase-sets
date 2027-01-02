@@ -462,6 +462,7 @@ const CHANGES: &[&str] = &[
     "POST /api/public-presence/waitlist",
     "POST /api/public-presence/waitlist/emails",
     "POST /api/public-presence/waitlist/{signupId}/cohort-quality",
+    "POST /api/public/catalog/operator-session/catalog-observations/tcgplayer-sealed-products",
     "POST /api/public/catalog/operator-session/scope-observations/tcgplayer-set-names",
     "POST /api/settlement/accounts/{accountId}/payout-review-hold",
     "POST /api/settlement/accounts/{accountId}/support-holds/{supportRequestId}/release",
@@ -593,9 +594,6 @@ const TOOLS_NOT_IN_STAGING: &[&str] = &[
     // With `auth:writes`.
     "auth.revoke-session",
     "auth.switch-session-account",
-    // With the item search, which asks Voyage.
-    "discovery.get-chatgpt-product-feed",
-    "discovery.search-market",
     // With `auth:writes`, which sends the link.
     "identity.create-and-send-invitation",
     "identity.resend-and-send-invitation",

@@ -104,9 +104,8 @@ Two other crates answer under names of their own:
 2. [The crate of the routes that ask a provider](../catalog-providers-api/README.md): the attention queue
    itself, how the providers stand, and the pages of the workbench.
 
-The host relays everything else under `/api/catalog`, but for `/operator-session`, which has
-[a mount of its own](../../../features/operator-session/api/operator-session-api/README.md). That includes
-the generation of merge candidates.
+There is nothing else under `/api/catalog` but `/operator-session`, which has
+[a mount of its own](../../../features/operator-session/api/operator-session-api/README.md).
 
 A read needs `catalog.view`. A change needs `catalog.manage`, and so does a preview, which changes
 nothing.
