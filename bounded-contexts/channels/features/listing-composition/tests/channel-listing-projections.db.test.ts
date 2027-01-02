@@ -17,6 +17,7 @@ import {
 } from "../read-model/facts-projection";
 import {
   readChannelPublicationBlockedListings,
+  readChannelListingCompositionFacts,
   readChannelPublicationConnection,
   resolveChannelPublishableQuantity,
 } from "../read-model/queries";
@@ -26,6 +27,7 @@ import { buildChannelListingStateProjectionHandlers } from "../read-model/state-
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is required for Channels DB tests in CI.");
 const describeDb = databaseBaseUrl ? describe : describe.skip;
+const ruleColumns = ",\n    minimum_price_amount_minor integer NULL,\n    unmatched_condition text NULL";
 let pools: Readonly<Record<"channels", PgTransactionalPool>>;
 
 describeDb("channel-projection-concurrent-write", () => {
@@ -58,6 +60,8 @@ describeDb("channel-projection-concurrent-write", () => {
       "publish_quantity_cap",
       "low_stock_withhold_units",
       "price_increase_percent",
+      "minimum_price_amount_minor",
+      "unmatched_condition",
     ]);
     await pools.channels.query(
       `INSERT INTO channels_connection_publication_settings VALUES
@@ -74,13 +78,15 @@ describeDb("channel-projection-concurrent-write", () => {
       schemaSql: channelsModule.schemaSql
         .replace(",\n    publish_quantity_cap integer NULL", "")
         .replace(",\n    low_stock_withhold_units integer NULL", "")
-        .replace(",\n    price_increase_percent integer NULL", ""),
+        .replace(",\n    price_increase_percent integer NULL", "")
+        .replace(ruleColumns, ""),
       schemaMigrations: channelsModule.schemaMigrations
         .filter(
           (migration) =>
             migration.migrationId !== migrationId &&
             migration.migrationId !== "20261008_channels_connection_low_stock_withhold" &&
-            migration.migrationId !== "20261222_channels_connection_price_increase",
+            migration.migrationId !== "20261222_channels_connection_price_increase" &&
+            migration.migrationId !== "20270102_channels_connection_publication_rules",
         )
         .map((migration) => ({
           ...migration,
@@ -88,7 +94,8 @@ describeDb("channel-projection-concurrent-write", () => {
             statement
               .replace(",\n    publish_quantity_cap integer NULL", "")
               .replace(",\n    low_stock_withhold_units integer NULL", "")
-              .replace(",\n    price_increase_percent integer NULL", ""),
+              .replace(",\n    price_increase_percent integer NULL", "")
+              .replace(ruleColumns, ""),
           ),
         })),
     };
@@ -383,6 +390,85 @@ describeDb("channel-projection-concurrent-write", () => {
           })
         )?.settings?.priceIncreasePercent,
       ).toBe(priceIncreasePercent);
+    }
+  });
+
+  it("keeps the publication rules a later release may save, and forgets them with the next settings", async () => {
+    await pools.channels.query(`INSERT INTO channels_connection_facts VALUES
+      ('connection-1','account-1','synthetic-provider','sandbox','active',now(),1)`);
+    const projection = buildChannelListingStateProjectionHandlers(pools.channels);
+    const plain = {
+      titlePrefix: "",
+      titleSuffix: "",
+      descriptionFooter: "",
+      categoryAllowlist: null,
+      excludedListingIds: [],
+      publishQuantityCap: null,
+      lowStockWithholdUnits: null,
+      priceIncreasePercent: null,
+    };
+    let version = 0;
+    for (const settings of [plain, { ...plain, minimumPriceAmountMinor: 25, unmatchedCondition: "skip" }, plain]) {
+      await projection["channels.channel-publication-configuration.settings-replaced"]!(
+        event(
+          "channels.channel-publication-configuration.settings-replaced",
+          { connectionId: "connection-1", settings },
+          "channels.channel-publication-configuration-connection-1",
+          ++version,
+        ),
+      );
+      const read = await readChannelPublicationConnection(pools.channels, {
+        accountId: "account-1",
+        connectionId: "connection-1",
+      });
+      expect(read?.settings).toStrictEqual(settings);
+    }
+  });
+
+  it("gives each channel the price its listing names, until a price change names none", async () => {
+    for (const provider of ["tcgplayer", "ebay"])
+      await pools.channels.query(
+        "INSERT INTO channels_connection_facts VALUES ($1,'account-1',$1,'production','active',now(),1)",
+        [provider],
+      );
+    const handlers = buildChannelMarketplaceFactsProjectionHandlers(pools.channels);
+    const listed = (added: object) => ({
+      listingId: "listing-1",
+      accountId: "account-1",
+      inventoryItemId: "item-1",
+      catalogItemId: "catalog-1",
+      priceAmount: "4.06",
+      priceCurrencyCode: "USD",
+      quantityCap: 1,
+      selectedOptions: [],
+      ...added,
+    });
+    const named = (amount: string) => ({ kind: "present", amount, currencyCode: "USD", namedForChannel: true });
+    const plain = (amount: string) => ({ kind: "present", amount, currencyCode: "USD" });
+    const prices = { reference: "tcgplayer", tcgplayer: "5.00", ebay: "5.10" };
+    const history = [
+      ["created", listed({ channelPrices: prices }), named("5.00"), named("5.10")],
+      ["price-updated", listed({ channelPrices: { ...prices, tcgplayer: "6.00" } }), named("6.00"), named("5.10")],
+      ["quantity-cap-updated", { quantityCap: 2 }, named("6.00"), named("5.10")],
+      // Never the Chase Sets price, which can be the lower one.
+      [
+        "price-updated",
+        listed({ channelPrices: { reference: "tcgplayer", tcgplayer: "6.00" } }),
+        named("6.00"),
+        { kind: "absent" },
+      ],
+      ["price-updated", listed({ priceAmount: "7.00" }), plain("7.00"), plain("7.00")],
+    ] as const;
+    for (const [index, [type, data, tcgplayer, ebay]] of history.entries()) {
+      const fact = event(`marketplace.listing.${type}`, data, "marketplace.listing-listing-1", index + 1);
+      await handlers[fact.type]!(fact);
+      for (const [connectionId, price] of Object.entries({ tcgplayer, ebay })) {
+        const facts = await readChannelListingCompositionFacts(pools.channels, {
+          connectionId,
+          listingId: "listing-1",
+        });
+        expect(facts?.listing, `${type} ${index} on ${connectionId}`).toMatchObject({ offer: { price } });
+      }
     }
   });
 

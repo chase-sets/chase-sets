@@ -454,6 +454,18 @@ describe("listing on eBay what it does not have yet", () => {
     s.photos.delete("lst_gamma");
     const before = await s.view();
     expect(before).toMatchObject({ withoutPhoto: 1, problems: [], waiting: { count: 0 } });
+    // Whether a card costs enough for eBay depends on the price eBay would show.
+    for (const [price, ebay, withoutPhoto] of [
+      ["0.50", "1.50", 1],
+      ["20.00", "0.98", 0],
+      ["20.00", null, 1],
+    ] as const) {
+      await s.db.query(
+        "UPDATE channels_listing_publication_facts SET price_amount=$1,channel_prices=$2::jsonb WHERE listing_id='lst_gamma'",
+        [price, ebay && JSON.stringify({ reference: "tcgplayer", tcgplayer: "1.00", ebay })],
+      );
+      expect(await s.view()).toMatchObject({ withoutPhoto });
+    }
     expect(before.ready.items).toEqual([
       expect.objectContaining({ listingId: "lst_alpha", title: "alpha 1/99", priceMinor: 2000, quantity: 2 }),
       expect.objectContaining({ listingId: "lst_beta" }),

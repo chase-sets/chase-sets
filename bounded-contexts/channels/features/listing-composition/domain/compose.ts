@@ -82,7 +82,7 @@ export function composeChannelListingPublication(
   else {
     const amountMinor = applyChannelPriceIncrease(
       Number(moneyToCents(listing.offer.price.amount)),
-      settings.priceIncreasePercent,
+      listing.offer.price.namedForChannel ? null : settings.priceIncreasePercent,
     );
     if (amountMinor > profile.price.maxAmountMinor) listingReasons.push("price-out-of-range");
     if (!profile.price.allowedCurrencies.includes(listing.offer.price.currencyCode))

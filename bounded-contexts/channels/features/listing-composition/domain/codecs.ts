@@ -10,6 +10,7 @@ import {
 import type { ChannelPublicationConfigurationEvent } from "./configuration";
 import type { ChannelListingReconciliationEvent } from "./reconciliation";
 import { MAX_PRICE_INCREASE_PERCENT } from "./price-increase";
+import { isMinimumPriceAmountMinor, isUnmatchedConditionChoice } from "./publication-rules";
 import { validateShippedMessageTemplate } from "./shipped-message";
 
 export const channelPublicationConfigurationEventCodec: DomainEventCodec<ChannelPublicationConfigurationEvent> = {
@@ -21,7 +22,7 @@ export const channelPublicationConfigurationEventCodec: DomainEventCodec<Channel
         closed(data, ["connectionId", "settings"]);
         text(data.connectionId, 128);
         assertChannelPublicationSettingsPayload(data.settings);
-        const settings = record(data.settings);
+        const { minimumPriceAmountMinor, unmatchedCondition, ...settings } = record(data.settings);
         return event(stored, {
           ...data,
           settings: {
@@ -29,6 +30,8 @@ export const channelPublicationConfigurationEventCodec: DomainEventCodec<Channel
             publishQuantityCap: settings.publishQuantityCap ?? null,
             lowStockWithholdUnits: settings.lowStockWithholdUnits ?? null,
             priceIncreasePercent: settings.priceIncreasePercent ?? null,
+            ...(minimumPriceAmountMinor == null ? {} : { minimumPriceAmountMinor }),
+            ...(unmatchedCondition == null ? {} : { unmatchedCondition }),
           },
         });
       }
@@ -259,7 +262,13 @@ export function assertChannelPublicationSettingsPayload(value: unknown): void {
   closedOptional(
     data,
     ["titlePrefix", "titleSuffix", "descriptionFooter", "categoryAllowlist", "excludedListingIds"],
-    ["publishQuantityCap", "lowStockWithholdUnits", "priceIncreasePercent"],
+    [
+      "publishQuantityCap",
+      "lowStockWithholdUnits",
+      "priceIncreasePercent",
+      "minimumPriceAmountMinor",
+      "unmatchedCondition",
+    ],
   );
   text(data.titlePrefix, 1_000, true);
   text(data.titleSuffix, 1_000, true);
@@ -279,6 +288,8 @@ export function assertChannelPublicationSettingsPayload(value: unknown): void {
     if (Number(data.priceIncreasePercent) < 1 || Number(data.priceIncreasePercent) > MAX_PRICE_INCREASE_PERCENT)
       invalid();
   }
+  if (data.minimumPriceAmountMinor != null && !isMinimumPriceAmountMinor(data.minimumPriceAmountMinor)) invalid();
+  if (data.unmatchedCondition != null && !isUnmatchedConditionChoice(data.unmatchedCondition)) invalid();
 }
 
 export function assertChannelShippedMessageSettingsPayload(value: unknown): void {

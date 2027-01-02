@@ -12,6 +12,7 @@ import {
   type ParseChannelListingCompositionInputResult,
 } from "./contracts";
 import { MAX_PRICE_INCREASE_PERCENT } from "./price-increase";
+import { isMinimumPriceAmountMinor, isUnmatchedConditionChoice } from "./publication-rules";
 import { assertChannelCompositionProfile, deriveChannelSelectedOptionKey } from "./canonical";
 
 class CompositionInputError extends Error {
@@ -165,7 +166,9 @@ function validateOffer(value: unknown): void {
   const price = record(offer.price);
   if (price.kind === "absent") exactKeys(price, ["kind"]);
   else if (price.kind === "present") {
-    exactKeys(price, ["kind", "amount", "currencyCode"]);
+    const { namedForChannel, ...others } = price;
+    exactKeys(others, ["kind", "amount", "currencyCode"]);
+    if (namedForChannel !== undefined && namedForChannel !== true) invalid("bound-violation");
     text(price.amount, 32);
     try {
       moneyToCents(price.amount as string);
@@ -197,7 +200,8 @@ function validateReference(value: unknown): void {
 }
 
 function validateSettings(value: unknown): void {
-  const settings = closed(value, [
+  const { minimumPriceAmountMinor, unmatchedCondition, ...others } = record(value);
+  const settings = closed(others, [
     "titlePrefix",
     "titleSuffix",
     "descriptionFooter",
@@ -227,6 +231,11 @@ function validateSettings(value: unknown): void {
     if (Number(settings.priceIncreasePercent) < 1 || Number(settings.priceIncreasePercent) > MAX_PRICE_INCREASE_PERCENT)
       invalid("bound-violation");
   }
+  if (
+    (minimumPriceAmountMinor !== undefined && !isMinimumPriceAmountMinor(minimumPriceAmountMinor)) ||
+    (unmatchedCondition !== undefined && !isUnmatchedConditionChoice(unmatchedCondition))
+  )
+    invalid("bound-violation");
 }
 
 function validateOptionalText(value: unknown): void {

@@ -185,8 +185,8 @@ async function projectListingCreated(db: PgQueryable, event: Transport): Promise
     `INSERT INTO channels_listing_publication_facts (
        listing_id, account_id, inventory_item_id, catalog_item_id, price_amount, price_currency_code,
        quantity_cap, selected_options, selected_option_key, listing_status, pause_reason,
-       item_title, item_subtitle, product_summary, graded_card, updated_at, listing_stream_version)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,'draft',NULL,$10,$11,$12,$13::jsonb,$14,$15)
+       item_title, item_subtitle, product_summary, graded_card, updated_at, listing_stream_version, channel_prices)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,'draft',NULL,$10,$11,$12,$13::jsonb,$14,$15,$16::jsonb)
      ON CONFLICT (listing_id) DO UPDATE SET
        account_id=EXCLUDED.account_id, inventory_item_id=EXCLUDED.inventory_item_id,
        catalog_item_id=EXCLUDED.catalog_item_id, price_amount=EXCLUDED.price_amount,
@@ -195,7 +195,7 @@ async function projectListingCreated(db: PgQueryable, event: Transport): Promise
        listing_status=EXCLUDED.listing_status, pause_reason=NULL, item_title=EXCLUDED.item_title,
        item_subtitle=EXCLUDED.item_subtitle, product_summary=EXCLUDED.product_summary,
        graded_card=EXCLUDED.graded_card, updated_at=EXCLUDED.updated_at,
-       listing_stream_version=EXCLUDED.listing_stream_version
+       listing_stream_version=EXCLUDED.listing_stream_version, channel_prices=EXCLUDED.channel_prices
      WHERE channels_listing_publication_facts.listing_stream_version < EXCLUDED.listing_stream_version`,
     [
       data.listingId,
@@ -213,15 +213,21 @@ async function projectListingCreated(db: PgQueryable, event: Transport): Promise
       data.gradedCard && typeof data.gradedCard === "object" ? JSON.stringify(data.gradedCard) : null,
       event.timing.recordedAt,
       event.streamVersion,
+      channelPrices(data.channelPrices),
     ],
   );
+}
+
+/** A price change that names no prices per channel clears the ones named before. */
+function channelPrices(value: unknown): string | null {
+  return value && typeof value === "object" ? JSON.stringify(value) : null;
 }
 
 async function projectListingPrice(db: PgQueryable, event: Transport): Promise<void> {
   const data = record(event.data);
   await db.query(
     `UPDATE channels_listing_publication_facts
-     SET price_amount=$2, price_currency_code=$3, updated_at=$4, listing_stream_version=$5
+     SET price_amount=$2, price_currency_code=$3, updated_at=$4, listing_stream_version=$5, channel_prices=$6::jsonb
      WHERE listing_id=$1 AND listing_stream_version < $5`,
     [
       listingId(event),
@@ -229,6 +235,7 @@ async function projectListingPrice(db: PgQueryable, event: Transport): Promise<v
       typeof data.priceCurrencyCode === "string" ? data.priceCurrencyCode : null,
       event.timing.recordedAt,
       event.streamVersion,
+      channelPrices(data.channelPrices),
     ],
   );
 }
