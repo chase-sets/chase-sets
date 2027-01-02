@@ -78,6 +78,7 @@ const withApi = (values, change) => ({
 });
 
 const crates = {
+  "agent-documents": "infrastructure/platform-runtime/native-agent-documents",
   "agent-tools": "deployables/platform-api/native",
   auth: "bounded-contexts/auth/support/runtime-support/auth-api",
   catalog: "bounded-contexts/catalog/support/authoring-support/catalog-api",
@@ -109,6 +110,7 @@ const crates = {
 };
 /** The file of a mount, where it is not the `routes.rs` of its crate. */
 const mountFiles = {
+  "agent-documents": "lib.rs",
   "agent-tools": "agent_tools.rs",
   "channel-connector": "connector.rs",
   "ebay-account-deletion": "lib.rs",
@@ -131,6 +133,7 @@ const sourcesOf = (context) =>
 const mountFileOf = (context) => hostFiles[context] ?? `${crates[context]}/src/${mountFiles[context] ?? "routes.rs"}`;
 /** The context whose projections the reads of a mount that is no context wait for, or null where none waits. */
 const waited = {
+  "agent-documents": null,
   "agent-tools": null,
   authenticity: null,
   "catalog-promotions": "catalog",
@@ -175,6 +178,8 @@ const stripe = [
   "STRIPE_WEBHOOK_SECRET",
   "STRIPE_WEBHOOK_SECRET_PREVIOUS",
 ];
+/** The public keys the business signs with. No host is given the private one. */
+const signingKeys = "UCP_BUSINESS_SIGNING_PUBLIC_JWKS";
 const settings = (container) => Object.fromEntries(container.env.map(({ name, ...from }) => [name, from]));
 
 describe("the platform API's native host in its pod", () => {
@@ -269,7 +274,12 @@ describe("the platform API's native host in its pod", () => {
       // Staging keeps fewer connections than the TypeScript API, as production does.
       ...(environment === "staging" ? ["DATABASE_POOL_MAX"] : []),
       ...(isCountedTogether(contexts) ? [] : ["REALTIME_STREAM_LIMITER"]),
+      // A preview has no key that the business signs with, and staging's public ones are in the Secret.
+      ...(environment === "preview" ? [signingKeys] : []),
     ];
+    const secretKeyRef = { name: expect.any(String), key: signingKeys, optional: true };
+    expect(native[signingKeys]).toEqual(environment === "preview" ? { value: "[]" } : { valueFrom: { secretKeyRef } });
+    expect(Object.keys(native).filter((name) => name.startsWith("UCP_"))).toEqual([signingKeys]);
     expect(native.PLATFORM_API_NATIVE_EXCEPT?.value).toBe(except.length > 0 ? except.join(",") : undefined);
     const shared = Object.entries(native).filter(([name]) => !own.includes(name));
     expect(Object.fromEntries(shared)).toEqual(Object.fromEntries(shared.map(([name]) => [name, api[name]])));
@@ -287,6 +297,7 @@ describe("the platform API's native host in its pod", () => {
 
   it("makes the changes of these contexts alone in staging, and of all it answers in a preview", () => {
     const changed = [
+      "agent-documents",
       // Its one POST runs the tools, and a tool that changes something only where its route does here.
       "agent-tools",
       "authenticity",

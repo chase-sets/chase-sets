@@ -123,8 +123,6 @@ async function setup(raw: PgTransactionalPool, config: Configuration) {
     await pools.control.query(platformControlPlaneSchemaSql);
     await seed(pools.control, new Date().toISOString());
     await pools.control.query(`GRANT SELECT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO ${ROLE}`);
-    // Neither runtime needs this table, which a later release drops.
-    await pools.control.query(`REVOKE ALL ON platform_projection_checkpoint_waiters FROM ${ROLE}`);
     await pools.control.query(
       `GRANT INSERT ON platform_control_leases,platform_control_lease_fencing_tokens,platform_scheduled_runners TO ${ROLE}`,
     );

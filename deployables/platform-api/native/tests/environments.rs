@@ -1017,6 +1017,9 @@ fn is_given_control(values: &str) -> bool {
     values.lines().any(|line| line.trim() == named)
 }
 
+/// The public keys the business signs with, which a preview is told in so many words.
+const SIGNING_KEYS: &str = "UCP_BUSINESS_SIGNING_PUBLIC_JWKS";
+
 /// What decides whether the Catalog's promotions run, and with it who answers them.
 fn is_control(name: &str) -> bool {
     name.starts_with("CATALOG_INTEGRATION_")
@@ -1079,6 +1082,10 @@ fn lacking(values: &str, absent: &str) -> Config {
         // Set where the connector's drill signs in, and no host starts with it that is not staging's.
         VERIFIER => has_drill.then(|| "0".repeat(64)),
         "DEPLOYMENT_ENVIRONMENT" if has_drill => Some("staging".into()),
+        // No environment has a key that the business signs with, and a host starts on no other text than keys.
+        SIGNING_KEYS => {
+            setting(values, name).or_else(|| is_given(values, name).then(|| "[]".into()))
+        }
         // The host leaves the search to the TypeScript API over a number that it cannot read.
         _ if is_control(name) || name.starts_with("DISCOVERY_") => charted(values, name),
         _ => None,

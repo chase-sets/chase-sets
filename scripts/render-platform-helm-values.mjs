@@ -635,6 +635,11 @@ export const doksStagingNativeJobs = [
   "fulfillment.carrier-event-retry",
   "ordering.refunded-order-cancellation",
   "ordering.interrupted-order-release",
+  // These ask Stripe, with the worker's own key: whether its balance covers what accounts are owed, what became of
+  // payments and refunds nobody has finished, and whether an order that is due was paid after all.
+  "settlement.liability-reconciliation",
+  "payments.reconciliation",
+  "ordering.payment-deadline-sweep",
   // Google Shopping's lanes ask Google nothing while the sync is off, as it is there: what is due becomes a dry run.
   "job:discovery.google-shopping-full-sync-jobs.lane-1",
   "job:discovery.google-shopping-incremental-sync-jobs.lane-1",
@@ -647,8 +652,8 @@ export const doksWorkerNativeSchedulerEnv = [{ name: "WORKER_NATIVE_SCHEDULER", 
 // That schedule may pass a group with little to do beside a long pass over other databases. The two open no more
 // sessions than the widest group does alone, so the connection envelope stays.
 export const doksWorkerNativeTurnsEnv = [{ name: "WORKER_NATIVE_TURNS", value: "small" }];
-// The host also runs the jobs listed for it: it reads which are due and takes their leases and admissions. Staging only.
-export const doksStagingWorkerNativeJobScheduleEnv = [{ name: "WORKER_NATIVE_JOB_SCHEDULE", value: "native" }];
+// The host also runs the jobs listed for it: it reads which are due and takes their leases and admissions.
+export const doksWorkerNativeJobScheduleEnv = [{ name: "WORKER_NATIVE_JOB_SCHEDULE", value: "native" }];
 // The host sends its own log lines and metrics to the worker's collector. Staging only.
 export const doksStagingWorkerNativeTelemetryEnv = [{ name: "WORKER_NATIVE_TELEMETRY", value: "native" }];
 export const doksStagingWorkerNativeGroupsEnv = [
@@ -661,7 +666,7 @@ export const doksStagingWorkerNativeGroupsEnv = [
   ...doksWorkerNativeIdleCheckEnv,
   ...doksWorkerNativeSchedulerEnv,
   ...doksWorkerNativeTurnsEnv,
-  ...doksStagingWorkerNativeJobScheduleEnv,
+  ...doksWorkerNativeJobScheduleEnv,
   ...doksStagingWorkerNativeTelemetryEnv,
 ];
 
@@ -721,6 +726,8 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // it back to the TypeScript API; its `<context>:writes`, where the exceptions name it, has to go with it, or the
 // host does not start.
 export const nativeApiContexts = {
+  // What tells an agent where it can shop here and how it signs in.
+  "agent-documents": [],
   // What agents ask at `/mcp`. Each tool also needs the routes that it does the same as, so an exception for one of
   // those leaves the tool to the TypeScript API too.
   "agent-tools": [],
@@ -788,6 +795,7 @@ export const nativeApiContexts = {
 };
 // Of these, the mounts of the host that are no contexts, with the database they have besides those above.
 export const nativeApiMounts = {
+  "agent-documents": [],
   // How many calls run at once, what became of each, and the answers that are told again.
   "agent-tools": ["control"],
   authenticity: [],
@@ -937,6 +945,8 @@ const ebaySettings = [
   "CHANNELS_CREDENTIAL_KEYRING_JSON",
 ];
 const nativeApiContextSettings = {
+  // A document names the host it was asked at. The keys in one are told to each environment by itself.
+  "agent-documents": ["CHASE_SETS_TRUST_FORWARDED_HEADERS"],
   // How many calls run at once is counted with the TypeScript API, so both are told where.
   "agent-tools": ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_TRUST_FORWARDED_HEADERS", "REALTIME_STREAM_LIMITER"],
   // The internal secret says that a guest's request comes from our own servers, and makes the key that signs what
@@ -1118,7 +1128,7 @@ function nativeApiResources(contexts) {
 const isCountedTogether = (contexts) => "agent-tools" in contexts || "realtime" in contexts;
 
 /** The same host where it answers contexts itself. */
-export function nativeApiHostOf(contexts, { except = [], more = [], connections } = {}) {
+export function nativeApiHostOf(contexts, { except = [], more = [], connections, env = {} } = {}) {
   const databases = nativeApiReads(contexts, except);
   return {
     ...nativeApiRelay,
@@ -1132,19 +1142,28 @@ export function nativeApiHostOf(contexts, { except = [], more = [], connections 
         // Streams stay with the TypeScript API where neither they nor the tools of agents are turned on. Where only the
         // tools are, the exceptions say so instead (`nativeApiStreamRoutes`).
         ...(databases.has("control") && !isCountedTogether(contexts) ? { REALTIME_STREAM_LIMITER: "memory" } : {}),
+        ...env,
       },
       componentEnv: nativeApiSettings(contexts, databases, more, connections),
     },
   };
 }
 
-export const nativeApiPreviewHost = nativeApiHostOf(nativeApiPreviewContexts, { except: nativeApiPreviewExcept });
+// The public keys the business signs with. A release works staging's out where it writes the Secret
+// (scripts/lib/ucp-public-signing-keys.mjs). A preview is given no private key, so it has none to tell of.
+const publicSigningKeys = "UCP_BUSINESS_SIGNING_PUBLIC_JWKS";
+
+export const nativeApiPreviewHost = nativeApiHostOf(nativeApiPreviewContexts, {
+  except: nativeApiPreviewExcept,
+  env: { [publicSigningKeys]: "[]" },
+});
 export const nativeApiStagingHost = nativeApiHostOf(nativeApiContexts, {
   except: nativeApiStagingExcept,
   more: [
     ...nativeApiListedSettings("stagingPrepaidBalanceEnv", "stagingListingPhotoEnv"),
     ...nativeApiDrillSettings(nativeApiContexts, nativeApiStagingExcept),
     ...nativeApiStagingCarrier,
+    publicSigningKeys,
   ],
   connections: nativeApiStagingConnections,
 });
@@ -1381,6 +1400,7 @@ export function buildPlatformHelmValues(options = {}) {
             ...doksWorkerNativeIdleCheckEnv,
             ...doksWorkerNativeSchedulerEnv,
             ...doksWorkerNativeTurnsEnv,
+            ...doksWorkerNativeJobScheduleEnv,
           ]
         : []),
     ];

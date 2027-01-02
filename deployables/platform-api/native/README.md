@@ -217,9 +217,9 @@ route once for each method and reason (`platform-api.native.relayed`). Neither h
 | `no-room`      | It needs more memory than one request may have here                                      |
 | `unclear-path` | Its path could be read in two ways                                                       |
 
-`route` is the template this build lists, with `:id` for each parameter. Some routes that only the TypeScript API answers
-are listed in `src/unported.rs`, to be named here. Any other request is named by how its path begins, `/api/identity/*`
-for example, if a listed route begins so, and by `none` if not. The TypeScript API's own count then has the route.
+`route` is the template this build lists, with `:id` for each parameter. The routes that only the TypeScript API
+has are listed in `src/unported.rs`, to be named here. Any other request is for an address that nobody has. It is named by
+how its path begins, `/api/identity/*` for example, if a listed route begins so, and by `none` if not.
 
 The two counts differ from what callers saw in three ways:
 
@@ -233,6 +233,19 @@ The two counts differ from what callers saw in three ways:
 With `PLATFORM_API_RELAYS=refused` the host asks the TypeScript API nothing. What it would relay is answered 501
 `not_native`, with nothing done, and the log names each of them (`platform-api.native.relay-refused`). That is for a stack
 that is to show what is still missing. No environment sets it.
+
+An address that nobody has is answered 404 there, in the TypeScript API's words, and the log names the first of a kind
+(`platform-api.native.unknown-address`). The count has it as `no-rule`. The TypeScript API asks somebody who is not signed
+in to sign in first at such an address of some contexts, with 401. This host says 404 to everybody and doesn't look up who
+asks. For other methods of `/api/public-presence/analytics/waitlist` the TypeScript API says 405, and below the addresses
+of site feedback its 404 is JSON. This host says the same 404 there as anywhere. A path that could be read in two ways
+stays a 501, since it may mean a route.
+
+So that a route which is only missing here isn't taken for one of these, `src/typescript-routes.json` holds all routes of
+the TypeScript API, and a test asks that each has a rule or stands in `src/unported.rs`. Whoever adds a route there renews
+the list with `native-typescript-routes.test.ts` (`-u`), and then ports the route or adds it to `src/unported.rs`. That
+file also has the questions of browsers (`OPTIONS`) that the TypeScript API answers in front of its routes, which that
+list doesn't have.
 
 ## Configuration
 
@@ -289,7 +302,8 @@ that is to show what is still missing. No environment sets it.
 10. `UCP_BUSINESS_SIGNING_PUBLIC_JWKS`: with the setting before it, for the mount `agent-documents`, which
    is no context and has no database. Its
    [README](../../../infrastructure/platform-runtime/native-agent-documents/README.md) says what they hold. The host
-   does not start with a key that is not public.
+   does not start with a key that is not public. A release works the value out where it writes staging's Secret
+   (`scripts/lib/ucp-public-signing-keys.mjs`), and a preview, which has no key, is told `[]`.
 11. `agent-tools` in `PLATFORM_API_NATIVE_CONTEXTS`: a mount of this host itself, without a database of its own
    ("What agents find" below). `MCP_MAX_CONCURRENT_TOOL_CALLS`, `MCP_MAX_CONCURRENT_TOOL_CALLS_PER_PRINCIPAL`,
    `MCP_MAX_CONCURRENT_WRITE_TOOL_CALLS_PER_PRINCIPAL` and

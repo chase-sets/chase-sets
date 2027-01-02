@@ -14,19 +14,25 @@ export function isStagingSmoke(baseUrl, env) {
 
 /**
  * How a probe asks. `send` tells the status, the error's code, the body and the headers; `ask` wants one status and tells
- * the body. What an error says names the step, the status and the code alone.
+ * the body. What an error says names the step, the status and the code alone. A body is sent as JSON, or as a form where it
+ * is one. `from` is another address than the API's.
  */
 export function asking(baseUrl, { fetchImpl, headers, signal }) {
-  const send = async (label, path, { body, method = body ? "POST" : "GET", named = {}, isSignedIn = true } = {}) => {
+  const send = async (
+    label,
+    path,
+    { body, method = body ? "POST" : "GET", named = {}, isSignedIn = true, from = baseUrl } = {},
+  ) => {
     const sent = new Headers(isSignedIn ? headers : {});
-    if (body) sent.set("Content-Type", "application/json");
+    const isForm = body instanceof FormData;
+    if (body && !isForm) sent.set("Content-Type", "application/json");
     for (const [name, value] of Object.entries(named)) sent.set(name, value);
     // A request that hangs would hold the release, which this never may.
     const limit = AbortSignal.timeout(LONGEST_MS);
-    const response = await fetchImpl(`${baseUrl}${path}`, {
+    const response = await fetchImpl(`${from}${path}`, {
       method,
       headers: sent,
-      ...(body ? { body: JSON.stringify(body) } : {}),
+      ...(body ? { body: isForm ? body : JSON.stringify(body) } : {}),
       signal: signal ? AbortSignal.any([signal, limit]) : limit,
     }).catch(() => {
       throw new Error(`Expected ${label} to be answered.`);
