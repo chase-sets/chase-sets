@@ -13,7 +13,7 @@ export function isStagingSmoke(baseUrl, env) {
 }
 
 /**
- * How a probe asks. `send` tells the status, the error's code and the body; `ask` wants one status and tells the body.
+ * How a probe asks. `send` tells the status, the error's code, the body and the headers; `ask` wants one status and tells the body.
  * What an error says names the step, the status and the code alone.
  */
 export function asking(baseUrl, { fetchImpl, headers, signal }) {
@@ -34,7 +34,7 @@ export function asking(baseUrl, { fetchImpl, headers, signal }) {
     });
     const told = await response.json().catch(() => null);
     const code = typeof told?.error?.code === "string" ? told.error.code : "none";
-    return { status: response.status, code, told };
+    return { status: response.status, code, told, headers: response.headers };
   };
   const ask = async (label, path, { status = 200, ...how } = {}) => {
     const answer = await send(label, path, how);

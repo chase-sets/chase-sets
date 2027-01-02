@@ -1528,10 +1528,9 @@ describe("seller change probe", () => {
   });
 
   it("lists a card only as a seller whose own changes passed at the first try", async () => {
-    const disable = "/api/marketplace/account/listing-availability/disable";
-    const env = { SMOKE_LISTING_CHANGES: "warn" };
-    const isAsked = ({ calls }) => calls.some(({ url }) => url.endsWith(disable));
-    // The API of these tests knows no listings, so the first change is asked for and fails.
+    const env = { SMOKE_LISTING_CHANGES: "warn", SMOKE_LISTING_CHANGES_RETRY_MS: "1" };
+    const isAsked = ({ calls }) => calls.some(({ url }) => url.includes("/api/marketplace/accounts/"));
+    // The API of these tests shows nobody's public page, so the first thing it asks for fails.
     const ran = await run(env);
     expect(isAsked(ran)).toBe(true);
     expect(ran.listingChanges.status).toBe("failed");

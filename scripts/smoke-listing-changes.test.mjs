@@ -16,10 +16,10 @@ const stock = "/api/inventory/items";
 const unanswered = "unanswered";
 
 /** What a card's page tells of a listing. */
-const offer = (id, { price = "17.99", graded = null } = {}) => ({
+const offer = (id, { price = "17.99", graded = null, option = "chc_1" } = {}) => ({
   catalog_catalog_item_id: id,
   product_id: `${id}::`,
-  selected_options: [{ dimensionId: "dim_1", optionId: "chc_1", label: "Damaged" }],
+  selected_options: [{ dimensionId: "dim_1", optionId: option, label: "its condition" }],
   price_amount: price,
   price_currency_code: "USD",
   graded_card: graded,
@@ -36,7 +36,17 @@ async function run({
   mayList = true,
   refuse = () => null,
   lose = () => false,
-  offers = [offer("cat_graded", { graded: {} }), offer("cat_dear", { price: "389.00" }), offer("cat_1")],
+  offers = [
+    offer("cat_graded", { graded: {} }),
+    offer("cat_dear", { price: "389.00" }),
+    offer("cat_mint", { option: "chc_seed_condition_mint" }),
+    offer("cat_1"),
+  ],
+  receipt = encodeURIComponent(
+    JSON.stringify([{ sourceContextName: "marketplace", maxGlobalPosition: "7", eventIds: ["evt_1"] }]),
+  ),
+  hasAccount = true,
+  isBehind = false,
 } = {}) {
   const asked = [];
   const made = new Map();
@@ -45,7 +55,7 @@ async function run({
   const item = { units: 0 };
   const listing = { id: null };
   const wasOnSale = [];
-  const answer = (body, status = 200) => new Response(JSON.stringify(body), { status });
+  const answer = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers });
   const late = (key, told) => {
     const before = shown.get(key);
     shown.set(key, JSON.stringify(told));
@@ -54,7 +64,7 @@ async function run({
   const change = (pathname, body) => {
     if (pathname === `${away}/disable`) {
       shop.status = "unavailable";
-      return [{ status: "unavailable" }];
+      return [{ status: "unavailable" }, 200, receipt ? { "Chase-Sets-Commit-Receipt": receipt } : {}];
     }
     if (pathname === `${stock}/listing-stock/ensure`) {
       item.units = body.quantity;
@@ -105,6 +115,18 @@ async function run({
       return answer({ items: offers.map((one, slug) => ({ slug: `${slug}` })) });
     if (pathname.startsWith("/api/marketplace/items/")) {
       return answer({ market_listings: [offers[Number(pathname.split("/").at(-1))]] });
+    }
+    if (pathname === `/api/marketplace/accounts/${registered.accountId}`) {
+      // Reads in order: no account yet, one without a name, the account, and then one that waits for the shop.
+      if (!headers.has("Chase-Sets-Read-After-Write")) {
+        if (times === 0) return answer({ error: { code: "not_found" } }, 404);
+        return answer({
+          account_id: registered.accountId,
+          account_display_name: hasAccount && times > 1 ? "Smoke" : null,
+        });
+      }
+      if (isBehind || times === 3) return answer({ error: { code: "projection_freshness_timeout" } }, 503);
+      return answer({ account_id: registered.accountId, account_display_name: "Smoke" });
     }
     if (pathname === away) return answer(late("shop", shop) ?? { status: "available" });
     if (pathname === "/api/marketplace/account/listing-inventory") {
@@ -179,6 +201,50 @@ describe("listing change probe", () => {
     const { result, listing } = await run({ offers: [offer("cat_dear", { price: "389.00" })] });
     expect(result.error).toContain("test data");
     expect(listing.id).toBeNull();
+  });
+
+  it("sets the shop to away once Discovery knows the seller, and stocks nothing before Discovery has read that", async () => {
+    const { asked } = await run();
+    const at = (ending) => asked.findIndex(({ pathname }) => pathname.endsWith(ending));
+    const page = asked.flatMap((one, index) =>
+      one.pathname === `/api/marketplace/accounts/${registered.accountId}` ? [{ ...one, index }] : [],
+    );
+    expect(page).toHaveLength(5);
+    const [before, after] = [page.slice(0, 3), page.slice(3)];
+    expect(before.every(({ headers }) => !headers.has("Chase-Sets-Read-After-Write"))).toBe(true);
+    expect(before.at(-1).index).toBeLessThan(at("/disable"));
+    expect(after[0].index).toBeGreaterThan(at("/disable"));
+    expect(after.at(-1).index).toBeLessThan(at("/ensure"));
+    for (const { headers } of after) {
+      expect(headers.get("Chase-Sets-Read-Target-Context")).toBe("discovery");
+      const { observedAtMs, sources } = JSON.parse(decodeURIComponent(headers.get("Chase-Sets-Read-After-Write")));
+      expect(sources).toEqual([{ sourceContextName: "marketplace", maxGlobalPosition: "7", eventIds: ["evt_1"] }]);
+      expect(Date.now() - observedAtMs).toBeGreaterThanOrEqual(5_000);
+      expect(Date.now() - observedAtMs).toBeLessThan(30_000);
+    }
+
+    for (const [options, made] of [
+      [{ hasAccount: false }, 0],
+      [{ isBehind: true }, 1],
+      [{ receipt: null }, 1],
+    ]) {
+      const { result, changes } = await run(options);
+      expect(result.error).toMatch(/^Expected /);
+      expect(changes).toHaveLength(made);
+    }
+  });
+
+  it("knows the conditions that need a photo by the ids the catalog gives them", () => {
+    const ids = readFileSync("contracts/catalog-seed/ids.ts", "utf8");
+    expect(ids).toContain('mint: "chc_seed_condition_mint"');
+    expect(ids).toContain('pristine: "chc_seed_condition_pristine"');
+  });
+
+  it("finds the stock whose first answer was lost", async () => {
+    const ran = await run({ lose: (path, times) => path.endsWith("/ensure") && times === 0 });
+    expect(ran.result.status).toBe("ok");
+    expect(steps(ran).filter((step) => step.endsWith("/ensure"))).toHaveLength(2);
+    expect(ran.item.units).toBe(0);
   });
 
   it("makes as many changes as the release expects to count", async () => {

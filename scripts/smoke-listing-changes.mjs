@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { ulid } from "ulid";
 import { readEnv } from "./lib/cli-options.mjs";
 import { asking, assert, assertStatus, isStagingSmoke, productForSale } from "./lib/staging-smoke.mjs";
+import { createReadAfterWriteReceiptFromCommitReceipt } from "./platform-smoke-freshness.mjs";
 
 const LISTINGS = "/api/marketplace/account/listings";
 const AVAILABILITY = "/api/marketplace/account/listing-availability";
@@ -11,9 +12,13 @@ const STOCK = "/api/inventory/items";
 const READS = 30;
 const CHANGES_MS = 300_000;
 const ENDING_MS = 120_000;
-const ENDING_TRIES = 5;
+const TRIES = 5;
 const UNITS = 2;
-/** From 250.00 a listing needs a photo. The card is one that somebody sells for less, so this is never the lowest. */
+/**
+ * From 250.00 a listing needs a photo, and a card in one of these conditions always does. The card is one that somebody
+ * sells for less, so this is never the lowest price.
+ */
+const NEED_A_PHOTO = ["chc_seed_condition_mint", "chc_seed_condition_pristine"];
 const PRICE = "249.00";
 const LOWER_PRICE = "248.00";
 const OTHERS_ASK_LESS_THAN = 200;
@@ -32,7 +37,8 @@ const PLACE = {
  * What is told names no account, listing or card.
  *
  * The seller's shop is away before anything is stocked and stays so, which keeps the listing from search, alerts and
- * checkouts also while it is on sale. Whatever fails, the listing is withdrawn and the stock emptied at the end.
+ * checkouts also while it is on sale. Only its own address shows it, as not for sale now. Whatever fails, the listing is
+ * withdrawn and the stock emptied at the end.
  */
 export async function runListingChangeProbe(baseUrl, { env, fetchImpl, headers, registered, mayList }) {
   const mode = readEnv("SMOKE_LISTING_CHANGES", env);
@@ -57,7 +63,7 @@ export async function runListingChangeProbe(baseUrl, { env, fetchImpl, headers, 
     }
   };
 
-  const reads = await step(() => sell(withLimit(CHANGES_MS), listing, pause));
+  const reads = await step(() => sell(withLimit(CHANGES_MS), registered.accountId, listing, pause));
   const ending = withLimit(ENDING_MS);
   await step(() => withdraw(ending, listing, pause));
   await step(() => emptyStock(ending, listing, pause));
@@ -76,27 +82,52 @@ export async function runListingChangeProbe(baseUrl, { env, fetchImpl, headers, 
 const attempt = () => ({ "Idempotency-Key": `smoke-${randomUUID()}` });
 const stockAttempt = () => ({ "Inventory-Mutation-Attempt": randomUUID() });
 
+/**
+ * What makes a read wait for a change. An API ignores one that is older than 30 seconds or from the future, so each read
+ * gets its own, a little older than now.
+ */
+const readAfter = (receipt) => createReadAfterWriteReceiptFromCommitReceipt(receipt, Date.now() - 5_000);
+
 /** Leaves the listing on sale, of a shop that is away. */
-async function sell({ send, ask }, listing, pause) {
-  const until = async (label, path, isShown) => {
+async function sell({ send, ask }, accountId, listing, pause) {
+  const until = async (label, path, isShown, named = () => ({})) => {
     for (let read = 1; ; read += 1) {
-      const answer = await send(label, path);
-      if (answer.status !== 404) assertStatus(label, answer, 200);
+      const answer = await send(label, path, { named: named() });
+      if (answer.status !== 404 && answer.code !== "projection_freshness_timeout") assertStatus(label, answer, 200);
       if (answer.status === 200 && isShown(answer.told)) return read;
       assert(read < READS, `Expected ${label} to show the change after ${READS} reads.`);
       await pause();
     }
   };
 
-  const away = { reasonCategory: "operations" };
-  await ask("setting the shop to away", `${AVAILABILITY}/disable`, { body: away, named: attempt() });
+  // Alerts go by what Discovery knows of the seller, which another group writes. Discovery takes a new account for one
+  // whose shop is open, whatever it read of the shop before, so the account has to be there first.
+  const publicPage = `/api/marketplace/accounts/${encodeURIComponent(accountId)}`;
+  await until("the seller's public page", publicPage, (told) => Boolean(told?.account_display_name));
+  const away = { body: { reasonCategory: "operations" }, named: attempt() };
+  const answer = await send("setting the shop to away", `${AVAILABILITY}/disable`, away);
+  assertStatus("setting the shop to away", answer, 200);
+  const isAway = answer.headers.get("Chase-Sets-Commit-Receipt");
+  assert(readAfter(isAway), "Expected setting the shop to away to say what it stored.");
   await until("the shop that is away", AVAILABILITY, (told) => told?.status === "unavailable");
+  await until(
+    "the public page of the shop that is away",
+    publicPage,
+    () => true,
+    () => ({ "Chase-Sets-Read-After-Write": readAfter(isAway), "Chase-Sets-Read-Target-Context": "discovery" }),
+  );
 
   const product = await productForSale(
     ask,
-    (one) => !one.graded_card && one.price_currency_code === "USD" && Number(one.price_amount) < OTHERS_ASK_LESS_THAN,
+    (one) =>
+      !one.graded_card &&
+      one.price_currency_code === "USD" &&
+      Number(one.price_amount) < OTHERS_ASK_LESS_THAN &&
+      !one.selected_options.some(({ optionId }) => NEED_A_PHOTO.includes(optionId)),
   );
-  const stocked = await ask("adding stock", `${STOCK}/listing-stock/ensure`, {
+  const { told: stocked } = await surely({ send }, pause, {
+    label: "adding stock",
+    path: `${STOCK}/listing-stock/ensure`,
     body: {
       catalogItemId: product.catalogItemId,
       selectedOptions: product.selectedOptions,
@@ -165,13 +196,15 @@ async function putOnSale(label, { send, page, pause }) {
 }
 
 /** Each try has the same name, so a change whose answer was lost is found and not made twice. */
-async function surely({ send }, pause, { label, path, isDone, ...how }) {
+async function surely({ send }, pause, { label, path, status = 200, isDone = () => false, ...how }) {
   for (let tries = 1; ; tries += 1) {
     const answer = await send(label, path, how).catch((error) => error);
-    if (!(answer instanceof Error) && isDone(answer)) return;
-    if (tries === ENDING_TRIES) {
-      if (answer instanceof Error) throw answer;
-      return assertStatus(label, answer, 200);
+    const isLost = answer instanceof Error;
+    if (!isLost && (answer.status === status || isDone(answer))) return answer;
+    const mayPass = isLost || answer.status >= 500 || answer.status === 409;
+    if (!mayPass || tries === TRIES) {
+      if (isLost) throw answer;
+      assertStatus(label, answer, status);
     }
     await pause();
   }
@@ -185,7 +218,7 @@ async function withdraw(asked, { id, isAskedFor, isMade }, pause) {
     path: `${LISTINGS}/${id}/withdraw`,
     body: {},
     named: attempt(),
-    isDone: ({ status, code }) => status === 200 || (!isMade && status === 404 && code === "listing_not_found"),
+    isDone: ({ status, code }) => !isMade && status === 404 && code === "listing_not_found",
   });
 }
 
@@ -196,6 +229,5 @@ async function emptyStock(asked, { itemId }, pause) {
     path: `${STOCK}/${itemId}/adjustments`,
     body: { quantityDelta: -UNITS, reasonCode: "correction", reason: "Staging smoke" },
     named: stockAttempt(),
-    isDone: ({ status }) => status === 200,
   });
 }
