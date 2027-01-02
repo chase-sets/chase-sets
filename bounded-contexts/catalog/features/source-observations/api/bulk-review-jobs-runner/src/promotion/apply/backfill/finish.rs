@@ -110,7 +110,8 @@ impl Finish {
         let cards = members
             .iter()
             .filter(|of| same(&of.current.provider, "tcgdex"));
-        let variant = |of: &'_ source::Revision| text(of.facts(), "cardVariantKey").map(str::to_owned);
+        let variant =
+            |of: &'_ source::Revision| text(of.facts(), "cardVariantKey").map(str::to_owned);
         let is_named = |of: &source::Revision| {
             let own = facts::fact(of.facts(), "cardVariantLabel");
             of.kind() == "pokemon-card" && own.as_ref() == Some(label)
