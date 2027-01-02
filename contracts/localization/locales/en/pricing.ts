@@ -262,10 +262,15 @@ export const pricingEnglishTranslations = {
     "This pricing goal can't be chosen any more. Your saved policy hasn't changed. To replace the goal, use the advanced rules.",
   "pricing.features.repricingPolicies.ui.editor.strategy": "Strategy",
   "pricing.features.repricingPolicies.ui.editor.preset.track": "Track the market",
+  "pricing.features.repricingPolicies.ui.editor.preset.tcgplayerSales": "Price from TCGplayer sales",
   "pricing.features.repricingPolicies.ui.editor.preset.beat": "Beat the lowest listing",
   "pricing.features.repricingPolicies.ui.editor.preset.premium": "Price at a premium",
   "pricing.features.repricingPolicies.ui.editor.preset.slow": "Move slow stock",
   "pricing.features.repricingPolicies.ui.editor.promise.track": "Follow the market value, never below your floor.",
+  "pricing.features.repricingPolicies.ui.editor.promise.tcgplayerSales":
+    "Price each card for the most profit per day, from what it sold for on TCGplayer and how many sellers you compete with. This needs a connected TCGplayer account. A card with too few recent sales keeps its price.",
+  "pricing.features.repricingPolicies.ui.editor.saleCosts": "Your cost of a sale, in percent of the price",
+  "pricing.features.repricingPolicies.ui.editor.cardCost": "Extra cost per card",
   "pricing.features.repricingPolicies.ui.editor.promise.beat":
     "Sit just under the lowest listing priced by hand. If there isn't one, use the market estimate.",
   "pricing.features.repricingPolicies.ui.editor.promise.premium":
@@ -327,6 +332,9 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.editor.anchor.lowest": "Lowest competing listing",
   "pricing.features.repricingPolicies.ui.editor.anchor.percentile": "A percentile of listings priced by hand",
   "pricing.features.repricingPolicies.ui.editor.anchor.lastSold": "Last sold price",
+  "pricing.features.repricingPolicies.ui.editor.cardCost.help":
+    "Keep this at 0.00 unless every card costs you something extra to sell. TCGplayer's fixed fee is charged once an order, not once a card.",
+  "pricing.features.repricingPolicies.ui.editor.marketLimit": "Not far below TCGplayer's market price",
   "pricing.features.repricingPolicies.ui.editor.anchor.lastSold.help":
     "The middle price of the last 3 sales, each to a different buyer. Your own sales and purchases don't count. With fewer than 3 recent sales, we skip this starting price. If there are also sales in a different or unknown currency, your price stays the same instead.",
   "pricing.features.repricingPolicies.ui.editor.anchor.curveObjective": "Pricing goal",
@@ -338,6 +346,8 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.goal.cashTarget": "Reach {amount} in {days} days",
   "pricing.features.repricingPolicies.ui.activity.anchor.goalSolved": "Priced from your pricing goal",
   "pricing.features.repricingPolicies.ui.activity.skip.hopelessForecastHold": "Price kept: a sale looks unlikely soon",
+  "pricing.features.repricingPolicies.ui.activity.skip.listedOnEbay":
+    "Price kept: this card is also on eBay, where we can't follow TCGplayer's prices",
   "pricing.features.repricingPolicies.ui.activity.clamp.evidenceFloor": "Raised to the market limit",
   "pricing.features.repricingPolicies.ui.editor.addAnchor": "Add another starting price",
   "pricing.features.repricingPolicies.ui.editor.removeAnchor": "Remove starting price",
@@ -367,6 +377,8 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.editor.rounding.increment": "Round to an increment",
   "pricing.features.repricingPolicies.ui.editor.rounding.amount": "Rounding increment",
   "pricing.features.repricingPolicies.ui.editor.maxMove": "Largest change at once (%), or blank for no limit",
+  "pricing.features.repricingPolicies.ui.editor.maxMove.marketLimit":
+    "The limit from TCGplayer's market price can raise a price by more",
   "pricing.features.repricingPolicies.ui.editor.terminal": "When there's no starting price",
   "pricing.features.repricingPolicies.ui.editor.terminal.hold": "Keep the current price",
   "pricing.features.repricingPolicies.ui.editor.terminal.pause": "Pause the listing",
@@ -407,6 +419,11 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.editor.preview.completedOther": "Previewed {time} over {count} listings",
   "pricing.features.repricingPolicies.ui.editor.preview.empty": "No listings match this policy.",
   "pricing.features.repricingPolicies.ui.editor.preview.evaluated": "Listings checked",
+  "pricing.features.repricingPolicies.ui.editor.preview.drafts": "Drafts among them",
+  "pricing.features.repricingPolicies.ui.editor.preview.draft": "Draft",
+  "pricing.features.repricingPolicies.ui.editor.preview.draftsHelp":
+    "Drafts are priced in this preview only. The policy changes a listing's price once it is on sale.",
+  "pricing.features.repricingPolicies.ui.editor.preview.withoutLimit": "Without the limit per change: {amount}",
   "pricing.features.repricingPolicies.ui.editor.preview.changed": "Prices that would change",
   "pricing.features.repricingPolicies.ui.editor.preview.tolerance": "Changes too small to make",
   "pricing.features.repricingPolicies.ui.editor.preview.paused": "Listings that would pause",
@@ -665,8 +682,10 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.policyBody.rule": "Rule {index}",
   "pricing.features.repricingPolicies.ui.policyBody.rule.when": "When",
   "pricing.features.repricingPolicies.ui.policyBody.rule.anchor": "Start from",
+  "pricing.features.repricingPolicies.ui.policyBody.rule.saleCosts": "Cost of a sale",
   "pricing.features.repricingPolicies.ui.policyBody.rule.offset": "Then adjust",
   "pricing.features.repricingPolicies.ui.policyBody.rule.floor": "Floor",
+  "pricing.features.repricingPolicies.ui.policyBody.rule.marketLimit": "Market limit",
   "pricing.features.repricingPolicies.ui.policyBody.rule.ceiling": "Ceiling",
   "pricing.features.repricingPolicies.ui.policyBody.rule.tolerance": "Small changes",
   "pricing.features.repricingPolicies.ui.policyBody.rule.rounding": "Rounding",
@@ -693,6 +712,10 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.policyBody.anchor.compPercentile":
     "{percentile}th percentile of listings priced by hand",
   "pricing.features.repricingPolicies.ui.policyBody.anchor.lastSold": "Last sold price (middle of the last 3 sales)",
+  "pricing.features.repricingPolicies.ui.policyBody.saleCosts": "{percent}% of the price",
+  "pricing.features.repricingPolicies.ui.policyBody.saleCostsPerCard": "{percent}% of the price and {amount} a card",
+  "pricing.features.repricingPolicies.ui.policyBody.marketLimit":
+    "Not below {percent}% of TCGplayer's market price less {amount}, unless the card sells for less",
   "pricing.features.repricingPolicies.ui.policyBody.anchor.then": "{first}, then {rest}",
   "pricing.features.repricingPolicies.ui.policyBody.offset.percent": "{percent}% from the starting price",
   "pricing.features.repricingPolicies.ui.policyBody.offset.absolute": "{amount} from the starting price",

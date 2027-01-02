@@ -31,6 +31,9 @@ export const REPRICING_POLICY_PERCENT_MAGNITUDE_CAP = 1000;
 /** Per-evaluation max-move is a fraction of the anchor; it cannot exceed the anchor itself. */
 export const REPRICING_POLICY_MAX_MOVE_PERCENT_CAP = 100;
 
+/** What a sale may cost as a share of its price. Above it a goal would see a loss at every price. */
+export const REPRICING_POLICY_SALE_COST_PERCENT_CAP = 50;
+
 /** Daily change-budget bounds (the epic's "budgets/kill switches" guardrail). */
 export const REPRICING_POLICY_MIN_CHANGES_PER_DAY = 1;
 export const REPRICING_POLICY_MAX_CHANGES_PER_DAY_CAP = 500;

@@ -45,6 +45,7 @@ import {
   readDecidedChannelSkuProducts,
   readMatchedChannelSkuLinks,
   readMatchedChannelSkuNames,
+  readMatchedProductSkus,
   readTcgplayerProductIdsForSkus,
   refuseChannelSkuCandidate,
   reopenHeldOutChannelSkuPrintings,
@@ -918,6 +919,10 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
     /** What TCGplayer calls the seller's products, from the SKUs already matched to them. */
     readMatchedNames: (input: Parameters<typeof readMatchedChannelSkuNames>[1]) =>
       readMatchedChannelSkuNames(deps.db, input),
+
+    /** The seller's own matched SKUs of each product, for reading what their export says about them. */
+    readMatchedProductSkus: (input: Parameters<typeof readMatchedProductSkus>[1]) =>
+      readMatchedProductSkus(deps.db, input),
 
     /** What each of the seller's matched SKUs is, for picking a sold one. */
     readLabels: (input: Parameters<typeof readChannelSkuLabels>[1]) => readChannelSkuLabels(deps.db, input),

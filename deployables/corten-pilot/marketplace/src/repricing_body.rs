@@ -102,7 +102,7 @@ pub fn bind(body: &mut Value, source: Value) {
 /// What a recognized authoring intent was written with.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Source {
-    Preset { preset: Preset, knob: f64, age: i64 },
+    Preset { preset: Preset, knob: f64, age: i64, card_cost: Option<String> },
     Goal { goal_id: String, goal_version: f64 },
 }
 
@@ -128,7 +128,12 @@ pub fn recognize(body: &Value) -> Option<Source> {
             let preset = Preset::read(source["preset"].as_str()?)?;
             let (knob, age) = (source["knob"].as_f64()?, source["ageDays"].as_f64()?);
             body["rules"][0]["directive"]["currencyCode"].as_str().filter(|code| !code.is_empty())?;
-            (knob.is_finite() && age.fract() == 0.0).then_some(Source::Preset { preset, knob, age: age as i64 })
+            (knob.is_finite() && age.fract() == 0.0).then_some(Source::Preset {
+                preset,
+                knob,
+                age: age as i64,
+                card_cost: source["costPerCard"].as_str().map(str::to_owned),
+            })
         }
         "goal" => {
             let parameters = source.get("parameters").filter(|p| p.is_object())?;

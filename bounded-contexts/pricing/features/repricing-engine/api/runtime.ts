@@ -21,7 +21,6 @@ import {
 import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
 import { demandCurvePolicy } from "../../market-estimates/domain/demand-curve-policy";
 import { marketEstimatePolicy } from "../../market-estimates/domain/estimate-policy";
-import { marketStatHygienePolicy } from "../../market-trades/domain/stat-hygiene-policy";
 import { providerObservationPolicy } from "../../price-signals/domain/provider-observation-policy";
 import { moneyToCents, tryMoneyToCents } from "@chase-sets/primitives/money";
 import type { EconomicsServices } from "../../economics/api/services";
@@ -44,6 +43,7 @@ import { evaluationParts } from "../domain/evaluation-parts";
 import {
   planRepricingRound,
   planRepricingShadows,
+  demandCurveSource,
   readsDemandCurve,
   traceFromEvaluation,
   withListingSnapshot,
@@ -72,6 +72,7 @@ import {
   type RepricingRoundListing,
 } from "../read-model/queries";
 import type { SellerMarketCurvePolicies } from "../read-model/seller-market-curve";
+import type { SellerExportPriceReaders } from "../read-model/seller-export-prices";
 import type { OwnMarketNamesReader } from "../read-model/seller-market-names";
 
 const REPRICING_EVALUATION_JOB_KIND = "repricing-evaluation";
@@ -176,6 +177,7 @@ type RepricingEngineRuntimeDeps = Readonly<{
   pricingPredicateConsumerPool?: PgTransactionalPool | undefined;
   economics: Pick<EconomicsServices, "resolve" | "resolveFromRecordedTerms">;
   sellerMarketNames?: OwnMarketNamesReader | undefined;
+  sellerExportPrices?: SellerExportPriceReaders | undefined;
 }>;
 
 export type RepricingEngineServices = ReturnType<typeof createRepricingDryRunServices> &
@@ -248,16 +250,14 @@ export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): 
   const resolvePolicy = async (): Promise<RepricingEnginePolicyValue> =>
     (await policyResolver.resolvePolicy(repricingEnginePolicy)).value;
   const resolveSellerMarketPolicies = async (): Promise<SellerMarketCurvePolicies> => {
-    const [demandCurve, marketEstimate, statHygiene, providerObservation] = await Promise.all([
+    const [demandCurve, marketEstimate, providerObservation] = await Promise.all([
       policyResolver.resolvePolicy(demandCurvePolicy),
       policyResolver.resolvePolicy(marketEstimatePolicy),
-      policyResolver.resolvePolicy(marketStatHygienePolicy),
       policyResolver.resolvePolicy(providerObservationPolicy),
     ]);
     return {
       demandCurve: demandCurve.value,
       marketEstimate: marketEstimate.value,
-      statHygiene: statHygiene.value,
       providerObservation: providerObservation.value,
     };
   };
@@ -409,6 +409,7 @@ export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): 
       policy,
       sellerMarketPolicies: await resolveSellerMarketPolicies(),
       ...(deps.sellerMarketNames ? { sellerMarketNames: deps.sellerMarketNames } : {}),
+      ...(deps.sellerExportPrices ? { sellerExportPrices: deps.sellerExportPrices } : {}),
       economics: deps.economics,
     });
     return planRepricingRound(round, capturedAt, policy);
@@ -524,13 +525,20 @@ export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): 
   };
 
   return {
-    ...createRepricingDryRunServices(deps.db, resolvePolicy, deps.economics, deps.sellerMarketNames),
+    ...createRepricingDryRunServices(
+      deps.db,
+      resolvePolicy,
+      deps.economics,
+      deps.sellerMarketNames,
+      deps.sellerExportPrices,
+    ),
     ...createOpeningPriceServices({
       db: deps.db,
       economics: deps.economics,
       resolvePolicy,
       resolveSellerMarketPolicies,
       sellerMarketNames: deps.sellerMarketNames,
+      sellerExportPrices: deps.sellerExportPrices,
     }),
     enqueueMarketPriceSignal,
     enqueueCompetingAskSignal,
@@ -632,7 +640,6 @@ async function executeAdmittedProductRound(
   const sellerMarketPolicies: SellerMarketCurvePolicies = {
     demandCurve: (await sellerPolicyResolver.resolvePolicy(demandCurvePolicy)).value,
     marketEstimate: (await sellerPolicyResolver.resolvePolicy(marketEstimatePolicy)).value,
-    statHygiene: (await sellerPolicyResolver.resolvePolicy(marketStatHygienePolicy)).value,
     providerObservation: (await sellerPolicyResolver.resolvePolicy(providerObservationPolicy)).value,
   };
   const round = await loadRepricingRoundInputs(deps.db, {
@@ -641,6 +648,7 @@ async function executeAdmittedProductRound(
     policy,
     sellerMarketPolicies,
     ...(deps.sellerMarketNames ? { sellerMarketNames: deps.sellerMarketNames } : {}),
+    ...(deps.sellerExportPrices ? { sellerExportPrices: deps.sellerExportPrices } : {}),
     economics: deps.economics,
   });
   // Forecasts are fixed from the curve and the provider weeks as read now; a week's count changes later.
@@ -926,17 +934,15 @@ async function executeAdmittedProductRound(
       (listingId) => !plan.heldIds.has(listingId) && outcomesByListingId.get(listingId)?.outcome !== "applied",
     ).length;
 
-    const sourceFor = (listingId: string): RepricingPolicyListingTrace["marketSource"] => {
+    const sourceFor = ({ listingId, ruleIndex }: RepricingListingEvaluation) => {
       const listing = plan.entries.find(({ listing }) => listing.listingId === listingId)?.listing;
-      if (!listing || !readsDemandCurve(listing.rules)) return undefined;
-      if (round.sellerMarketCurves?.has(listingId)) return "seller-tcgplayer";
-      return round.demandCurve ? "chase-sets-baseline" : undefined;
+      return listing && demandCurveSource(round, listing, ruleIndex);
     };
     const trace = (
       evaluation: RepricingListingEvaluation,
       outcome: RepricingPolicyListingTrace["outcome"],
       skipReason: RepricingEvaluationSkipReason | null,
-    ) => traceFromEvaluation(evaluation, outcome, skipReason, sourceFor(evaluation.listingId));
+    ) => traceFromEvaluation(evaluation, outcome, skipReason, sourceFor(evaluation));
     const traces = plan.entries.map(({ listing, evaluation }): RepricingPolicyListingTrace => {
       if (frozenUntil) {
         return { ...trace(evaluation, "skipped", "spiral-breaker-frozen"), frozenUntil };
@@ -1144,15 +1150,17 @@ function evaluationJobId(eventId: string): string {
 
 /** Only a policy whose rules read the Demand Curve records goal inputs, counting its own listings' Economics. */
 function goalInputsFor(
-  entries: readonly Readonly<{ listing: RepricingRoundListing }>[],
+  entries: readonly Readonly<{ listing: RepricingRoundListing; evaluation: RepricingListingEvaluation }>[],
   round: RepricingRoundInputs,
 ): Readonly<{ goalInputs?: RepricingGoalInputs }> {
   if (!entries.some(({ listing }) => readsDemandCurve(listing.rules))) return {};
+  const sources = new Set(
+    entries.map(({ listing, evaluation }) => demandCurveSource(round, listing, evaluation.ruleIndex)),
+  );
   return {
     goalInputs: {
-      curveVersion: entries.some(({ listing }) => round.sellerMarketCurves?.has(listing.listingId))
-        ? null
-        : (round.demandCurve?.version ?? null),
+      curveVersion:
+        sources.has("chase-sets-baseline") && !sources.has("seller-tcgplayer") ? round.demandCurve!.version : null,
       economicsResolved: entries.filter(({ listing }) => listing.economics?.availability === "resolved").length,
       economicsUnavailable: entries.filter(({ listing }) => listing.economics?.availability === "unavailable").length,
     },

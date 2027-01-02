@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { moneyToCents } from "@chase-sets/primitives/money";
-import { evaluateRepricingListing } from "../../features/repricing-engine/domain/evaluate";
+import {
+  evaluateRepricingListing,
+  type RepricingListingEvaluation,
+} from "../../features/repricing-engine/domain/evaluate";
 import {
   freshUntil,
   goalDirective,
@@ -38,6 +41,8 @@ type GuardrailScenario = Readonly<{
   miss: GuardrailContext;
   /** A listing whose directive carries the kind and meets its hit evidence; overrides edit that directive. */
   evaluation: (overrides: Partial<RepricingRuleDirective>) => Parameters<typeof evaluateRepricingListing>;
+  /** What an evaluation says when the kind raised its price. */
+  flag?: RepricingListingEvaluation["flags"][number];
 }>;
 
 const context = (overrides: Partial<GuardrailContext>): GuardrailContext => ({
@@ -79,6 +84,9 @@ const shipping = {
   economicsRevision: "economics-v1",
 };
 
+const tcgplayerFloorParameters = { percentOfMarket: 90, centsLess: 10 };
+const tcgplayerFloor = { marketCents: 1_000, lowestSaleAmount: null, secondAskAmount: null };
+
 /** Keyed by every authorable kind, so a new kind does not compile until it declares its scenario. */
 const scenarios = {
   "shipping-threshold-snap": {
@@ -101,7 +109,28 @@ const scenarios = {
       }),
     ],
   },
+  "tcgplayer-evidence-floor": {
+    parameters: tcgplayerFloorParameters,
+    hit: context({ parameters: tcgplayerFloorParameters, tcgplayerFloor }),
+    miss: context({ parameters: tcgplayerFloorParameters, tcgplayerFloor: null }),
+    evaluation: (overrides) => [
+      goalListing(
+        goalDirective({
+          anchorChain: [{ source: "market-estimate" }],
+          offset: { mode: "percent", percent: -50 },
+          guardrails: [{ kind: "tcgplayer-evidence-floor", ...tcgplayerFloorParameters }],
+          ...overrides,
+        }),
+      ),
+      goalSnapshot({
+        demandCurve: null,
+        exportPrices: { marketAmount: "10.00", exportedAt: freshUntil, freshUntil },
+      }),
+    ],
+    flag: "evidence-floor-binding",
+  },
   "market-evidence-floor": {
+    flag: "evidence-floor-binding",
     parameters: { percentOfEstimate: 80 },
     hit: context({
       parameters: { percentOfEstimate: 80 },
@@ -221,7 +250,7 @@ const guardrailProperties: readonly ConformanceProperty<GuardrailDefinition>[] =
       else if (outcome.outcome === "comparison") {
         expect(evaluation.shippingThresholdSnap).toEqual(outcome.trace);
         expect(evaluation.targetPriceAmount).toBe(outcome.trace.candidatePriceAmount);
-      } else expect(evaluation.flags).toContain("evidence-floor-binding");
+      } else expect(evaluation.flags).toContain(scenarioOf(definition).flag);
     },
   },
   {

@@ -49,6 +49,7 @@ export type {
 export {
   createInventoryChannelSkuLabelReader,
   createInventoryChannelSkuNameReader,
+  createInventoryProductSkuReader,
   createInventoryChannelSkuReadPort,
   createInventoryConnectorShadowImportPort,
   createInventoryExternalChannelSaleCancellationForPool,

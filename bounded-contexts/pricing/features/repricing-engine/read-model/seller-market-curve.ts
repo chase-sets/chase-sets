@@ -10,21 +10,17 @@ import {
   type MarketEstimatePolicyValue,
 } from "../../market-estimates/domain/estimate-policy";
 import {
-  MARKET_STAT_HYGIENE_LAUNCH_POLICY_VALUE,
-  type MarketStatHygienePolicyValue,
-} from "../../market-trades/domain/stat-hygiene-policy";
-import {
   PROVIDER_OBSERVATION_LAUNCH_POLICY_VALUE,
   type ProviderObservationPolicyValue,
 } from "../../price-signals/domain/provider-observation-policy";
 import { calculateDemandCurve } from "../../market-estimates/domain/demand-curve/curve";
 import type { CurveSale } from "../../market-estimates/domain/demand-curve/curve-builder-registry";
+import type { RepricingFloorEvidence } from "../domain/evaluate";
 import type { DemandCurveWithPoints } from "../../market-estimates/read-model/demand-curve-queries";
 
 export type SellerMarketCurvePolicies = Readonly<{
   demandCurve: DemandCurvePolicyValue;
   marketEstimate: MarketEstimatePolicyValue;
-  statHygiene: MarketStatHygienePolicyValue;
   providerObservation: ProviderObservationPolicyValue;
 }>;
 
@@ -34,6 +30,16 @@ export type SellerMarketSource = Readonly<{
   saleCount: number;
   ownSalesExcluded: number;
 }>;
+
+/**
+ * What one seller's evidence needs for a curve. The shared curve's hygiene rules are for prices everyone sees, from
+ * whoever sold. These are TCGplayer's own sales of one card, already weighted by age, so a curve needs two of them in
+ * any condition, and none is dropped for its price.
+ */
+const privateCurveSample = { minimumSample: 2, minimumEffectiveSampleSize: 0, trimPercentile: 0 };
+
+/** The listing type of a sale without photos. A photo listing is often another card under this one's name. */
+const standardSale = "ListingWithoutPhotos";
 
 /**
  * Builds a private curve from one seller's admitted evidence. The result is
@@ -52,27 +58,33 @@ export function buildSellerMarketCurve(
     asOf: string;
     policies?: SellerMarketCurvePolicies;
   }>,
-): Readonly<{ curve: DemandCurveWithPoints; source: SellerMarketSource }> | null {
+): Readonly<{
+  curve: DemandCurveWithPoints;
+  source: SellerMarketSource;
+  floorEvidence: RepricingFloorEvidence;
+}> | null {
   const currencyCode = input.currencyCode.trim().toUpperCase();
   const policies = input.policies ?? {
     demandCurve: DEMAND_CURVE_LAUNCH_POLICY_VALUE,
     marketEstimate: MARKET_ESTIMATE_LAUNCH_POLICY_VALUE,
-    statHygiene: MARKET_STAT_HYGIENE_LAUNCH_POLICY_VALUE,
     providerObservation: PROVIDER_OBSERVATION_LAUNCH_POLICY_VALUE,
   };
   if (!/^[A-Z]{3}$/.test(currencyCode)) return null;
   // The curve scales sales between ordered conditions, so one outside the order has no curve.
-  if (!policies.demandCurve.conditionOrder.includes(input.condition)) return null;
+  const { conditionOrder } = policies.demandCurve;
+  if (!conditionOrder.includes(input.condition)) return null;
   const asOfMs = Date.parse(input.asOf);
+  // Every condition of the same printing and language: the curve scales each to this one.
   const matching = input.evidence.sales.filter(
     (sale) =>
-      sale.condition === input.condition &&
+      conditionOrder.includes(sale.condition) &&
       sale.variant === input.variant &&
       sale.language === input.language &&
+      sale.listingType === standardSale &&
       Number.isFinite(Date.parse(sale.soldAt)) &&
       Date.parse(sale.soldAt) <= asOfMs,
   );
-  if (matching.length < policies.statHygiene.minimumTradeSample) return null;
+  if (matching.length < privateCurveSample.minimumSample) return null;
   const salesLimit = policies.demandCurve.salesLimit;
   const selected = matching
     .sort((left, right) => Date.parse(right.soldAt) - Date.parse(left.soldAt))
@@ -91,18 +103,13 @@ export function buildSellerMarketCurve(
     coverage: "complete",
   }));
   const siblingPrices = new Map<string, number[]>();
-  for (const sale of input.evidence.sales) {
-    if (sale.variant !== input.variant || sale.language !== input.language) continue;
+  for (const sale of matching) {
     const price = effectiveSaleAmountExact(
       { quantity: sale.quantity, unitPrice: Number(sale.unitPriceAmount), orderShipping: Number(sale.shippingAmount) },
       Number(policies.providerObservation.freeShippingThreshold),
     );
     const observedAt = Date.parse(sale.soldAt);
-    if (
-      Number.isFinite(observedAt) &&
-      observedAt <= asOfMs &&
-      observedAt >= asOfMs - policies.demandCurve.historyDays * 86_400_000
-    )
+    if (observedAt >= asOfMs - policies.demandCurve.historyDays * 86_400_000)
       siblingPrices.set(sale.condition, [...(siblingPrices.get(sale.condition) ?? []), price]);
   }
   const siblingMedians = new Map(
@@ -127,19 +134,22 @@ export function buildSellerMarketCurve(
     siblingMarketPrices: siblingMedians,
     targetCondition: input.condition,
     asOf: input.asOf,
+    salesWindows: input.evidence.salesWindows,
     supply: {
       status: supply.coverage === "complete" ? "observed" : "truncated",
       asks,
       ownSellerExclusionApplied: true,
+      // Asks were read cheapest first, over every printing and language together.
+      readThroughAmount: Math.max(0, ...supply.asks.map((ask) => Number(ask.deliveredAmount))),
     },
     policy: policies.demandCurve,
     sourceWeights: policies.marketEstimate.sourceWeights,
-    minimumSample: policies.statHygiene.minimumTradeSample,
-    minimumEffectiveSampleSize: policies.marketEstimate.minimumEffectiveSampleSize,
     maximumParticipantWeightShare: policies.marketEstimate.maximumParticipantWeightShare,
-    trimPercentile: policies.statHygiene.outlierTrimPercentile,
+    ...privateCurveSample,
   });
   if (!curve) return null;
+  const inCondition = (prices: readonly number[]) => prices.filter((price) => price > 0).sort((a, b) => a - b);
+  const ownAsks = asks.filter((ask) => ask.condition === input.condition).map((ask) => ask.deliveredAmount);
   const freshUntil = new Date(Date.parse(capturedAt) + policies.demandCurve.freshForHours * 3_600_000).toISOString();
   return {
     curve: {
@@ -150,7 +160,7 @@ export function buildSellerMarketCurve(
       providerVariant: input.variant,
       providerLanguage: input.language,
       fingerprint: `seller-market:${capturedAt}:${sales.length}`,
-      modelVersion: "seller-market-evidence-v1",
+      modelVersion: "seller-market-evidence-v2",
       policyRevisionId: "seller-market-evidence-launch-policy",
       ladderMethod: curve.ladder.method,
       anchorCondition: curve.ladder.anchorCondition,
@@ -168,6 +178,10 @@ export function buildSellerMarketCurve(
       capturedAt,
       saleCount: sales.length,
       ownSalesExcluded: input.evidence.ownSalesExcluded,
+    },
+    floorEvidence: {
+      lowestSaleAmount: inCondition(siblingPrices.get(input.condition) ?? [])[0] ?? null,
+      secondAskAmount: inCondition(ownAsks)[1] ?? null,
     },
   };
 }

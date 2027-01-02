@@ -16,6 +16,7 @@ import {
   type RepricingRuleCondition,
   type RepricingRuleDirective,
 } from "../../repricing-policies/domain/domain";
+import type { TcgplayerFloorEvidence } from "../../repricing-policies/domain/guardrails/tcgplayer-evidence-floor";
 import { resolveRepricingFloorAmount } from "../../repricing-policies/domain/floor-resolution";
 import {
   netProceedsAtPrice,
@@ -62,6 +63,21 @@ export type RepricingListingEconomics =
   | EconomicsForPricingGoal
   | Readonly<{ availability: "unavailable"; reason: "inventory-item-missing" }>;
 
+/** TCGplayer's market price of a listing's own SKU, in US dollars, as the seller's newest Live export gave it. */
+export type RepricingExportPrices = Readonly<{
+  marketAmount: string | null;
+  exportedAt: string;
+  freshUntil: string;
+}>;
+
+/** In the listing's own condition, as paid and as asked, delivered. Neither is rounded. */
+export type RepricingFloorEvidence = Readonly<{
+  /** The lowest sale of the curve's history window. */
+  lowestSaleAmount: number | null;
+  /** The second-cheapest ask of another seller, so that one careless price doesn't count. */
+  secondAskAmount: number | null;
+}>;
+
 export type RepricingMarketInputSnapshot = Readonly<{
   catalogItemId: string;
   productId: string;
@@ -81,6 +97,14 @@ export type RepricingMarketInputSnapshot = Readonly<{
   economics: RepricingListingEconomics | null;
   economicsRevision?: string | null;
   shippingBaskets?: ShippingBaskets | null;
+  /** Read for a TCGplayer evidence floor only. No price starts from it. */
+  exportPrices?: RepricingExportPrices | null;
+  /** What the seller's own TCGplayer evidence says this condition goes for. */
+  floorEvidence?: RepricingFloorEvidence | null;
+  /** The Demand Curve comes from the seller's own TCGplayer evidence. */
+  sellerCurve?: boolean;
+  /** The listing is, or may be, on eBay too, and its price may not follow another site's. */
+  keptForEbay?: boolean;
 }>;
 
 export type RepricingListingEvaluationInput = Readonly<{
@@ -117,7 +141,7 @@ export type RepricingGoalTrace = Readonly<{
 }>;
 
 export type RepricingAnchorTrace = Readonly<{
-  source: "market-estimate" | "lowest-competing-ask" | "comp-percentile" | "last-sold" | "curve-objective";
+  source: RepricingAnchor["source"];
   amount: string;
   stratum: "market-estimate" | "hard-ask" | "any-ask" | "last-sold" | "curve-objective";
   contributingListingCount: number;
@@ -158,6 +182,7 @@ export type RepricingListingEvaluation = Readonly<{
     | "terminal-notify-only"
     | "currency-input-incomplete-or-mismatched"
     | "hopeless-forecast-hold"
+    | "listed-on-ebay"
     | null;
   /** The round's Portfolio Plan this listing belongs to, whether the plan priced or held it. */
   portfolioPlanId?: string;
@@ -190,15 +215,34 @@ export function evaluateRepricingListing(
 
 function evaluateMatchedListing(
   listing: RepricingListingEvaluationInput,
-  snapshot: RepricingMarketInputSnapshot,
+  captured: RepricingMarketInputSnapshot,
   shadowAnchorIndex: number | undefined,
   portfolio: RepricingPortfolioAssignment | undefined,
 ): RepricingListingEvaluation {
-  const match = matchRepricingRule(listing, snapshot);
+  if (!knownGrading(listing.grading)) {
+    return { ...noReprice(listing, 0, undefined), action: "hold", skipReason: "terminal-hold" };
+  }
+  const match = matchRepricingRule(listing, captured);
   if (!match) {
     return noReprice(listing, 0, listing.rules[0]?.directive);
   }
   const { listing: compatibleListing, ruleIndex, rule, competingHardAsks } = match;
+  const snapshot = ruleEvidence(rule.directive, captured);
+  if (snapshot.keptForEbay && followsTcgplayer(rule.directive, snapshot)) {
+    return {
+      listingId: compatibleListing.listingId,
+      currentPriceAmount: compatibleListing.currentPriceAmount,
+      targetPriceAmount: null,
+      ruleIndex,
+      anchor: null,
+      exhaustedAnchors: [],
+      clamps: { floor: false, ceiling: false, maxMove: false },
+      tolerance: rule.directive.tolerance,
+      flags: [],
+      action: "hold",
+      skipReason: "listed-on-ebay",
+    };
+  }
 
   const resolved = resolveAnchor(
     rule.directive,
@@ -221,8 +265,12 @@ function evaluateMatchedListing(
   });
 }
 
+/** A kind of copy Pricing doesn't know matches no rule, not even the default one: its rules weren't written for it. */
+export const knownGrading = (grading: string | null): boolean =>
+  grading === null || grading === "raw" || grading === "graded";
+
 /**
- * The listing's first-match rule, or null when the listing's own currency
+ * The listing's first-match rule, or null when its kind of copy is unknown or its own currency
  * inputs make it a named no-reprice. Pure over the same captured inputs, so
  * the page loader reads the matched chain before the evaluation runs.
  */
@@ -235,6 +283,7 @@ export function matchRepricingRule(
   rule: RepricingRule;
   competingHardAsks: readonly RepricingMarketInputSnapshot["competingAsks"][number][];
 }> | null {
+  if (!knownGrading(listing.grading)) return null;
   const listingCurrencyCode = listing.currentPriceCurrencyCode?.trim().toUpperCase() ?? null;
   const costBasisCurrencyCode = listing.costBasisCurrencyCode?.trim().toUpperCase() ?? null;
   const ruleCurrencyCodes = listing.rules.map((rule) => rule.directive.currencyCode?.trim().toUpperCase() ?? null);
@@ -301,14 +350,16 @@ export type RepricingPortfolioReach = Readonly<{
  */
 export function reachPortfolioAnchor(
   listing: RepricingListingEvaluationInput,
-  snapshot: RepricingMarketInputSnapshot,
+  captured: RepricingMarketInputSnapshot,
 ): RepricingPortfolioReach | null {
   // Rules without a portfolio goal never pay for a second rule match.
   if (!listing.rules.some((rule) => rule.directive.anchorChain.some(isPortfolioAnchor))) return null;
-  const match = matchRepricingRule(listing, snapshot);
+  const match = matchRepricingRule(listing, captured);
   if (!match) return null;
   const { listing: compatibleListing, ruleIndex, rule, competingHardAsks } = match;
   const { anchorChain } = rule.directive;
+  const snapshot = ruleEvidence(rule.directive, captured);
+  if (snapshot.keptForEbay && followsTcgplayer(rule.directive, snapshot)) return null;
   const anchorIndex = anchorChain.findIndex(isPortfolioAnchor);
   if (anchorIndex < 0) return null;
   const earlier = resolveAnchor(
@@ -355,6 +406,60 @@ export function reachPortfolioAnchor(
           : currentPriceAmount;
       },
     },
+  };
+}
+
+/** Whether a rule reads TCGplayer's market price from the seller's own Live export, for its floor. */
+export function usesExportPrices({ guardrails }: RepricingRuleDirective): boolean {
+  return guardrails?.some((guard) => guard.kind === "tcgplayer-evidence-floor") ?? false;
+}
+
+/** A curve-objective anchor or any enabled guardrail reads the product's Demand Curve. */
+export function usesDemandCurve({ anchorChain, guardrails }: RepricingRuleDirective): boolean {
+  return (
+    anchorChain.some((anchor) => anchor.source === "curve-objective") ||
+    (guardrails?.some((guard) => guard.kind !== "shipping-threshold-snap" || usesShippingThreshold(guard)) ?? false)
+  );
+}
+
+/** A rule with a TCGplayer floor prices from the seller's own evidence, so without that it has no Demand Curve at all. */
+export function ruleEvidence(
+  directive: RepricingRuleDirective,
+  snapshot: RepricingMarketInputSnapshot,
+): RepricingMarketInputSnapshot {
+  return snapshot.sellerCurve || !usesExportPrices(directive) ? snapshot : { ...snapshot, demandCurve: null };
+}
+
+/** Whether a rule's price for this listing would follow what TCGplayer shows, which an eBay price may not. */
+function followsTcgplayer(directive: RepricingRuleDirective, snapshot: RepricingMarketInputSnapshot): boolean {
+  return usesExportPrices(directive) || (snapshot.sellerCurve === true && usesDemandCurve(directive));
+}
+
+/**
+ * What a goal counts as the cost of a sale: the channel's own terms, or what the rule's author entered instead of all
+ * of them. Those need no Commercial Terms, but still the seller's Daily Return Hurdle.
+ */
+function ruleEconomics(
+  { saleCosts }: RepricingRuleDirective,
+  { economics }: RepricingMarketInputSnapshot,
+): Extract<EconomicsForPricingGoal, { availability: "resolved" }> | null {
+  if (!economics) return null;
+  if (!saleCosts) return economics.availability === "resolved" ? economics : null;
+  if (economics.reason === "inventory-item-missing") return null;
+  const { currency, effectiveAt, dailyReturnHurdle } = economics;
+  const none = { amount: centsToMoneyAmount(0n), currency };
+  return {
+    availability: "resolved",
+    reason: null,
+    currency,
+    effectiveAt,
+    dailyReturnHurdle,
+    platformFeeRelativeBps: Math.round(saleCosts.percent * 100),
+    platformFeeFixedPerUnitAmount: { amount: centsToMoneyAmount(moneyToCents(saleCosts.amountPerCard)), currency },
+    platformFeeCapPerUnitAmount: null,
+    sellerHandlingRelativeBps: 0,
+    sellerHandlingFixedPerUnitAmount: none,
+    sellerHandlingCapPerUnitAmount: null,
   };
 }
 
@@ -611,7 +716,7 @@ function resolveAnchor(
           exhaustedAnchors.push({ source: candidate.source, state });
           break;
         }
-        const economics = snapshot.economics?.availability === "resolved" ? snapshot.economics : null;
+        const economics = ruleEconomics(directive, snapshot);
         const planned = portfolio?.anchorIndex === anchorIndex ? portfolio.result : null;
         const decision =
           planned === null
@@ -654,6 +759,21 @@ function resolveAnchor(
   }
 
   return { anchor: null, exhaustedAnchors };
+}
+
+/** TCGplayer's prices are in US dollars. Without a market price of the day before the capture there is no floor. */
+function tcgplayerFloorEvidence(
+  { exportPrices, floorEvidence, capturedAt }: RepricingMarketInputSnapshot,
+  currencyCode: string,
+): TcgplayerFloorEvidence | null {
+  if (!exportPrices || exportPrices.marketAmount === null) return null;
+  const state = evidenceState({ currencyCode: "USD", freshUntil: exportPrices.freshUntil }, currencyCode, capturedAt);
+  if (state !== "present" || Date.parse(exportPrices.exportedAt) > Date.parse(capturedAt)) return null;
+  return {
+    marketCents: Number(moneyToCents(exportPrices.marketAmount)),
+    lowestSaleAmount: floorEvidence?.lowestSaleAmount ?? null,
+    secondAskAmount: floorEvidence?.secondAskAmount ?? null,
+  };
 }
 
 /** Currency before freshness, ISO codes compared case-insensitively; missing or unparseable freshness is stale. */
@@ -770,7 +890,12 @@ function evaluateTarget(
     ),
   );
   const ceiling = resolveCeiling(anchorCents, directive);
-  const clamps: { floor: boolean; ceiling: boolean; maxMove: boolean; evidenceFloor?: boolean } = {
+  const clamps: {
+    floor: boolean;
+    ceiling: boolean;
+    maxMove: boolean;
+    evidenceFloor?: boolean;
+  } = {
     floor: false,
     ceiling: false,
     maxMove: false,
@@ -795,7 +920,7 @@ function evaluateTarget(
     return hold(postMaxMove.reason);
   }
   target = postMaxMove.targetCents;
-  // The Market-Evidence Floor is the only registered clamp kind.
+  // Only the two evidence floors clamp, and both in these two slots.
   if (preOffset.clamped || postMaxMove.clamped) {
     clamps.evidenceFloor = true;
   }
@@ -935,11 +1060,12 @@ function captureGuardrailEvidence(
       })),
     hardAskOutlierPriceRatio: snapshot.hardAskOutlierPriceRatio,
     curve,
+    ...(usesExportPrices(directive) ? { tcgplayerFloor: tcgplayerFloorEvidence(snapshot, currencyCode) } : {}),
     ...(directive.guardrails?.some(usesShippingThreshold)
       ? {
           shipping: {
             baskets: snapshot.shippingBaskets ?? null,
-            economics: snapshot.economics?.availability === "resolved" ? snapshot.economics : null,
+            economics: ruleEconomics(directive, snapshot),
             economicsRevision: snapshot.economicsRevision ?? null,
             curveVersion: snapshot.demandCurve?.version ?? null,
             curve: curveState === "present" ? toGoalCurveViews(snapshot.demandCurve!.points) : null,

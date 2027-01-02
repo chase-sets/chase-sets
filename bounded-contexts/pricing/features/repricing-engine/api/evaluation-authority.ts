@@ -40,7 +40,7 @@ import {
   readCompetitorCapture,
   type EvaluationBinding,
 } from "../domain/evaluation-authority";
-import { planRepricingRound } from "../domain/round";
+import { planRepricingRound, readsExportPrices } from "../domain/round";
 import { assertExactEvaluationEvidence } from "../domain/evaluation-evidence";
 import { repricingEnginePolicy } from "../domain/policy";
 import { reserveDailyChangesInTransaction, refundDailyChanges } from "../read-model/daily-change-budget";
@@ -268,6 +268,10 @@ export function createPricingEvaluationAuthority(
       const assignment = assignedPolicy(installed.policies, binding.listingId, category.categoryIds);
       if (!assignment?.state.policyId || !assignment.state.updatedAt || !assignment.state.maxChangesPerDay)
         throw new Error("Listing has no active installed Pricing assignment.");
+      // This capture holds every input it prices from. It can't hold the seller's Live export, which Channels owns, and
+      // without it a price below the floor that export gives could be authorized.
+      if (readsExportPrices(assignment.state.rules))
+        throw new Error("A policy bounded by the seller's TCGplayer export cannot authorize an exact decision.");
       const freezeKey = ownerPredicateKey("repricing-product-freeze", binding.catalogItemId, binding.productId);
       const decisionKey = ownerPredicateKey("repricing-decision", binding.requestId);
       const budgetKey = ownerPredicateKey(

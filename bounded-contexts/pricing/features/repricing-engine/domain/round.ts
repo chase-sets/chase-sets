@@ -4,8 +4,12 @@ import type { PortfolioListing } from "../../repricing-policies/domain/portfolio
 import { usesShippingThreshold } from "../../repricing-policies/domain/guardrails/shipping-threshold-snap";
 import {
   evaluateRepricingListing,
+  knownGrading,
   matchRepricingRule,
   reachPortfolioAnchor,
+  ruleEvidence,
+  usesDemandCurve,
+  usesExportPrices,
   type RepricingListingEvaluation,
   type RepricingListingEvaluationInput,
   type RepricingMarketInputSnapshot,
@@ -15,6 +19,11 @@ import {
 import type { RepricingEvaluationSkipReason, RepricingPolicyListingTrace, ShadowGoalTrace } from "./fact";
 import type { RepricingEnginePolicyValue } from "./policy";
 import type { RepricingRoundInputs, RepricingRoundListing } from "../read-model/queries";
+
+/** Whether a seller's rules read TCGplayer's market price from that seller's own Live export. */
+export function readsExportPrices(rules: readonly RepricingRule[]): boolean {
+  return rules.some(({ directive }) => usesExportPrices(directive));
+}
 
 export function planRepricingRound(
   round: RepricingRoundInputs,
@@ -154,7 +163,7 @@ export function evaluateShadowGoals(
     return [
       {
         ...identity,
-        curveVersion: snapshot.demandCurve?.version ?? null,
+        curveVersion: ruleEvidence(match.rule.directive, snapshot).demandCurve?.version ?? null,
         targetPriceAmount,
         action,
         skipReason,
@@ -166,14 +175,68 @@ export function evaluateShadowGoals(
   });
 }
 
-/** A curve-objective anchor or any enabled guardrail reads the product's Demand Curve. */
+/** Where the Demand Curve of the rule that matched a listing (`ruleIndex`) comes from, if that rule reads one. */
+export function demandCurveSource(
+  round: Pick<RepricingRoundInputs, "sellerMarketCurves" | "demandCurve">,
+  { listingId, grading, rules }: Pick<RepricingRoundListing, "listingId" | "grading" | "rules">,
+  ruleIndex: number,
+): RepricingPolicyListingTrace["marketSource"] {
+  const matched = knownGrading(grading) ? rules.slice(ruleIndex, ruleIndex + 1) : [];
+  if (!readsDemandCurve(matched)) return undefined;
+  if (round.sellerMarketCurves?.has(listingId)) return "seller-tcgplayer";
+  // A rule with a TCGplayer floor reads no curve but the seller's own.
+  return round.demandCurve && !readsExportPrices(matched) ? "chase-sets-baseline" : undefined;
+}
+
 export function readsDemandCurve(rules: readonly RepricingRule[]): boolean {
-  return rules.some(
-    (rule) =>
-      rule.directive.anchorChain.some((anchor) => anchor.source === "curve-objective") ||
-      rule.directive.guardrails?.some(
-        (guard) => guard.kind !== "shipping-threshold-snap" || usesShippingThreshold(guard),
-      ),
+  return rules.some(({ directive }) => usesDemandCurve(directive));
+}
+
+/** One listing in a preview. `unlimitedTargetAmount` is there when the movement limit holds its price back. */
+export type RepricingPreview = Readonly<{
+  evaluation: RepricingListingEvaluation;
+  draft: boolean;
+  unlimitedTargetAmount?: string;
+}>;
+
+/**
+ * A round for a preview, which prices drafts too. They are planned on their own, so that a Portfolio Plan gives the
+ * listings on sale the prices a live round would give them.
+ */
+export function planRepricingPreview(
+  round: RepricingRoundInputs,
+  capturedAt: string,
+  policy: RepricingEnginePolicyValue,
+): readonly RepricingPreview[] {
+  return [false, true].flatMap((draft) => {
+    const listings = round.listings.filter(({ listingStatus }) => (listingStatus === "draft") === draft);
+    const evaluations = planRepricingRound({ ...round, listings }, capturedAt, policy);
+    const unlimited = planUnlimitedTargets({ ...round, listings }, evaluations, capturedAt, policy);
+    return evaluations.map((evaluation) => {
+      const unlimitedTargetAmount = unlimited.get(evaluation.listingId);
+      return { evaluation, draft, ...(unlimitedTargetAmount === undefined ? {} : { unlimitedTargetAmount }) };
+    });
+  });
+}
+
+/** The target each price held back by its movement limit would have without that limit: the same round again. */
+function planUnlimitedTargets(
+  round: RepricingRoundInputs,
+  evaluations: readonly RepricingListingEvaluation[],
+  capturedAt: string,
+  policy: RepricingEnginePolicyValue,
+): ReadonlyMap<string, string> {
+  const limited = new Set(evaluations.filter(({ clamps }) => clamps.maxMove).map(({ listingId }) => listingId));
+  if (limited.size === 0) return new Map();
+  const unlimited = round.listings.map((listing) => ({
+    ...listing,
+    rules: listing.rules.map((rule) => ({ ...rule, directive: { ...rule.directive, maxMovePercent: null } })),
+  }));
+  return new Map(
+    planRepricingRound({ ...round, listings: unlimited }, capturedAt, policy).flatMap(
+      ({ listingId, targetPriceAmount }) =>
+        limited.has(listingId) && targetPriceAmount !== null ? [[listingId, targetPriceAmount] as const] : [],
+    ),
   );
 }
 
@@ -217,9 +280,13 @@ function listingSnapshot(
     recentSales: round.recentSales,
     competingAsks: round.competingAsks,
     demandCurve: round.sellerMarketCurves?.get(listing.listingId) ?? round.demandCurve,
+    ...(round.sellerMarketCurves?.has(listing.listingId) ? { sellerCurve: true } : {}),
+    ...(round.floorEvidence ? { floorEvidence: round.floorEvidence.get(listing.listingId) ?? null } : {}),
     economics: listing.economics,
     economicsRevision: listing.economicsRevision,
     shippingBaskets: listing.shippingBaskets,
+    ...(round.exportPrices ? { exportPrices: round.exportPrices.get(listing.listingId) ?? null } : {}),
+    ...(round.keptForEbay?.has(listing.listingId) ? { keptForEbay: true } : {}),
   };
 }
 

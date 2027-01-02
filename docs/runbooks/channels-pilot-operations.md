@@ -151,6 +151,36 @@ through `apply-recommendations`; the action redirects to
 the open list. There is no separate "activate policy" toggle distinct from
 applying recommendations on this route.
 
+### Repricing From A Seller's TCGplayer Sales
+
+A policy can price each card from the seller's own TCGplayer evidence (the preset "Price from TCGplayer sales"). The
+seller says what a sale costs, and TCGplayer's market price in their newest Live export bounds the result for 24
+hours. Without enough recent sales the card keeps its price, and the policy's page says why.
+
+**Before the first such policy.** Every API server and worker of the environment must run a release that knows it,
+the native repricing and preview lanes included. An older worker doesn't know the floor and fails the whole round of a
+card, for every seller who prices that card. It would also price with Chase Sets' fees in place of the entered cost. Check the running images, then preview the policy: a
+preview that completes shows that its lane knows them.
+
+**Before a rollback** to a release without it, in this order:
+
+1. In a read-only session on Pricing's database, list the policies that use the floor or the cost of a sale:
+
+   ```sql
+   SELECT policy_id, seller_account_id, status
+   FROM pricing_repricing_policies
+   WHERE rules::text ~ '"(tcgplayer-evidence-floor|saleCosts)"' AND status = 'active';
+   ```
+
+2. Have their sellers pause them, or stop repricing for the account. Listings keep their prices.
+3. Wait until no preview is open: no row of `pricing_repricing_dry_run_jobs` is `queued` or `running`. Rounds need no
+   wait, because a round reads only active policies.
+4. Roll back. Leave the policies paused until every server and worker runs the newer release again.
+
+**Cards that are on eBay too** keep their price under such a policy, with the reason "this card is also on eBay".
+eBay's API licence asks for its written consent before prices there follow another site's. Don't change
+`EBAY_PRICES_MAY_FOLLOW_OTHER_SITES` without that consent on record.
+
 ### Inbound-Dark Clamp
 
 The manual sync section on `/account/channels/<connectionId>` shows whether

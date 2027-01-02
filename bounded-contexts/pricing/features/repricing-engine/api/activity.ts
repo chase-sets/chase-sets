@@ -17,6 +17,7 @@ const skipFilterSql = {
   "repause-cooldown": "outcome.trace->>'skipReason' = 'repause-cooldown'",
   "command-error": "outcome.trace->>'skipReason' = 'command-error'",
   "hopeless-forecast-hold": "outcome.trace->>'skipReason' = 'hopeless-forecast-hold'",
+  "listed-on-ebay": "outcome.trace->>'skipReason' = 'listed-on-ebay'",
 } satisfies Record<RepricingEvaluationSkipReason, string>;
 
 export const activityFilterSql = {

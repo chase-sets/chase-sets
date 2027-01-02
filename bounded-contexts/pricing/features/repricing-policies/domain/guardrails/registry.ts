@@ -1,9 +1,11 @@
+import type { TcgplayerFloorEvidence } from "./tcgplayer-evidence-floor";
 import type { ShippingEvidence, ShippingThresholdSettings, ShippingThresholdTrace } from "./shipping-threshold-snap";
 
 export type RepricingGuardrail =
   | (Readonly<{ kind: "shipping-threshold-snap" }> & ShippingThresholdSettings)
   | Readonly<{ kind: "market-evidence-floor"; percentOfEstimate: number }>
-  | Readonly<{ kind: "hopeless-forecast-hold" }>;
+  | Readonly<{ kind: "hopeless-forecast-hold" }>
+  | Readonly<{ kind: "tcgplayer-evidence-floor"; percentOfMarket: number; centsLess: number }>;
 
 type UnavailableEvidence = Readonly<{
   state: "stale" | "absent" | "currency-incomplete" | "currency-mismatch";
@@ -35,6 +37,8 @@ export type GuardrailContext = Readonly<{
   }>[];
   hardAskOutlierPriceRatio: number;
   curve: GuardrailCurveSummary;
+  /** Only for rules with a TCGplayer evidence floor, and only while the seller's export has a fresh market price. */
+  tcgplayerFloor?: TcgplayerFloorEvidence | null;
 }>;
 
 export type GuardrailOutcome =

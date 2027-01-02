@@ -25,6 +25,7 @@ const skipReasons = {
   "repause-cooldown": true,
   "command-error": true,
   "hopeless-forecast-hold": true,
+  "listed-on-ebay": true,
 } as const satisfies Record<RepricingEvaluationSkipReason, true>;
 
 const outcomes = {

@@ -8,8 +8,21 @@ import {
   repricingPresetOrder,
 } from "../domain/authoring-intent";
 
+/** What only the preset for TCGplayer sales says: the parity app's own settings. */
+const tcgplayerSales = {
+  anchorChain: [
+    { source: "curve-objective", goalId: "profit-per-day", goalVersion: 1, parameters: {} },
+    { source: "curve-objective", goalId: "fixed-percentile", goalVersion: 1, parameters: { percentile: 65 } },
+  ],
+  guardrails: [
+    { kind: "hopeless-forecast-hold" },
+    { kind: "tcgplayer-evidence-floor", percentOfMarket: 94.117647, centsLess: 10 },
+  ],
+  saleCosts: { percent: 15, amountPerCard: "0.00" },
+};
+
 describe("preset round trips", () => {
-  it("pins all four semantic preset body bytes, normalized bytes and dry-run hashes", () => {
+  it("pins all semantic preset body bytes, normalized bytes and dry-run hashes", () => {
     const fingerprints = repricingPresetOrder.map((preset) => {
       const body = compilePresetBody({
         preset,
@@ -24,7 +37,8 @@ describe("preset round trips", () => {
       const { authoringIntent: validatedIntent, ...validatedBody } = validated;
       expect(authoringIntent).toBeDefined();
       expect(validatedIntent).toEqual(authoringIntent);
-      for (const rule of validated.rules) expect(rule.directive).not.toHaveProperty("guardrails");
+      if (preset !== "tcgplayer-sales")
+        for (const rule of validated.rules) expect(rule.directive).not.toHaveProperty("guardrails");
       expect(recognizeAuthoringIntent(body)?.source).toMatchObject({ kind: "preset", preset });
       return {
         preset,
@@ -40,6 +54,12 @@ describe("preset round trips", () => {
           "hash": "bdcdf399f36e44aa382f9be01bac9c23f1175833e8b86998453b44321c024e51",
           "normalized": "14804056c038289412cae67155ea33f1d5a894a81e3205419ad00f8f8ab2cb3c",
           "preset": "track-market",
+        },
+        {
+          "bytes": "528079360466550a647b1c447b049b042671d43d394a90456cf6cc3f60288c13",
+          "hash": "c53e4fcd2aca6f87b1bc30abccf2f05d233c7d268012878eacb721a7f862cc5d",
+          "normalized": "171c600b834d524e994061fe99f3266e9acc2011b4caa356a6c8323f5ac0abad",
+          "preset": "tcgplayer-sales",
         },
         {
           "bytes": "e41308a09715d1fc86367a42deff896ad23402abfd4f7f81840064ccb0bd6b16",
@@ -86,6 +106,13 @@ describe("preset round trips", () => {
         tolerance: 2,
         maxMove: 20,
       },
+      "tcgplayer-sales": {
+        sources: ["curve-objective", "curve-objective"],
+        offset: 0,
+        tolerance: 2,
+        maxMove: 20,
+        own: tcgplayerSales,
+      },
       "beat-lowest": { sources: ["lowest-competing-ask", "market-estimate"], offset: -2, tolerance: 1, maxMove: 20 },
       premium: { sources: ["comp-percentile", "market-estimate"], offset: 5, tolerance: 3, maxMove: 15 },
       "slow-stock": {
@@ -107,6 +134,7 @@ describe("preset round trips", () => {
       rounding: { mode: "none" },
       maxMovePercent: expected.maxMove,
       terminal: { kind: "hold" },
+      ...("own" in expected ? expected.own : {}),
     });
     if (preset === "slow-stock") {
       expect(body.rules).toHaveLength(2);
@@ -123,6 +151,46 @@ describe("preset round trips", () => {
     } else expect(body.rules).toEqual([{ conditions: [], directive: body.rules[0]!.directive }]);
     // Once a seller edits what the preset compiled, the rules are theirs and no longer the preset.
     expect(recognizeAuthoringIntent({ ...body, maxChangesPerDay: 17 })).toBeNull();
+  });
+  it("counts the seller's own cost of a sale, and opens with it again", () => {
+    const controls = {
+      preset: "tcgplayer-sales" as const,
+      name: "Sales",
+      currencyCode: "USD",
+      floor: { mode: "absolute" as const, amount: "0.25" },
+      knob: 12,
+      scope: { kind: "all-listings" as const },
+    };
+    const body = validateRepricingDryRunBody(compilePresetBody({ ...controls, costPerCard: "0.30" }), "acc_synthetic");
+    expect(body.rules[0]!.directive.saleCosts).toEqual({ percent: 12, amountPerCard: "0.30" });
+    expect(recognizeAuthoringIntent(body)?.source).toMatchObject({ knob: 12, costPerCard: "0.30" });
+    // Without an amount it names none, and another amount is no longer what the rules say.
+    const plain = compilePresetBody(controls);
+    expect(plain.rules[0]!.directive.saleCosts).toEqual({ percent: 12, amountPerCard: "0.00" });
+    expect(plain.authoringIntent.source).not.toHaveProperty("costPerCard");
+    for (const costPerCard of ["0.31", "5.01", "much"]) {
+      const source = { ...body.authoringIntent!.source, costPerCard } as typeof plain.authoringIntent.source;
+      expect(recognizeAuthoringIntent({ ...body, authoringIntent: { ...body.authoringIntent!, source } })).toBeNull();
+    }
+    // No other preset takes an amount.
+    const other = compilePresetBody({ ...controls, preset: "track-market", costPerCard: "0.30" });
+    expect(other.rules[0]!.directive).not.toHaveProperty("saleCosts");
+    expect(other.authoringIntent.source).not.toHaveProperty("costPerCard");
+  });
+  it.each([
+    ["a share above half the price", { percent: 51, amountPerCard: "0.00" }],
+    ["an amount that isn't money", { percent: 15, amountPerCard: "-0.10" }],
+  ])("refuses %s as the cost of a sale", (_case, saleCosts) => {
+    const body = compilePresetBody({
+      preset: "tcgplayer-sales",
+      name: "Sales",
+      currencyCode: "USD",
+      floor: { mode: "absolute", amount: "0.25" },
+      knob: 15,
+      scope: { kind: "all-listings" },
+    });
+    const rules = [{ conditions: [], directive: { ...body.rules[0]!.directive, saleCosts } }];
+    expect(() => validateRepricingDryRunBody({ ...body, rules }, "acc_synthetic")).toThrow(/Sale cost/);
   });
   it("preserves currency, explicit floors, and the selected scope without supplying amounts", () => {
     const body = compilePresetBody({

@@ -13,6 +13,7 @@ import {
   type RepricingRoundListing,
 } from "../read-model/queries";
 import type { SellerMarketCurvePolicies } from "../read-model/seller-market-curve";
+import type { SellerExportPriceReaders } from "../read-model/seller-export-prices";
 import type { OwnMarketNamesReader } from "../read-model/seller-market-names";
 
 /** Stock a seller has not listed yet, under the listing id it would be created with. */
@@ -68,6 +69,7 @@ export function createOpeningPriceServices(
     resolvePolicy: () => Promise<RepricingEnginePolicyValue>;
     resolveSellerMarketPolicies: () => Promise<SellerMarketCurvePolicies>;
     sellerMarketNames?: OwnMarketNamesReader | undefined;
+    sellerExportPrices?: SellerExportPriceReaders | undefined;
   }>,
 ): OpeningPriceServices {
   return {
@@ -127,6 +129,7 @@ export function createOpeningPriceServices(
         sellerMarketPolicies,
         economics: { resolve: deps.economics.resolveFromRecordedTerms },
         ...(deps.sellerMarketNames ? { sellerMarketNames: deps.sellerMarketNames } : {}),
+        ...(deps.sellerExportPrices ? { sellerExportPrices: deps.sellerExportPrices } : {}),
       }).catch((error: unknown) => {
         const cause = error instanceof RepricingEconomicsResolveError ? error.cause : null;
         if (cause instanceof TermsNotRecordedError) return { waitsFor: cause.reason };

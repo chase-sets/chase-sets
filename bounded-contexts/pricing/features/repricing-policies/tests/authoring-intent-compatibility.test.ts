@@ -13,6 +13,12 @@ describe("authoring intent compatibility", () => {
   it("offers each preset's knob, the slow-stock age, and starts from the account's one currency and its cost basis", () => {
     expect(repricingPresetControls()).toEqual([
       { preset: "track-market", knob: { min: -25, max: 25, defaultValue: 0 }, ageDays: null },
+      {
+        preset: "tcgplayer-sales",
+        knob: { min: 0, max: 30, defaultValue: 15 },
+        ageDays: null,
+        costPerCard: { defaultAmount: "0.00", maxAmount: "5.00" },
+      },
       { preset: "beat-lowest", knob: { min: 0, max: 15, defaultValue: 2 }, ageDays: null },
       { preset: "premium", knob: { min: 0, max: 30, defaultValue: 5 }, ageDays: null },
       {

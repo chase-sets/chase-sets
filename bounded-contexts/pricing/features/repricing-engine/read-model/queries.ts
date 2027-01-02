@@ -14,13 +14,14 @@ import {
   type ShippingBaskets,
 } from "../../repricing-policies/domain/guardrails/shipping-threshold-snap";
 import { candidateAssignmentSql } from "../../repricing-policies/read-model/schema";
-import type { RepricingListingEconomics } from "../domain/evaluate";
+import type { RepricingExportPrices, RepricingFloorEvidence, RepricingListingEconomics } from "../domain/evaluate";
 import type { RepricingRecentSale } from "../domain/last-sold";
 import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE, type RepricingEnginePolicyValue } from "../domain/policy";
-import { readsDemandCurve, requiresGoalEconomics } from "../domain/round";
+import { readsDemandCurve, readsExportPrices, requiresGoalEconomics } from "../domain/round";
 import { readShippingEvidencePage } from "../../market-trades/read-model/shipping-evidence";
 import { readSellerMarketEvidence } from "../../price-signals/read-model/seller-market-evidence-queries";
 import { buildSellerMarketCurve, type SellerMarketCurvePolicies, type SellerMarketSource } from "./seller-market-curve";
+import { readListingsKeptForEbay, readSellerExportPrices, type SellerExportPriceReaders } from "./seller-export-prices";
 import { readSellerMarketNames, type OwnMarketNamesReader } from "./seller-market-names";
 
 /** A curve read that throws fails the round; an absent curve never does. */
@@ -54,6 +55,8 @@ export type RepricingRoundCapture = Readonly<{
   sellerMarketPolicies?: SellerMarketCurvePolicies;
   /** The seller's own names for a product no shared sale names; without it such a product has no private curve. */
   sellerMarketNames?: OwnMarketNamesReader;
+  /** TCGplayer's market prices in the seller's own Live export; without them there is no TCGplayer floor. */
+  sellerExportPrices?: SellerExportPriceReaders;
 }>;
 
 export type RepricingRoundListing = Readonly<{
@@ -66,7 +69,8 @@ export type RepricingRoundListing = Readonly<{
   priceCurrencyCode: string | null;
   quantityCap: number;
   listingVersion: number;
-  listingStatus: "active" | "paused";
+  /** A draft is only ever read for a dry run's candidate policy. */
+  listingStatus: "active" | "paused" | "draft";
   pauseReason: string | null;
   categoryIds: readonly string[];
   grading: "graded" | "raw" | null;
@@ -105,6 +109,12 @@ export type RepricingRoundInputs = Readonly<{
   }>;
   sellerMarketCurves?: ReadonlyMap<string, DemandCurveWithPoints>;
   sellerMarketSources?: ReadonlyMap<string, SellerMarketSource>;
+  /** By listing with a curve of the seller's own. */
+  floorEvidence?: ReadonlyMap<string, RepricingFloorEvidence>;
+  /** By listing; read only when a listing's rules use them. */
+  exportPrices?: ReadonlyMap<string, RepricingExportPrices>;
+  /** Listings on eBay whose rules may follow TCGplayer: their price may not follow another site's. */
+  keptForEbay?: ReadonlySet<string>;
 }>;
 
 type ListingRow = Readonly<{
@@ -117,7 +127,7 @@ type ListingRow = Readonly<{
   price_currency_code: string | null;
   quantity_cap: number;
   last_stream_version: number;
-  status: "active" | "paused";
+  status: "active" | "paused" | "draft";
   pause_reason: string | null;
   grading: "graded" | "raw" | null;
   created_at: string | null;
@@ -159,6 +169,8 @@ const productKeysCte = `products AS (
 )`;
 const eligibleListingSql = `(listing.status = 'active'
   OR (listing.status = 'paused' AND listing.pause_reason = 'policy-input-missing'))`;
+/** A dry run also prices drafts, so a seller sees what a policy would do before anything is on sale. */
+const candidateListingSql = `(listing.status = 'draft' OR ${eligibleListingSql})`;
 
 type ProductRow = { catalog_catalog_item_id: string; product_id: string };
 
@@ -253,9 +265,8 @@ export async function loadRepricingRoundInputsPage(
        LEFT JOIN pricing_repricing_policy_assignments AS assignment
          ON candidate.seller_account_id IS NULL AND assignment.listing_id = listing.listing_id
        LEFT JOIN pricing_repricing_policies AS policy ON policy.policy_id = assignment.policy_id
-       WHERE ${eligibleListingSql}
-         AND ((candidate.seller_account_id IS NULL AND policy.status = 'active')
-           OR (${candidateAssignmentSql}))
+       WHERE ((candidate.seller_account_id IS NULL AND policy.status = 'active' AND ${eligibleListingSql})
+         OR (${candidateListingSql} AND (${candidateAssignmentSql})))
        ORDER BY policy_id, listing.listing_id`,
             [...keys, input.candidate ? JSON.stringify(input.candidate) : null],
           ),
@@ -459,8 +470,23 @@ export async function loadRepricingRoundInputsPage(
       )!;
       round.sellerMarketCurves ??= new Map();
       round.sellerMarketSources ??= new Map();
+      round.floorEvidence ??= new Map();
       round.sellerMarketCurves.set(privateCurve.row.listing_id, privateCurve.built.curve);
       round.sellerMarketSources.set(privateCurve.row.listing_id, privateCurve.built.source);
+      round.floorEvidence.set(privateCurve.row.listing_id, privateCurve.built.floorEvidence);
+    }
+  }
+  if (input.sellerExportPrices) {
+    const priced = [...rounds.values()].flatMap(({ listings }) =>
+      listings.filter((listing) => readsExportPrices(listing.rules)),
+    );
+    const following = [...rounds.values()].flatMap(({ listings, sellerMarketCurves }) =>
+      listings.filter((listing) => readsExportPrices(listing.rules) || sellerMarketCurves?.has(listing.listingId)),
+    );
+    if (following.length > 0) {
+      const prices = await readSellerExportPrices(input.sellerExportPrices, priced, input.capturedAt);
+      const keptForEbay = await readListingsKeptForEbay(input.sellerExportPrices, following);
+      for (const round of rounds.values()) Object.assign(round, { exportPrices: prices, keptForEbay });
     }
   }
   if (input.ownAuthority) {
@@ -491,6 +517,9 @@ type PageRound = {
   marketSources?: NonNullable<RepricingRoundInputs["marketSources"]>;
   sellerMarketCurves?: Map<string, DemandCurveWithPoints>;
   sellerMarketSources?: Map<string, SellerMarketSource>;
+  floorEvidence?: Map<string, RepricingFloorEvidence>;
+  exportPrices?: ReadonlyMap<string, RepricingExportPrices>;
+  keptForEbay?: ReadonlySet<string>;
 };
 
 /**
@@ -690,7 +719,7 @@ export async function listCandidateRepricingProducts(
      FROM pricing_market_listing_inputs AS listing
      CROSS JOIN candidate
      LEFT JOIN pricing_catalog_item_inputs AS catalog_item ON catalog_item.catalog_item_id = listing.catalog_catalog_item_id
-     WHERE ${eligibleListingSql} AND (${candidateAssignmentSql})
+     WHERE ${candidateListingSql} AND (${candidateAssignmentSql})
        AND ($1::text IS NULL OR (listing.catalog_catalog_item_id, listing.product_id) > ($1::text, $2::text))
      ORDER BY listing.catalog_catalog_item_id, listing.product_id LIMIT 500`,
     [after?.catalogItemId ?? null, after?.productId ?? null, JSON.stringify(candidate)],

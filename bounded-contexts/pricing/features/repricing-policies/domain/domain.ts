@@ -14,6 +14,7 @@ import { createGuardrailRegistry, type RepricingGuardrail } from "./guardrails/r
 import { marketEvidenceFloor } from "./guardrails/market-evidence-floor";
 import { hopelessForecastHold } from "./guardrails/hopeless-forecast-hold";
 import { shippingThresholdSnap } from "./guardrails/shipping-threshold-snap";
+import { tcgplayerEvidenceFloor } from "./guardrails/tcgplayer-evidence-floor";
 import {
   REPRICING_POLICY_ANCHOR_CHAIN_CAP,
   REPRICING_POLICY_COMP_PERCENTILE_MAX,
@@ -23,6 +24,7 @@ import {
   REPRICING_POLICY_MIN_CHANGES_PER_DAY,
   REPRICING_POLICY_PERCENT_MAGNITUDE_CAP,
   REPRICING_POLICY_RULE_CAP,
+  REPRICING_POLICY_SALE_COST_PERCENT_CAP,
 } from "./policy-bounds";
 
 export class RepricingPolicyValidationError extends Error {}
@@ -39,7 +41,12 @@ const pricingGoals = createPricingGoalRegistry([
 export const pricingGoalDefinitions = () => pricingGoals.definitions();
 /** Null when the authored goal version is no longer registered (retired). */
 export const resolvePricingGoal = (goalId: string, goalVersion: number) => pricingGoals.resolve(goalId, goalVersion);
-const guardrailKinds = createGuardrailRegistry([marketEvidenceFloor, hopelessForecastHold, shippingThresholdSnap]);
+const guardrailKinds = createGuardrailRegistry([
+  marketEvidenceFloor,
+  hopelessForecastHold,
+  shippingThresholdSnap,
+  tcgplayerEvidenceFloor,
+]);
 export const resolveRepricingGuardrail = (kind: string) => guardrailKinds.resolve(kind);
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -192,11 +199,16 @@ export type RepricingRuleCondition =
   | Readonly<{ type: "competing-listing-count-at-least"; count: number }>
   | Readonly<{ type: "schedule-window"; daysOfWeek: readonly number[]; startTime: string; endTime: string }>;
 
+/** For a price meant for another marketplace: its fee, and what the seller adds per card. */
+export type RepricingSaleCosts = Readonly<{ percent: number; amountPerCard: string }>;
+
 export type RepricingRuleDirective = Readonly<{
   /** Governs every absolute amount in this directive; historical missing values fail closed during evaluation. */
   currencyCode?: string | null;
   anchorChain: readonly RepricingAnchor[];
   guardrails?: readonly RepricingGuardrail[];
+  /** What a goal counts as the cost of a sale, in place of every fee and handling cost Pricing knows. */
+  saleCosts?: RepricingSaleCosts;
   offset: RepricingOffset;
   floor: RepricingFloor;
   ceiling: RepricingCeiling | null;
@@ -311,6 +323,16 @@ function normalizeFloor(floor: RepricingFloor): RepricingFloor {
       "Cost-basis floor absolute fallback amount",
     ),
   };
+}
+
+function normalizeSaleCosts({ percent, amountPerCard }: RepricingSaleCosts): RepricingSaleCosts {
+  assert(
+    Number.isFinite(percent) && percent >= 0 && percent <= REPRICING_POLICY_SALE_COST_PERCENT_CAP,
+    `Sale cost percent must be between 0 and ${REPRICING_POLICY_SALE_COST_PERCENT_CAP}.`,
+  );
+  const cents = typeof amountPerCard === "string" ? tryMoneyToCents(amountPerCard.trim()) : null;
+  assert(cents !== null, "Sale cost per card must be a valid non-negative decimal amount.");
+  return { percent, amountPerCard: amountPerCard.trim() };
 }
 
 function normalizeCeiling(ceiling: RepricingCeiling | null): RepricingCeiling | null {
@@ -449,6 +471,7 @@ function normalizeDirective(directive: RepricingRuleDirective): RepricingRuleDir
     currencyCode: normalizeCurrencyCode(directive.currencyCode),
     anchorChain,
     ...(guardrails === undefined ? {} : { guardrails }),
+    ...(directive.saleCosts === undefined ? {} : { saleCosts: normalizeSaleCosts(directive.saleCosts) }),
     offset: normalizeOffset(directive.offset),
     floor,
     ceiling,

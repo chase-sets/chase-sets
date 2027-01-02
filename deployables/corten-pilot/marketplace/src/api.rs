@@ -8743,7 +8743,7 @@ pub struct Configured {
     pub after: Option<Receipt>,
 }
 
-/// A dry run's counts (`RepricingDryRunSummary`).
+/// A dry run's counts (`RepricingDryRunSummary`): of listings on sale, with those of drafts apart.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RepricingDryRunSummary {
@@ -8753,6 +8753,19 @@ pub struct RepricingDryRunSummary {
     pub delta_buckets: BTreeMap<String, u64>,
     pub within_tolerance: u64,
     pub listings_evaluated: u64,
+    /// None when the run priced no draft.
+    pub drafts: Option<Box<RepricingDryRunSummary>>,
+}
+
+impl RepricingDryRunSummary {
+    /// One count over every listing the run priced, drafts included.
+    pub fn total(&self, count: impl Fn(&Self) -> Option<u64>) -> u64 {
+        count(self).unwrap_or_default() + self.drafts.as_deref().and_then(&count).unwrap_or_default()
+    }
+
+    pub fn listings(&self) -> u64 {
+        self.total(|counts| Some(counts.listings_evaluated))
+    }
 }
 
 /// A dry run (`RepricingDryRun`): the body it evaluated, as the API keeps it.
@@ -8832,6 +8845,11 @@ pub struct RepricingTrace {
     #[serde(default)]
     pub clamps: RepricingClamps,
     pub target_price_amount: Option<String>,
+    /// In a preview: what a price held back by the largest change would be without that limit.
+    pub unlimited_target_amount: Option<String>,
+    /// In a preview: the listing is still a draft.
+    #[serde(default)]
+    pub draft: bool,
     pub current_price_amount: String,
 }
 
@@ -8880,6 +8898,16 @@ pub struct PresetControls {
     pub preset: String,
     pub knob: PresetRange,
     pub age_days: Option<PresetRange>,
+    /// An amount each card costs to sell, beside the knob's percentage.
+    pub cost_per_card: Option<PresetCost>,
+}
+
+/// Where an amount per card starts and how far it goes.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PresetCost {
+    pub default_amount: String,
+    pub max_amount: String,
 }
 
 /// How far a control goes and where it starts.
@@ -9064,11 +9092,32 @@ pub struct RepricingDirective {
     pub anchor_chain: Vec<RepricingAnchor>,
     pub offset: RepricingOffset,
     pub floor: RepricingFloor,
+    #[serde(default)]
+    pub guardrails: Vec<RepricingGuardrail>,
+    /// What a goal counts as the cost of a sale, in place of Chase Sets' own fees.
+    pub sale_costs: Option<RepricingSaleCosts>,
     pub ceiling: Option<RepricingCeiling>,
     pub tolerance: RepricingTolerance,
     pub rounding: RepricingRounding,
     pub max_move_percent: Option<f64>,
     pub terminal: RepricingTerminal,
+}
+
+/// Another limit a rule keeps (`RepricingGuardrail`), by its kind, with what the TCGplayer floor is made of.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepricingGuardrail {
+    pub kind: String,
+    pub percent_of_market: Option<f64>,
+    pub cents_less: Option<i64>,
+}
+
+/// A share of the price and an amount per card (`RepricingSaleCosts`).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepricingSaleCosts {
+    pub percent: f64,
+    pub amount_per_card: String,
 }
 
 /// Where a rule's price starts (`RepricingAnchor`), tried in the chain's order.

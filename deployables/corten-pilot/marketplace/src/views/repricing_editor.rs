@@ -588,6 +588,9 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
     let rounding = mode(&directive["rounding"], "mode");
     let terminal = mode(&directive["terminal"], "kind");
     let value_of = |part: &Value| if mode(part, "mode") == "percent" { shown(&part["percent"]) } else { shown(&part["amount"]) };
+    let market_limit = directive["guardrails"]
+        .as_array()
+        .is_some_and(|limits| limits.iter().any(|limit| limit["kind"] == "tcgplayer-evidence-floor"));
     let terminal_value = match terminal {
         "pause" => Some((t.editor_terminal_reason(), shown(&directive["terminal"]["reason"]))),
         "fallback-price" => Some((t.editor_terminal_amount(), shown(&directive["terminal"]["amount"]))),
@@ -649,6 +652,9 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
             }
         </label>
         <FloorFields t={t} rule={rule} floor={&directive["floor"]} />
+        if market_limit {
+            <p class={Hint} data-repricing-market-limit="true">{t.editor_market_limit()}</p>
+        }
         <label class={Field}>
             <span class={Label}>{t.editor_ceiling()}</span>
             <select name={row.ceiling}>
@@ -741,6 +747,9 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
                 value={shown(&directive["maxMovePercent"])}
             >
         </label>
+        if market_limit && !directive["maxMovePercent"].is_null() {
+            <p class={Hint}>{t.editor_max_move_market_limit()}</p>
+        }
         <label class={Field}>
             <span class={Label}>{t.editor_terminal()}</span>
             <select name={row.terminal}>

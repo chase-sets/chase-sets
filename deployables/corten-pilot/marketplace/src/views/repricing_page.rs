@@ -556,7 +556,7 @@ fn DryRunsPart<'a>(t: RepricingMsg, clock: Clock, runs: &'a [RepricingDryRun]) -
                                     </span>
                                 </td>
                                 <td class={Number} data-label={t.list_dry_runs_column_evaluated()}>
-                                    {run.summary.as_ref().map_or_else(|| t.list_dry_runs_not_finished().to_owned(), |s| count(t, s.listings_evaluated))}
+                                    {run.summary.as_ref().map_or_else(|| t.list_dry_runs_not_finished().to_owned(), |s| count(t, s.listings()))}
                                 </td>
                             </tr>
                         }
@@ -698,6 +698,7 @@ pub struct PresetNames {
     pub from: FieldName<String>,
     pub knob: FieldName<String>,
     pub age: FieldName<String>,
+    pub card_cost: FieldName<String>,
     pub currency: FieldName<String>,
     pub floor: FieldName<String>,
     pub amount: FieldName<String>,
@@ -718,6 +719,7 @@ impl PresetNames {
             from: f.from,
             knob: f.knob,
             age: f.age,
+            card_cost: f.card_cost,
             currency: f.currency,
             floor: f.floor,
             amount: f.amount,
@@ -738,6 +740,7 @@ impl PresetNames {
             from: f.from,
             knob: f.knob,
             age: f.age,
+            card_cost: f.card_cost,
             currency: f.currency,
             floor: f.floor,
             amount: f.amount,
@@ -777,12 +780,14 @@ pub fn PresetFields<'a>(
     let (min, max) = (controls.knob.min, controls.knob.max);
     let knob_label = match e.preset {
         Preset::Track => t.editor_adjust(),
+        Preset::Sales => t.editor_sale_costs(),
         Preset::Beat => t.editor_undercut(),
         Preset::Premium => t.editor_premium(),
         Preset::Slow => t.editor_markdown(),
     };
     let promise = match e.preset {
         Preset::Track => t.editor_promise_track(),
+        Preset::Sales => t.editor_promise_tcgplayer_sales(),
         Preset::Beat => t.editor_promise_beat(),
         Preset::Premium => t.editor_promise_premium(),
         Preset::Slow => t.editor_promise_slow(),
@@ -857,6 +862,13 @@ pub fn PresetFields<'a>(
                         max={range.max.to_string()}
                         step="1"
                     >
+                </label>
+            }
+            if let Some(amount) = &e.card_cost {
+                <label class={Field}>
+                    <span class={Label}>{t.editor_card_cost()}</span>
+                    <input type="text" inputmode="decimal" name={names.card_cost} value={amount} autocomplete="off">
+                    <span class={Hint}>{t.editor_card_cost_help()}</span>
                 </label>
             }
             if codes.is_empty() {
@@ -1017,10 +1029,10 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
     let run = &view.run;
     let summary = run.summary.as_ref().filter(|_| run.status == "completed");
     let w = WriteForm::FIELDS;
-    let flag = move |key: &str| summary.and_then(|s| s.flags.get(key)).copied().unwrap_or_default();
-    let outcome = move |key: &str| summary.and_then(|s| s.outcomes.get(key)).copied().unwrap_or_default();
-    let skipped = move |key: &str| summary.and_then(|s| s.skip_reasons.get(key)).copied().unwrap_or_default();
-    let bucket = move |i: usize| summary.and_then(|s| s.delta_buckets.get(&i.to_string())).copied().unwrap_or_default();
+    let flag = move |key: &str| summary.map_or(0, |s| s.total(|counts| counts.flags.get(key).copied()));
+    let outcome = move |key: &str| summary.map_or(0, |s| s.total(|counts| counts.outcomes.get(key).copied()));
+    let skipped = move |key: &str| summary.map_or(0, |s| s.total(|counts| counts.skip_reasons.get(key).copied()));
+    let bucket = move |i: usize| summary.map_or(0, |s| s.total(|counts| counts.delta_buckets.get(&i.to_string()).copied()));
     // A posted editor (a policy's, or the create editor opened up) reads its next samples and the run
     // again by posting its form; the create editor's address holds them.
     let pf = PolicyForm::FIELDS;
@@ -1044,10 +1056,13 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
                 </div>
             } else if let Some(summary) = summary {
                 <p class={Muted}>
-                    {t.editor_preview_completed(crate::text::repricing_msg::EditorPreviewCompleted { time: &clock.moment(run.completed_at.as_deref().unwrap_or(&run.updated_at)), count: summary.listings_evaluated })}
+                    {t.editor_preview_completed(crate::text::repricing_msg::EditorPreviewCompleted { time: &clock.moment(run.completed_at.as_deref().unwrap_or(&run.updated_at)), count: summary.listings() })}
                 </p>
-                if summary.listings_evaluated == 0 {
+                if summary.listings() == 0 {
                     <div class={Callout::INFO}><p>{t.editor_preview_empty()}</p></div>
+                }
+                if summary.drafts.is_some() {
+                    <p class={Muted}>{t.editor_preview_drafts_help()}</p>
                 }
                 if !view.current {
                     <div class={Callout::WARNING} role="status" data-repricing-stale="true">
@@ -1057,7 +1072,7 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
                 <dl class={KitStats { surface: StatsSurface::Plain }}>
                     <Stat
                         label={t.editor_preview_evaluated()}
-                        value={count(t, summary.listings_evaluated)}
+                        value={count(t, summary.listings())}
                         note=""
                         tone={StatTone::Neutral}
                     />
@@ -1069,12 +1084,18 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
                     />
                     <Stat
                         label={t.editor_preview_tolerance()}
-                        value={count(t, summary.within_tolerance)}
+                        value={count(t, summary.total(|counts| Some(counts.within_tolerance)))}
                         note=""
                         tone={StatTone::Neutral}
                     />
                 </dl>
                 <dl class={Facts}>
+                    if let Some(drafts) = summary.drafts.as_deref() {
+                        <div>
+                            <dt>{t.editor_preview_drafts()}</dt>
+                            <dd data-repricing-drafts="true">{count(t, drafts.listings_evaluated)}</dd>
+                        </div>
+                    }
                     <div>
                         <dt>{t.activity_clamp_floor()}</dt>
                         <dd>{count(t, flag("floor-binding"))}</dd>
@@ -1087,6 +1108,12 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
                         <dt>{t.activity_clamp_max_move()}</dt>
                         <dd>{count(t, flag("max-move-binding"))}</dd>
                     </div>
+                    if flag("evidence-floor-binding") > 0 {
+                        <div>
+                            <dt>{t.activity_clamp_evidence_floor()}</dt>
+                            <dd>{count(t, flag("evidence-floor-binding"))}</dd>
+                        </div>
+                    }
                     <div>
                         <dt>{t.editor_preview_paused()}</dt>
                         <dd>{count(t, outcome("pause-requested"))}</dd>
@@ -1154,7 +1181,12 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
                         <tbody>
                             for trace in traces {
                                 <tr>
-                                    <th scope="row" class={Code} data-label={t.editor_preview_listing()}>{&trace.listing_id}</th>
+                                    <th scope="row" class={Code} data-label={t.editor_preview_listing()}>
+                                        {&trace.listing_id}
+                                        if trace.draft {
+                                            <span class={Hint}>{t.editor_preview_draft()}</span>
+                                        }
+                                    </th>
                                     <td data-label={t.editor_preview_result()}>{result(t, trace)}</td>
                                     <td data-label={t.editor_anchor()}>
                                         <StartingPrice
@@ -1168,6 +1200,11 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
                                         <NumericValue
                                             value={&money(t, trace.target_price_amount.as_deref().unwrap_or(&trace.current_price_amount), rule_currency(run, trace.rule_index))}
                                         />
+                                        if let Some(amount) = trace.unlimited_target_amount.as_deref() {
+                                            <span class={Hint} data-repricing-without-limit="true">
+                                                {t.editor_preview_without_limit(&money(t, amount, rule_currency(run, trace.rule_index))).to_string()}
+                                            </span>
+                                        }
                                         if let Some(reason) = shipping_benefit(t, trace, rule_currency(run, trace.rule_index)) {
                                             <span class={Hint}>{reason}</span>
                                         }
@@ -1387,8 +1424,12 @@ fn rule_summary(
         }
         RepricingRounding::Other => unknown(),
     };
+    let market_limit = d.guardrails.iter().find(|limit| limit.kind == "tcgplayer-evidence-floor");
     let max_move = match d.max_move_percent {
         None => t.body_max_move_none().to_owned(),
+        Some(percent) if market_limit.is_some() => {
+            format!("{}. {}", t.body_max_move_percent(&num(percent)), t.editor_max_move_market_limit())
+        }
         Some(percent) => t.body_max_move_percent(&num(percent)).to_string(),
     };
     let terminal = match &d.terminal {
@@ -1400,7 +1441,7 @@ fn rule_summary(
         RepricingTerminal::Other => unknown(),
     };
     let words = MoneyDisplay::Fallback;
-    vec![
+    let mut summary = vec![
         (t.body_rule_when(), words(when)),
         (t.body_rule_anchor(), words(anchor_chain(t, p, &d.anchor_chain))),
         (t.body_rule_offset(), words(offset)),
@@ -1410,7 +1451,26 @@ fn rule_summary(
         (t.body_rule_rounding(), words(rounding)),
         (t.body_rule_max_move(), words(max_move)),
         (t.body_rule_terminal(), words(terminal)),
-    ]
+    ];
+    if let Some((percent, cents)) = market_limit.and_then(|limit| limit.percent_of_market.zip(limit.cents_less)) {
+        let limit = t.body_market_limit(crate::text::repricing_msg::BodyMarketLimit {
+            percent: &num((percent * 10.0).round() / 10.0),
+            amount: &money(t, &format!("{}.{:02}", cents / 100, cents % 100), cur),
+        });
+        summary.insert(4, (t.body_rule_market_limit(), words(limit.to_string())));
+    }
+    if let Some(costs) = &d.sale_costs {
+        let percent = num(costs.percent);
+        let costs = if costs.amount_per_card.parse::<f64>().is_ok_and(|amount| amount > 0.0) {
+            let amount = money(t, &costs.amount_per_card, cur);
+            t.body_sale_costs_per_card(crate::text::repricing_msg::BodySaleCostsPerCard { percent: &percent, amount: &amount })
+                .to_string()
+        } else {
+            t.body_sale_costs(&percent).to_string()
+        };
+        summary.insert(2, (t.body_rule_sale_costs(), words(costs)));
+    }
+    summary
 }
 
 /// A filter's name: a skip reason's words, or the filter's own (`repricingActivityFilterCopyKeys`).

@@ -18,7 +18,7 @@ export type ComparisonFacts = Readonly<{
   evidenceCurrent: boolean;
 }>;
 
-/** Counts and currency-partitioned sums only: no listing or trace rows leave SQL. */
+/** Counts and currency-partitioned sums of listings on sale only: no listing or trace rows leave SQL. */
 export async function readComparisonFacts(
   db: PgQueryable,
   input: Readonly<{ accountId: string; dryRunId: string; now: string }>,
@@ -40,7 +40,7 @@ export async function readComparisonFacts(
          COALESCE((health->>'quantity')::numeric * (health->>'currentPriceAmount')::numeric, 0) AS listed_value,
          health->'economics' IS NOT NULL AND health->'economics' <> 'null'::jsonb AS in_e,
          health->'modeled' IS NOT NULL AND health->'modeled' <> 'null'::jsonb AS in_m
-       FROM pricing_repricing_dry_run_traces WHERE seller_account_id=$1 AND dry_run_id=$2
+       FROM pricing_repricing_dry_run_traces WHERE seller_account_id=$1 AND dry_run_id=$2 AND NOT trace ? 'draft'
      ), amounts AS (
        SELECT currency,
          jsonb_build_object(

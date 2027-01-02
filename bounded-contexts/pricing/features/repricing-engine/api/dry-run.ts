@@ -10,7 +10,7 @@ import { createId, parseTypedId } from "@chase-sets/primitives/typed-ids";
 import { moneyToCents, normalizeMoneyAmount } from "@chase-sets/primitives/money";
 import type { EconomicsServices } from "../../economics/api/services";
 import { decideRepricingPolicy, initialRepricingPolicyState } from "../../repricing-policies/domain/domain";
-import { planRepricingRound, readsDemandCurve, traceFromEvaluation } from "../domain/round";
+import { demandCurveSource, planRepricingPreview, traceFromEvaluation } from "../domain/round";
 import type { RepricingEnginePolicyValue } from "../domain/policy";
 import type { RepricingPolicyListingTrace } from "../domain/fact";
 import {
@@ -23,10 +23,10 @@ import {
 import { decodeDemandCurvePolicyValue } from "../../market-estimates/domain/demand-curve-policy";
 import { demandCurvePolicy } from "../../market-estimates/domain/demand-curve-policy";
 import { marketEstimatePolicy } from "../../market-estimates/domain/estimate-policy";
-import { marketStatHygienePolicy } from "../../market-trades/domain/stat-hygiene-policy";
 import { providerObservationPolicy } from "../../price-signals/domain/provider-observation-policy";
 import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
 import type { SellerMarketCurvePolicies } from "../read-model/seller-market-curve";
+import type { SellerExportPriceReaders } from "../read-model/seller-export-prices";
 import type { OwnMarketNamesReader } from "../read-model/seller-market-names";
 import {
   buildHealthContributions,
@@ -36,7 +36,7 @@ import {
 } from "./health-summary";
 
 export type RepricingDryRunBody = RepricingCandidate["body"];
-export type RepricingDryRunSummary = Readonly<{
+type RepricingDryRunCounts = Readonly<{
   listingsEvaluated: number;
   outcomes: Readonly<Record<string, number>>;
   skipReasons: Readonly<Record<string, number>>;
@@ -44,6 +44,29 @@ export type RepricingDryRunSummary = Readonly<{
   deltaBuckets: Readonly<Record<string, number>>;
   withinTolerance: number;
 }>;
+/** The counts are of listings on sale. Drafts are counted apart; a run without any has no such member. */
+export type RepricingDryRunSummary = RepricingDryRunCounts & Readonly<{ drafts?: RepricingDryRunCounts }>;
+/** One set of counts over the traces in `items`, as a JSON object. */
+const countsSql = (items: string) => `jsonb_build_object(
+  'listingsEvaluated', (SELECT count(*) FROM ${items} AS items),
+  'withinTolerance', (SELECT count(*) FROM ${items} AS items WHERE items.skip_reason = 'within-tolerance'),
+  'outcomes', COALESCE((SELECT jsonb_object_agg(counts.key, counts.n) FROM
+    (SELECT items.outcome AS key, count(*) AS n FROM ${items} AS items GROUP BY items.outcome) AS counts), '{}'::jsonb),
+  'skipReasons', COALESCE((SELECT jsonb_object_agg(counts.key, counts.n) FROM
+    (SELECT items.skip_reason AS key, count(*) AS n FROM ${items} AS items WHERE items.skip_reason IS NOT NULL
+      GROUP BY items.skip_reason) AS counts), '{}'::jsonb),
+  'flags', COALESCE((SELECT jsonb_object_agg(counts.key, counts.n) FROM
+    (SELECT flag.key, count(*) AS n FROM ${items} AS items CROSS JOIN LATERAL unnest(items.flags) AS flag(key)
+      GROUP BY flag.key) AS counts), '{}'::jsonb),
+  'deltaBuckets', COALESCE((SELECT jsonb_object_agg(counts.key, counts.n) FROM
+    (SELECT CASE
+        -- A rise from zero has no percentage; it counts with the largest rises.
+        WHEN items.current_price_amount::numeric = 0 THEN 8
+        ELSE width_bucket(items.delta_cents::numeric / items.current_price_amount::numeric,
+          ARRAY[-20,-10,-5,-1,1,5,10,20]::numeric[])
+      END AS key, count(*) AS n
+      FROM ${items} AS items WHERE items.outcome = 'changed' GROUP BY key) AS counts), '{}'::jsonb)
+)`;
 export type RepricingDryRun = Readonly<{
   dryRunId: string;
   body: RepricingDryRunBody;
@@ -125,6 +148,7 @@ export function createRepricingDryRunServices(
   resolvePolicy: () => Promise<RepricingEnginePolicyValue>,
   economics: Pick<EconomicsServices, "resolve">,
   sellerMarketNames?: OwnMarketNamesReader,
+  sellerExportPrices?: SellerExportPriceReaders,
 ) {
   const sellerPolicyResolver = createPolicyResolver({ db });
   const store = createPostgresDurableJobStore<Payload, Progress, RepricingDryRunSummary>(db, tables, {
@@ -296,16 +320,14 @@ export function createRepricingDryRunServices(
         >();
         const attemptedPolicyRevisions = new Set<string>();
         // Resolved once per dry run, like capturedAt, so every page prices against the same market policies.
-        const [demandCurve, marketEstimate, statHygiene, providerObservation] = await Promise.all([
+        const [demandCurve, marketEstimate, providerObservation] = await Promise.all([
           sellerPolicyResolver.resolvePolicy(demandCurvePolicy),
           sellerPolicyResolver.resolvePolicy(marketEstimatePolicy),
-          sellerPolicyResolver.resolvePolicy(marketStatHygienePolicy),
           sellerPolicyResolver.resolvePolicy(providerObservationPolicy),
         ]);
         const sellerMarketPolicies: SellerMarketCurvePolicies = {
           demandCurve: demandCurve.value,
           marketEstimate: marketEstimate.value,
-          statHygiene: statHygiene.value,
           providerObservation: providerObservation.value,
         };
         while (true) {
@@ -321,6 +343,7 @@ export function createRepricingDryRunServices(
             includeHealth: true,
             sellerMarketPolicies,
             ...(sellerMarketNames ? { sellerMarketNames } : {}),
+            ...(sellerExportPrices ? { sellerExportPrices } : {}),
           });
           const traces: RepricingPolicyListingTrace[] = [];
           const healthContributions: RepricingHealthContribution[] = [];
@@ -353,9 +376,12 @@ export function createRepricingDryRunServices(
               healthPolicies.set(id, { revisionId: id, value: decodeDemandCurvePolicyValue(row.value as never) });
           }
           for (const round of rounds.values()) {
-            const evaluations = planRepricingRound(round, capturedAt, policy);
             const roundTraces: RepricingPolicyListingTrace[] = [];
-            for (const evaluation of evaluations) {
+            for (const { evaluation, draft, unlimitedTargetAmount } of planRepricingPreview(
+              round,
+              capturedAt,
+              policy,
+            )) {
               const outcome =
                 evaluation.action === "update-price"
                   ? "changed"
@@ -364,26 +390,24 @@ export function createRepricingDryRunServices(
                     : evaluation.action === "notify-only"
                       ? "notify-only"
                       : "skipped";
-              roundTraces.push(
-                traceFromEvaluation(
+              roundTraces.push({
+                ...traceFromEvaluation(
                   evaluation,
                   outcome,
                   evaluation.skipReason,
-                  readsDemandCurve(
-                    round.listings.find((listing) => listing.listingId === evaluation.listingId)?.rules ?? [],
-                  )
-                    ? round.sellerMarketCurves?.has(evaluation.listingId)
-                      ? "seller-tcgplayer"
-                      : round.demandCurve
-                        ? "chase-sets-baseline"
-                        : undefined
-                    : undefined,
+                  demandCurveSource(
+                    round,
+                    round.listings.find((listing) => listing.listingId === evaluation.listingId)!,
+                    evaluation.ruleIndex,
+                  ),
                 ),
-              );
+                ...(unlimitedTargetAmount === undefined ? {} : { unlimitedTargetAmount }),
+                ...(draft ? { draft: true as const } : {}),
+              });
             }
             traces.push(...roundTraces);
             const contributions = await buildHealthContributions(
-              round.listings,
+              round.listings.filter(({ listingStatus }) => listingStatus !== "draft"),
               roundTraces,
               new Map(
                 round.healthDemandCurve
@@ -474,10 +498,12 @@ export function createRepricingDryRunServices(
         }
         checkLease();
         const healthRows = await db.query<{ health: RepricingHealthContribution | null; missing_count: string }>(
+          // A draft has no health: nobody can buy it yet.
           `SELECT item.health, count(*) FILTER (WHERE item.health IS NULL) OVER ()::text AS missing_count
            FROM pricing_repricing_dry_run_traces AS item
            JOIN pricing_repricing_dry_runs AS run USING (dry_run_id, seller_account_id)
            WHERE run.seller_account_id = $1 AND run.dry_run_id = $2 AND run.updated_at = $3::timestamptz
+             AND NOT item.trace ? 'draft'
              AND run.status = 'running' AND ${claimSql} ORDER BY item.listing_id`,
           [sellerAccountId, dryRunId, run.updatedAt, input.claimOwnerId, claimed.attemptCount],
         );
@@ -488,29 +514,13 @@ export function createRepricingDryRunServices(
         const completed = await db.query<RepricingDryRun>(
           `WITH items AS MATERIALIZED (
              SELECT item.outcome, item.skip_reason, item.flags, item.delta_cents,
-               item.trace->>'currentPriceAmount' AS current_price_amount
+               item.trace->>'currentPriceAmount' AS current_price_amount, item.trace ? 'draft' AS draft
              FROM pricing_repricing_dry_run_traces AS item
              WHERE item.seller_account_id = $1 AND item.dry_run_id = $2
-           ), summary AS (SELECT jsonb_build_object(
-             'listingsEvaluated', (SELECT count(*) FROM items),
-             'withinTolerance', (SELECT count(*) FROM items WHERE items.skip_reason = 'within-tolerance'),
-             'outcomes', COALESCE((SELECT jsonb_object_agg(counts.key, counts.n) FROM
-               (SELECT items.outcome AS key, count(*) AS n FROM items GROUP BY items.outcome) AS counts), '{}'::jsonb),
-             'skipReasons', COALESCE((SELECT jsonb_object_agg(counts.key, counts.n) FROM
-               (SELECT items.skip_reason AS key, count(*) AS n FROM items WHERE items.skip_reason IS NOT NULL
-                 GROUP BY items.skip_reason) AS counts), '{}'::jsonb),
-             'flags', COALESCE((SELECT jsonb_object_agg(counts.key, counts.n) FROM
-               (SELECT flag.key, count(*) AS n FROM items CROSS JOIN LATERAL unnest(items.flags) AS flag(key)
-                 GROUP BY flag.key) AS counts), '{}'::jsonb),
-             'deltaBuckets', COALESCE((SELECT jsonb_object_agg(counts.key, counts.n) FROM
-               (SELECT CASE
-                   -- A rise from zero has no percentage; it counts with the largest rises.
-                   WHEN items.current_price_amount::numeric = 0 THEN 8
-                   ELSE width_bucket(items.delta_cents::numeric / items.current_price_amount::numeric,
-                     ARRAY[-20,-10,-5,-1,1,5,10,20]::numeric[])
-                 END AS key, count(*) AS n
-                 FROM items WHERE items.outcome = 'changed' GROUP BY key) AS counts), '{}'::jsonb)
-           ) AS value)
+           ), on_sale AS (SELECT * FROM items WHERE NOT items.draft
+           ), drafts AS (SELECT * FROM items WHERE items.draft
+           ), summary AS (SELECT ${countsSql("on_sale")} || CASE WHEN EXISTS (SELECT 1 FROM drafts)
+             THEN jsonb_build_object('drafts', ${countsSql("drafts")}) ELSE '{}'::jsonb END AS value)
            UPDATE pricing_repricing_dry_runs AS run
            SET status = 'completed', completed_at = clock_timestamp(), summary = summary.value, health = $6::jsonb,
              updated_at = clock_timestamp()

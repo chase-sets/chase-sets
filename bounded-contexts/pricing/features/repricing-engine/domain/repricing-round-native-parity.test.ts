@@ -27,6 +27,7 @@ import {
   sweepDailyReturnHurdles,
   type HurdleSweepListing,
 } from "../../repricing-policies/domain/portfolio/preview";
+import type { RepricingRoundInputs } from "../read-model/queries";
 import { generateRound, type GeneratedRound } from "../tests/round-generator";
 import type { RepricingAnchorTrace, RepricingExhaustedAnchor, RepricingListingEvaluation } from "./evaluate";
 import { planRepricingRound, readsDemandCurve, requiresGoalEconomics } from "./round";
@@ -64,7 +65,14 @@ for (const goal of [holdValueGoal, cashTargetGoal]) {
 
 /** What the TypeScript answers for a round. */
 function incumbent({ round, capturedAt, policy }: GeneratedRound): Answer {
-  const inputs = { ...round, sellerMarketCurves: new Map(Object.entries(round.sellerMarketCurves)) };
+  const { sellerMarketCurves, floorEvidence, exportPrices, keptForEbay, ...rest } = round;
+  const inputs: RepricingRoundInputs = {
+    ...rest,
+    sellerMarketCurves: new Map(Object.entries(sellerMarketCurves)),
+    ...(floorEvidence ? { floorEvidence: new Map(Object.entries(floorEvidence)) } : {}),
+    ...(exportPrices ? { exportPrices: new Map(Object.entries(exportPrices)) } : {}),
+    ...(keptForEbay ? { keptForEbay: new Set(keptForEbay) } : {}),
+  };
   plans = [];
   try {
     const needsEconomics = inputs.listings.map((listing) => requiresGoalEconomics(inputs, listing, capturedAt, policy));
@@ -93,6 +101,7 @@ const outcomes = [
     "terminal-notify-only": true,
     "currency-input-incomplete-or-mismatched": true,
     "hopeless-forecast-hold": true,
+    "listed-on-ebay": true,
   }),
   ...every<RepricingListingEvaluation["flags"][number]>("flag", {
     "floor-binding": true,
@@ -300,6 +309,7 @@ describe.skipIf(!binary)("the native repricing round planner", () => {
       "market-evidence-floor": true,
       "hopeless-forecast-hold": true,
       "shipping-threshold-snap": true,
+      "tcgplayer-evidence-floor": true,
     } satisfies Record<RepricingGuardrail["kind"], true>);
     const [registry] = askNative(binary, ["registry"]) as [
       Readonly<{ goals: readonly { id: string }[]; guardrails: unknown }>,
