@@ -27,6 +27,12 @@ export const WORKER = "integration-jobs-worker";
 export const JOBS = "catalog_source_observation_integration_durable_jobs";
 export const JOB_EVENTS = "catalog_source_observation_integration_job_events";
 export const UNITS = "catalog_source_observation_integration_work_units";
+/** The checks of an account that is paid, and the lists that were read with it. */
+export const PAID = [
+  "catalog_scope_sync_count_history",
+  "catalog_scope_sync_count_usage_authority",
+  "catalog_provider_option_query_cache",
+] as const;
 /** What the worker asks before it takes the host for a pass, as its registry of native jobs has it. */
 export const PENDING =
   "SELECT 1 WHERE EXISTS (SELECT 1 FROM catalog_source_observation_integration_durable_jobs WHERE job_kind IN" +
@@ -213,6 +219,9 @@ export async function setup(raw: PgTransactionalPool, marker: string, major: num
           event_projection_recovery_markers,event_projection_group_generations,event_projection_blocked_streams TO ${roles[0]};
         GRANT SELECT,INSERT,UPDATE,DELETE ON catalog_sync_fanout_leases,catalog_source_observation_alias_candidates TO ${roles[0]};
         GRANT SELECT,INSERT ON ${JOB_EVENTS},event_store_events TO ${roles[0]};
+        GRANT SELECT ON catalog_scope_sync_batches,catalog_scope_sync_batch_units TO ${roles[0]};
+        GRANT SELECT,INSERT ON ${PAID[0]} TO ${roles[0]};
+        GRANT SELECT,INSERT,UPDATE ON ${PAID[1]},${PAID[2]} TO ${roles[0]};
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO ${roles[0]}`);
   await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO ${roles[1]};
         GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO ${roles[1]}`);
@@ -248,7 +257,9 @@ export async function startProvider() {
     const address = "https:/" + (request.url ?? "");
     const isIntroduced = INTRODUCED.some((host) => address.startsWith(host));
     const says = isIntroduced ? `${request.headers["user-agent"]} ${request.headers.accept} ` : "";
-    const said = says + address;
+    const { accept, "x-api-key": key, "x-team-id": team } = request.headers;
+    const shows = address.startsWith("https://api.scrydex.com/") ? `${key} ${team} ${accept} ` : "";
+    const said = says + shows + address;
     const earlier = heard.filter((one) => one === said).length;
     heard.push(said);
     const known = world[address];
@@ -286,6 +297,8 @@ export type ProbeInput = Readonly<{
   owner?: string;
   /** How many passes it makes one after another. */
   passes?: number;
+  /** How many milliseconds it waits between two of them. */
+  rest?: number;
   settings?: Settings;
   pictures?: Readonly<Record<string, string>>;
 }>;
@@ -439,6 +452,27 @@ export const decisions = async (db: PgQueryable) => {
     });
     return { ...row, payload: JSON.stringify(said) };
   });
+};
+/** All of what `PAID` holds. A time of the lane's own is only said to be one, and how long a list counts is told. */
+export const paidFor = async (db: PgQueryable) => {
+  const rows = await all(
+    db,
+    `SELECT 1 AS part,to_jsonb(h)::text AS kept FROM ${PAID[0]} h UNION ALL SELECT 2,to_jsonb(u)::text FROM ${PAID[1]} u
+      UNION ALL SELECT 3,(to_jsonb(c)||jsonb_build_object('expires_at',(expires_at-fetched_at)::text,
+        'stale_until',(stale_until-fetched_at)::text))::text FROM ${PAID[2]} c`,
+  );
+  const own = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
+  const lines = rows.map(({ part, kept }) => {
+    const isNew = (time: string) => Math.abs(Date.now() - Date.parse(time)) < 180_000;
+    const said: unknown = JSON.parse(String(kept), (key, value: unknown) => {
+      if (typeof value !== "string") return value;
+      if (key === "event_id") return own.test(value) ? "its own" : value;
+      if (!/^\d{4}-\d\d-\d\dT[\d:.]+(?:Z|\+00:00)$/u.test(value) || !isNew(value)) return value;
+      return value.endsWith("Z") ? `then in ${value.length}` : "then";
+    });
+    return `${String(part)} ${JSON.stringify(said)}`;
+  });
+  return lines.sort();
 };
 export const scopes = (db: PgQueryable) =>
   all(

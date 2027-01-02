@@ -679,7 +679,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "seller" => actor(&["inventory.view", "inventory.manage"]),
             "shop_floor" => actor(&["fulfillment.view", "inventory.view", "listings.view", "orders.view"]),
             // A seller who said some TCGplayer listings are graded slabs and is marking them.
-            "slab_seller" | "unlinked_seller" => actor(&["inventory.view", "inventory.manage"]),
+            "slab_seller" | "unlinked_seller" | "printing_seller" | "printing_mixed" | "printing_reading" | "printing_many" | "printing_open" | "printing_lost" | "printing_gone" => actor(&["inventory.view", "inventory.manage"]),
             // A seller who brings the slabs they list on eBay into their inventory.
             // `slab_shelves` keeps them in more than one place.
             // `gone_cards`' eBay listings of some are gone, `gone_none`'s of none, and `gone_dark`'s can't be read.
@@ -3434,7 +3434,7 @@ fn search(uri: &Uri, illustrated: bool) -> Option<Response> {
         });
     }
     if let Some(slug) = path.strip_prefix("/api/marketplace/sets/") {
-        return Some(set(slug));
+        return Some(set(slug, query(&uri.to_string()).get("edition").map(String::as_str)));
     }
     if path != "/api/marketplace/items" {
         return None;
@@ -3670,7 +3670,8 @@ fn bulk_cart(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
 
 /// A set's read, as the stand-in answers it: `base-set` (old slug `base`) with two of its three
 /// items, one listed; `empty-set` with none; `down` failing; any other unknown.
-fn set(slug: &str) -> Response {
+/// `base-set` was printed in two editions; the stand-in knows no other.
+fn set(slug: &str, edition: Option<&str>) -> Response {
     let card = |n: u32, listed: bool| {
         json!({
             "catalog_item_id": format!("cat_set_{n}"), "slug": format!("set-card-{n}"), "title": format!("Set Card {n}"),
@@ -3679,15 +3680,28 @@ fn set(slug: &str) -> Response {
             "market_summary": listed.then(|| json!({ "lowest_price_amount": "12.50", "lowest_price_currency_code": "USD", "active_listing_count": 1 })),
         })
     };
+    let editions = json!([
+        { "key": "shadowless", "name": "Shadowless", "item_count": 1, "field_id": "fld_variant", "field_values": ["sl", "sl-red"] },
+        { "key": "unlimited", "name": "Unlimited", "item_count": 2, "field_id": "fld_variant", "field_values": ["std"] },
+    ]);
+    let own = edition.map(|key| editions.as_array().unwrap().iter().find(|of| of["key"] == key).cloned());
+    if matches!(own, Some(None)) || edition.is_some() && !["base-set", "base", "ref_base"].contains(&slug) {
+        return refusal(StatusCode::NOT_FOUND, "not_found", "Set not found.");
+    }
     let set = |slug: &str, items: Vec<Value>, count: u64| {
+        let editions = if slug == "base-set" { editions.clone() } else { json!([]) };
         json!({
+            "editions": editions, "edition": own,
             "reference_record_id": "ref_base_set", "type_key": "expansion", "key": slug, "slug": slug, "name": "Base Set",
             "code": "BS", "game": "Pokemon Trading Card Game", "release_date": "1999-01-09", "reference_card_count": 102,
             "item_count": count, "items": items, "updated_at": "2026-10-24T03:54:25.877Z",
         })
     };
     match slug {
-        "base-set" | "base" => Json(set("base-set", vec![card(1, true), card(2, false)], 3)).into_response(),
+        "base-set" | "base" | "ref_base" if edition == Some("unlimited") => {
+            Json(set("base-set", vec![card(2, false)], 2)).into_response()
+        }
+        "base-set" | "base" | "ref_base" => Json(set("base-set", vec![card(1, true), card(2, false)], 3)).into_response(),
         "empty-set" => Json(set("empty-set", Vec::new(), 0)).into_response(),
         "down" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         _ => refusal(StatusCode::NOT_FOUND, "not_found", "Set not found."),
@@ -4943,7 +4957,12 @@ async fn guest_theme_is_resolved_on_the_first_paint_without_an_identity_lookup()
 /// and three it cannot stock. The awaiting list has two pages, both recorded in the seller's look
 /// `SLABS_LOOK`, which reaches the end with the second; a page skipped ahead to continues no look.
 /// An answer sent with revision 99 is stale, and "the rest are raw" from any other look is refused.
-/// None of `unlinked_seller`'s 412 listings is in the catalog.
+/// None of `unlinked_seller`'s 412 listings is in the catalog. The `printing_` sellers have two
+/// listings that only ask whether they are the card: `printing_mixed` has another printing of them,
+/// `printing_reading` a listing of them that is still being matched, `printing_many` sixty more on the
+/// full page, `printing_open` has not said whether their listings are raw cards,
+/// `printing_lost`'s answers fail without saying whether they were saved, and `printing_gone`'s are
+/// saved but the review cannot be read.
 fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let path = uri.path().strip_prefix("/api/inventory/channel-skus")?;
     let item = |sku: &str, name: &str, reason: &str, action: Value| {
@@ -4957,6 +4976,51 @@ fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
         json!({"kind": "choose-option", "dimensionId": "dim", "dimensionName": name, "options": options})
     };
     let printing = choose("Printing", &[("opt_holo", "Holofoil"), ("opt_reverse", "Reverse Holofoil")]);
+    if session == "printing_gone" && *method == Method::GET {
+        return Some(refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", ""));
+    }
+    let first = choose("", &[("printing:1stedition", "1st Edition")]);
+    if session == "printing_many" && path == "/items" {
+        assert_eq!(uri.query(), Some("group=needs-you&limit=100"));
+        let items: Vec<Value> =
+            (1..=60).map(|n| item(&format!("70040{n:02}"), "Kuriboh", "choose-printing", first.clone())).collect();
+        return Some(Json(json!({"items": items, "nextCursor": null})).into_response());
+    }
+    if session.starts_with("printing_") && path.is_empty() {
+        let (assertion, awaiting) = if session == "printing_open" { (Value::Null, 40) } else { (json!("all-raw"), 0) };
+        let more = if session == "printing_many" { json!("7004003") } else { Value::Null };
+        return Some(
+            Json(json!({"review": {
+                "status": "needs-you",
+                "counts": {"matched": 412, "needsYou": 3, "awaitingForm": awaiting, "excluded": 0, "matching": 0},
+                "form": {"assertion": assertion, "assertedAt": null, "revision": 4, "awaiting": awaiting},
+                "needsYou": {"items": [
+                    item("7004001", "Kuriboh", "choose-printing", first.clone()),
+                    item("7004002", "Umbreon ex", "choose-printing", printing),
+                    item("7004003", "Feral Imp", "choose-printing", first),
+                ], "nextCursor": more},
+            }}))
+            .into_response(),
+        );
+    }
+    if session.starts_with("printing_") && *method == Method::POST {
+        return Some(match (session, path) {
+            ("printing_lost", _) => refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", ""),
+            ("printing_mixed", "/tcgplayer/confirm-printings") => {
+                let skus =
+                    json!([{"skuId": "7004001", "outcome": "changed"}, {"skuId": "7004003", "outcome": "another-printing"}]);
+                Json(json!({"kind": "confirmed", "confirmed": 0, "changed": 1, "needsLook": 1, "skus": skus})).into_response()
+            }
+            ("printing_reading", "/tcgplayer/confirm-printings") => {
+                let skus = ["7004001", "7004003"].map(|sku| json!({"skuId": sku, "outcome": "still-matching"}));
+                Json(json!({"kind": "confirmed", "confirmed": 0, "changed": 0, "needsLook": 2, "skus": skus})).into_response()
+            }
+            (_, "/tcgplayer/confirm-printings") => {
+                Json(json!({"kind": "confirmed", "confirmed": 2, "changed": 0, "needsLook": 0, "skus": []})).into_response()
+            }
+            _ => refusal(StatusCode::CONFLICT, "channel_sku_another_printing", ""),
+        });
+    }
     if *method == Method::GET && path.is_empty() && session == "unlinked_seller" {
         return Some(
             Json(json!({"review": {
@@ -5606,6 +5670,109 @@ async fn tcgplayer_listing_review_turns_needs_you_pages_and_words_a_printing_con
         assert!(html.contains(text), "{text}: {html}");
     }
     assert!(!html.contains("Umbreon ex"), "{html}");
+}
+
+#[tokio::test]
+async fn tcgplayer_listing_review_confirms_the_printings_on_the_page_together() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(SKU_REVIEW, Some("printing_seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    // Only the listings that ask about the one printing TCGplayer names, each at the revision read.
+    assert_eq!(html.matches("Confirm these printings").count(), 1, "{html}");
+    assert!(html.contains(r#"value="7004001:3 7004003:3""#), "{html}");
+    assert!(html.contains("Listings on this page to confirm: 2."), "{html}");
+    // The listings that offer a choice are never answered together.
+    let (_, _, choices) = pilot.send(get(SKU_REVIEW, Some("seller"))).await;
+    assert!(!choices.contains("Confirm these printings"), "{choices}");
+
+    let body = "intent=printings&skus=7004001%3A3+7004003%3A3";
+    let (status, _, page) = pilot.send(post(SKU_REVIEW, "printing_seller", body, true)).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Confirmed: 2.") && !page.contains("Not confirmed"), "{page}");
+    let (status, _, page) = pilot.send(post(SKU_REVIEW, "printing_mixed", body, true)).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    for text in ["Confirmed: 0.", "Not confirmed: 1.", "changed since you opened the page: 1."] {
+        assert!(page.contains(text), "{text}: {page}");
+    }
+    // One that holds another printing would be refused again: it keeps only its own question.
+    assert!(!page.contains("Confirm these printings") && page.contains("Feral Imp"), "{page}");
+    assert!(page.contains(r#"name="looked" value="7004003:3""#), "a later answer leaves it out too: {page}");
+    // Without JavaScript the same is said once, after the redirect.
+    let (status, headers, _) = pilot.send(post(SKU_REVIEW, "printing_mixed", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let to = headers[header::LOCATION].to_str().unwrap();
+    assert_eq!(query(to)["looked"], "7004003:3");
+    let notice = &cookies_set(&headers)["__Host-corten-notice"];
+    let cookie = format!("chase_sets_session=printing_mixed; {}", notice.split(';').next().unwrap());
+    let (_, _, page) = pilot.send(with_cookie(to, &cookie)).await;
+    assert!(page.contains("Not confirmed: 1.") && !page.contains("Confirm these printings"), "{page}");
+    // An address that names it at another revision, or names nothing, leaves nothing out.
+    for looked in ["7004003%3A2", "7004003", "x"] {
+        let (status, _, page) = pilot.send(get(&format!("{SKU_REVIEW}?looked={looked}"), Some("printing_mixed"))).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert!(page.contains(r#"value="7004001:3 7004003:3""#) && !page.contains(r#"name="looked""#), "{page}");
+    }
+
+    let sent = json!({"skus": [{"skuId": "7004001", "revision": 3}, {"skuId": "7004003", "revision": 3}]});
+    let writes: Vec<(String, Value)> =
+        pilot.writes().iter().map(|c| (c.path.clone(), serde_json::from_str(&c.body).unwrap())).collect();
+    assert_eq!(writes, vec![("/api/inventory/channel-skus/tcgplayer/confirm-printings".to_owned(), sent); 3]);
+    for body in ["intent=printings&skus=", "intent=printings&skus=7004001", "intent=printings&skus=70a%3A3"] {
+        let (status, _, _) = pilot.send(post(SKU_REVIEW, "printing_seller", body, true)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+    assert_eq!(pilot.writes().len(), 3, "a form the page never draws sends nothing");
+}
+
+#[tokio::test]
+async fn tcgplayer_listing_review_offers_printings_again_only_where_that_can_help() {
+    let pilot = Pilot::new().await;
+    let body = "intent=printings&skus=7004001%3A3+7004003%3A3";
+    let (status, _, page) = pilot.send(post(SKU_REVIEW, "printing_reading", body, true)).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Not confirmed: 2.") && page.contains("Confirm these printings"), "{page}");
+    // Checking again forgets what an earlier answer could not settle.
+    let (_, _, page) = pilot.send(get(&format!("{SKU_REVIEW}?looked=7004003%3A3"), Some("printing_mixed"))).await;
+    assert!(page.contains(r#"name="looked""#) && !page.contains("Confirm these printings"), "{page}");
+    let (before, _) = page.split_once(">Check again<").expect("the way to forget it");
+    assert!(before.rsplit_once("<a").unwrap().1.contains(&format!(r#"href="{SKU_REVIEW}""#)), "{page}");
+    // The full page, not only the summary's first listings, is confirmed together.
+    let (_, _, page) = pilot.send(get(SKU_REVIEW, Some("printing_many"))).await;
+    assert!(page.contains("Listings on this page to confirm: 60."), "{page}");
+}
+
+#[tokio::test]
+async fn tcgplayer_listing_review_fills_one_button() {
+    let pilot = Pilot::new().await;
+    let button = |page: &str| {
+        let (before, _) = page.split_once("Confirm these printings").expect("the button");
+        before.rsplit_once("<button").unwrap().1.to_owned()
+    };
+    let (_, _, alone) = pilot.send(get(SKU_REVIEW, Some("printing_seller"))).await;
+    let (_, _, open) = pilot.send(get(SKU_REVIEW, Some("printing_open"))).await;
+    assert!(open.contains("Yes, all raw cards") && !alone.contains("Yes, all raw cards"), "{open}");
+    assert_ne!(button(&open), button(&alone), "outlined while the raw cards question is open");
+}
+
+#[tokio::test]
+async fn tcgplayer_listing_review_tells_another_printing_and_an_unknown_answer_from_a_refusal() {
+    let pilot = Pilot::new().await;
+    let one = "intent=answer&sku=7004001&option=printing%3A1stedition&revision=3";
+    let (status, _, page) = pilot.send(post(SKU_REVIEW, "printing_mixed", one, true)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(page.contains("This card already has a listing for another printing"), "{page}");
+    for body in [one, "intent=printings&skus=7004001%3A3+7004003%3A3"] {
+        for patched in [true, false] {
+            let (status, _, page) = pilot.send(post(SKU_REVIEW, "printing_lost", body, patched)).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{page}");
+            assert!(page.contains("confirm whether that was saved"), "{page}");
+            assert!(!page.contains("save that answer") && page.contains("Kuriboh"), "{page}");
+        }
+    }
+    // Saved, but the page cannot be drawn: nothing says what is listed below.
+    let (status, _, page) = pilot.send(post(SKU_REVIEW, "printing_gone", "intent=printings&skus=7004001%3A3", true)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(page.contains("Your answer may have been saved") && !page.contains("listed here"), "{page}");
 }
 
 #[tokio::test]
@@ -7974,11 +8141,13 @@ async fn a_reference_in_the_details_opens_its_records_dialog_with_no_script() {
     );
     assert!(html.contains(r#"commandfor="reference-ref_series""#), "{html}");
     let at = html.find(r#"<dialog class="item-detail__ref-dialog" id="reference-ref_base""#).expect("the dialog");
+    assert_eq!(html.matches(r#"href="/sets/ref_base">See the cards in this set</a>"#).count(), 1, "a series is no set: {html}");
     let dialog = text(&html[at..at + html[at..].find("</dialog>").unwrap()]);
     assert_eq!(
         dialog,
         concat!(
             "Base Set Expansion Close reference detail Reference type Expansion Status active Reference key base-set ",
+            "See the cards in this set ",
             // The stand-in's JSON sorts its keys; `attributes_keep_the_apis_order` covers the order.
             r#"Attributes abbreviation BS card-count 102 language-editions [&quot;en&quot;] Relationships Part Of Base"#,
         ),
@@ -11551,6 +11720,43 @@ async fn a_set_page_shows_the_set_and_its_cards_and_links_to_all_of_them() {
 
     let (_, _, html) = pilot.send(get("/sets/empty-set", None)).await;
     assert!(html.contains(">No cards yet</p>") && html.contains(r#"href="/search">Browse marketplace</a>"#), "{html}");
+}
+
+#[tokio::test]
+async fn each_edition_of_a_set_has_a_page_of_its_own() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get("/sets/base-set", None)).await;
+    assert!(html.contains(r#"<a href="/sets/base-set" aria-current="page">All editions</a>"#), "{html}");
+    assert!(html.contains(r#"<a href="/sets/base-set/unlimited">Unlimited (2)</a>"#), "{html}");
+    let (_, _, html) = pilot.send(get("/sets/empty-set", None)).await;
+    assert!(!html.contains("All editions"), "{html}");
+
+    let (status, _, html) = pilot.send(get("/sets/base-set/unlimited", None)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("<title>Base Set Unlimited card list | Marketplace</title>"), "{html}");
+    assert!(html.contains(">Base Set Unlimited</h1>") && html.contains("Cataloged items: 2"), "{html}");
+    assert!(html.contains(r#"<link rel="canonical" href="http://localhost:7753/sets/base-set/unlimited" "#), "{html}");
+    assert!(html.contains(r#"<a href="/sets/base-set/unlimited" aria-current="page">Unlimited (2)</a>"#), "{html}");
+    assert!(html.contains(r#"<a href="/sets/base-set">All editions</a>"#), "{html}");
+    assert!(
+        html.contains(r#""item":"http://localhost:7753/sets/base-set","name":"Base Set","position":3"#)
+            && html.contains(r#""name":"Unlimited","position":4"#),
+        "{html}"
+    );
+    assert!(
+        html.contains(r#"href="/search?field.fld_variant=std&amp;reference.expansion=ref_base_set">Browse all 2 cards"#),
+        "{html}"
+    );
+
+    let (status, headers, _) = pilot.send(get("/sets/base/unlimited?ref=nav", None)).await;
+    let to = "/sets/base-set/unlimited?ref=nav";
+    assert_eq!((status, headers["location"].to_str().unwrap()), (StatusCode::MOVED_PERMANENTLY, to));
+    // An item's page knows its set by its record alone.
+    let (status, headers, _) = pilot.send(get("/sets/ref_base", None)).await;
+    assert_eq!((status, headers["location"].to_str().unwrap()), (StatusCode::MOVED_PERMANENTLY, "/sets/base-set"));
+    for path in ["/sets/base-set/4th-print", "/sets/empty-set/unlimited"] {
+        assert_eq!(pilot.send(get(path, None)).await.0, StatusCode::NOT_FOUND, "{path}");
+    }
 }
 
 #[tokio::test]

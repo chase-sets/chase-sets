@@ -3220,7 +3220,6 @@ describe("work signal cleanup runner", () => {
             expiredWakeIntents: 2,
             prunedWakeIntents: 3,
             prunedCheckpointReadiness: 4,
-            prunedCheckpointWaiters: 1,
             reclaimedPinnedWakeIntents: 0,
             reclaimedOrphanTransactions: 0,
             remainingPinnedWakeIntents: 0,
@@ -3234,7 +3233,7 @@ describe("work signal cleanup runner", () => {
 
     const result = await runner.runOnce();
 
-    expect(result).toMatchObject({ processed: 10, state: "caught-up" });
+    expect(result).toMatchObject({ processed: 9, state: "caught-up" });
     expect(scheduledClaims).toEqual([{ runnerName: "work-signals.cleanup", intervalMs: 45_000 }]);
     expect(cleanupCalls).toEqual([{ limit: 250 }]);
     expect(completions).toEqual(["work-signals.cleanup"]);

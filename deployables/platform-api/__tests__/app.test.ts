@@ -1174,11 +1174,6 @@ describe("platform api app wiring", () => {
         readinessCount: 0,
         expiredReadinessCount: 0,
         latestReadyRecordedAt: null,
-        pendingWaiterCount: 0,
-        expiredPendingWaiterCount: 0,
-        satisfiedWaiterCount: 0,
-        oldestPendingWaiterAt: null,
-        pendingWaiterOrigins: [],
       })),
     };
 
@@ -1341,11 +1336,6 @@ describe("platform api app wiring", () => {
                   readinessCount: 0,
                   expiredReadinessCount: 0,
                   latestReadyRecordedAt: null,
-                  pendingWaiterCount: 0,
-                  expiredPendingWaiterCount: state === "enabled" ? 1 : 0,
-                  satisfiedWaiterCount: 0,
-                  oldestPendingWaiterAt: null,
-                  pendingWaiterOrigins: [],
                 })),
               },
             }),
@@ -1355,9 +1345,7 @@ describe("platform api app wiring", () => {
       const body = await wakeResponse.json();
       expect(body.attentionItems).toEqual(deriveWakeAttentionItems(body));
       expect(body.attentionItems.map((item: { id: string }) => item.id)).toEqual(
-        state === "enabled"
-          ? ["wake-failed-intents", "wake-stale-claims", "wake-expired-intents", "wake-expired-waiters"]
-          : [],
+        state === "enabled" ? ["wake-failed-intents", "wake-stale-claims", "wake-expired-intents"] : [],
       );
     },
   );

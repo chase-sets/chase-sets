@@ -58,7 +58,7 @@ fn known(unit: &str) -> Option<(&'static str, bool, Form)> {
 }
 
 /// The one active version of a unit that can be asked for its list, which counts belong to.
-fn counted_by<'a>(profiles: &'a [Profile], unit: &str, list: &str) -> Option<&'a Profile> {
+pub fn counted_by<'a>(profiles: &'a [Profile], unit: &str, list: &str) -> Option<&'a Profile> {
     let mut own = profiles.iter().filter(|profile| {
         let lists = profile.record["profile"]["optionQueries"].as_array();
         js::trim(profile.provider()).to_lowercase() == PROVIDER
@@ -71,7 +71,7 @@ fn counted_by<'a>(profiles: &'a [Profile], unit: &str, list: &str) -> Option<&'a
 }
 
 /// Which count an import is estimated with. Without one the estimate is not available.
-fn count(
+pub fn count(
     profiles: &[Profile],
     unit: &str,
     set: &str,

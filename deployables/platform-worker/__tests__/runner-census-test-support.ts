@@ -107,7 +107,6 @@ export const censusRetention = {
         expiredWakeIntents: 0,
         prunedWakeIntents: 0,
         prunedCheckpointReadiness: 0,
-        prunedCheckpointWaiters: 0,
         reclaimedPinnedWakeIntents: 0,
         reclaimedOrphanTransactions: 0,
         remainingPinnedWakeIntents: 0,

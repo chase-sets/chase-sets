@@ -60,7 +60,7 @@ export const retentionCoverageExemptions = new Map([
     "Durable one-row-per-connection current state is updated in place and must survive between scheduled runs; historical runs live in the event ledger and bounded metrics table.",
   ],
   ["platform_projection_checkpoint_readiness", "The scheduled work-signal cleanup runner owns this table."],
-  ["platform_projection_checkpoint_waiters", "The scheduled work-signal cleanup runner owns this table."],
+  ["platform_projection_checkpoint_waiters", "Nothing adds rows to this table any more, and a later release drops it."],
   ["platform_projection_wake_intents", "The scheduled work-signal cleanup runner owns this table."],
   ["platform_realtime_stream_leases", "The realtime stream limiter cleans expired leases on admission/release."],
   [

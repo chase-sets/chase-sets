@@ -6,7 +6,7 @@ export function discoveryBrowseRoutes(services: DiscoveryBrowseServices) {
   const app = new Hono();
 
   app.get("/:slug", async (c) => {
-    const setPage = await services.getSetBySlug(c.req.param("slug"));
+    const setPage = await services.getSetBySlug(c.req.param("slug"), c.req.query("edition") || null);
 
     if (!setPage) {
       return c.json(
