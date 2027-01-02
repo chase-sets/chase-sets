@@ -192,6 +192,8 @@ fn the_statements_are_the_incumbent_text() {
         (PROJECTION_TS, RELATED_REFERENCES_SQL),
         (RECOMPUTE_TS, ENQUEUE_SQL),
         (RECOMPUTE_TS, ALL_ITEMS_SQL),
+        (RECOMPUTE_TS, ITEMS_OF_BLUEPRINTS_SQL),
+        (RECOMPUTE_TS, TEMPLATE_TARGETS_SQL),
         (IDENTITY_TS, PERSIST_IDENTITIES_SQL),
         (IDENTITY_TS, FIELD_KEYS_SQL),
     ] {
@@ -543,9 +545,47 @@ fn dependency_facts_name_their_dependents() {
                 "x",
                 json!({})
             ),
-            Ok(Some(Action::Templates))
+            Ok(Some(Action::Template {
+                revised: change == "revised"
+            }))
         );
     }
+}
+
+/// Every one has to be a Blueprint's for its items to be enough.
+#[test]
+fn a_template_is_for_the_items_of_its_blueprints_or_for_any() {
+    let target = |kind: &str, id: Option<&str>| (Some(kind.to_owned()), id.map(str::to_owned));
+    let [a, b] = ["bp_a", "bp_b"].map(|id| target("blueprint", Some(id)));
+    for (targets, of) in [
+        (vec![], None),
+        (vec![a.clone()], Some(vec!["bp_a"])),
+        (vec![b.clone(), a.clone()], Some(vec!["bp_b", "bp_a"])),
+        (vec![a.clone(), a.clone()], Some(vec!["bp_a"])),
+        (vec![a.clone(), target("global", None)], None),
+        (vec![target("reference-record", Some("bp_a"))], None),
+        (vec![a.clone(), target("blueprint", None)], None),
+        (vec![target("blueprint", Some(""))], None),
+        (vec![a, (None, None)], None),
+    ] {
+        let of = of.map(|of| of.into_iter().map(str::to_owned).collect());
+        assert_eq!(blueprints(&targets), of, "{targets:?}");
+    }
+}
+
+/// How the incumbent goes from a template's fact to its targets, and from those to the items.
+#[test]
+fn a_templates_targets_are_read_as_the_incumbent_reads_them() {
+    for text in [
+        "const blueprintIds = targets.flatMap((target) => (target.kind === \"blueprint\" && target.id ? [target.id] : []));\n  if (blueprintIds.length === 0 || blueprintIds.length < targets.length) {\n    return enqueueAllCatalogItemDisplayIdentityRecomputeWork(db, reason, source);",
+        "[[...new Set(blueprintIds)]],",
+        "[event.streamId, event.streamVersion, event.type === \"catalog.display-template.revised\" ? 2 : 1],",
+    ] {
+        assert_eq!(RECOMPUTE_TS.matches(text).count(), 1, "{text}");
+    }
+    let handled =
+        "await enqueueDisplayTemplateEventRecomputeWork(db, event, sourceFromEvent(event));";
+    assert_eq!(PROJECTION_TS.matches(handled).count(), 5);
 }
 #[test]
 fn created_binds_the_parent_row() {

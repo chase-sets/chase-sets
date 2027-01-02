@@ -1364,6 +1364,70 @@ describe("Admin page projections", () => {
     expect(convergedAdmin.rows[0]?.title).toBe("Second Charizard");
   });
 
+  it("queues new names only for the items a display template is for", async () => {
+    const send = (kind: "blueprint" | "item" | "display-template", id: string, command: Record<string, unknown>) =>
+      sendCommand(
+        (kind === "blueprint" ? services.blueprints : kind === "item" ? services.items : services.displayTemplates)
+          .commandHandler as never,
+        `catalog.${kind}-${id}`,
+        command as never,
+      );
+    for (const name of ["one", "two", "three"]) {
+      const blueprintId = `bpr_queue_${name}`;
+      await send("blueprint", blueprintId, {
+        type: "CreateBlueprint",
+        blueprintId,
+        key: `queue-${name}`,
+        name: l10n(name),
+        description: l10n(name),
+      });
+      await send("blueprint", blueprintId, { type: "PublishBlueprint" });
+      await send("item", `cat_queue_${name}`, {
+        type: "CreateCatalogItem",
+        itemId: `cat_queue_${name}`,
+        title: l10n(name),
+        subtitle: null,
+        description: l10n(name),
+      });
+      await send("item", `cat_queue_${name}`, { type: "AssignBlueprintToCatalogItem", blueprintId });
+    }
+    await drainCatalogProjectionSubscriptions();
+    const queuedBy = async (command: Record<string, unknown>) => {
+      await pool.query("DELETE FROM catalog_item_display_identity_recompute_work");
+      await send("display-template", "dtp_queue", command);
+      await drainCatalogProjectionSubscriptions();
+      const work = await pool.query<{ catalog_item_id: string }>(
+        "SELECT catalog_item_id FROM catalog_item_display_identity_recompute_work ORDER BY catalog_item_id",
+      );
+      return work.rows.map((row) => row.catalog_item_id);
+    };
+    const words = {
+      key: "queue",
+      name: l10n("Queue"),
+      description: l10n("Queue"),
+      priority: 10,
+      titleTemplate: "{item.title}",
+      subtitleTemplate: null,
+    };
+    const one = { kind: "blueprint", id: "bpr_queue_one" };
+    const two = { kind: "blueprint", id: "bpr_queue_two" };
+
+    expect(
+      await queuedBy({ type: "CreateDisplayTemplate", displayTemplateId: "dtp_queue", ...words, target: one }),
+    ).toEqual(["cat_queue_one"]);
+    expect(await queuedBy({ type: "PublishDisplayTemplate" })).toEqual(["cat_queue_one"]);
+    expect(await queuedBy({ type: "ReviseDisplayTemplate", ...words, target: two })).toEqual([
+      "cat_queue_one",
+      "cat_queue_two",
+    ]);
+    expect(await queuedBy({ type: "ReviseDisplayTemplate", ...words, target: two })).toEqual(["cat_queue_two"]);
+    const all = ["cat_queue_one", "cat_queue_three", "cat_queue_two"];
+    expect(await queuedBy({ type: "ReviseDisplayTemplate", ...words, target: { kind: "global" } })).toEqual(all);
+    expect(await queuedBy({ type: "ReviseDisplayTemplate", ...words, target: one })).toEqual(all);
+    expect(await queuedBy({ type: "DeprecateDisplayTemplate" })).toEqual(["cat_queue_one"]);
+    expect(await queuedBy({ type: "ArchiveDisplayTemplate" })).toEqual(["cat_queue_one"]);
+  });
+
   it("bulk publishes valid source-filtered draft Catalog Items and reports invalid drafts", async () => {
     const fieldId = "fld_card_name";
     const blueprintId = "bpr_imported_card";
