@@ -143,7 +143,7 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
    is refused in words. The same call may be sent again where the key is an attempt's.
 8. A new file is refused in fewer words than at its route, which tells a seller the row of the spreadsheet. Its stock may go
    to a place that is named, among those that are not archived. That looks the places up, so the tool is answered only
-   while their list is native too. A file with a row numbered above 2,147,483,647 is refused.
+   while their list is native too.
 
 ## Who may do what
 
@@ -539,10 +539,7 @@ For its changes it also needs:
     it as well. Nothing reads either.
 25. A row's version on a day the calendar does not have, or in the year 0, is 400 `invalid_row_facts`
     here. The TypeScript refuses it with another code, or not before it looks for the row. No row has one.
-26. A row of a file whose source or stored columns cannot be read is 500 here, as in 9. The TypeScript
-    answers 400 with a general text. It does the same for a fix that waited 5 seconds for another one,
-    which is 409 `conflict` here and can be sent again. Both hold for a file that is sent or put into
-    stock too, where the TypeScript also answers 400 while its database fails. That is 500 here.
+26. A row of a file with a stored column that cannot be read is 500 here, as in 9.
 27. A request that sends a file and names one thing twice is 400 here.
 28. The export says which items it has, in which order, and which options have a column at one moment. It
     then reads 500 items at a time, each page once the one before it is on its way, so an item that
