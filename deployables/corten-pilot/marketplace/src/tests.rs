@@ -11770,7 +11770,7 @@ async fn a_game_opens_on_its_sets_and_what_is_for_sale() {
     assert!(
         all.contains(r#"value="GALLERY""#)
             && text(all).contains("Matching sets")
-            && text(all).contains("Found for \"GALLERY\": 1."),
+            && text(all).contains("Found for &quot;GALLERY&quot;: 1."),
         "{all}"
     );
     assert!(!text(all).contains("All sets ("), "a gallery is no set of the whole list: {all}");
