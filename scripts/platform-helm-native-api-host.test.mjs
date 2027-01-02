@@ -457,6 +457,12 @@ describe("the platform API's native host in its pod", () => {
       // The policy console calls the context of its crate by another name than its own.
       named.set("PLATFORM_OPERATIONS", "platform-operations");
       if (context === "channel-connector") named.set("CHANNELS", "channels");
+      // It adds cards to stock by Inventory's crate, and that says which databases it does it in.
+      if (context === "ebay-sellers") {
+        const adding = readFileSync(`${crates.inventory}/src/for_ebay.rs`, "utf8");
+        expect(adding).toContain("const READS: [&'static str; 2] = [NAME, routes::MARKETPLACE];");
+        for (const name of ["inventory", "marketplace"]) named.set(name.toUpperCase(), name);
+      }
       const namesIn = (list) =>
         [...list.matchAll(/"([^"]+)"|([A-Z_]+)/gu)].map(([, text, name]) => text ?? named.get(name));
       expect(namesIn(listed)).toEqual(reads);
