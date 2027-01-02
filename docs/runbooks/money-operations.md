@@ -230,7 +230,7 @@ Stripe mode uses:
 - `STRIPE_CONNECT_WEBHOOK_SECRET`: distinct signing secret used to verify inbound Stripe Connect money-movement webhook payloads. Staging startup fails if this variable is missing; it must not silently reuse `STRIPE_WEBHOOK_SECRET`.
 - `STRIPE_WEBHOOK_SECRET_PREVIOUS`: optional comma-separated prior Payments webhook secrets accepted during rotation overlap.
 - `STRIPE_CONNECT_WEBHOOK_SECRET_PREVIOUS`: optional comma-separated prior Connect webhook secrets accepted during rotation overlap.
-- `STRIPE_CONNECT_ACCOUNTS_API`: connected payout-account API posture. Use `v1` for launch while Accounts v2 approval is pending; use `v2` only after provider approval and migration readiness are complete.
+- `STRIPE_CONNECT_ACCOUNTS_API`: which Stripe Accounts API connected payout accounts use, `v1` or `v2`. Production uses `v2`. [Stripe Connect Accounts v2](./stripe-connect-accounts-v2-migration.md) has the differences and the steps for moving an environment.
 - `STRIPE_API_BASE_URL`: optional override for Stripe API calls in non-default environments or tests.
 
 For local development, keep real Stripe values in `deployables/platform-api/.env.local` when you want to exercise real Stripe flows. If any required Stripe value is missing, the platform API falls back to the fake payment gateway so local startup works without webhook forwarding.
@@ -330,7 +330,7 @@ When the dev stack includes `platform-api`, `pnpm run dev` starts the Dockerized
 - Provider webhook signatures are verified with a timestamp tolerance to reduce replay risk.
 - Processed provider webhook event ids are stored so duplicate provider events are ignored and auditable.
 - Stripe stays behind the money movement adapter. Settlement owns wallet debits, payout requests, failure reversals, read models, and reconciliation decisions; Stripe owns embedded payout setup components, external payout destination collection, transfer execution, connected-account payout execution, and webhook signing.
-- Register provider webhooks for the selected Connect Accounts API plus `payout.paid` and `payout.failed`. Accounts v1 requires `account.updated`; Accounts v2 requires `v2.core.account[requirements].updated` and `v2.core.account.updated`. Settlement consumes them through the unauthenticated provider webhook mount and maps them into provider-neutral payout/readiness events.
+- Register the Connect webhook endpoint for `account.updated`, `account.external_account.created`, `account.external_account.updated`, `account.external_account.deleted`, `payout.paid` and `payout.failed`, whichever Accounts API is selected. The `v2.core.account` events need a destination of their own; see [Stripe Connect Accounts v2](./stripe-connect-accounts-v2-migration.md). Settlement consumes them through the unauthenticated provider webhook mount and maps them into provider-neutral payout/readiness events.
 - Existing payout readiness and payout read models backfill provider fields with nullable references and conservative setup defaults, so old rows remain readable.
 
 ### Fresh Launch Provider Posture
@@ -368,7 +368,7 @@ STRIPE_SECRET_KEY=sk_live_... pnpm run ops stripe:webhook-endpoint -- verify --e
 The probe is mode-bound and read-only. It requires one enabled canonical
 Payments destination and reports legacy matches plus missing events from the
 repository registry. Under `connect` it reports the Connect destination the same
-way, against the Accounts v1 event list, and whether it receives events from
+way, against the event list for connected accounts, and whether it receives events from
 connected accounts. It answers `unknown`, and fails, when Stripe's event
 destination list does not show that; check the destination in the Stripe
 Dashboard then. In production it looks for the Connect destination on both
@@ -540,8 +540,8 @@ Stripe Dashboard checks:
 - Confirm the platform account is pinned to the shared `STRIPE_API_VERSION` from `infrastructure/stripe-config`.
 - Confirm Connect is enabled for the selected Accounts API posture and embedded recipient onboarding. For v1 launch proof, capture the dashboard-none controller-property evidence; for v2 migration proof, capture the recipient configuration evidence.
 - Configure payment webhook delivery for the events in `STRIPE_PAYMENT_WEBHOOK_EVENTS` from `infrastructure/stripe-config`.
-- Configure Connect webhook delivery for `payout.paid`, `payout.failed`, and the account-readiness event names selected by `STRIPE_CONNECT_ACCOUNTS_API`: `account.updated` for Accounts v1; `v2.core.account[requirements].updated` and `v2.core.account.updated` for Accounts v2.
-- An account-readiness event only says that an account changed. Settlement then asks Stripe for the account's state, so the events may arrive in any order. A changed payout destination is stored together with the notice to the seller, and the 24-hour wait counts from when Settlement saw the change.
+- Configure Connect webhook delivery for `payout.paid`, `payout.failed`, `account.updated` and the three `account.external_account` events. Accounts made through Accounts v2 send them as well.
+- An account-readiness event only says that an account changed. Settlement then asks Stripe for the account's state, so the events may arrive in any order. A changed payout destination is stored together with the notice to the seller, and the 24-hour wait counts from when Settlement saw the change. A payout request asks Stripe for the destination before it reserves or debits anything, so a change that no event reported yet is caught there. If Stripe can't say, the request is refused with `payout_destination_unavailable` (503) and can be sent again as it is; a run of `payout-request-blocked-by-setup` with `destination_unavailable` means that Stripe can't be read, or that Settlement couldn't store what it said. A payout that was already requested isn't checked again, also when a stopped one is finished later: Stripe pays it to the destination the account has by then.
 - Create a test checkout and confirm the internal payment id appears in Stripe Checkout Session and PaymentIntent metadata.
 - Request a payout and confirm Stripe shows a transfer with transfer group `payout:<internal payout id>` followed by a connected-account payout.
 - Replay the same webhook event from the Stripe Dashboard and confirm the API reports it as ignored without duplicate ledger entries.
@@ -615,7 +615,7 @@ Treat any P0-P2 finding from this pass as a release blocker. Fix the behavior, r
 
 Set `PRODUCTION_STRIPE_MONEY_OPERATIONS_APPROVED=true` only after the production GitHub Environment has live-mode Stripe keys, production Connect URLs, and a non-empty `PRODUCTION_STRIPE_MONEY_OPERATIONS_REFERENCE` pointing to the approved launch evidence record. Keep `PRODUCTION_MARKETPLACE_PUBLIC_ENABLED=false` until this record and every other production gate are complete.
 
-The evidence record must include `connectAccountsApi: "v1"` or `"v2"`. A v1 record is acceptable for launch when the same dashboard-none/application-owned posture is proven through controller properties; a v2 record remains the future migration target.
+The evidence record must include `connectAccountsApi: "v1"` or `"v2"`. Production uses `v2`, so its record says `v2`.
 
 The evidence record must include:
 

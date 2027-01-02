@@ -42,6 +42,7 @@ import {
   type PayoutReadinessEvent,
   type PayoutReadinessState,
 } from "../domain/domain";
+import { samePayoutDestination } from "../domain/payout-destination";
 import { buildPayoutReadinessProjectionHandlers } from "../read-model/projection";
 import {
   getPayoutReadiness,
@@ -106,6 +107,14 @@ export class PayoutAccountManagementError extends SettlementDomainError {
     super(message);
     this.name = "PayoutAccountManagementError";
     this.code = code;
+  }
+}
+
+/** Payout setup could not be read or recorded just now, which says nothing about the seller's setup itself. */
+export class PayoutSetupUnavailableError extends SettlementDomainError {
+  public constructor() {
+    super("Payout setup isn't available right now. Try again later, and contact support if it keeps happening.");
+    this.name = "PayoutSetupUnavailableError";
   }
 }
 
@@ -419,7 +428,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
   ) {
     const previous = normalizeOptionalText(recorded.payoutDestinationFingerprint);
     const next = normalizeOptionalText(readiness.payoutDestinationFingerprint);
-    const changed = Boolean(previous && next && previous !== next);
+    const changed = Boolean(previous && next && !samePayoutDestination(previous, next));
     return {
       changed,
       fingerprint: next ?? previous,
@@ -924,8 +933,6 @@ function setupFailureCategory(error: unknown) {
  */
 function sellerSetupError(error: unknown) {
   if (error instanceof SettlementDomainError) return error;
-  const told = new SettlementDomainError(
-    "Payout setup isn't available right now. Try again later, and contact support if it keeps happening.",
-  );
+  const told = new PayoutSetupUnavailableError();
   return isProviderFailure(error) ? Object.assign(told, { cause: error }) : told;
 }
