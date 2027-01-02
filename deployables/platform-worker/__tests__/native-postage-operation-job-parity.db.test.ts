@@ -804,7 +804,7 @@ it.skipIf(!config)(
         easypost.says({
           "new dear": rated("dear"),
           "new refused": { status: 422, body: refusal },
-          "new foreign": { body: { ...rated("foreign", rate("foreign")).body, mode: "production" } },
+          "new foreign": { body: Object.assign({}, rated("foreign", rate("foreign")).body, { mode: "production" }) },
           ...sells("down"),
           "eps_down/buy": { status: 500, body: refusal },
           ...sells("hung"),
