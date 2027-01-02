@@ -777,6 +777,8 @@ export const nativeApiContexts = {
 };
 // Of these, the mounts of the host that are no contexts, with the database they have besides those above.
 export const nativeApiMounts = {
+  // How many calls run at once, what became of each, and the answers that are told again.
+  "agent-tools": ["control"],
   "catalog-promotions": [],
   "operator-session": [],
   "platform-control": ["control"],
@@ -799,15 +801,37 @@ export function nativeApiReads(contexts, except = []) {
   return new Set(["auth", "identity", "platform-operations", ...reads]);
 }
 
-// Those a preview's host answers. Signing in and registering are tried there before staging names them.
+// Those a preview's host answers. Signing in, registering and the tools of agents are tried there before staging
+// names them.
 export const nativeApiPreviewContexts = {
+  // Each tool also needs the routes that it does the same as.
+  "agent-tools": [],
   auth: ["identity", "marketplace", "public-presence"],
   ...nativeApiContexts,
 };
 
+// The routes of these contexts that answer with a stream of events (`ROUTES` in
+// deployables/platform-api/native/src/streams.rs). A host that counts the calls of agents' tools with the
+// TypeScript API would answer these too, so it is told to leave them.
+export const nativeApiStreamRoutes = [
+  "GET /api/catalog/bulk-authoring-jobs/{jobId}/events",
+  "GET /api/catalog/source-observations/bulk-jobs/{jobId}/events",
+  "GET /api/catalog/source-observations/integration-jobs/{jobId}/events",
+  "GET /api/inventory/import-batches/jobs/{jobId}/events",
+  "GET /api/marketplace/account/bulk-reprice/jobs/{jobId}/events",
+  "GET /api/marketplace/account/recommendation-jobs/{jobId}/events",
+  "GET /api/marketplace/account/repricing-policies/dry-runs/{dryRunId}/events",
+  "GET /api/marketplace/google-shopping/sync-jobs/{jobId}/events",
+  "GET /api/platform/projections/operations/{operationId}/events",
+  "GET /api/settlement/payouts/reconciliation/jobs/{jobId}/events",
+];
+
+// What a preview leaves to the TypeScript API: nothing but those.
+export const nativeApiPreviewExcept = [...nativeApiStreamRoutes];
+
 // What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
 // single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does
-// not have, and a native write that nobody decided on. Previews leave none, so a context's writes are tried
+// not have, and a native write that nobody decided on. Previews leave no write, so a context's writes are tried
 // there before its entry here goes. So is the item search, which asks Voyage. A sync by hand is one piece, because
 // who reads how it stands may end a pairing.
 export const manualSyncRoutes = [
@@ -882,6 +906,8 @@ export const nativeApiProductionExcept = [
 // The TypeScript API's settings that only one of these contexts reads (`settings` in its crate).
 const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
 const nativeApiContextSettings = {
+  // How many calls run at once is counted with the TypeScript API, so both are told where.
+  "agent-tools": ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_TRUST_FORWARDED_HEADERS", "REALTIME_STREAM_LIMITER"],
   // The internal secret says that a guest's request comes from our own servers, and makes the key that signs what
   // somebody agrees to who registers.
   auth: [
@@ -1058,15 +1084,16 @@ export function nativeApiHostOf(contexts, { except = [], more = [], connections 
         PLATFORM_API_NATIVE_CONTEXTS: Object.keys(contexts).sort().join(","),
         ...(except.length > 0 ? { PLATFORM_API_NATIVE_EXCEPT: except.join(",") } : {}),
         ...(connections ? { DATABASE_POOL_MAX: String(connections) } : {}),
-        // Streams stay with the TypeScript API until they are turned on by themselves.
-        ...(databases.has("control") ? { REALTIME_STREAM_LIMITER: "memory" } : {}),
+        // Streams stay with the TypeScript API until they are turned on by themselves. Where the tools of agents are
+        // answered, the exceptions say so instead (`nativeApiStreamRoutes`).
+        ...(databases.has("control") && !("agent-tools" in contexts) ? { REALTIME_STREAM_LIMITER: "memory" } : {}),
       },
       componentEnv: nativeApiSettings(contexts, databases, more, connections),
     },
   };
 }
 
-export const nativeApiPreviewHost = nativeApiHostOf(nativeApiPreviewContexts);
+export const nativeApiPreviewHost = nativeApiHostOf(nativeApiPreviewContexts, { except: nativeApiPreviewExcept });
 export const nativeApiStagingHost = nativeApiHostOf(nativeApiContexts, {
   except: nativeApiStagingExcept,
   more: [

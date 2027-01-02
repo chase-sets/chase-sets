@@ -117,6 +117,12 @@ pub fn app(config: config::Config) -> App {
     built(config, native).0
 }
 
+/// The tools and resources of agents that a host with these settings answers, and those it could but leaves to the
+/// TypeScript API. None where it leaves all of `/mcp`. For tests.
+pub fn called(config: &config::Config) -> Option<[Vec<&'static str>; 2]> {
+    Native::new(config).called()
+}
+
 fn built(config: config::Config, native: Native) -> (App, Option<Streams>) {
     for (route, reason) in &config.handed_back {
         tracing::warn!(

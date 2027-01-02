@@ -44,6 +44,17 @@ on:
           - none
           - "on"
           - "off"
+      minutes:
+        description: How long the census may begin further steps, for an environment that has to be left alone soon. A group that is not done then ends as "time-limit", and its result is "review".
+        required: true
+        default: none
+        type: choice
+        options:
+          - none
+          - "5"
+          - "10"
+          - "20"
+          - "40"
       confirm:
         description: Type "rebuild native groups from stored facts into a disposable target" to confirm read-only inspection.
         required: true
@@ -94,6 +105,7 @@ jobs:
       CENSUS_GROUPS: ${{ inputs.groups }}
       CENSUS_INDEXING: ${{ inputs.indexing }}
       CENSUS_PREPAID: ${{ inputs.prepaid }}
+      CENSUS_MINUTES: ${{ inputs.minutes }}
       CENSUS_DIR: artifacts/native-group-census
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "false"
@@ -177,6 +189,9 @@ jobs:
           fi
           if [ "$CENSUS_PREPAID" != "none" ]; then
             args+=(--prepaid "$CENSUS_PREPAID")
+          fi
+          if [ "$CENSUS_MINUTES" != "none" ]; then
+            args+=(--minutes "$CENSUS_MINUTES")
           fi
           set +e
           pnpm --silent --dir deployables/platform-worker exec tsx src/native-group-census.ts "${args[@]}"
