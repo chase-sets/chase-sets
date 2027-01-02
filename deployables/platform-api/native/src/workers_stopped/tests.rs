@@ -647,7 +647,10 @@ async fn it_asks_again_before_it_leaves_a_worker_stopped() {
 
 #[tokio::test]
 async fn a_question_without_an_answer_is_asked_again() {
-    for (hangs, how) in [(false, "the connection was lost"), (true, "it took too long")] {
+    for (hangs, how) in [
+        (false, "the connection was lost"),
+        (true, "it took too long"),
+    ] {
         let kubernetes = Kubernetes::with(2, true);
         {
             let mut state = kubernetes.state();
