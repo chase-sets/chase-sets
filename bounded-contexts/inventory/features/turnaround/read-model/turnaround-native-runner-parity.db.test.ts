@@ -492,6 +492,11 @@ it.skipIf(!config)(
           accountId: "acc_other",
           receipt: receipt({ quantity: 1, status: "unknown", totalCents: null }),
         });
+        // A card whose details were corrected is a new item with the receipt
+        // of the one it was before, which counts once. On such an item neither
+        // side looks at the receipt, so a null one stops nothing.
+        await created("itm_a2", { correctedFromItemId: "itm_a", receipt: receipt() });
+        await created("itm_b2", { correctedFromItemId: null, receipt: null });
         // The same type off the inventory. prefix, and another type on an
         // item stream, are read by neither side.
         await created("itm_x", {}, "catalog.item-itm_x");
@@ -511,6 +516,8 @@ it.skipIf(!config)(
           expect.arrayContaining(["seller-supplied", "import-supplied", null]),
         );
         expect(a.receipts.some((r) => r.item_id === "itm_b" || r.item_id === "itm_c")).toBe(false);
+        expect(a.items.map((r) => r.item_id)).toEqual(expect.arrayContaining(["itm_a2", "itm_b2"]));
+        expect(a.receipts.some((r) => r.item_id === "itm_a2" || r.item_id === "itm_b2")).toBe(false);
         console.info("a: items, receipts, corrections, sales, exact gross, prefix and type filters");
 
         // Hand the leased checkpoint to the incumbent on the native target and back.
@@ -700,18 +707,18 @@ it.skipIf(!config)(
       expect(receipts).toEqual([
         "empty=applied 0 0",
         // The off-prefix creation and the unsubscribed type are the facts neither side reads.
-        "a=applied 14 12",
+        "a=applied 16 14",
         "b-incumbent=1",
-        "b-native=applied 16 1",
+        "b-native=applied 18 1",
         "f-steps=reset,completed",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
-        "f-after=applied 16 0",
+        "f-after=applied 18 0",
         "g-steps=reset,completed",
-        "g-after=applied 16 0",
+        "g-after=applied 18 0",
         "h-rebuild=recovery stalled",
-        "d=applied 27 11",
+        "d=applied 29 11",
         'd-blocked=[["inventory.item-itm_d",1],["inventory.item-itm_e",0],["inventory.item-itm_f",0],["inventory.item-itm_g",0],["inventory.item-itm_h",0],["inventory.item-itm_i",0],["inventory.item-itm_j",0],["inventory.item-itm_k",0],["inventory.item-itm_l",0]]',
         "d-retry=still blocked",
         "d-retry-none=already resolved",
@@ -719,19 +726,19 @@ it.skipIf(!config)(
         // A stalled fact fails the pass; nothing past it commits.
         "c-native=page refused",
         "c-incumbent=1",
-        "c-resume=applied 28 0",
+        "c-resume=applied 30 0",
         "c-stored=acc_seller",
         "o-native=page refused",
         "o-incumbent=1",
-        "o-resume=applied 29 0",
+        "o-resume=applied 31 0",
         'o-stored={"id":"x"}',
         "q-native=page refused",
         "q-incumbent=1",
-        "q-resume=applied 30 0",
+        "q-resume=applied 32 0",
         "q-stored=300",
         "r-native=page refused",
         "r-incumbent=1",
-        "r-resume=applied 31 0",
+        "r-resume=applied 33 0",
         "r-stored=2",
         // The native replay stalls at the stored array fact (a refused page).
         "e-steps=reset,recovery database error",
