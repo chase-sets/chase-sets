@@ -64,8 +64,7 @@ describe("Corten admin staging deployment", () => {
     ]);
     expect(tolerated("deploy-staging")).toEqual([
       "Dispatch advisory staging evidence",
-      // Report only for now: neither the check nor the upload of its record may stop a release.
-      "Check that staging's projections applied the release",
+      // The upload of the record of staging's projections may not stop a release; the check itself does.
       "Upload staging readers report",
       "Say which API host answered the staging seller changes",
     ]);

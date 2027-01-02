@@ -79,7 +79,7 @@ Do not ask publishers to re-run the command as the first response. Publishers al
 
 A release's bootstrap can store events that make projections rebuild what they hold for every item, and production receives the same events a few minutes after staging. So the staging step `Check that staging's projections applied the release` of Platform Deploy checks that every projection on staging has applied what staging held once the release was deployed there.
 
-For now the step only reports. When it would have stopped a release it prints the warning **Staging readers gate, report only**, which names the projections, and the release goes on. It also only warns when it cannot sign in, cannot read the status or fails in any other way, and says that as a stop this would have failed the release. As a report it waits at most 100 seconds, whatever `STAGING_PROJECTION_CONVERGENCE_BUDGET_MS` says, so a projection that would have been level within the stop's 5 minutes can still be reported as behind. The step cannot fail the job, and the runner ends it after 3 minutes whatever it waits for; the step then shows as failed and the release goes on. It becomes a stop when three things of that step change in `.github/workflows/platform-production.yml`: `STAGING_READERS_GATE_MODE` is `stop`, `continue-on-error` is gone, and `timeout-minutes` leaves room for the stop's 5-minute wait. Changing the mode alone stops nothing. As a stop it fails the staging job, and with it the production deployment, unless every projection is level. What follows describes the stop, and the report says the same things without failing.
+The step is a stop: it fails the staging job, and with it the production deployment, unless every projection is level. The runner ends it after 20 minutes whatever it waits for, which fails the release as well. From 2027-01-02 it only reported for its first releases, and it can be made a report again in `.github/workflows/platform-production.yml` by giving the step `STAGING_READERS_GATE_MODE: report` and `continue-on-error: true`: it then prints the warning **Staging readers gate, report only** where it would have stopped, waits at most 100 seconds and never fails the release.
 
 What the step does:
 
@@ -97,7 +97,7 @@ When the step stops a release, its error and its summary name each projection th
 The release that repairs a slow projection may itself be unable to pass, because staging is still behind on the earlier events. For that one release, set one of two variables in the `staging` environment:
 
 1. `STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES`: the projection groups to wait for, by the names the step prints, separated by commas. Only these can then stop the release. A name staging does not have fails the step. To let one stuck group through and keep every other one, leave it out with a minus: `all,-discovery-search-item-projection`. A list without a minus is the only groups to wait for, and the two forms cannot be mixed.
-2. `STAGING_PROJECTION_CONVERGENCE_BUDGET_MS`: a longer wait in milliseconds, when the projections move and only need more than 5 minutes.
+2. `STAGING_PROJECTION_CONVERGENCE_BUDGET_MS`: a longer wait in milliseconds, when the projections move and only need more than 5 minutes. The runner ends the step after 20 minutes, so a value above 1080000 (18 minutes) fails the release instead of lengthening the wait.
 
 ```sh
 gh variable set STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES --env staging --body "all,-discovery-search-item-projection"
@@ -210,7 +210,7 @@ projection tables while leaving the logged checkpoints intact. The next status
 refresh marks those groups `recoveryRequired` and the workers rebuild them. A
 group that needs recovery holds a release in the staging step
 `Check that staging's projections applied the release`, which stops it after
-five minutes once it is a stop and reports it until then (see
+five minutes (see
 [Release Stopped On Staging](#release-stopped-on-staging)). Wait for the worker
 recovery to catch up, then let the normal automatic main-to-production path run
 again. Do not raise the general release timeout.
