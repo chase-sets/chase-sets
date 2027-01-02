@@ -2,8 +2,12 @@
 //! Each request costs a credit whether or not its answer arrives. So every one of them is claimed and committed
 //! before it is sent, it is sent once, and what came of it is kept after it.
 
-use super::{Desk, invalid, owner, refused, slot};
-use crate::{daily::Connection, ledger::Books, routes::Asking};
+use super::{Desk, invalid, owner, refused};
+use crate::{
+    daily::Connection,
+    ledger::{self, Books},
+    routes::Asking,
+};
 use catalog_scope_sync_count_quote::{
     CountAcquireError, CountAcquisitionMode, CountAcquisitionPorts, CountAcquisitionRequest,
     CountAttemptFailure, CountAttemptPorts, CountAttemptState, CountDebitBinding, CountDebitClaim,
@@ -78,15 +82,22 @@ pub fn asked(sent: &Value) -> Result<Asked<'_>, Stop> {
 pub async fn acquired(asking: &Asking, caller: &Caller, sent: &Value) -> Result<Answer, Stop> {
     let asked = asked(sent)?;
     room::changes_only_databases();
-    let slot = slot(asking)?;
-    // Without a reserve nobody knows what is left of the billing period, and nothing is read or sent.
-    let reserve = asked.reserve.ok_or_else(|| capped(None))?;
-    let reserve = to_raw_value(reserve).map_err(|_| rows::unread())?;
-    let run = period_run(&reserve).ok_or_else(|| capped(None))?;
-    let period = CountPeriodGate {
-        run_id: &run,
-        reserve: &reserve,
+    let slot = ledger::slot(&asking.environment);
+    let gate = if slot.permits_preparation() {
+        // Without a reserve nobody knows what is left of the billing period, and nothing is read or sent.
+        let reserve = asked.reserve.ok_or_else(|| capped(None))?;
+        let reserve = to_raw_value(reserve).map_err(|_| rows::unread())?;
+        let run = period_run(&reserve).ok_or_else(|| capped(None))?;
+        Some((run, reserve))
+    } else if asked.is_whole || asked.reserve.is_some() {
+        // Only staging prepares whole quotes, and only there a billing period has a cap.
+        return Err(refused());
+    } else {
+        None
     };
+    let period = gate
+        .as_ref()
+        .map(|(run_id, reserve)| CountPeriodGate { run_id, reserve });
     let owner = owner(caller);
     let mode = if asked.is_whole {
         CountAcquisitionMode::WholeQuote
@@ -98,7 +109,7 @@ pub async fn acquired(asking: &Asking, caller: &Caller, sent: &Value) -> Result<
         quote_id: asked.quote_id,
         request_fingerprint: asked.fingerprint,
         mode,
-        period: Some(&period),
+        period: period.as_ref(),
     };
     let mut till = Till {
         desk: Desk {
@@ -205,6 +216,7 @@ impl<'a> CountAttemptPorts for Till<'a> {
             .map_err(|_| CountAttemptFailure::Definitive)?;
         let domain = query["productDomain"].as_str().unwrap_or_default();
         let scrydex = self.desk.asking.account.scrydex();
+        let scrydex = scrydex.ok_or(CountAttemptFailure::Definitive)?;
         room::sends();
         scrydex.page(domain, request).await
     }

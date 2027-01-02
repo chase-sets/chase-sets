@@ -274,8 +274,10 @@ started is asked for with another one.
 The route of proposed sets, and its tool, are handed over unless the last two of these hold when the host starts.
 Every other route is handed over whole, and nothing is asked here, unless all of them do:
 
-1. `SCRYDEX_API_KEY` and `SCRYDEX_TEAM_ID` are set and can be sent.
-2. `DEPLOYMENT_ENVIRONMENT` is `staging`. The native writer of the ledger takes no other environment.
+1. `SCRYDEX_API_KEY` and `SCRYDEX_TEAM_ID` are set and can be sent, or `NATIVE_SCRYDEX_CREDENTIALS` says that there are
+   none ([below](#without-a-key)).
+2. With a key, `DEPLOYMENT_ENVIRONMENT` is `staging`. The native writer of the ledger keeps what Scrydex says of the
+   account in no other environment.
 3. `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` is `false` or unset. With a window, a request needs a permit.
 4. Every setting of the rollout controls means something.
 
@@ -290,18 +292,13 @@ as well, or a quote is refused to the admin's own page.
 
 An environment lists `catalog-providers` only once its APIs and workers all run a release with point 6.
 
-## The connections to providers
+One refresh is always handed over: that of a provider whose requests cost something.
 
-`GET /api/platform/provider-connections` tells operators of every connection the platform has. Its route is in
-[the reads over several contexts](../../../../platform-operations/features/projection-operations/api/platform-control-api/README.md),
-and `connections.rs` has the Catalog's part of it, from the same readiness document and the same check of the
-account. So the key stays with this mount, and both pages of one process
-share one check.
+## Without a key
 
-That part can also be told where there is no key for Scrydex at all. `NATIVE_SCRYDEX_CREDENTIALS` says whether the
-TypeScript API has one, and holds no key itself:
+`NATIVE_SCRYDEX_CREDENTIALS` says whether the TypeScript API has a key for Scrydex, and holds no key itself:
 
-| `NATIVE_SCRYDEX_CREDENTIALS` | This host has a key and a team | The connections |
+| `NATIVE_SCRYDEX_CREDENTIALS` | This host has a key and a team | The routes of this mount |
 | --- | --- | --- |
 | unset or `present` | yes, and the four points above hold | native, and Scrydex is asked |
 | `missing` | no | native in every environment; the key is `missing` and nobody is asked. Points 3 and 4 have to hold |
@@ -315,8 +312,18 @@ TypeScript API has one, and holds no key itself:
 2. `missing` with a key contradicts itself, and leaves them to the TypeScript API too. One of key and team without
    the other is no key.
 3. Without `NATIVE_SCRYDEX_CREDENTIALS` a missing key is no answer, since the TypeScript API may have one.
-4. `missing` changes nothing for the routes above, which need the key. It has to be taken back when the TypeScript API
-   is given one. Until then that key is told as missing.
+4. `missing` has to be taken back when the TypeScript API is given a key. Until then that key is told as missing.
+5. Without a key no set of Scrydex can be imported, and no count can be paid for. Quotes are still made and read.
+
+## The connections to providers
+
+`GET /api/platform/provider-connections` tells operators of every connection the platform has. Its route is in
+[the reads over several contexts](../../../../platform-operations/features/projection-operations/api/platform-control-api/README.md),
+and `connections.rs` has the Catalog's part of it, from the same readiness document and the same check of the
+account. So the key stays with this mount, and both pages of one process
+share one check.
+
+That part is told natively wherever the routes of this mount are, [without a key](#without-a-key) too.
 
 An environment that names both `platform-control` and `catalog-providers` turns this route on, and naming only one of
 the two does not.
@@ -408,6 +415,8 @@ These answers differ from those of the TypeScript API:
 20. `HEAD` of a quote is answered as `GET` is. The TypeScript API holds it to the origin of the page, as a change.
 21. `chase_sets_catalog_integration_option_queries_total` does not count what a refresh that is asked for here asks a
     provider. The schedule tells how each ended.
+22. Where there is no key, a plan that would ask how the account stands keeps nothing of it. The TypeScript API keeps a
+    check that failed each time, although nobody was asked.
 
 ## Proof
 

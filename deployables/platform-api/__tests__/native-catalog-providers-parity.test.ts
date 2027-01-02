@@ -12,6 +12,7 @@ const confirms = () => import("./native-parity/catalog-batch-confirms");
 const counts = () => import("./native-parity/catalog-counts");
 const bought = () => import("./native-parity/catalog-counts-acquired");
 const refresh = () => import("./native-parity/catalog-refresh");
+const unkeyed = () => import("./native-parity/catalog-without-key");
 
 describeParity(
   "the native host tells how the Catalog's providers stand",
@@ -22,6 +23,7 @@ describeParity(
     "what the settings and the versions say": async () => (await readiness()).stopped,
     "a check that cannot be kept": async () => (await readiness()).unkept,
     "where only the TypeScript API asks": async () => (await readiness()).leftAlone,
+    "where there is no key": async () => (await unkeyed()).withoutAKey,
     "both pages of one check": async () => (await overview()).asked,
     "jobs on the page of all providers": async () => (await overview()).worked,
     "profiles and credits on the page of all providers": async () => (await overview()).kept,
