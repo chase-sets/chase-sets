@@ -34,7 +34,6 @@ const CHANGES: &[&str] = &[
     "/api/identity/internal/auth/invitations/{invitationId}/verify-acceptance-token",
     // Left there on purpose.
     "/api/settlement/wallet/staging-proof-credits",
-    "/api/catalog/source-observations/merge-candidates/generate",
     "/api/public/catalog/operator-session/catalog-observations/tcgplayer-sealed-products",
 ];
 
