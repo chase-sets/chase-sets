@@ -112,7 +112,8 @@ pub const REPLAY: Replay = Replay {
     event_types: &EVENT_TYPES,
     checkpoint_stride: NonZeroUsize::new(100).unwrap(),
     cascades: Cascades::Disabled,
-    statement_seconds: NonZeroU32::new(5).unwrap(),
+    // The incumbent's: one fact about an option rewrites every card of a blueprint at once.
+    statement_seconds: NonZeroU32::new(30).unwrap(),
     idle_transaction_seconds: NonZeroU32::new(8).unwrap(),
     transaction_seconds: None,
     pass_timeout: Duration::from_secs(40),

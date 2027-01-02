@@ -26,6 +26,11 @@ The incumbent's plain Errors (a stream without the mirror's prefix, a locale
 `normalizeLocaleCode` rejects) quarantine the stream with the shared runner's
 fixed rejection message.
 
+A fact about a dimension, an option or a blueprint writes the new schema to every
+card of each blueprint it touches, one statement for each blueprint. A statement
+therefore has up to 30 s, as in the incumbent, and never more than what is left of
+the pass's 40 s. Cards whose stored schema stays the same are left alone.
+
 ## Differences from the incumbent
 
 - A payload that is not an object, or an array or object member bound directly
