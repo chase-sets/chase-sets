@@ -18,17 +18,20 @@ describe("the count of the changes each API host answered", () => {
   let directory;
   afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
-  /** Runs the step where the API's pods have `containers`. As kubectl does, a container that is not there fails. */
-  function counted(containers) {
+  /** Runs the step where each API pod has the containers listed for it. As kubectl does, one it lacks fails. */
+  function counted(pods) {
     directory = mkdtempSync(join(tmpdir(), "api-host-count-"));
     const native =
       'INFO HTTP request completed. type="http.request.completed" method=PUT route="/api/inventory/items/:id"';
     const typescript = '{"type":"http.request.completed","method":"POST","route":"/api/collections/saved-lists"}';
     const stub = [
       "kubectl() {",
-      `  if [ "$1" = get ]; then echo '${containers.join(" ")}'; return; fi`,
-      '  while [ "$1" != -c ]; do shift; done',
-      `  case " ${containers.join(" ")} " in *" $2 "*) ;; *) echo "container $2 is not valid" >&2; return 1 ;; esac`,
+      `  if [ "$1" = get ]; then echo '${pods.map((containers, index) => `pod-${index} ${containers.join(" ")}`).join("\n")}'; return; fi`,
+      '  local pod="$4"; while [ "$1" != -c ]; do shift; done',
+      '  case "$pod $2" in',
+      ...pods.flatMap((containers, index) => containers.map((container) => `    "pod-${index} ${container}") ;;`)),
+      '    *) echo "container $2 is not valid for pod $pod" >&2; return 1 ;;',
+      "  esac",
       `  case "$2" in platform-api-native) echo '${native}' ;; *) echo '${typescript}' ;; esac`,
       "}",
     ];
@@ -54,14 +57,23 @@ describe("the count of the changes each API host answered", () => {
   }
 
   it("counts both while both are there", () => {
-    expect(counted(["platform-api", "platform-api-native"])).toEqual({ stock: [1, 0], lists: [0, 1], absent: null });
+    const both = ["platform-api", "platform-api-native"];
+    expect(counted([both, both])).toEqual({ stock: [2, 0], lists: [0, 2], absent: null });
+  });
+
+  it("counts each pod by what it has while a release takes the TypeScript API away", () => {
+    expect(counted([["platform-api", "platform-api-native"], ["platform-api-native"]])).toEqual({
+      stock: [2, 0],
+      lists: [0, 1],
+      absent: null,
+    });
   });
 
   it.each([
-    ["platform-api-native", "platform-api", { stock: [1, 0], lists: [0, 0] }],
-    ["platform-api", "platform-api-native", { stock: [0, 0], lists: [0, 1] }],
+    ["platform-api-native", "platform-api", { stock: [2, 0], lists: [0, 0] }],
+    ["platform-api", "platform-api-native", { stock: [0, 0], lists: [0, 2] }],
   ])("counts %s alone and says that %s is not there", (there, gone, counts) => {
     const absent = [`No API pod has the container ${gone}, so it answered none of these.`];
-    expect(counted([there, there])).toEqual({ ...counts, absent });
+    expect(counted([[there], [there]])).toEqual({ ...counts, absent });
   });
 });

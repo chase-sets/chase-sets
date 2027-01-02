@@ -2060,28 +2060,25 @@ jobs:
           SMOKE_STARTED_AT: ${{ steps.staging_money_smoke.outputs.started_at }}
         run: |
           set -euo pipefail
-          containers="$(kubectl get pods --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
-            -l app.kubernetes.io/component=platform-api -o jsonpath='{.items[*].spec.containers[*].name}')"
+          # Each pod and its containers. Pods with and without one stand side by side while a release replaces them.
+          pods="$(kubectl get pods --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            -l app.kubernetes.io/component=platform-api \
+            -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.containers[*].name}{"\n"}{end}')"
+          having() {
+            awk -v container="$1" '{ for (i = 2; i <= NF; i++) if ($i == container) print $1 }' <<< "$pods"
+          }
           for container in platform-api-native platform-api; do
-            case " $containers " in
-              *" $container "*) ;;
-              *)
-                echo "No API pod has the container $container, so it answered none of these." |
-                  tee -a "$GITHUB_STEP_SUMMARY"
-                echo >> "$GITHUB_STEP_SUMMARY"
-                ;;
-            esac
+            if [ -z "$(having "$container")" ]; then
+              echo "No API pod has the container $container, so it answered none of these." |
+                tee -a "$GITHUB_STEP_SUMMARY"
+              echo >> "$GITHUB_STEP_SUMMARY"
+            fi
           done
           answered() {
-            case " $containers " in
-              *" $1 "*) ;;
-              *)
-                echo 0
-                return
-                ;;
-            esac
-            kubectl logs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" -l app.kubernetes.io/component=platform-api \
-              -c "$1" --since-time="$SMOKE_STARTED_AT" --tail=-1 |
+            for pod in $(having "$1"); do
+              kubectl logs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" "$pod" \
+                -c "$1" --since-time="$SMOKE_STARTED_AT" --tail=-1
+            done |
               { grep -F 'http.request.completed' || true; } |
               { grep -F "$2" || true; } |
               { grep -cE 'method=(POST|PUT|DELETE)|"method":"(POST|PUT|DELETE)"' || true; }
