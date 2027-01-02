@@ -149,7 +149,14 @@ mod tests {
             Planned::Refused(whole_refused("wc99").unwrap())
         );
         assert!(matches!(planned("wc99-ml"), Planned::Import(_)));
-        for no_code in ["\"wc97\"", "wc97,ptc", "Time Spiral", "(wc97)", "wc97-xx", "ts\u{ff50}"] {
+        for no_code in [
+            "\"wc97\"",
+            "wc97,ptc",
+            "Time Spiral",
+            "(wc97)",
+            "wc97-xx",
+            "ts\u{ff50}",
+        ] {
             let words = code_refused(no_code).unwrap();
             assert!(words.contains("is not a Scryfall set code"), "{words}");
             assert_eq!(planned(no_code), Planned::Refused(words));
@@ -168,7 +175,11 @@ mod tests {
         for [set, number, code, player] in &cards {
             let deck = deck_of_card(set, number).unwrap();
             assert_eq!(&deck.code, code);
-            assert!(deck.name.contains(&format!(": {player}, ")), "{}", deck.name);
+            assert!(
+                deck.name.contains(&format!(": {player}, ")),
+                "{}",
+                deck.name
+            );
         }
     }
 }
