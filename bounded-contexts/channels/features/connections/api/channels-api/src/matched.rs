@@ -3,7 +3,7 @@
 //! draft, or before it has one.
 
 use crate::{
-    NAME, configuration::Which, connector::evidence::is_label, inbound::on, manual::bind::Said,
+    configuration::Which, connector::evidence::is_label, inbound::on, manual::bind::Said,
     routes::INVENTORY, text,
 };
 use chase_sets_api_mounts::{

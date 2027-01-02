@@ -427,8 +427,14 @@ fn listings_say_which_ones_were_asked_for() {
     let card = told(product(&batch()), "cat_1", only.as_object());
     let listings = card["listings"].as_object().unwrap();
     let names: Vec<_> = listings.keys().map(String::as_str).collect();
-    assert_eq!(names, ["status", "coverage", "language", "printing", "rows"]);
-    assert_eq!((&listings["printing"], &card["sales"]["printing"]), (&json!("Normal"), &Value::Null));
+    assert_eq!(
+        names,
+        ["status", "coverage", "language", "printing", "rows"]
+    );
+    assert_eq!(
+        (&listings["printing"], &card["sales"]["printing"]),
+        (&json!("Normal"), &Value::Null)
+    );
 }
 
 /// With a row that could not be read nobody knows how much there is.

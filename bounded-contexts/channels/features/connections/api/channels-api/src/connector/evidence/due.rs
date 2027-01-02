@@ -301,7 +301,7 @@ async fn cards(
 }
 
 /// Whether there is a card to read. A seller who has none is not asked to let the extension read prices.
-pub async fn waits(
+pub(in crate::connector) async fn waits(
     db: &mut Session,
     of: Scope<'_>,
     at: &str,
@@ -315,7 +315,7 @@ pub async fn waits(
 }
 
 /// The next request, if it is time for one. What it asks of a card's listings is said beside it.
-pub async fn next(
+pub(in crate::connector) async fn next(
     db: &mut Session,
     of: Scope<'_>,
     at: &str,

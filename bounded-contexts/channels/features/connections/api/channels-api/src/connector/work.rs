@@ -700,7 +700,7 @@ mod tests {
         let given = |only: Value| json!({ "request": 1, "seller": null, "listingsOnly": only });
         let work = "x-channel-market-evidence";
         let plain = (work, r#"{"request":1,"seller":null}"#.to_owned());
-        assert_eq!(parts(work, given(json!({}))), [plain.clone()]);
+        assert_eq!(parts(work, given(json!({}))), std::slice::from_ref(&plain));
         let only = (
             "x-channel-market-evidence-listings",
             r#"{"7":{"printing":"Foil"}}"#.to_owned(),

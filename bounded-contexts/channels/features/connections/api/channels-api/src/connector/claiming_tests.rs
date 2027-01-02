@@ -112,7 +112,12 @@ fn the_typescript_is_the_one_this_follows() {
             whole,
             0x8af7_db40_a61d_26ef,
         ),
-        (MATCHED, "export function listingsOnlyFor(", whole, 0x8ff4_6d01_d684_5078),
+        (
+            MATCHED,
+            "export function listingsOnlyFor(",
+            whole,
+            0x8ff4_6d01_d684_5078,
+        ),
         (
             PRICES,
             "export async function readMarketPace(",

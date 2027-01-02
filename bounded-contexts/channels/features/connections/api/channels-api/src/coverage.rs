@@ -1,9 +1,7 @@
 //! How much of a seller's stock had its TCGplayer market looked at today:
 //! `connector-feed/read-model/market-coverage.ts`.
 
-use crate::{
-    coded, column, configuration::Which, count, iso, matched::Stock, millis, unkept,
-};
+use crate::{coded, column, configuration::Which, count, iso, matched::Stock, millis, unkept};
 use chase_sets_api_mounts::{
     Answer, Caller, Failed,
     rows::{self, Bind},

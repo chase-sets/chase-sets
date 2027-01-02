@@ -112,7 +112,8 @@ pub(crate) const FORMS: &str = "SELECT sku_id FROM inventory_channel_sku_links
 /// The seller's statement, held for the rest of the transaction.
 pub(crate) const SAID: &str = "SELECT assertion FROM inventory_channel_sku_form_assertions
      WHERE account_id = $1 AND provider_key = 'tcgplayer' FOR SHARE";
-pub(crate) const DECIDED: &str = "SELECT sku_id, ignored, catalog_item_id, selected_options, facts->>'printing' AS printing,
+pub(crate) const DECIDED: &str =
+    "SELECT sku_id, ignored, catalog_item_id, selected_options, facts->>'printing' AS printing,
        facts->>'language' AS language
      FROM inventory_channel_sku_links
      WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])

@@ -10,9 +10,7 @@ mod tests;
 
 pub use batch::is_label;
 #[cfg(test)]
-pub use batch::{
-    BUCKETS, HISTORIES, LARGEST_PRODUCT, MOST_SOLD, PRODUCTS, SHOWN_SIGNED_OUT, SKUS,
-};
+pub use batch::{BUCKETS, HISTORIES, LARGEST_PRODUCT, MOST_SOLD, PRODUCTS, SHOWN_SIGNED_OUT, SKUS};
 
 use super::{
     Connector, Identity, Refusal, finish,
@@ -187,8 +185,7 @@ fn checks(products: &[Product], now: i64) -> Result<Value, Failed> {
     let mut checks = Map::new();
     for product in products {
         let (sales, listings) = (&product.sales, &product.listings);
-        let is_whole =
-            sales.is_sound() && listings.is_sound() && !product.may_be_signed_out();
+        let is_whole = sales.is_sound() && listings.is_sound() && !product.may_be_signed_out();
         if let (true, Some(sales), Some(listings)) = (is_whole, sales.seen, listings.seen) {
             let at = iso(now.min(sales).min(listings))?;
             checks.insert(product.id.to_string(), at.into());
@@ -208,7 +205,9 @@ fn rests(products: &[Product]) -> i64 {
 
 /// `marketProductsWithFiveSales`, as the server writes an array.
 fn with_five_sales(products: &[Product]) -> String {
-    let five = products.iter().filter(|product| product.may_be_signed_out());
+    let five = products
+        .iter()
+        .filter(|product| product.may_be_signed_out());
     let five: Vec<_> = five.map(|product| product.id.to_string()).collect();
     format!("{{{}}}", five.join(","))
 }

@@ -165,6 +165,8 @@ async fn admitted(handler: &Handler<'_>, row: &Fact) -> Result<(), Error> {
             status,
             coverage,
             _,
+            _,
+            _,
         ] = &values;
         let key: [&(dyn ToSql + Sync); 4] = [request, listed, account, item];
         if let Some(sales) = columns(product, "sales", &SALE).map_err(stopped)? {
