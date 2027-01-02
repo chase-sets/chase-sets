@@ -722,6 +722,13 @@ impl SubscriptionApplicationTransaction<Fact> for Target<'_> {
         let replied = self.record(op).await;
         replied.map_err(|error| self.clock.fault(error))
     }
+    async fn ledger_all(
+        &mut self,
+        ops: &[ApplicationOperation<'_>],
+    ) -> Result<Vec<ApplicationReply>, Error> {
+        let replied = self.record_all(ops).await;
+        replied.map_err(|error| self.clock.fault(error))
+    }
 }
 impl Target<'_> {
     async fn record(&self, op: ApplicationOperation<'_>) -> Result<ApplicationReply, Error> {
@@ -771,6 +778,9 @@ fn checkpoint_row(rows: &[Row]) -> Result<Option<CheckpointRecoveryRow>, Error> 
         recovery_global_position: row.try_get(1).map_err(|_| Error::Recovery)?,
     }))
 }
+fn values<'a>(params: &[Typed<'a>]) -> Vec<&'a (dyn ToSql + Sync)> {
+    params.iter().map(|(value, _)| *value).collect()
+}
 /// Runs the operation, by its statement if that is prepared.
 async fn send(
     client: &Client,
@@ -778,10 +788,9 @@ async fn send(
     op: ApplicationOperation<'_>,
 ) -> Result<ApplicationReply, Error> {
     use ApplicationOperation::*;
-    let plain = |p: &[Typed<'_>]| p.iter().map(|(value, _)| *value).collect::<Vec<_>>();
     let status = async |p: &[Typed<'_>]| {
         let rows = match statement {
-            Some(statement) => client.query(statement, &plain(p)).await,
+            Some(statement) => client.query(statement, &values(p)).await,
             None => client.query_typed(op.statement(), p).await,
         };
         let status = rows.and_then(|rows| rows.first().map(|row| row.try_get(0)).transpose());
@@ -791,7 +800,7 @@ async fn send(
     };
     let affected = async |p: &[Typed<'_>]| {
         let rows = match statement {
-            Some(statement) => client.execute(statement, &plain(p)).await,
+            Some(statement) => client.execute(statement, &values(p)).await,
             None => client.execute_typed(op.statement(), p).await,
         };
         rows.map(ApplicationReply::Affected)
@@ -951,13 +960,6 @@ impl SubscriptionBatchTarget<Fact> for Target<'_> {
             .iter()
             .map(|r| r.try_get(0).map_err(|_| Error::Database))
             .collect()
-    }
-    async fn ledger_all(
-        &mut self,
-        ops: &[ApplicationOperation<'_>],
-    ) -> Result<Vec<ApplicationReply>, Error> {
-        let replied = self.record_all(ops).await;
-        replied.map_err(|error| self.clock.fault(error))
     }
     async fn unclaim(
         &mut self,
