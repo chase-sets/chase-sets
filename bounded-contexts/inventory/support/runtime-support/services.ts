@@ -25,7 +25,12 @@ import {
   type InventoryExternalChannelSaleServices,
 } from "../../features/channel-sales/api/runtime";
 import { cancelExternalChannelSale } from "../../features/channel-sales/api/cancellation";
-import type { CancelExternalChannelSale, RecordExternalChannelSale } from "../../features/channel-sales/api/contracts";
+import { createInventoryChannelSaleHolds } from "../../features/channel-sales/api/holds";
+import type {
+  CancelExternalChannelSale,
+  InventoryChannelSaleHolds,
+  RecordExternalChannelSale,
+} from "../../features/channel-sales/api/contracts";
 import {
   createInventoryImportBatchRuntime,
   type InventoryConnectorLiveSnapshot,
@@ -274,6 +279,22 @@ export function createInventoryExternalChannelSaleRecorderForPool(
   } as const;
   const holdCollisions = createInventoryHoldCollisionRuntime(deps);
   return createInventoryExternalChannelSaleRuntime(deps, holdCollisions).bind(context);
+}
+
+/** The same for the stock kept back until the seller says which item that sale was of. */
+export function createInventoryChannelSaleHoldsForPool(
+  pool: PgTransactionalPool,
+  context: EventStoreContext,
+  consumerPool?: PgTransactionalPool,
+): InventoryChannelSaleHolds {
+  const { stockReservations } = createInventoryEventStore(pool, consumerPool);
+  const deps = {
+    eventStore: stockReservations.persistence,
+    stockReservations,
+    checkpointStore: createPostgresProjectionStore({ db: pool }),
+    db: pool,
+  } as const;
+  return createInventoryChannelSaleHolds(deps, createInventoryHoldRuntime(deps), context);
 }
 
 /** The same for the cancellation of a sale that recorder recorded. */

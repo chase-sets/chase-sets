@@ -22,6 +22,7 @@ import {
 import {
   loadInventoryStockHolds,
   validateInventoryItemStockHistory,
+  type InventoryStockHold,
 } from "../../../support/runtime-support/stock-history";
 import {
   claimInventoryAdjustmentIdempotency,
@@ -45,6 +46,7 @@ import {
   initialInventoryHoldState,
   type InventoryHoldEvent,
 } from "../../holds/domain/domain";
+import { channelSaleHoldId } from "../../holds/domain/channel-sale-hold";
 import {
   decideInventoryReservation,
   evolveInventoryReservation,
@@ -56,7 +58,6 @@ import {
   evolveInventoryHoldCollision,
   initialInventoryHoldCollisionState,
   planInventoryHoldCollision,
-  type ActiveInventoryHoldForCollision,
   type InventoryHoldCollisionMode,
   type InventoryHoldCollisionPlan,
   type InventoryHoldCollisionRecordedEvent,
@@ -172,6 +173,16 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
           throw new InventoryDomainError("This card was corrected too often to follow.");
         return loadReducedItem(later, followed + 1);
       }
+      /**
+       * Where the sale's own hold for the named item sits. The card that is held is the one that sold, even if its
+       * details were corrected before the hold and the named item has other stock again.
+       */
+      async function heldItemOf(itemId: string) {
+        if (!externalChannelSale) return null;
+        const holdId = channelSaleHoldId(externalChannelSale.saleStreamId, itemId);
+        const { state } = await holdRepository.load(`inventory.hold-${holdId}`);
+        return state.status === "active" && state.accountId === params.accountId ? state.itemId : null;
+      }
       const commandFingerprint = offlineSale
         ? inventoryAdjustmentCommandFingerprint({
             accountId: params.accountId,
@@ -238,7 +249,7 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
       try {
         for (let attempt = 1; attempt <= 3; attempt += 1) {
           try {
-            const { itemId, item, events } = await loadReducedItem(params.itemId);
+            const { itemId, item, events } = await loadReducedItem((await heldItemOf(params.itemId)) ?? params.itemId);
             if (item.state.id !== itemId || item.state.accountId !== params.accountId) {
               throw new InventoryDomainError("Inventory item not found.");
             }
@@ -262,10 +273,15 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
               throw new InventoryDomainError("Inventory quantity cannot fall below zero.");
             }
 
-            const activeHolds = await loadActiveHolds(deps, { accountId: params.accountId, itemId }, context);
-            const retainedHeldQuantity = activeHolds.reduce((total, hold) => total + hold.quantity, 0);
+            const itemHolds = await loadActiveHolds(deps, { accountId: params.accountId, itemId }, context);
+            const retainedHeldQuantity = itemHolds.reduce((total, hold) => total + hold.quantity, 0);
             if (!Number.isSafeInteger(retainedHeldQuantity) || retainedHeldQuantity > item.state.totalQuantity)
               throw new InventoryDomainError("Inventory stock history is unavailable; reconciliation is required.");
+            // What was held for this very sale is what it takes: the hold ends in the same write.
+            const ownHolds = itemHolds.filter(
+              (hold) => externalChannelSale && hold.channelSaleId === externalChannelSale.saleStreamId,
+            );
+            const activeHolds = itemHolds.filter((hold) => !ownHolds.includes(hold));
             if (mode === "honor-offline" && params.reasonCode !== undefined && params.reasonCode !== "sold-offline") {
               throw new InventoryDomainError("Honor offline requires reasonCode sold-offline.");
             }
@@ -363,6 +379,22 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
                   },
                 );
               }
+            }
+
+            // After the stock change, so no reader sees the card free between the two.
+            for (const own of ownHolds) {
+              const hold = await holdRepository.load(`inventory.hold-${own.holdId}`);
+              const holdEvents = decideInventoryHold(hold.state, {
+                type: "ReleaseInventoryHold",
+                releasedAt: new Date().toISOString(),
+                releaseReason: "superseded",
+              });
+              appends.push({
+                streamId: `inventory.hold-${own.holdId}`,
+                expectedVersion: hold.version,
+                events: holdEvents.map((event) => holdCodec.encode(event)),
+                context,
+              });
             }
 
             if (collision) {
@@ -509,7 +541,7 @@ async function loadActiveHolds(
   deps: InventoryRuntimeDeps,
   params: Readonly<{ accountId: string; itemId: string }>,
   context: EventStoreContext,
-): Promise<readonly ActiveInventoryHoldForCollision[]> {
+): Promise<readonly InventoryStockHold[]> {
   const holds = await loadInventoryStockHolds({ ...params, context, db: deps.db, eventStore: deps.eventStore });
   return holds
     .filter((hold) => hold.active)
