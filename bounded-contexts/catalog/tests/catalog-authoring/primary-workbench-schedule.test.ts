@@ -29,6 +29,7 @@ describe("Catalog authoring workbench composition", () => {
       displayTemplates: {} as never,
       fields: {} as never,
       referenceData: {} as never,
+      referenceArtwork: {} as never,
       components: {} as never,
       blueprints: {} as never,
       categories: {} as never,
