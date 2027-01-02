@@ -330,10 +330,11 @@ export async function requestsOf({
   const twice = async (label: string) => {
     await gone();
     await recorded("scope_df", { ...set, product_domain: "pokemon" });
-    for (const unit of [PACKS, CREATURES])
+    for (const unit of [PACKS, CREATURES]) {
       await placed("scope_df", unit, { set_id: null, set_name: "Dragon Frontiers", product_line_id: "3" });
+      await listed("Dragon Frontiers", "1411", {}, unit, "3");
+    }
     await placed("scope_df", DEX, { set_id: "ex15", set_name: "Dragon Frontiers" });
-    await listed("Dragon Frontiers", "1411", {}, CREATURES, "3");
     const providers = ["tcgdex", "tcgplayer"];
     const selected = { requiredUnitKeys: [], selectedUnitKeys: [DEX, PACKS, CREATURES], excludedUnitKeys: [] };
     const of = scopeOf("scope_df", { productDomain: "pokemon", providerParticipation: selected });
