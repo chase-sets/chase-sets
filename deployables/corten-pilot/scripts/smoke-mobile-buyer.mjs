@@ -658,7 +658,7 @@ async function printings(page, js, theme) {
     if (js) await capture(page, "printing-similar-" + width, theme);
     await visit(page, "/items/box");
     const inside = page.getByRole("region", { name: "What's inside" });
-    await expect(inside.getByRole("listitem")).toHaveCount(2);
+    await expect(inside.getByRole("listitem")).toHaveCount(4);
     await expect(inside.getByText("Quantity: 2", { exact: true })).toBeVisible();
     await show(inside);
     if (js) await capture(page, "contents-inside-" + width, theme);

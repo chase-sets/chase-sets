@@ -3018,10 +3018,10 @@ pub struct Item {
     #[serde(default)]
     pub market_product_listings: Vec<Listing>,
     /// What comes in the product, as far as the catalog has it.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "content_lines")]
     pub contents: Vec<ContentLine>,
     /// The products it comes in.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "content_lines")]
     pub included_in: Vec<ContentLine>,
 }
 
@@ -3040,6 +3040,24 @@ pub struct ContentLine {
     pub inclusion_policy_id: Option<String>,
     /// How sure it is to be in there, in the catalog's words.
     pub inclusion_policy_label: Option<String>,
+}
+
+/// The lines that can be read. What is wrong with another item must not hide this one, so a line goes without its
+/// pictures before it goes altogether.
+fn content_lines<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<ContentLine>, D::Error> {
+    let lines = Option::<Vec<serde_json::Value>>::deserialize(d)?.unwrap_or_default();
+    let read = lines.into_iter().filter_map(|mut line| {
+        ContentLine::deserialize(&line).ok().or_else(|| {
+            for end in ["container_item", "contained_item"] {
+                if let Some(item) = line.get_mut(end).and_then(serde_json::Value::as_object_mut) {
+                    item.remove("image_fallback");
+                    item.remove("product_asset_sets");
+                }
+            }
+            ContentLine::deserialize(line).ok()
+        })
+    });
+    Ok(read.collect())
 }
 
 /// The item at one end of a [`ContentLine`].

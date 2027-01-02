@@ -1095,6 +1095,8 @@
     "contents_title": "What's inside",
     "contents_about": "These are the parts we know of. There may be more in the package.",
     "contents_quantity": "Quantity: {count}",
+    "contents_when_included": "{count} when included",
+    "contents_policy_quantity": "{policy}: {count} when included",
     "included_in_title": "Comes in",
     "included_in_quantity": "{count} in each",
     "buy_title": "Buy this product",
