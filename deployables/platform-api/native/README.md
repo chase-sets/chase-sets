@@ -382,8 +382,7 @@ it then says itself how it is, and is ready only once its databases have answere
 ## What agents find
 
 The mount `agent-tools` (`src/agent_tools.rs`) tells an agent which tools and resources there are for it, and
-answers some of them. Previews name it. In staging and in production the TypeScript API goes on answering all of
-`/mcp`.
+answers some of them. Staging and previews name it. In production the TypeScript API goes on answering all of `/mcp`.
 
 | Request                                                                     | Answer                                           |
 | --------------------------------------------------------------------------- | ------------------------------------------------ |
@@ -670,13 +669,14 @@ inclusion policies and the password) does not count as missing. Whatever becomes
    [runbook](../../../docs/runbooks/catalog-provider-integration-profiles.md) names. Then it makes the records the
    Catalog begins with (its Dimensions, Fields, reference data, Components, Blueprints, Categories and display
    templates) where they are missing, ends what one that was cut off had begun, and adds what this release says more
-   of one. What an operator wrote stays, but a display template becomes the release's again, and every item is then
-   queued for its name to be put together anew. It writes this release's content types and inclusion policies over
-   those that are there. It stops at a record that is out of use, that differs from what it begins with while it is a
-   draft, or whose key another record has, and names it. It makes the profiles of product measures that were never
-   made, and writes the row of each anew from its events. Each record is one append at the version that was read,
-   where the TypeScript bootstrap makes one for each event. It leaves the read models to the worker: it neither runs
-   the projections nor tries a blocked stream again, which the TypeScript bootstrap does for reference types.
+   of one. What an operator wrote stays, but a display template becomes the release's again, and the items it is for, and
+   was for before, are queued for their names to be put together anew: those of its Blueprint, or every item where it
+   is for anything else. It writes this release's content types and inclusion policies over those that are there. It
+   stops at a record that is out of use, that differs from what it begins with while it is a draft, or whose key
+   another record has, and names it. It makes the profiles of product measures that were never made, and writes the
+   row of each anew from its events. Each record is one append at the version that was read, where the TypeScript
+   bootstrap makes one for each event. It leaves the read models to the worker: it neither runs the projections nor
+   tries a blocked stream again, which the TypeScript bootstrap does for reference types.
 3. It writes the two rows a worker has to find when it starts, where they are missing: who Marketplace is as a consumer of
    sessions and connections, and the moment label postage counts from. With `CHASE_SETS_RUNTIME_PROFILE` at `landing`, where
    no worker needs them, it writes neither.

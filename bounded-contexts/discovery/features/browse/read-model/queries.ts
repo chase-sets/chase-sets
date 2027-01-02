@@ -8,6 +8,7 @@ import {
 import { EMPTY_QUERY_VOCABULARY } from "../../search/domain/query-vocabulary-policy";
 import { searchDiscoveryItems, type DiscoverySearchItemRow } from "../../search/read-model/queries";
 import { readSetEditions, type DiscoverySetEdition } from "./set-editions";
+import { readSetSections, type DiscoverySetRelease, type DiscoverySetSection } from "./set-sections";
 
 const SEARCH_REFERENCE_RECORDS_TABLE = "discovery_search_catalog_reference_records";
 
@@ -39,6 +40,10 @@ export type DiscoveryBrowseSetPageRow = Readonly<{
   editions: readonly DiscoverySetEdition[];
   /** The edition this page is of, or null when it is of the whole release. */
   edition: DiscoverySetEdition | null;
+  /** The release this set is a section of, as a gallery is, or null when it is none. */
+  release: DiscoverySetRelease | null;
+  /** The sections of the release, whose items its own page has too. */
+  sections: readonly DiscoverySetSection[];
   items: readonly DiscoverySearchItemRow[];
   updated_at: string;
 }>;
@@ -99,6 +104,7 @@ export async function getDiscoveryBrowseSetPageBySlug(
 
   const referenceMap = await loadReferenceRecordMap(db, SEARCH_REFERENCE_RECORDS_TABLE, [row.reference_record_id]);
   const reference = referenceMap.get(row.reference_record_id) ?? null;
+  const { release, sections } = await readSetSections(db, row.reference_record_id, reference);
   const game = reference ? gameNameForReference(reference) : null;
   const code = setCodeFromReferenceAttributes(row.attributes);
   const releaseDate = releaseDateFromAttributes(row.attributes);
@@ -132,6 +138,8 @@ export async function getDiscoveryBrowseSetPageBySlug(
     item_count: searchResult.total ?? searchResult.items.length,
     editions,
     edition,
+    release,
+    sections,
     items: searchResult.items,
     updated_at: row.updated_at,
   };

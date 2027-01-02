@@ -1,4 +1,7 @@
-use crate::{REPLAY, envelope::plan};
+use crate::{
+    REPLAY,
+    envelope::{plan, sets_rules},
+};
 use chase_sets_discovery_search_projection::apply::{
     self, BUDGET, Cursor, Reply, Transaction, Turn, rebuild::rebuild,
 };
@@ -190,6 +193,26 @@ fn replaces(row: &Fact, earlier: &Fact) -> bool {
     matches!((item(row), item(earlier)), (Some(row), Some(earlier)) if row.replaces(&earlier))
 }
 
+/// Whether the next fact of this Blueprint sets its rules again. It is stored and sound,
+/// so it is applied after this one by whichever runtime comes to it, and gives the same
+/// items their list. An item that gets the Blueprint before then, and an option that
+/// changes, are refreshed by their own facts.
+///
+/// A revision is no such fact: it is passed over where it brings no new name.
+async fn rules_follow(handler: &Handler<'_>, row: &Fact) -> Result<bool, Error> {
+    let stream = match handler.source_stream().await {
+        Ok(stream) => stream,
+        // A history nobody can read as one: the event then refreshes its own items.
+        Err(Error::Handler) => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    Ok(stream
+        .iter()
+        .filter(|fact| fact.version > row.version)
+        .find(|fact| REPLAY.event_types.contains(&fact.kind.as_str()))
+        .is_some_and(sets_rules))
+}
+
 struct Search {
     aliases: bool,
 }
@@ -201,10 +224,13 @@ impl Projection for Search {
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         let plan = plan(row).map_err(|_| Error::Handler)?;
         let aliases = self.aliases;
+        let passes_on =
+            sets_rules(row) && handler.remaining().is_some() && rules_follow(handler, row).await?;
         let left = handler.left();
         let turn = Turn {
             settles: left.iter().any(|earlier| replaces(row, earlier)),
             leaves: handler.may_leave(),
+            passes_on,
         };
         // Handler::finish derives the page outcome from the saved cursor.
         let applied = drive(handler, move |port| {

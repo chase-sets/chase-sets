@@ -172,16 +172,13 @@ pub const REDIRECT: &str = "INSERT INTO discovery_slug_redirects (
 
 // Fan-out: the affected items, then the batched page refresh.
 
-pub const BY_BLUEPRINT: &str = "SELECT catalog_item_id AS catalog_item_id FROM discovery_item_detail_catalog_items WHERE blueprint_id = $1";
-
 pub const BY_CATEGORY: &str = "SELECT catalog_item_id AS catalog_item_id FROM discovery_item_detail_catalog_items WHERE category_ids @> $1::jsonb";
 
 pub const BY_FIELD: &str = "SELECT catalog_item_id AS catalog_item_id FROM discovery_item_detail_catalog_items WHERE field_values @> $1::jsonb";
 
-pub const BY_DIMENSION: &str = "SELECT DISTINCT item.catalog_item_id
-     FROM discovery_item_detail_catalog_items AS item
-     INNER JOIN discovery_item_detail_catalog_blueprints AS blueprint
-       ON blueprint.blueprint_id = item.blueprint_id
+/// The Blueprints whose items the incumbent refreshes for a Dimension.
+pub const BY_DIMENSION: &str = "SELECT blueprint.blueprint_id
+     FROM discovery_item_detail_catalog_blueprints AS blueprint
      WHERE COALESCE(blueprint.canonical_dimension_order, '[]'::jsonb) @> $1::jsonb
         OR EXISTS (
           SELECT 1
@@ -193,7 +190,7 @@ pub const BY_DIMENSION: &str = "SELECT DISTINCT item.catalog_item_id
                WHERE clause.value->>'dimensionId' = $2
              )
         )
-     ORDER BY item.catalog_item_id";
+     ORDER BY blueprint.blueprint_id";
 
 /// The Blueprints that allow an option, as `[{"allowedOptionIds":[id]}]`.
 pub const ALLOWING: &str = "SELECT blueprint_id
@@ -216,18 +213,19 @@ pub const COVERED: &str = "SELECT later.option_id
 
 pub const BY_BLUEPRINTS: &str = "SELECT catalog_item_id, blueprint_id FROM discovery_item_detail_catalog_items WHERE blueprint_id = ANY($1::text[])";
 
-/// The product schema alone, of items whose Blueprint's is given. One that stands is
-/// not written again.
-pub const PAGE_SCHEMAS: &str = "UPDATE discovery_item_detail_pages AS page
-     SET product_schema = given.schema
+/// What a page shows of its item's Blueprint: its name and the product schema. A page
+/// that shows them already is not written again.
+pub const PAGE_BLUEPRINTS: &str = "UPDATE discovery_item_detail_pages AS page
+     SET blueprint = given.named, product_schema = given.schema
      FROM (
-       SELECT item.catalog_item_id, blueprint.schema::jsonb AS schema
+       SELECT item.catalog_item_id, blueprint.named::jsonb AS named, blueprint.schema::jsonb AS schema
        FROM unnest($1::text[], $2::text[]) AS item(catalog_item_id, blueprint_id)
-       INNER JOIN unnest($3::text[], $4::text[]) AS blueprint(blueprint_id, schema)
+       INNER JOIN unnest($3::text[], $4::text[], $5::text[]) AS blueprint(blueprint_id, named, schema)
          ON blueprint.blueprint_id = item.blueprint_id
      ) AS given
      WHERE page.catalog_item_id = given.catalog_item_id
-       AND page.product_schema IS DISTINCT FROM given.schema";
+       AND (page.blueprint IS DISTINCT FROM given.named
+         OR page.product_schema IS DISTINCT FROM given.schema)";
 
 pub const RELATED: &str = "SELECT DISTINCT reference_record_id
        FROM discovery_item_detail_catalog_reference_records, jsonb_array_elements(relationships) AS relationship
