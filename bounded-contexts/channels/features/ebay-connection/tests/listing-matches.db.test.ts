@@ -1451,9 +1451,8 @@ describe("committed existing offer links", () => {
         );
     };
     const secondsUntil = async (at: string | undefined) =>
-      (
-        await db.query<{ seconds: number }>("SELECT extract(epoch FROM $1::timestamptz-now())::float8 AS seconds", [at])
-      ).rows[0]!.seconds;
+      (await db.query<{ seconds: number }>("SELECT extract(epoch FROM $1::timestamptz-now())::float8 AS seconds", [at]))
+        .rows[0]!.seconds;
     const near = async (at: string | undefined, expected: number) => {
       const seconds = await secondsUntil(at);
       expect(seconds).toBeGreaterThan(expected - 30);
@@ -1478,8 +1477,8 @@ describe("committed existing offer links", () => {
     expect(move).toMatchObject({ reason: "app-daily" });
     await near(move?.at, day - 60000);
 
-    // The other way round.
-    await only(["other", "scan", 30000, 950], ...sellerDay);
+    // The other way round: the seller's own calls are too few to free those of all sellers.
+    await only(["other", "scan", 30000, 999], ...sellerDay);
     await near((await refused("manage")).deferredAt, day - 30000);
 
     // A limit that doesn't refuse this check has no say: the seller has used one of four.
