@@ -8,6 +8,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { gitListingOptions } from "../lib/git-listing.mjs";
 import { parseCargoToml, TomlError } from "./cargo-toml.mjs";
 
@@ -163,4 +164,10 @@ export function trackedCargoFiles(root) {
     gitListingOptions({ cwd: root, encoding: "utf8" }),
   );
   return { files: files.split("\0").filter(Boolean), read: (file) => readFileSync(path.join(root, file), "utf8") };
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const stale = staleCargoLocks(trackedCargoFiles(process.cwd()));
+  for (const each of stale) console.log(`::error title=Stale Cargo.lock::${each}`);
+  if (stale.length > 0) process.exitCode = 1;
 }
