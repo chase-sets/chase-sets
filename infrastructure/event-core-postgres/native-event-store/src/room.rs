@@ -44,7 +44,7 @@ use std::{
 use tokio::{
     sync::{self, Notify, OwnedSemaphorePermit, Semaphore},
     task::JoinSet,
-    time::{Instant, timeout, timeout_at},
+    time::{Instant, sleep, timeout, timeout_at},
 };
 use tokio_postgres::{
     Row,
@@ -55,6 +55,8 @@ use tracing::{Instrument, Span};
 const MIB: usize = 1024 * 1024;
 /// Memory is taken in pieces of this size.
 const PIECE: usize = 64 * 1024;
+/// How often the first of those who wait for room with nothing in hand looks for it.
+const LOOKS: Duration = Duration::from_millis(5);
 
 /// The sizes of the parts, in bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -286,6 +288,8 @@ struct Parts {
     wait: Duration,
     small: Arc<Semaphore>,
     large: Arc<Semaphore>,
+    /// Held by the first of those who wait for room in the large part and have none.
+    line: sync::Mutex<()>,
     later: Arc<Semaphore>,
     files: Arc<Semaphore>,
 }
@@ -297,6 +301,7 @@ impl Room {
             wait,
             small: Arc::new(Semaphore::new(pieces(sizes.small))),
             large: Arc::new(Semaphore::new(pieces(sizes.large))),
+            line: sync::Mutex::default(),
             later: Arc::new(Semaphore::new(pieces(sizes.later))),
             files: Arc::new(Semaphore::new(pieces(sizes.files))),
         }))
@@ -325,9 +330,8 @@ impl Room {
             }
             // More rows may follow those that were counted.
             expected = (used + used / 4).max(expected * 2).min(sizes.most);
-            let room = self.0.large.clone();
-            let taken = room.acquire_many_owned(count(pieces(expected)));
-            let taken = timeout_at(until, taken).await.ok()?.ok()?;
+            let taken = self.0.enters(pieces(expected));
+            let taken = timeout_at(until, taken).await.ok()?;
             share = self.share(true, Some(taken));
         }
     }
@@ -369,6 +373,21 @@ impl Room {
             short: Notify::new(),
             course: Course::default(),
         })
+    }
+}
+
+impl Parts {
+    /// Takes so many pieces of the large part for a request that has none of it, in the order they ask. It takes
+    /// nothing until all are free at once: a semaphore gives who waits what there is, and a request that
+    /// has room and needs more would find that gone to others who can't begin before it ends.
+    async fn enters(&self, pieces: usize) -> OwnedSemaphorePermit {
+        let _first = self.line.lock().await;
+        loop {
+            if let Ok(taken) = self.large.clone().try_acquire_many_owned(count(pieces)) {
+                return taken;
+            }
+            sleep(LOOKS).await;
+        }
     }
 }
 
@@ -682,9 +701,8 @@ impl Share {
     }
 
     /// A write that holds little waits for its share of the small part, or like all others until it has
-    /// as much of the large one as a read may hold. For that it waits once. A single need of more than
-    /// that, which only a body of many MiB has, may find what is left held by others that wait behind it:
-    /// then both end with the time.
+    /// as much of the large one as a read may hold. What it needs beyond that it waits for as well. Only
+    /// then may what is left be held by another that waits for it: both end with the time.
     async fn waits(&self, bytes: usize) -> bool {
         if self.takes(bytes) {
             return true;
@@ -706,14 +724,20 @@ impl Share {
             let taken = self.taken();
             (taken.pieces(), taken.large(), taken.is_whole(sizes))
         };
-        if used > sizes.large || is_whole {
+        if used > sizes.large {
             return false;
         }
         let Parts { small, large, .. } = &*self.parts;
         let more = pieces(used).saturating_sub(all);
         let mut little = pin!(small.clone().acquire_many_owned(count(more)));
-        let much = pieces(sizes.most.max(used)) - of_large;
-        let mut much = pin!(large.clone().acquire_many_owned(count(much)));
+        let mut much = pin!(async {
+            if of_large == 0 {
+                return Ok(self.parts.enters(pieces(sizes.most.max(used))).await);
+            }
+            let most = if is_whole { 0 } else { pieces(sizes.most) };
+            let much = more.max(most.saturating_sub(of_large));
+            large.clone().acquire_many_owned(count(much)).await
+        });
         let taking = poll_fn(|cx| {
             if of_large == 0
                 && used <= sizes.small_each
@@ -1252,6 +1276,48 @@ mod tests {
         let (stored, held) = waiting.await.unwrap();
         assert!(stored && held.0.taken().is_whole(SMALL));
         drop((held, grown));
+        assert_eq!(free(&room), (8, 16));
+    }
+
+    #[tokio::test]
+    async fn who_waits_with_nothing_takes_nothing_from_those_who_need_more() {
+        let room = Room::new(SMALL, Duration::from_secs(2));
+        let (_, other) = room.read(|| rows(&[3]), || true).await.unwrap();
+        // It has all that one waits for, and needs more later.
+        let first = async {
+            let all = rows(&[8]).await;
+            sleep(LOOKS * 4).await;
+            all && rows(&[4]).await
+        };
+        let (next, last) = (async { rows(&[8]).await }, || rows(&[7]));
+        let from = Instant::now();
+        let (first, next, last) = tokio::join!(
+            async { room.write(first).await.0 },
+            async { room.write(next).await.0 },
+            async { room.read(last, || true).await.is_some() },
+        );
+        assert!(first && next && last && from.elapsed() < Duration::from_secs(1));
+        drop(other);
+        assert_eq!(free(&room), (8, 16));
+    }
+
+    #[tokio::test]
+    async fn a_write_that_has_the_most_waits_for_more() {
+        let room = room();
+        let (_, other) = room.read(|| rows(&[7]), || true).await.unwrap();
+        assert_eq!(free(&room), (8, 8));
+        let work = async {
+            assert!(rows(&[8]).await);
+            let leaving = async {
+                tokio::task::yield_now().await;
+                drop(other);
+            };
+            tokio::join!(rows(&[3]), leaving).0
+        };
+        let (stored, held) = room.write(work).await;
+        assert!(stored);
+        assert_eq!(free(&room), (8, 5));
+        drop(held);
         assert_eq!(free(&room), (8, 16));
     }
 
