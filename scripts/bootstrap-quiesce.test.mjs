@@ -511,6 +511,60 @@ describe("bootstrap quiesce wrapper", () => {
     ).rejects.toThrow("cannot be confirmed terminated");
   });
 
+  describe("finished pods", () => {
+    const terminated = { state: { terminated: { exitCode: 137, reason: "ContainerStatusUnknown" } } };
+    const running = { state: { running: { startedAt: "2027-01-01T22:32:49Z" } } };
+    const evicted = {
+      metadata: { name: "release-platform-worker-evicted" },
+      spec: { containers: [{ name: "platform-worker" }] },
+      status: { phase: "Failed", reason: "Evicted", containerStatuses: [terminated] },
+    };
+    const withStatus = (status) => ({ ...evicted, status: { ...evicted.status, ...status } });
+    const noPodsLeft = (pods) =>
+      createKubernetesClient({
+        namespace: "synthetic",
+        host: "kubernetes.invalid",
+        token: "synthetic-token",
+        ca: "synthetic-ca",
+        request: async (method, pathname) =>
+          pathname.includes("/pods?")
+            ? { items: pods }
+            : { spec: { selector: { matchLabels: { tier: "worker" } } }, status: { replicas: 0 } },
+      }).waitForNoPods("release-platform-worker", { timeoutMs: 0, pollIntervalMs: 1 });
+
+    it.each([
+      ["an evicted pod", evicted],
+      ["a pod that succeeded", withStatus({ phase: "Succeeded" })],
+      ["a pod whose init container ended too", withStatus({ initContainerStatuses: [terminated] })],
+    ])("does not wait for %s", async (_name, pod) => {
+      await expect(noPodsLeft([pod])).resolves.toBe(true);
+    });
+
+    it.each([
+      ["a failed pod with a running container", withStatus({ containerStatuses: [running] })],
+      ["a succeeded pod with a running container", withStatus({ phase: "Succeeded", containerStatuses: [running] })],
+      ["a failed pod with a waiting container", withStatus({ containerStatuses: [{ state: { waiting: {} } }] })],
+      ["a failed pod with a running init container", withStatus({ initContainerStatuses: [running] })],
+      ["a failed pod with a running debug container", withStatus({ ephemeralContainerStatuses: [running] })],
+      ["a failed pod whose container has no state", withStatus({ containerStatuses: [{}] })],
+      ["a failed pod without container statuses", withStatus({ containerStatuses: undefined })],
+      ["a failed pod with an empty list of container statuses", withStatus({ containerStatuses: [] })],
+      [
+        "a failed pod that reports one of two containers",
+        { ...evicted, spec: { containers: [{ name: "platform-worker" }, { name: "other" }] } },
+      ],
+      ["a failed pod that is terminating", { ...evicted, metadata: { deletionTimestamp: "2027-01-02T00:26:00Z" } }],
+      ["a running pod", withStatus({ phase: "Running", containerStatuses: [running] })],
+      ["a running pod whose container ended", withStatus({ phase: "Running" })],
+      ["a pending pod", withStatus({ phase: "Pending", containerStatuses: undefined })],
+      ["a pod on a lost node", withStatus({ phase: "Unknown" })],
+      ["a pod without a status", { ...evicted, status: undefined }],
+      ["nothing readable", null],
+    ])("still waits for %s", async (_name, pod) => {
+      await expect(noPodsLeft([evicted, pod])).resolves.toBe(false);
+    });
+  });
+
   it("requires at least one deployment and a bootstrap command", async () => {
     await expect(
       runQuiescedBootstrap({

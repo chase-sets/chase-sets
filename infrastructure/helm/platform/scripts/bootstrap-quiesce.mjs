@@ -240,7 +240,7 @@ export function createKubernetesClient(options = {}) {
     if (!Array.isArray(response.items)) {
       throw new Error(`Kubernetes pod list for ${name} did not return items.`);
     }
-    return response.items.length;
+    return response.items.filter((pod) => !isFinishedPod(pod)).length;
   }
 
   function scalePath(name) {
@@ -302,8 +302,8 @@ export function createKubernetesClient(options = {}) {
       }
       throw new Error(`Timed out waiting for ${name} to reach ${replicas} replicas.`);
     },
-    // A Deployment's status stops counting a pod once it is terminating, so only an empty pod list
-    // proves that every process of the deployment has exited.
+    // A Deployment's status stops counting a pod once it is terminating, so only a list without an
+    // unfinished pod proves that every process of the deployment has exited.
     async waitForNoPods(name, waitOptions) {
       const deadline = Date.now() + waitOptions.timeoutMs;
       const deployment = await request("GET", deploymentPath(name));
@@ -318,6 +318,23 @@ export function createKubernetesClient(options = {}) {
       }
     },
   };
+}
+
+// An evicted pod stays listed until its ReplicaSet goes, many releases later. Whatever the status does not say
+// counts as running.
+function isFinishedPod(pod) {
+  const { metadata, spec, status } = pod ?? {};
+  const isOver = status?.phase === "Failed" || status?.phase === "Succeeded";
+  if (!isOver || metadata?.deletionTimestamp || !Array.isArray(spec?.containers) || spec.containers.length === 0) {
+    return false;
+  }
+  const containers = status.containerStatuses;
+  if (!Array.isArray(containers) || containers.length !== spec.containers.length) {
+    return false;
+  }
+  return [containers, status.initContainerStatuses ?? [], status.ephemeralContainerStatuses ?? []]
+    .flat()
+    .every((container) => Boolean(container?.state?.terminated));
 }
 
 export function spawnShellCommand(command, options = {}) {
