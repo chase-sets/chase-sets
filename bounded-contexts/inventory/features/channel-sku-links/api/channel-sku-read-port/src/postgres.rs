@@ -1,14 +1,14 @@
 use crate::{Listed, keys, order, proves};
 use chase_sets_inventory_channel_sku_rematch_runner::{
     editions::{Printed, proves_only_edition},
-    links::confirmed_printing,
+    links::{REOPEN_FORMS, confirmed_printing},
     resolution::{PRINTING_CONFIRMATION, is_same_printing},
 };
 use chase_sets_projection_runner::{
     js,
     postgres::{Error, Handler, steps::Steps},
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -105,6 +105,13 @@ pub(crate) const SETTLED: &str = "UPDATE inventory_channel_sku_links SET
        WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
          AND state = 'needs-you' AND reason = 'choose-printing' AND dimension_id = $4 AND NOT ignored
          AND seller_selection = '[]'::jsonb AND facts IS NOT NULL";
+pub(crate) const FORMS: &str = "SELECT sku_id FROM inventory_channel_sku_links
+     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND state = 'needs-you' AND reason = 'choose-form' AND NOT seller_marked_slab AND NOT ignored
+       AND EXISTS (SELECT 1 FROM inventory_channel_sku_form_assertions AS statement
+         WHERE statement.account_id = $1 AND statement.provider_key = 'tcgplayer' AND statement.assertion = 'all-raw')";
+/// The seller's statement, held for the rest of the transaction.
+pub(crate) const SAID: &str = "SELECT assertion FROM inventory_channel_sku_form_assertions
+     WHERE account_id = $1 AND provider_key = 'tcgplayer' FOR SHARE";
 pub(crate) const DECIDED: &str =
     "SELECT sku_id, ignored, catalog_item_id, selected_options FROM inventory_channel_sku_links
      WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
@@ -129,7 +136,8 @@ pub struct Product {
 /// `noteListedSkus`: opens a link for each SKU an export lists that is new, or
 /// that the export says something else of, and returns how many. Those in stock are
 /// due before every sold-out one. Then it opens again those held out for their
-/// printing that Catalog can place now, and those asked about it whose card settles it.
+/// printing that Catalog can place now, those asked about it whose card settles it, and those
+/// asked about their form although the seller said that all are raw.
 ///
 /// `sequence` is the export's place in its connection's admissions. Once a newer
 /// export was noted this one opens nothing more. Each part commits by itself, and
@@ -173,6 +181,11 @@ pub async fn note(
     steps
         .on(INVENTORY, async |handler: &mut Handler<'_>| {
             reopen_settled(handler, account, at).await
+        })
+        .await?;
+    steps
+        .on(INVENTORY, async |handler: &mut Handler<'_>| {
+            reopen_raw_forms(handler, account, at).await
         })
         .await?;
     Ok(opened)
@@ -297,6 +310,31 @@ async fn reopen_settled(
     fence(handler, account, &skus).await?;
     let values: [&(dyn ToSql + Sync); 4] = [&account, &skus, &at, &PRINTING_CONFIRMATION];
     execute(handler, SETTLED, &values).await
+}
+
+/// `reopenRawChannelSkuForms`: the questions that the statement "all are raw" has answered, asked before
+/// it was made or by a release that asked about a card the seller also stocks graded.
+async fn reopen_raw_forms(
+    handler: &Handler<'_>,
+    account: &str,
+    at: DateTime<Utc>,
+) -> Result<u64, Error> {
+    let asked = rows(handler, FORMS, &[&account]).await?;
+    let skus = asked.iter().map(|row| get(row, 0));
+    let mut skus = skus.collect::<Result<Vec<&str>, Error>>()?;
+    if skus.is_empty() {
+        return Ok(0);
+    }
+    // It can have changed since, and these may be questions asked under the new one.
+    let said = rows(handler, SAID, &[&account]).await?;
+    let said: Option<&str> = said.first().map(|row| get(row, 0)).transpose()?.flatten();
+    if said != Some("all-raw") {
+        return Ok(0);
+    }
+    skus.sort_unstable_by_key(|sku| order(sku));
+    fence(handler, account, &skus).await?;
+    let at = at.to_rfc3339_opts(SecondsFormat::Millis, true);
+    execute(handler, REOPEN_FORMS, &[&account, &skus, &at]).await
 }
 
 /// `readDecidedChannelSkuProducts`. A SKU that is still open, or that Catalog

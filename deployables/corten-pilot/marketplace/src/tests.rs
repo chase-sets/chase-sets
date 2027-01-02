@@ -679,7 +679,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "seller" => actor(&["inventory.view", "inventory.manage"]),
             "shop_floor" => actor(&["fulfillment.view", "inventory.view", "listings.view", "orders.view"]),
             // A seller who said some TCGplayer listings are graded slabs and is marking them.
-            "slab_seller" | "unlinked_seller" | "printing_seller" | "printing_mixed" | "printing_reading" | "printing_many" | "printing_open" | "printing_lost" | "printing_gone" => actor(&["inventory.view", "inventory.manage"]),
+            "slab_seller" | "answered_seller" | "unlinked_seller" | "printing_seller" | "printing_mixed" | "printing_reading" | "printing_many" | "printing_open" | "printing_lost" | "printing_gone" => actor(&["inventory.view", "inventory.manage"]),
             // A seller who brings the slabs they list on eBay into their inventory.
             // `slab_shelves` keeps them in more than one place.
             // `gone_cards`' eBay listings of some are gone, `gone_none`'s of none, and `gone_dark`'s can't be read.
@@ -4995,7 +4995,8 @@ async fn guest_theme_is_resolved_on_the_first_paint_without_an_identity_lookup()
 /// `printing_reading` a listing of them that is still being matched, `printing_many` sixty more on the
 /// full page, `printing_open` has not said whether their listings are raw cards,
 /// `printing_lost`'s answers fail without saying whether they were saved, and `printing_gone`'s are
-/// saved but the review cannot be read.
+/// saved but the review cannot be read. `answered_seller` said that one listing is graded and not yet by
+/// whom, and answered for 51 linked ones.
 fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let path = uri.path().strip_prefix("/api/inventory/channel-skus")?;
     let item = |sku: &str, name: &str, reason: &str, action: Value| {
@@ -5053,6 +5054,36 @@ fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
             }
             _ => refusal(StatusCode::CONFLICT, "channel_sku_another_printing", ""),
         });
+    }
+    if *method == Method::GET && session == "answered_seller" {
+        let answered = |mut item: Value, answers: &[&str]| {
+            item["answers"] = json!(answers);
+            item
+        };
+        if path.is_empty() {
+            let company = choose("Grading Company", &[("opt_psa", "PSA")]);
+            return Some(
+                Json(json!({"review": {
+                    "status": "needs-you",
+                    "counts": {"matched": 412, "needsYou": 1, "awaitingForm": 0, "excluded": 1, "matching": 0, "answered": 51},
+                    "form": {"assertion": "all-raw", "assertedAt": null, "revision": 4, "awaiting": 0},
+                    "needsYou": {"items": [answered(item("7005001", "Bellsprout", "choose-details", company), &["Graded"])],
+                        "nextCursor": null},
+                }}))
+                .into_response(),
+            );
+        }
+        let linked = json!({"kind": "ignore"});
+        let (items, next) = match uri.query().unwrap_or_default() {
+            "group=answered&limit=50" => {
+                (vec![answered(item("7005002", "Kuriboh", "linked", linked), &["1st Edition"])], json!("7005002"))
+            }
+            "group=answered&limit=50&cursor=7005002" => {
+                (vec![answered(item("7005003", "Feral Imp", "linked", linked), &["Raw"])], Value::Null)
+            }
+            _ => (vec![item("7003001", "Pikachu", "printing-not-in-catalog", linked)], Value::Null),
+        };
+        return Some(Json(json!({"items": items, "nextCursor": next})).into_response());
     }
     if *method == Method::GET && path.is_empty() && session == "unlinked_seller" {
         return Some(
@@ -5140,6 +5171,7 @@ fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
             assert!(sent["optionId"].is_string(), "{sent}");
             json!({"kind": "answered", "state": "matched", "revision": 4})
         }
+        _ if path.ends_with("/start-over") => json!({"kind": "answered", "state": "matched", "revision": 4}),
         _ if path.ends_with("/ignore") => {
             assert!(sent["ignored"].is_boolean(), "{sent}");
             json!({"kind": "saved", "ignored": sent["ignored"], "revision": 4})
@@ -5806,6 +5838,56 @@ async fn tcgplayer_listing_review_tells_another_printing_and_an_unknown_answer_f
     let (status, _, page) = pilot.send(post(SKU_REVIEW, "printing_gone", "intent=printings&skus=7004001%3A3", true)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{page}");
     assert!(page.contains("Your answer may have been saved") && !page.contains("listed here"), "{page}");
+}
+
+#[tokio::test]
+async fn tcgplayer_listing_review_starts_a_wrongly_answered_listing_over() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(SKU_REVIEW, Some("answered_seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    for text in ["Your answer: Graded", r#"value="start-over""#, "PSA", "Show linked listings you answered (51)"] {
+        assert!(html.contains(text), "{text}: {html}");
+    }
+    assert!(!html.contains("Kuriboh"), "the linked ones stay folded: {html}");
+    // Only a listing with an answer can be started over.
+    let (_, _, plain) = pilot.send(get(SKU_REVIEW, Some("printing_seller"))).await;
+    assert!(!plain.contains(r#"value="start-over""#) && !plain.contains("Show linked listings"), "{plain}");
+
+    // The linked list says once that it is linked, shows each answer and turns its own pages.
+    let (_, _, linked) = pilot.send(get(&format!("{SKU_REVIEW}?show=linked"), Some("answered_seller"))).await;
+    for text in ["Linked listings you answered", "Your answer: 1st Edition", "linked=7005002", "check that item"] {
+        assert!(linked.contains(text), "{text}: {linked}");
+    }
+    assert!(!linked.contains("Pikachu") && !linked.contains("link this listing yet."), "{linked}");
+    let paged = format!("{SKU_REVIEW}?show=linked&linked=7005002");
+    let (_, _, second) = pilot.send(get(&paged, Some("answered_seller"))).await;
+    assert!(second.contains("Your answer: Raw") && !second.contains("Kuriboh"), "{second}");
+    // The other folded list closes this one.
+    let (_, _, held) = pilot.send(get(&format!("{SKU_REVIEW}?show=held"), Some("answered_seller"))).await;
+    assert!(held.contains("Pikachu") && !held.contains("Your answer: 1st Edition"), "{held}");
+
+    let body = "intent=start-over&sku=7005003&revision=3&show=linked&linked=7005002";
+    let (status, _, page) = pilot.send(post(SKU_REVIEW, "answered_seller", body, true)).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("We took back your answer") && page.contains("Feral Imp"), "the list stays open: {page}");
+    let (status, headers, _) = pilot.send(post(SKU_REVIEW, "answered_seller", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], paged);
+    let stale = "intent=start-over&sku=7005001&revision=99";
+    let (status, _, page) = pilot.send(post(SKU_REVIEW, "answered_seller", stale, true)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(page.contains("This changed since you opened the page.") && !page.contains("We took back"), "{page}");
+    let sent: Vec<(String, Value)> =
+        pilot.writes().iter().map(|c| (c.path.clone(), serde_json::from_str(&c.body).unwrap())).collect();
+    let path = |sku: &str| format!("/api/inventory/channel-skus/tcgplayer/{sku}/start-over");
+    assert_eq!(
+        sent,
+        vec![
+            (path("7005003"), json!({"revision": 3})),
+            (path("7005003"), json!({"revision": 3})),
+            (path("7005001"), json!({"revision": 99})),
+        ]
+    );
 }
 
 #[tokio::test]

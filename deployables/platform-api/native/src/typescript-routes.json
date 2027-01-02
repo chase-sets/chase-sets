@@ -738,6 +738,7 @@
   "POST /api/inventory/channel-skus/tcgplayer/form",
   "POST /api/inventory/channel-skus/tcgplayer/{}/answer",
   "POST /api/inventory/channel-skus/tcgplayer/{}/ignore",
+  "POST /api/inventory/channel-skus/tcgplayer/{}/start-over",
   "POST /api/inventory/checkout-reservations",
   "POST /api/inventory/checkout-reservations/batch",
   "POST /api/inventory/checkout-reservations/{}/extend",
