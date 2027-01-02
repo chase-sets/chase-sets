@@ -16,7 +16,7 @@ use chase_sets_api_mounts::{
     sites::{Sites, TRUSTS_PROXY},
 };
 use chase_sets_catalog_api::{
-    PROJECTIONS, SEND_WINDOW,
+    PROJECTIONS,
     creating::CREATE,
     dates,
     requests::{ATTENTION_QUEUE, Stop, any},
@@ -52,12 +52,11 @@ const STAND_IN: &str = "NATIVE_SCRYDEX_ACCOUNT_BASE_URL";
 const PROVIDERS_STAND_IN: &str = "NATIVE_CATALOG_PROVIDERS_BASE_URL";
 /// Whether the TypeScript API has a key and a team for Scrydex: `present` or `missing`. It holds neither.
 const CREDENTIALS: &str = "NATIVE_SCRYDEX_CREDENTIALS";
-const OWN: [&str; 8] = [
+const OWN: [&str; 7] = [
     KEY,
     TEAM,
     STAND_IN,
     PROVIDERS_STAND_IN,
-    SEND_WINDOW,
     CREDENTIALS,
     scopes::STAND_IN,
     TRUSTS_PROXY.name,
@@ -167,11 +166,6 @@ pub fn set(setting: impl Fn(&str) -> Option<String>, name: &str) -> Option<Strin
     (!value.is_empty()).then(|| value.to_owned())
 }
 
-/// Whether a request to a provider needs a permit, which nothing here asks for.
-pub fn needs_permits(setting: impl Fn(&str) -> Option<String>) -> bool {
-    set(setting, SEND_WINDOW).is_some_and(|value| value != "false")
-}
-
 /// What the settings of a process let it say of the providers.
 struct Able {
     controls: Controls,
@@ -188,12 +182,9 @@ struct Key {
 
 impl Able {
     /// None without a key and a team, unless it is said that there are none. None also with a setting that
-    /// cannot be read, where a check may not be kept, and where a request to a provider needs a permit.
+    /// cannot be read, and where a check may not be kept.
     fn of(setting: impl Fn(&str) -> Option<String>) -> Option<Self> {
         let set = |name: &str| set(&setting, name);
-        if needs_permits(&setting) {
-            return None;
-        }
         let key = match (set(CREDENTIALS).as_deref(), set(KEY).zip(set(TEAM))) {
             (None | Some("present"), Some((key, team))) => {
                 let environment = set("DEPLOYMENT_ENVIRONMENT").or_else(|| set("NODE_ENV"))?;

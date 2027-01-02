@@ -243,7 +243,6 @@ export const leftAlone = withScrydex(async (bench, scrydex) => {
     "no team": { SCRYDEX_TEAM_ID: "" },
     "another environment": { DEPLOYMENT_ENVIRONMENT: "test" },
     production: { DEPLOYMENT_ENVIRONMENT: "production" },
-    "a window for requests": { CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "true" },
     "a setting that means nothing": { CATALOG_INTEGRATION_WORKER_MODE: "sometimes" },
     "another address": { NATIVE_SCRYDEX_ACCOUNT_BASE_URL: "http://example.test" },
   } as Readonly<Record<string, Settings>>)) {

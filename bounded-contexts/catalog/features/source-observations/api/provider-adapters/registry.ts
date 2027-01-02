@@ -1,5 +1,4 @@
 import type { ProviderAdapter } from "./provider-adapter";
-import { bindProviderAdapter } from "../providers/provider-send-runtime";
 
 export class ProviderAdapterRegistry {
   readonly #adaptersByProviderKey: ReadonlyMap<string, ProviderAdapter>;
@@ -14,7 +13,7 @@ export class ProviderAdapterRegistry {
         throw new Error(`Duplicate provider adapter registered for '${providerKey}'.`);
       }
 
-      next.set(providerKey, bindProviderAdapter(adapter));
+      next.set(providerKey, adapter);
     }
 
     this.#adaptersByProviderKey = next;

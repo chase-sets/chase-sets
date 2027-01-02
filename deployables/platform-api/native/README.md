@@ -270,8 +270,6 @@ that is to show what is still missing. No environment sets it.
    (`infrastructure/platform-runtime/source-context-wake-registry/`).
 7. `DISCOVERY_SUGGESTION_READER_ORIGIN`: the TypeScript API's setting of the same name. Where it is set,
    `GET /api/marketplace/items/suggest` stays with the TypeScript API, which asks that service.
-   `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` likewise: unless it is `false` or unset, the four routes that
-   queue a review of many Source Observations or merge candidates stay with the TypeScript API.
    `NATIVE_SCRYDEX_CREDENTIALS`: whether the TypeScript API has a key for Scrydex. With `catalog-providers` it decides
    who tells how the connections to providers stand
    ([when this host does](../../../bounded-contexts/catalog/support/authoring-support/catalog-providers-api/README.md#the-connections-to-providers)).

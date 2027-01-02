@@ -159,17 +159,6 @@ impl GoogleShopping {
     }
 }
 
-/// Whether Catalog's providers are asked only while a send window is armed. Only these exact words.
-pub(crate) fn windows(env: &Env<'_>) -> Result<bool, Refusal> {
-    const NAME: &str = "CATALOG_PROVIDER_SEND_WINDOW_ENABLED";
-    match env.raw(NAME).as_deref() {
-        None | Some("false") => Ok(false),
-        Some("true") if env.raw("DEPLOYMENT_ENVIRONMENT").as_deref() == Some("staging") => Ok(true),
-        Some("true") => refuse("Catalog provider-send window enablement requires staging."),
-        Some(_) => refuse("CATALOG_PROVIDER_SEND_WINDOW_ENABLED must be true or false."),
-    }
-}
-
 /// The names a variable lists, each once.
 pub(crate) fn once(env: &Env<'_>, name: &str, kind: &str) -> Result<Vec<String>, Refusal> {
     let names = env.list(name);

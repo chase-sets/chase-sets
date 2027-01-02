@@ -128,6 +128,18 @@ fn text_binds<'a>(
     Ok(values.iter().map(|v| TextBind(v.as_deref())).collect())
 }
 
+async fn execute(
+    handler: &Handler<'_>,
+    sql: &'static str,
+    values: &[Option<String>],
+) -> Result<u64, Error> {
+    let stmt = handler.prepare(sql).await?;
+    let binds = text_binds(stmt.params(), values)?;
+    let refs: Vec<&(dyn ToSql + Sync)> = binds.iter().map(|b| b as &(dyn ToSql + Sync)).collect();
+    handler.execute(&stmt, &refs).await
+}
+
+/// `execute` for a write whose answer nobody needs.
 async fn write(
     handler: &Handler<'_>,
     sql: &'static str,
@@ -209,7 +221,8 @@ async fn refresh_item(handler: &Handler<'_>, item: Option<String>) -> Result<(),
 /// `refreshCatalogMirrorItemsByBlueprint`.
 async fn refresh_blueprint(handler: &Handler<'_>, blueprint: &str) -> Result<(), Error> {
     let schema = version_schema(handler, blueprint).await?;
-    write(
+    // Not `write`: one that waits for the next event would share that one's time.
+    execute(
         handler,
         SQL.blueprint_schema,
         &[
