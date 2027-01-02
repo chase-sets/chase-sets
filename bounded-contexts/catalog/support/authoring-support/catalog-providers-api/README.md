@@ -413,7 +413,9 @@ These answers differ from those of the TypeScript API:
 21. `chase_sets_catalog_integration_option_queries_total` does not count what a refresh that is asked for here asks a
     provider. The schedule tells how each ended.
 22. Where there is no key, a plan that would ask how the account stands keeps nothing of it. The TypeScript API keeps a
-    check that failed each time, although nobody was asked.
+    check that failed each time, although nobody was asked. So a quote made after it can have another fingerprint of its
+    authority there, and tell no headroom where the native one still tells what was known before the key went. Nothing
+    can be bought with either.
 
 ## Proof
 
