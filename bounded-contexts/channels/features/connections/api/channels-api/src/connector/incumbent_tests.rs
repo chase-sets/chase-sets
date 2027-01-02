@@ -349,7 +349,7 @@ fn the_typescript_is_the_one_this_follows() {
             CLAIM_ROUTES,
             "export function createConnectorTransportRoutes(",
             whole,
-            0x4118_1b9c_db2c_fa7c,
+            0x3867_15b4_426e_5a7e,
         ),
         (
             CLAIM_ROUTES,
@@ -379,7 +379,7 @@ fn the_typescript_is_the_one_this_follows() {
             CLAIMS,
             "    async claim(",
             "\n    },\n",
-            0xa4b2_21fc_8588_064c,
+            0xd926_253a_5b2d_268b,
         ),
         (
             CLAIMED,

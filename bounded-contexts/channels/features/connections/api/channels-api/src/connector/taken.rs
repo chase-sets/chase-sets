@@ -259,9 +259,18 @@ const fn flag(is: bool) -> &'static str {
     if is { "true" } else { "false" }
 }
 
+/// What there was to take.
+pub enum Taken {
+    /// None where nothing may be taken now.
+    Given(Option<Value>),
+    /// The connection's own events let the extension in, but its row is not written yet, for example during a release.
+    /// Nothing can wait for it then, and the extension asks again.
+    TooSoon,
+}
+
 impl Connector {
-    /// None where nothing may be taken now. What the connection's health was found to be stays either way.
-    pub async fn take(&self, wanted: &Wanted<'_>) -> Result<Option<Value>, Refusal> {
+    /// What the connection's health was found to be stays, whatever is taken.
+    pub async fn take(&self, wanted: &Wanted<'_>) -> Result<Taken, Refusal> {
         let of = [Bind::Text(wanted.account)];
         let switching = rows::all(&self.inventory, CUTOVER, &of).await?;
         let is_switching = match switching.first() {
@@ -271,7 +280,8 @@ impl Connector {
         let mut db = self.db.session().await?;
         db.begin().await?;
         let environment = match standing(&mut db, wanted.connection).await {
-            Ok(environment) => environment,
+            Ok(Some(environment)) => environment,
+            Ok(None) => return finish(db, Ok(Taken::TooSoon)).await,
             Err(refusal) => return finish(db, Err(refusal)).await,
         };
         let connection = wanted.connection.to_owned();
@@ -288,7 +298,8 @@ impl Connector {
         let given = match sources {
             Ok(mut sources) => {
                 sources.extend(is_switching.then_some(Source::Cutover));
-                given(&mut db, wanted, &environment, &sources).await
+                let given = given(&mut db, wanted, &environment, &sources).await;
+                given.map(Taken::Given)
             }
             Err(_) => Err(Refusal::Unavailable),
         };
@@ -296,17 +307,19 @@ impl Connector {
     }
 }
 
-/// The environment of a connection that works. Only TCGplayer's are for an extension.
-async fn standing(db: &mut Session, connection: &str) -> Result<String, Refusal> {
+/// The environment of a connection that works, or none of one without a row. Only TCGplayer's are for an extension.
+async fn standing(db: &mut Session, connection: &str) -> Result<Option<String>, Refusal> {
     let found = read_on(db, CONNECTION, &Said::all(&[connection.into()])).await?;
-    let row = found.first().ok_or(Refusal::Unavailable)?;
+    let Some(row) = found.first() else {
+        return Ok(None);
+    };
     if text(row, "status")? != "active" {
         return Err(Refusal::NotAllowed);
     }
     if text(row, "provider_key")? != TCGPLAYER {
         return Err(Refusal::Unavailable);
     }
-    Ok(text(row, "environment")?.to_owned())
+    Ok(Some(text(row, "environment")?.to_owned()))
 }
 
 /// `reserveClaimedOutboundOperations`. Under some holds the inventory is still read, which is how they end.

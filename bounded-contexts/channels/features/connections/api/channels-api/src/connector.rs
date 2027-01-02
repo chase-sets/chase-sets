@@ -192,27 +192,33 @@ impl Refusal {
     }
 }
 
+/// The extension is not told what went wrong, so the log is. None of these says a value from a request or a row.
+fn unavailable(why: impl std::fmt::Display) -> Refusal {
+    tracing::warn!(%why, "Something an extension asked for failed.");
+    Refusal::Unavailable
+}
+
 impl From<DbError> for Refusal {
-    fn from(_: DbError) -> Self {
-        Self::Unavailable
+    fn from(why: DbError) -> Self {
+        unavailable(why)
     }
 }
 
 impl From<StoreError> for Refusal {
-    fn from(_: StoreError) -> Self {
-        Self::Unavailable
+    fn from(why: StoreError) -> Self {
+        unavailable(why)
     }
 }
 
 impl From<Failed> for Refusal {
-    fn from(_: Failed) -> Self {
-        Self::Unavailable
+    fn from(why: Failed) -> Self {
+        unavailable(why)
     }
 }
 
 impl From<Unresolved> for Refusal {
-    fn from(_: Unresolved) -> Self {
-        Self::Unavailable
+    fn from(why: Unresolved) -> Self {
+        unavailable(why)
     }
 }
 
@@ -434,6 +440,14 @@ impl Connector {
 
     /// `recordConnectorAudit`: one row for each request. Without it the request is no success, whatever came of it.
     async fn note(&self, route: &str, identity: &Identity, reason: &str) -> Result<(), Failed> {
+        if reason == Refusal::Unavailable.code() {
+            let connection = identity.connection.as_deref();
+            tracing::warn!(
+                route,
+                connection,
+                "An extension was answered as unavailable."
+            );
+        }
         let (id, at) = (grants::uuid()?, now());
         let outcome = match reason {
             ACCEPTED => ACCEPTED,

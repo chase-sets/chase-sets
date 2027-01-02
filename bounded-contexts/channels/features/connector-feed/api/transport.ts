@@ -328,13 +328,21 @@ export function createConnectorTransport(
         (await earlierPairingHoldsWindow(deps.db, input.connectionId, admission.pairingId, now()))
       )
         capabilities = capabilities.filter((kind) => !isWriteBack(kind));
-      let reservation = await reserve(
-        ordersTurn
-          ? capabilities.filter((kind) => kind !== "publish" && kind !== "update" && kind !== "tcgplayer-live-export")
-          : capabilities,
-      );
       // Lets a connector confirm, between provider reads, that the server still authorizes them.
       const connectionState = admission.active ? ("active" as const) : ("inactive" as const);
+      let reservation: Awaited<ReturnType<typeof reserve>>;
+      try {
+        reservation = await reserve(
+          ordersTurn
+            ? capabilities.filter((kind) => kind !== "publish" && kind !== "update" && kind !== "tcgplayer-live-export")
+            : capabilities,
+        );
+      } catch (error) {
+        // The connection's own events admitted this claim, but its projected row can be seconds behind them, for
+        // example during a release. Nothing can wait for a connection without one, so the connector asks again.
+        if (!(error instanceof OutboundSyncError) || error.code !== "connection-not-found") throw error;
+        return { reservation: null, pollWindowSeconds: resolved.pollWindowSeconds, connectionState };
+      }
       if (!reservation && !admission.paused && insufficient())
         return {
           reservation: null,
