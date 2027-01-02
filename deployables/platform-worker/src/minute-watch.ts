@@ -1,12 +1,12 @@
 /**
- * Reads at once and then every minute how long refunds wait. It is a timer and no scheduled job, so it goes on
- * while the jobs stand still, among them the one that asks for the refunds. A read that is still out is not
+ * Reads at once and then every minute what an alert needs, as how long refunds wait or how late the jobs are. It
+ * is a timer and no scheduled job, so it goes on while the jobs stand still. A read that is still out is not
  * repeated. The result stops it.
  */
-export function watchWaitingRefunds<Ages>(
+export function watchEveryMinute<Reading>(
   input: Readonly<{
-    read: () => Promise<Ages>;
-    report: (ages: Ages) => void;
+    read: () => Promise<Reading>;
+    report: (reading: Reading) => void;
     onError: (error: unknown) => void;
     intervalMs?: number;
   }>,

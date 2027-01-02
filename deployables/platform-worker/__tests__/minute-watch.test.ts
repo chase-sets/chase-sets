@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { watchWaitingRefunds } from "../src/waiting-refunds";
+import { watchEveryMinute } from "../src/minute-watch";
 
-describe("the watch over waiting refunds", () => {
+describe("the watch that reads for an alert", () => {
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());
 
   it("reads at once and every minute, one read at a time, and goes on after one that failed", async () => {
-    const answers: Array<Readonly<{ resolve: (ages: number) => void; reject: (error: Error) => void }>> = [];
+    const answers: Array<Readonly<{ resolve: (reading: number) => void; reject: (error: Error) => void }>> = [];
     const read = vi.fn(() => new Promise<number>((resolve, reject) => void answers.push({ resolve, reject })));
     const report = vi.fn();
     const onError = vi.fn();
-    const stop = watchWaitingRefunds({ read, report, onError });
+    const stop = watchEveryMinute({ read, report, onError });
     expect(read).toHaveBeenCalledTimes(1);
 
     // The first read takes more than two minutes, and no other begins meanwhile.

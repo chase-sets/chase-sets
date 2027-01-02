@@ -941,7 +941,7 @@ Any other reason names what a listed group or job lacks, such as `stripe` or `bi
 
 1. It runs the host in its own process and starts both schedules, that of the groups and that of the jobs, whatever `WORKER_NATIVE_JOB_SCHEDULE` says.
 2. It works off what operators ask for (rebuild, context rebuild, blocked-stream retry).
-3. It runs `projection-ledger-compaction` and `projection-generation-retention`, and exports `chase_sets_payments_refund_waiting_seconds` and the gauges of each projection group that the alerts below read, by the same names and labels. `chase_sets_projection_event_to_turn_ms` has `wake="told"` and begins when the commit was made.
+3. It runs `projection-ledger-compaction` and `projection-generation-retention`, and exports `chase_sets_payments_refund_waiting_seconds`, `chase_sets_worker_job_late_seconds` and the gauges of each projection group that the alerts below read, by the same names and labels. `chase_sets_projection_event_to_turn_ms` has `wake="told"` and begins when the commit was made.
 4. It serves `/health/live`, `/health/ready` and the two status routes on `PORT`, and writes the worker's heartbeat. The status shows each group's `confirmed` by the same rule as the TypeScript worker's, so a release's check for native groups (`scripts/native-only-groups-check.mjs`) reads it too. When the program begins anew, each group has to be confirmed again; `restarts` in `discoveryCategoryHost` is how often in a row it has begun anew.
 5. Under the lease of the [wake relay](../architecture/projection-wake-relay.md) it listens for commits, and its schedule looks at the source at once. It stores no wakes, since the schedule finds every event by itself within about a second. Once a minute it moves the relay's cursors on, so that a TypeScript worker that takes over does not read everything since then again. `projection-wake-relay.listener.disconnected` in the log says that it does not hear of a source, and it tries again after 1 s, later after up to a minute. `WORKER_PROJECTION_WAKE_RELAY_ENABLED=false` turns all of this off.
 
@@ -1014,6 +1014,31 @@ It can also fire while every group gets its turns. A group that is far behind go
 Otherwise look in the worker's log for `native-schedule.lost`, `native-schedule.refused_groups` and the lines of the native host, then in Projection Operations for the group or job that holds the turn. A single pass ends after 75 seconds at most and a recovery step after 165. A repair goes through a normal release or the approved [Rollback](./doks-platform-operations.md#rollback); this alert grants no authority to restart workers by hand.
 
 The rule is live only after the manual [Shared Host Reconciliation](./observability.md#shared-host-reconciliation).
+
+## Late Job Alert
+
+Grafana rule UID `worker-job-late` fires when, for more than ten minutes and then another `3m`, a timed job of the worker has not begun a run that was due. It covers the jobs of both runtimes, whichever loop runs them, as far as they have an interval of a minute or more.
+
+```promql
+min by (environment) (chase_sets_worker_job_late_seconds{environment=~"production|staging"})
+```
+
+Once a minute each worker reads the rows of its own jobs in `platform_scheduled_runners` and publishes how long the latest one has been due. While no job is late the value is at most about a minute. It goes on rising while the rows cannot be read. All workers read the same rows, so the smallest value counts: one that cannot read does not make it fire.
+
+The alert names no job. The worker's log does, each minute while it lasts: `platform-worker.jobs.late` with up to eight names and their seconds. `platform-worker.jobs.late_unread` says that the rows could not be read.
+
+1. One job alone: look at its row on the worker's status page and for its name in the log. Its run may still be going on, which for a job due every minute is late as well, or its lease or database may refuse it.
+2. Many jobs at once: look for `native-jobs.due_unread`, `native-schedule.lost` and the lines of the native host, and whether a long job or projection pass holds the turn. Where `WORKER_NATIVE_JOB_SCHEDULE=native` was set shortly before, take it back in a normal release.
+3. Every job right after the worker was away, as in a long release: all are due at once and run within a few minutes. Nothing needs to be done.
+
+These stay silent here:
+
+- jobs due more often than once a minute, which begin no run while there is nothing to do;
+- a job that has never run, because it has no row yet. Check the status page after a job was added;
+- a job that begins its runs and fails in them;
+- an environment without a worker (the [Missing Worker Alert](#missing-worker-alert)).
+
+The rule is live only after the manual [Shared Host Reconciliation](./observability.md#shared-host-reconciliation). This alert grants no authority to restart workers by hand.
 
 ## Durable Stream Alert
 
