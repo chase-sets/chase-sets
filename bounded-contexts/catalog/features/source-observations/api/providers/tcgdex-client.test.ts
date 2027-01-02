@@ -1316,7 +1316,7 @@ describe("TCGdex client", () => {
           fetcher,
           assetStorage: { putObject: vi.fn() },
         }),
-      ).rejects.toMatchObject({ cause: { name: "BoundedHttpObjectError", code: "transport-failed" } });
+      ).rejects.toMatchObject({ message: "Synthetic limit.", cause: { code: "transport-failed" } });
       expect(timeout).toHaveBeenCalledExactlyOnceWith(15_000);
     } finally {
       timeout.mockRestore();

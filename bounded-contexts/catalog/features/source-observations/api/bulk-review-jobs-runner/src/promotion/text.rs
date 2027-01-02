@@ -489,7 +489,7 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX,
             "const PICTURE_TIMEOUT_MS = ",
             "\n}\n",
-            0x9897_051f_592c_7033,
+            0xc3de_5e6a_d80e_33af,
         ),
         (
             REGISTRY,

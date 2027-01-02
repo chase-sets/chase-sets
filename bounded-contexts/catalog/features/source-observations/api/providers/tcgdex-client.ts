@@ -552,11 +552,10 @@ async function fetchTcgdexPicture(
         status,
       ),
     });
-  } catch (error) {
-    if (error instanceof BoundedHttpObjectError) {
-      const cause = error.code === "deadline-exceeded" ? new BoundedHttpObjectError("transport-failed") : error;
-      throw new Error(error.message, { cause });
-    }
+  } catch (failure) {
+    const isLate = failure instanceof BoundedHttpObjectError && failure.code === "deadline-exceeded";
+    const error: unknown = isLate ? signal.reason : failure;
+    if (error instanceof BoundedHttpObjectError) throw new Error(error.message, { cause: error });
     // Fetch reports a refused or dropped connection as a TypeError, and the limit as the signal's own error.
     if (!(error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError"))) throw error;
     throw new Error(error.message, { cause: new BoundedHttpObjectError("transport-failed") });
