@@ -86,6 +86,14 @@ const more = [
   ...["en-abc-def", "abcd", "abcdefghi", "en US", "en.UTF-8", "\u00c9N", "root", "*", "not a language", "en\u2013US"],
 ];
 
+// Regions that were split up, where the language and its script say which part is meant.
+const split = ["ar", "az", "cs", "hy", "ka", "mo", "nl", "pap", "ru", "sh", "sk", "sr", "tg", "uz", "zza"].flatMap(
+  (language) =>
+    ["Arab", "Cyrl", "Latn"].flatMap((script) =>
+      ["SU", "YU", "CS", "AN", "NT"].map((region) => `${language}-${script}-${region}`),
+    ),
+);
+
 it("holds the native API host to the form of each language", async () => {
   // A code that is not here has its own form, and a region leaves the language as it is.
   const changed = codes.map((code) => [code, formOf("locale", code)] as const).filter(([code, form]) => form !== code);
@@ -93,7 +101,7 @@ it("holds the native API host to the form of each language", async () => {
     .flatMap((region) => ["en", "ru"].map((language) => `${language}-${region}`))
     .map((tag) => [tag, formOf("locale", tag)] as const)
     .filter(([tag, form]) => form !== tag);
-  const tags = more.map((tag) => [tag, formOf("locale", tag)] as const);
+  const tags = [...more, ...split].map((tag) => [tag, formOf("locale", tag)] as const);
   const told = {
     codes: Object.fromEntries(changed),
     regions: Object.fromEntries(moved),
