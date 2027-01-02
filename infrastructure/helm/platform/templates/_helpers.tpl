@@ -351,6 +351,17 @@ affinity:
 {{- fail "nativeHost.upstreamDrainDelaySeconds must be longer than nativeHost.drainDelaySeconds" -}}
 {{- end -}}
 {{- end -}}
+{{- /*
+  With nativeHost.alone the component's own container is left out, so the host has nobody to relay to. That shows
+  in a preview what the component still does. No other environment may have it.
+*/ -}}
+{{- $isAlone := default false $nativeHost.alone -}}
+{{- if and $isAlone (not $nativeHost.enabled) -}}
+{{- fail "nativeHost.alone requires nativeHost.enabled" -}}
+{{- end -}}
+{{- if and $isAlone (ne (toString (get (default dict $root.Values.global.envOverrides) "DEPLOYMENT_ENVIRONMENT")) "preview") -}}
+{{- fail "nativeHost.alone is for previews only" -}}
+{{- end -}}
 {{- if hasKey $component "preStopSleepSeconds" -}}
 {{- if or $nativeHost.enabled (lt (int $component.preStopSleepSeconds) 1) (not (hasKey $component "terminationGracePeriodSeconds")) -}}
 {{- fail "preStopSleepSeconds needs at least a second and a terminationGracePeriodSeconds, and no nativeHost" -}}
@@ -396,6 +407,7 @@ tolerations:
 {{- end }}
 {{- include "chase-sets-platform.topologySpreadConstraints" . }}
 containers:
+{{- if not $isAlone }}
   - name: {{ .name | quote }}
     {{- if hasKey $component "image" }}
     image: {{ required "component.image is required for separately built components" $component.image | quote }}
@@ -501,6 +513,7 @@ containers:
     resources:
 {{ toYaml . | nindent 6 }}
     {{- end }}
+{{- end }}
 {{- if $nativeHost.enabled }}
   - name: {{ printf "%s-native" .name | quote }}
     image: {{ include "chase-sets-platform.image" $root | quote }}
@@ -518,6 +531,10 @@ containers:
         value: {{ int $component.port | quote }}
       - name: "PLATFORM_API_UPSTREAM"
         value: {{ printf "http://127.0.0.1:%d" (int $nativeHost.upstreamPort) | quote }}
+      {{- if $isAlone }}
+      - name: "PLATFORM_API_RELAYS"
+        value: "refused"
+      {{- end }}
 {{- if or $nativeHost.componentEnv $nativeHost.componentEnvAs }}
 {{ include "chase-sets-platform.nativeHostEnv" . | trim | indent 6 }}
     {{- if or $managedPostgresCa $nativeHostPreviewCa }}
