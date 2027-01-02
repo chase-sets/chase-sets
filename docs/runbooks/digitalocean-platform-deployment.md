@@ -26,9 +26,33 @@ The image build reuses the two native hosts (the worker's projection host and th
 
 The Dockerfile's target `native-platform` is the same product image without Node: the two native hosts, the picture maker with its library, the schema, the agent apps' pages, and `sh` and `sleep` with the C libraries they need. It can run an API and a worker that are native alone, and the native bootstrap Job; whatever still calls Node needs the ordinary image. No release or environment uses it. Run the workflow `.github/workflows/native-platform-image.yml` by hand after a change to either: it builds both, and `scripts/native-platform-image.mjs` refuses any file it does not name, Node under any name, and a program that the image's user can change.
 
-Platform Deploy, Platform Staging Reset, and Platform Registry Cleanup share the `platform-registry-mutation` GitHub Actions concurrency group so deploy and registry mutations cannot race. Registry cleanup runs only when a person starts it. Its weekly schedule is off until it deletes old manifests as well as tags, because garbage collection frees almost nothing without that and blocks releases while it runs.
+Platform Deploy and Platform Staging Reset share the `platform-registry-mutation` GitHub Actions concurrency group, so two of them cannot run at the same time.
 
-DigitalOcean Container Registry garbage collection makes the registry read-only even after the cleanup job has released its GitHub concurrency group. The cleanup job therefore holds that group until `scripts/digitalocean-registry-gc-gate.mjs` observes terminal `succeeded` (a bounded 120-minute wait, polling every 60 seconds; the job timeout is 135 minutes). Only the exact provider 404 phrase `did not find an active garbage collection` means no active collection. Active, malformed, unknown, mismatched, timeout, cancellation, and provider-error observations remain fail-closed. Every writer gates immediately before its first registry mutation: production image-tree promotion and release push, the production release marker, and preview build-and-push. The create-only registry fallback is retained in the writer census and is not treated as an image write. A gate refusal is the classified `registry-gc-read-only` incident with retry-after-terminal-GC guidance; bare `unauthorized:` output alone remains `unknown`.
+A garbage collection started by hand makes the DigitalOcean Container Registry read-only. Every writer therefore asks `scripts/digitalocean-registry-gc-gate.mjs` immediately before its first registry mutation: production image-tree promotion and release push, the production release marker, and preview build-and-push. Only the exact provider 404 phrase `did not find an active garbage collection` means no active collection. Active, malformed, unknown, mismatched, timeout, cancellation, and provider-error observations remain fail-closed. The create-only registry fallback is retained in the writer census and is not treated as an image write. A gate refusal is the classified `registry-gc-read-only` incident with retry-after-terminal-GC guidance; bare `unauthorized:` output alone remains `unknown`.
+
+### Registry Cleanup
+
+**Platform Registry Cleanup** deletes images by digest in all four image repositories, when they were pushed more than 14 days ago and do not belong to one of the newest 250 releases. An index stays or goes together with its images, and an image with a tag the cleanup does not know stays. Both numbers are constants at the top of `scripts/digitalocean-registry-cleanup.mjs`.
+
+The cleanup does not ask the clusters what they run. Production gets only what staging ran before, and the cleanup deletes nothing unless production's release is among the newest 200. What it deletes is gone:
+
+- A release that is no longer kept can come back only by building it again.
+- A staging-only recovery can bring back a release that is no longer kept, as long as its images still exist. A cleanup can then delete them, and staging cannot pull them when a pod moves to another node. That lasts until the next release, and we accept it. Production is not affected.
+- A pull request's preview whose image is older than 14 days cannot pull it again when its pod moves to another node. The next push to the pull request builds a new one.
+
+It starts no garbage collection and does not wait for releases. Deleting a manifest frees no storage by itself: DigitalOcean's automatic garbage collection does that later, and it is switched on for the registry in the control panel.
+
+1. Run it with `dry_run` set to `true`. The run summary shows, per repository, what stays, what can be deleted, what this run would delete and the oldest release it keeps. The artifact names every manifest.
+2. For the first batches, look at what staging and production run and check that it is one of the kept releases. Later runs do not need this. Do not deploy, recover or roll back to an older release while a cleanup runs.
+3. Run it with `dry_run` set to `false` and the confirmation text. `limit` can only lower how many manifests the run deletes. Manifests with no tag, parent or child go first, then the oldest images.
+
+It deletes nothing unless production's release has an image in all four repositories and each listing is whole. A listing is refused when its length differs from the registry's own count, when a page lacks that count or has another one, or when a manifest appears twice, has no real date or lacks its digest or contents. A push can cause that for a moment. The registry itself can also list one manifest twice and leave out another with the same time where a page ends. The cleanup therefore lists up to six times, each time with pages of another size, before it gives up.
+
+The listing could still leave out that an image belongs to an index. So before it selects anything, the cleanup reads every index and image that stays from the registry itself, and every image that an index names stays too. It deletes nothing when one of them cannot be read, when an index names an image that the listing lacks, or when an index is inside another one. This takes about four minutes and does not count towards the API's limit of 5,000 requests an hour.
+
+It works through one repository after the other, in small chunks, and lists the repository again before each chunk. A manifest that was tagged, pushed again or added to another index since the plan stays, and the summary counts it. The run stops at the first failed deletion and when an image that had to stay is gone. Read the reason in the run summary and start with a dry run again; the artifact names what it already deleted.
+
+It can delete an image shortly after someone tagged or deployed it. Reading the largest repository takes about half a minute, and then the cleanup deletes for up to two minutes. The last deletion can take two more, and a slow registry makes the reading longer, because each page may take up to a minute. A deploy that takes up an image older than the kept ones in that time fails at its image check or in its rollout. A new release run, not a rerun of the failed jobs, builds a missing image again.
 
 ### Staging DNS Operations
 
