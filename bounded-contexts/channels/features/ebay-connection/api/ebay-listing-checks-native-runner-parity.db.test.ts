@@ -901,7 +901,18 @@ it.skipIf(!config)(
       /** A card that the seller has for sale here. */
       const stocks = async (seller: string, card: string, given: Stocks = {}) => {
         const { accountId } = targetOf(seller);
-        const { epid, total = 1, price = "15.00", there, photo, of = card, slab, grader, raw, name = card + " 1/99" } = given;
+        const {
+          epid,
+          total = 1,
+          price = "15.00",
+          there,
+          photo,
+          of = card,
+          slab,
+          grader,
+          raw,
+          name = card + " 1/99",
+        } = given;
         const { filed = [catalogSeedIds.categories.singles] } = given;
         const { channels: db } = inc;
         const catalog = "cat_" + seller + "_" + of;
