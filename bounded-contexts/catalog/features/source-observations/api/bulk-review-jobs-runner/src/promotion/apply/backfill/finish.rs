@@ -11,6 +11,8 @@ pub const PATH: &str = "catalogItem.cardVariant";
 #[derive(Debug, Clone)]
 pub struct Finish {
     pub change: Change,
+    /// What TCGdex has called this variant.
+    names: HashSet<String>,
     /// What TCGdex named for this card in another variant, and does not any more.
     stale: HashSet<Pair>,
 }
@@ -122,10 +124,12 @@ impl Finish {
             .collect();
         let is_other =
             |of: &&source::Revision| of.kind() != "pokemon-card" || !own.contains(&variant(of));
-        let (mut stale, mut kept) = (HashSet::new(), HashSet::new());
+        let (mut names, mut stale, mut kept) = (HashSet::new(), HashSet::new(), HashSet::new());
         for card in cards {
             kept.extend(keys(&card.current));
             let (other, own): (Vec<_>, Vec<_>) = card.recorded.iter().partition(is_other);
+            let name = |of: &&source::Revision| facts::fact(of.facts(), "cardVariantLabel");
+            names.extend(own.iter().filter_map(name));
             kept.extend(own.into_iter().flat_map(keys));
             stale.extend(other.into_iter().flat_map(keys));
         }
@@ -135,16 +139,22 @@ impl Finish {
                 field,
                 value: label.as_str().into(),
             },
+            names,
             stale,
         })
     }
 
     /// `finishReferenceEvents`: a marketplace product is sold in one finish, so the Item gives up
     /// those of another. The next import links those of the finish it has now, for only an import
-    /// can tell a product that several cards share. It keeps those of the finish it has,
-    /// also ones its record no longer names: someone can have linked them.
+    /// can tell a product that several cards share. It keeps those of the finish it has, also ones
+    /// its record no longer names: someone can have linked them. An Item whose finish only gets
+    /// another name keeps all.
     pub fn unlinked(&self, item: &Item) -> Result<Vec<Written>, Refusal> {
         let mut events = Vec::new();
+        let held = item.field(&self.change.field).and_then(Value::as_str);
+        if held.is_some_and(|held| self.names.contains(held)) {
+            return Ok(events);
+        }
         for reference in list(&item.told, "externalCatalogItemReferences") {
             let is_stale = |pair: Pair| self.stale.contains(&pair.canonical());
             if Pair::of(reference).is_some_and(is_stale) {

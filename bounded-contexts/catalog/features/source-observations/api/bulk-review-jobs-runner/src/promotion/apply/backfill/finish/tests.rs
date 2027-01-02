@@ -3,6 +3,7 @@ use super::*;
 use crate::promotion::tests::World;
 
 const FIELD: &str = "id-type";
+const LINKED: &str = "catalog.catalog-item.external-catalog-item-reference-linked";
 const SKIPPED: &str = "skipped-not-eligible";
 const STANDARD: &str = "Standard Set";
 const FOIL: &str = "Standard Set Foil";
@@ -211,11 +212,13 @@ fn an_item_gets_a_better_name_for_the_finish_it_has() {
     named["cardVariantLabel"] = "Special Print - Cosmos Foil".into();
     // Another finish in between that nobody promoted does not take its products away.
     says(&mut world, &foil());
+    let by_hand = json!({ "providerKey": "tcgplayer", "externalKey": "product:2" });
+    world.add(&stream, LINKED, by_hand);
     says(&mut world, &named);
     assert_eq!(run(&mut world, "job_2").status, "promoted");
     assert_eq!(has(&world, FIELD), "Special Print - Cosmos Foil");
-    // Someone can have linked the one its record no longer names.
-    assert_eq!(products(&world), ["product:1", "product:9"]);
+    // Nor the one that someone linked by hand, nor the one its record no longer names.
+    assert_eq!(products(&world), ["product:1", "product:2", "product:9"]);
     assert_eq!(run(&mut world, "job_3").status, SKIPPED);
 
     let own = json!({ "fieldId": FIELD, "value": "My Own Foil" });

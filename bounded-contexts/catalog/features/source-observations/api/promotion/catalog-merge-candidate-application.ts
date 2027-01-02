@@ -1341,7 +1341,7 @@ async function backfillAppliedCandidateItem(
   const finish = accepted.find(({ fieldId }) => fieldId === finishFieldId);
   const correctionEvents = [
     ...correctionCommands.flatMap((command) => decideCatalogItem(target, command)),
-    ...(finish ? finishReferenceEvents(target, members, finish.value) : []),
+    ...(finish ? finishReferenceEvents(target, members, finish) : []),
   ];
   if (events.length === 0 && correctionEvents.length === 0) return { changed: false, ...diagnostic };
   // Both projections advance from one fenced Item append. If another writer
@@ -1667,13 +1667,13 @@ const itemReferenceKey = ({ providerKey, externalKey }: Readonly<{ providerKey: 
 /**
  * A marketplace product is sold in one finish, so a corrected Item gives up the products TCGdex named for
  * another finish of this card. The next import links those of the finish it has now: only an import can
- * tell a product that several cards share. It keeps those of the finish it has, also
- * ones its record no longer names: someone can have linked them.
+ * tell a product that several cards share. It keeps those of the finish it has, also ones its record
+ * no longer names: someone can have linked them. An Item whose finish only gets another name keeps all.
  */
 function finishReferenceEvents(
   item: CatalogItemState,
   members: readonly MemberRevisions[],
-  finish: JsonValue,
+  { fieldId, value: finish }: FieldCorrection,
 ): readonly CatalogItemEvent[] {
   const cards = members.filter(({ current }) => sameKey(current.providerKey, "tcgdex"));
   const variantOf = ({ normalized }: SourceObservationState) =>
@@ -1684,6 +1684,8 @@ function finishReferenceEvents(
     (normalized?.externalCatalogItemReferences ?? []).map(itemReferenceKey);
   const recorded = cards.flatMap((card) => card.recorded);
   const isOwn = (revision: SourceObservationState) => ownVariants.has(variantOf(revision));
+  const held = item.fieldValues.find((field) => String(field.fieldId) === fieldId)?.value;
+  if (recorded.some((revision) => isOwn(revision) && statedFinishName(revision.normalized) === held)) return [];
   const kept = new Set([...cards.map((card) => card.current), ...recorded.filter(isOwn)].flatMap(keysOf));
   const otherFinish = new Set(recorded.filter((revision) => !isOwn(revision)).flatMap(keysOf));
   const isStale = (reference: ItemReference) =>

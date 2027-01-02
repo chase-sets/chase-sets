@@ -2885,12 +2885,15 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       const renamed = { cardVariantLabel: "Special Print - Cosmos Foil", ...products("product:1") };
       // Another finish in between that nobody promoted does not take them away either.
       fixture.recordObservation(card({ ...foil, ...products("product:2", "product:9") }, "between").observation);
+      fixture.recordItem(
+        decideCatalogItem(fixture.item(), { type: "LinkExternalCatalogItemReference", ...product("product:2") }),
+      );
       fixture.recordObservation(card(renamed, "2").observation);
       await expect(fixture.apply("job_synthetic_name")).resolves.toMatchObject({ status: "promoted" });
       expect(variantValues(fixture.item())).toEqual(["Special Print - Cosmos Foil"]);
-      // Someone can have linked the one its record no longer names.
+      // Nor the one that someone linked by hand, nor the one its record no longer names.
       const linked = fixture.item().externalCatalogItemReferences.map(({ externalKey }) => externalKey);
-      expect(linked.sort()).toEqual(["product:1", "product:9"]);
+      expect(linked.sort()).toEqual(["product:1", "product:2", "product:9"]);
 
       const before = fixture.itemEvents().length;
       await expect(fixture.apply("job_synthetic_name_again")).resolves.toMatchObject({
