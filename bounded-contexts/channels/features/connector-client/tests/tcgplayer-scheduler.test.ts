@@ -494,6 +494,12 @@ describe("extension-wide TCGplayer scheduler", () => {
       ["403 to a listings read", "listings", () => new Response(null, { status: 403 })],
       ["a page in place of sales", "sales", () => new Response("<html>", page)],
       ["a marked challenge", "listings", () => new Response(null, { status: 503, headers: challenge })],
+      ["a page with 503", "listings", () => new Response("<html>", { status: 503, ...page })],
+      [
+        "a firewall's challenge",
+        "sales",
+        () => new Response(null, { status: 405, headers: { "x-amzn-waf-action": "captcha" } }),
+      ],
       ["429 to the seller check", "session", () => new Response(null, { status: 429 })],
       [
         "a marked challenge to the seller check",
@@ -517,6 +523,53 @@ describe("extension-wide TCGplayer scheduler", () => {
       f.advance(1);
       expect(await restarted.scheduler.marketStopped()).toBe(false);
       expect((await restarted.read("sales")).status).toBe(200);
+    });
+
+    it("sends no price read after one was turned away, also when that could not be stored", async () => {
+      const f = fixture();
+      const { port, scheduler, read } = answering(f, () => {
+        vi.spyOn(IDBObjectStore.prototype, "put").mockImplementationOnce(() => {
+          throw new Error("synthetic storage failure");
+        });
+        return new Response(null, { status: 429 });
+      });
+      await expect(read("sales")).rejects.toThrow("synthetic storage failure");
+      await expect(read("listings")).rejects.toThrow("tcgplayer-cooling-down");
+      expect(port).toHaveBeenCalledOnce();
+      expect(await scheduler.marketStopped()).toBe(true);
+      // The refused read stored it after all, so it also outlasts a restart.
+      expect(await f.scheduler().marketStopped()).toBe(true);
+      vi.restoreAllMocks();
+    });
+
+    it("does not send a price read that already had its place when another was turned away", async () => {
+      const f = fixture();
+      const sent: string[] = [];
+      let turnAway!: () => void;
+      const port = vi.fn(async (input: Request) => {
+        sent.push(new URL(input.url).hostname);
+        await new Promise<void>((resolve) => (turnAway = resolve));
+        return new Response(null, { status: 429 });
+      });
+      const scheduler = createTcgplayerScheduler({ indexedDB: f.indexedDB, now: f.now, wait: f.wait, request: port });
+      const first = scheduler.run("seller", "market", "sales", signal, (send) => send(request("mpapi")));
+      await vi.waitFor(() => expect(port).toHaveBeenCalledOnce());
+      let prepared!: () => void;
+      const second = scheduler.run(
+        "seller",
+        "market",
+        "listings",
+        signal,
+        (send) => send(request("mp-search-api")),
+        () => new Promise<void>((resolve) => (prepared = resolve)),
+      );
+      const refused = expect(second).rejects.toThrow("provider-reservation-expired");
+      await vi.waitFor(() => expect(prepared).toBeDefined());
+      turnAway();
+      await first;
+      prepared();
+      await refused;
+      expect(sent).toEqual(["mpapi.tcgplayer.com"]);
     });
 
     it("goes on with everything else once the host's own cooldown is over", async () => {
@@ -548,6 +601,7 @@ describe("extension-wide TCGplayer scheduler", () => {
     it.each<[string, Endpoint, () => Response]>([
       ["a card it does not know", "sales", () => new Response(null, { status: 404 })],
       ["a failure of its own", "listings", () => new Response(null, { status: 503 })],
+      ["a failing gateway's page", "sales", () => new Response("<html>", { status: 502, ...page })],
       ["nobody signed in", "session", () => new Response(null, { status: 403 })],
       ["prices", "sales", () => Response.json({})],
     ])("does not stop for %s", async (_name, endpoint, answer) => {

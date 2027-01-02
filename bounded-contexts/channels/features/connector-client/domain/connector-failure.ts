@@ -84,7 +84,7 @@ const isFailure = (value: unknown): value is ConnectorFailureKind =>
 /**
  * The failure still standing after a run's events, in order: a later failure replaces it unless only the
  * standing one needs the seller, and a success may end it. Stopped price reads are a wait and not a fault, so
- * they are said only while nothing else is wrong, with the time they were first said.
+ * they take the place of a failed read only, which they may have caused, and keep the time they were first said.
  */
 export function standingFailure(
   kept: KeptConnectorFailure | null,
@@ -97,7 +97,9 @@ export function standingFailure(
     if (isFailure(event)) {
       if (
         !standing ||
-        (event !== "market-refused" && (!needsSeller.includes(standing.kind) || needsSeller.includes(event)))
+        (event === "market-refused"
+          ? standing.kind === "read-failed"
+          : !needsSeller.includes(standing.kind) || needsSeller.includes(event))
       )
         standing = { connectionId, kind: event, at };
     } else if (standing && ends[event].includes(standing.kind)) standing = null;

@@ -299,7 +299,7 @@ describe("connector-last-failure", () => {
       expect(after("market-refused", finished)).toMatchObject({ kind: "market-refused" });
   });
 
-  it("says price checks stopped, since when, until they go on, and never in place of another problem", async () => {
+  it("says price checks stopped, since when, until they go on, and in place of a failed read only", async () => {
     const { standingFailure } = await import("../domain/connector-failure");
     const first = "2026-10-07T12:00:00.000Z";
     const later = "2026-10-07T13:00:00.000Z";
@@ -310,7 +310,8 @@ describe("connector-last-failure", () => {
     expect(standingFailure(null, ["answered", "market-refused"], "connection_A", first)).toEqual(stopped);
     expect(next(stopped, "answered", "read", "finished", "market-refused")).toEqual(stopped);
     expect(next(stopped, "market-open")).toBeNull();
-    for (const kind of ["read-failed", "sign-in"] as const) {
+    expect(next({ ...stopped, kind: "read-failed" }, "market-refused")).toEqual({ ...stopped, at: later });
+    for (const kind of ["chase-sets-unavailable", "sign-in"] as const) {
       expect(next(stopped, kind)).toMatchObject({ kind, at: later });
       expect(next({ ...stopped, kind }, "market-refused")).toMatchObject({ kind, at: first });
       expect(next({ ...stopped, kind }, "market-open")).toMatchObject({ kind, at: first });
@@ -580,7 +581,8 @@ describe("connector-last-failure", () => {
     for (const kind of connectorFailureKinds)
       for (const next of connectorFailureKinds)
         expect(standingFailure({ connectionId: "connection_A", kind, at }, [next], "connection_A", later)).toEqual(
-          next === "market-refused" || (needsSeller.includes(kind) && !needsSeller.includes(next))
+          (next === "market-refused" && kind !== "read-failed") ||
+            (needsSeller.includes(kind) && !needsSeller.includes(next))
             ? { connectionId: "connection_A", kind, at }
             : { connectionId: "connection_A", kind: next, at: later },
         );

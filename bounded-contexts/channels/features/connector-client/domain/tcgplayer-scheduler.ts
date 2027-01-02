@@ -301,6 +301,11 @@ function retryable(status: number): boolean {
 }
 /** The hosts market prices are read from. Card details share the first one. */
 const marketHosts: readonly TcgplayerHost[] = ["mp-search-api", "mpapi"];
+/** An answer marked as a check that a person is there, whatever its status. */
+export const isChallenge = (answer: Response): boolean =>
+  answer.headers.has("cf-mitigated") || answer.headers.has("x-amzn-waf-action");
+/** Statuses a plain failure may also answer with a page. */
+const plainFailures: readonly number[] = [404, 500, 502, 504];
 /**
  * TCGplayer refused this browser, asked it to slow down, or showed a page to prove it is a person. One such
  * answer ends market price reads for a day. The seller check goes to a host that other work needs too, and
@@ -308,10 +313,10 @@ const marketHosts: readonly TcgplayerHost[] = ["mp-search-api", "mpapi"];
  */
 function turnsMarketAway(job: Job, host: TcgplayerHost, answer: Response): boolean {
   if (job.lane === "catalog") return false;
-  const challenged = answer.headers.get("cf-mitigated") !== null;
-  if (!marketHosts.includes(host)) return job.lane === "market" && (challenged || answer.status === 429);
-  const page = answer.ok && /^text\/html\b/i.test(answer.headers.get("content-type") ?? "");
-  return challenged || page || answer.status === 403 || answer.status === 429;
+  if (!marketHosts.includes(host)) return job.lane === "market" && (isChallenge(answer) || answer.status === 429);
+  const page =
+    !plainFailures.includes(answer.status) && /^text\/html\b/i.test(answer.headers.get("content-type") ?? "");
+  return isChallenge(answer) || page || answer.status === 403 || answer.status === 429;
 }
 function effectiveFloor(lane: LaneState): number {
   return Math.max(lane.minDelay, lane.floor);
@@ -493,6 +498,19 @@ export function createTcgplayerScheduler(ports: Ports) {
   const recovering = new Set<TcgplayerHost>();
   const recoveryAttempts = new Map<TcgplayerHost, number>();
   let pumping = false;
+  // Set the moment TCGplayer turns a price read away. If storing it fails, it still holds here, and every read
+  // stores it again before it may be sent.
+  let marketStop: Cooldown | undefined;
+  function stateWithStop(raw: unknown, now: number): SchedulerState {
+    const state = readState(raw, now);
+    if (marketStop && (state.marketStop?.due ?? 0) < marketStop.due) state.marketStop = { ...marketStop };
+    if (state.marketStop) heal(state.marketStop, now, marketStopMs);
+    return state;
+  }
+  /** Whether a reserved read may still be sent: its place is held, and no price read was turned away meanwhile. */
+  const maySend = (state: SchedulerState, job: Job, host: TcgplayerHost, token: string, now: number): boolean =>
+    !!state.lanes[host]?.inFlight.some((r) => r.token === token && r.until > now) &&
+    !(job.lane === "market" && (state.marketStop?.due ?? 0) > now);
   let rawRequest = ports.request;
   let serverTime = ports.serverNow?.() ?? ports.now();
   const stampedRequest: TcgplayerSchedulerRequest = async (request, options) => {
@@ -513,7 +531,7 @@ export function createTcgplayerScheduler(ports: Ports) {
     return changeState<{ token?: string; delay: number; refused: boolean }>(
       ports.indexedDB,
       (raw, now) => {
-        const state = readState(raw, now);
+        const state = stateWithStop(raw, now);
         if (job.lane === "market" && state.marketStop && state.marketStop.due > now)
           return { state, result: { delay: state.marketStop.due - now, refused: true } };
         const lane = (state.lanes[host] ??= initial(host));
@@ -548,7 +566,6 @@ export function createTcgplayerScheduler(ports: Ports) {
     let dispatched: number | undefined;
     let completed = false;
     let response: Response | undefined;
-    let turnedAway = false;
     let value: unknown;
     let granted = true;
     let wrongOrigin = false;
@@ -572,8 +589,8 @@ export function createTcgplayerScheduler(ports: Ports) {
         const holds = await changeState(
           ports.indexedDB,
           (raw, now) => {
-            const state = readState(raw, now);
-            return { state, result: !!state.lanes[host]?.inFlight.some((r) => r.token === token && r.until > now) };
+            const state = stateWithStop(raw, now);
+            return { state, result: maySend(state, job, host, token, now) };
           },
           ports.now(),
         );
@@ -590,8 +607,8 @@ export function createTcgplayerScheduler(ports: Ports) {
             const current = await changeState(
               ports.indexedDB,
               (raw, now) => {
-                const state = readState(raw, now);
-                return { state, result: !!state.lanes[host]?.inFlight.some((r) => r.token === token && r.until > now) };
+                const state = stateWithStop(raw, now);
+                return { state, result: maySend(state, job, host, token, now) };
               },
               ports.now(),
             );
@@ -604,7 +621,7 @@ export function createTcgplayerScheduler(ports: Ports) {
         unsent = false;
         const retry = retryAfterSeconds(result.headers.get("retry-after"), serverNow());
         normalizedResponses.set(result, retry);
-        turnedAway = turnsMarketAway(job, host, result);
+        if (turnsMarketAway(job, host, result)) marketStop = { due: ports.now() + marketStopMs, setAt: ports.now() };
         dispatched ??= ports.now();
         return result;
       });
@@ -621,10 +638,9 @@ export function createTcgplayerScheduler(ports: Ports) {
       await changeState(
         ports.indexedDB,
         (raw, now) => {
-          const state = readState(raw, now);
+          const state = stateWithStop(raw, now);
           const lane = (state.lanes[host] ??= initial(host));
           lane.inFlight = lane.inFlight.filter((r) => r.token !== token);
-          if (turnedAway) state.marketStop = { due: now + marketStopMs, setAt: now };
           if (dispatched !== undefined) lane.next = Math.max(lane.next, dispatched + lane.delay);
           if ((completed || transportFailure) && !wrongOrigin && !unsent && !job.signal.aborted) {
             const status = response?.status ?? 200;
@@ -798,7 +814,7 @@ export function createTcgplayerScheduler(ports: Ports) {
     marketStopped(): Promise<boolean> {
       return changeState(
         ports.indexedDB,
-        (raw, now) => ({ result: (readState(raw, now).marketStop?.due ?? 0) > now }),
+        (raw, now) => ({ result: (stateWithStop(raw, now).marketStop?.due ?? 0) > now }),
         ports.now(),
       );
     },

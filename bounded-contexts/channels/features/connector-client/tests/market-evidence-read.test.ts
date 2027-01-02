@@ -608,6 +608,7 @@ describe("paired market evidence reads", () => {
     expect(await m.ready(["listings"])).toBe(false);
     expect(await m.ready(["product"])).toBe(false);
     expect(await m.ready(["sales"])).toBe(true);
+    expect(events.at(-1)).toBe("market-refused");
     limited = false;
     // Everything else goes on: the connector still asks for work on every visit.
     for (const wait of [0, 86_400_000 - 60_000]) {
@@ -625,6 +626,24 @@ describe("paired market evidence reads", () => {
     await m.coordinator.coordinate({ ...m.f.input, reason: "work", observe });
     expect(await m.platform[before]!.json()).toMatchObject({ marketEvidence: "granted" });
     expect(events).toContain("market-open");
+  });
+
+  it.each([
+    ["the sales read", "latestsales", 403, {}, ["signed-in", "market-refused"]],
+    ["the seller check", "auth-detail", 429, {}, ["market-refused"]],
+    ["the seller check with a challenge", "auth-detail", 403, { "cf-mitigated": "challenge" }, ["market-refused"]],
+  ] as const)("reads nothing more and says so at once when %s is turned away", async (_, at, status, headers, said) => {
+    const m = await grantedMarketFixture((input) =>
+      input.url.includes(at) ? new Response(null, { status, headers }) : healthy(input),
+    );
+    const events: string[] = [];
+    await m.coordinator.coordinate({ ...m.f.input, reason: "work", observe: (event) => events.push(event) });
+    expect(m.reads.at(-1)!.url).toContain(at);
+    // Nothing was observed, so there is no answer. A refusal is not reported as a seller who signed out.
+    expect(paths(m.platform)).toEqual([expect.stringMatching(/\/claim$/)]);
+    expect(events.filter((event) => event !== "answered" && event !== "market-open")).toEqual(said);
+    await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
+    expect(reported(m.platform).at(-1) ?? "").not.toContain("signed-out");
   });
 
   // A listing change or an order that arrives meanwhile waits for this read, then for the next visit.

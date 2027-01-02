@@ -2003,7 +2003,11 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                 const admitted = await request(input, "ingest", result.submission, AbortSignal.timeout(10_000));
                 if (admitted.status === 401) return { outcome: "invalid-credential" };
                 readEnded(admitted.ok, "read", null);
-              } else if (result.kind !== "submission" && (await answerable())) readEnded(false, "read", result.kind);
+                if (await budget.marketStopped()) input.observe?.("market-refused");
+              } else if (result.kind !== "submission" && (await answerable())) {
+                if (await budget.marketStopped()) input.observe?.("market-refused");
+                else readEnded(false, "read", result.kind);
+              }
             } catch (error) {
               /* Like history: never suppress an inventory hold. An unanswered request expires on the server. */
               readThrew(error);
