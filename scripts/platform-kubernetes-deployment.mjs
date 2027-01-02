@@ -1839,17 +1839,22 @@ export function assertManagedPostgresCaMountFloor(values, label) {
 // Every Helm rollback passes here: a deploy's recovery, the staging workflows and an operator's command. A policy that
 // cannot be read refuses it, and one that does not exist allows it.
 async function assertAgentGrantFloor(options, imageDigest, label) {
-  let policy;
-  try {
-    policy = await runProcess({
+  const read = () =>
+    runProcess({
       command: options.kubectlPath ?? "kubectl",
       args: floorArgs(requiredOption(options.namespace ?? defaultNamespace, "namespace")),
       spawn: options.spawn,
       captureOutput: true,
     });
-  } catch {
-    throw new Error("revocation_status_unavailable: the Agent Grant admission policy could not be read.");
-  }
+  const policy = await read()
+    .catch(async () => {
+      // One failed answer of the cluster's API must not stop a deploy's recovery.
+      await (options.sleep ?? ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))))(2_000);
+      return read();
+    })
+    .catch(() => {
+      throw new Error("revocation_status_unavailable: the Agent Grant admission policy could not be read.");
+    });
   assertFloorAdmitsImage(policy.stdout, imageDigest, label);
 }
 

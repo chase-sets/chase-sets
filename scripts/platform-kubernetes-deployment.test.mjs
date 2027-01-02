@@ -501,11 +501,17 @@ function successfulSpawn(calls) {
   };
 }
 
-// The read of the Agent Grant admission policy answers `floor`, by default as where revocation was never activated.
+// The read of the Agent Grant admission policy answers `floor`, by default as where revocation was never activated. A
+// list answers one read after the other.
 function completedSpawn(calls, completions, floor = { code: 0 }) {
   return (command, args, options) => {
     calls.push({ command, args, options });
-    const completion = args[1] === "validatingadmissionpolicy" ? floor : (completions.shift() ?? { code: 0 });
+    const completion =
+      args[1] === "validatingadmissionpolicy"
+        ? Array.isArray(floor)
+          ? floor.shift()
+          : floor
+        : (completions.shift() ?? { code: 0 });
     const child = new EventEmitter();
     child.stdout = new EventEmitter();
     child.stderr = new EventEmitter();
@@ -6116,6 +6122,7 @@ describe("platform Kubernetes deployment", () => {
         timeout: "30s",
         revision: "3",
         releaseExists: true,
+        sleep: async () => {},
         spawn: completedSpawn(
           calls,
           [
@@ -6157,6 +6164,14 @@ describe("platform Kubernetes deployment", () => {
         }),
       ]);
       expect(changes(calls)).toHaveLength(1);
+    });
+
+    it("asks a second time when the first read fails", async () => {
+      const failed = { code: 1, stderr: "timeout" };
+      expect((await rollBack([failed, policy([rollbackDigest])])).result.result).toBe("success");
+      const denied = await rollBack([failed, policy([other])]);
+      expect(denied.result.reason).toContain("revocation_rollback_floor");
+      expect(changes(denied.calls)).toEqual([]);
     });
 
     it.each([
