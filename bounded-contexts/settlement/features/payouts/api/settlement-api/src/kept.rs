@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 const SET_ASIDE: &str = "set-aside-by-operator";
 /// `KEPT_FACT_SET_ASIDE_MIN_ATTEMPTS`
 const ATTEMPTS: i32 = 3;
-const LONGEST_REASON: usize = 500;
+pub const LONGEST_REASON: usize = 500;
 
 const FIND: &str = concat!(
     "SELECT account_id, funding_id, event_type, event_data, held_reason, attempt_count, ",

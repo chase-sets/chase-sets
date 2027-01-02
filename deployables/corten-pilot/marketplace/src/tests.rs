@@ -682,7 +682,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "slab_seller" | "unlinked_seller" => actor(&["inventory.view", "inventory.manage"]),
             // A seller who brings the slabs they list on eBay into their inventory.
             // `slab_shelves` keeps them in more than one place.
-            "slab_lister" | "slab_shelves" => {
+            // `gone_cards`' eBay listings of some are gone, `gone_none`'s of none, and `gone_dark`'s can't be read.
+            "slab_lister" | "slab_shelves" | "gone_cards" | "gone_none" | "gone_dark" => {
                 actor(&["channels.view", "channels.manage", "inventory.view", "inventory.manage", "listings.view", "listings.manage"])
             }
             // Sellers whose storage locations (`stock_dark`) or recent imports (`batches_dark`)
@@ -717,7 +718,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "delivered" | "quote_down" | "mismatched" | "wrong_revision" | "missing_switch" => actor(&[]),
             "guest" => actor(&["guest-checkout.manage"]),
             // An account that sees items as a seller and may take offers.
-            "trader" => actor(&["offers.view", "listings.view", "offers.manage"]),
+            "trader" | "trader_agree" => actor(&["offers.view", "listings.view", "offers.manage"]),
             "trader_full" => actor(&["offers.view", "listings.view", "offers.manage", "orders.view"]),
             // A trader of another account, whose listings could fill the item's offers (the
             // seller overlay's matches).
@@ -858,7 +859,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "price_reader" => actor(&["pricing.view"]),
             // The channel screens: `channeler` may connect and change connections, `channel_reader`
             // may only see them.
-            "channeler" => actor(&["channels.view", "channels.manage"]),
+            "channeler" | "gone_clerk" => actor(&["channels.view", "channels.manage"]),
             "channel_reader" => actor(&["channels.view"]),
             // A seller with a single storage location.
             "channel_solo" => actor(&["channels.view", "channels.manage"]),
@@ -874,7 +875,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // A buyer at checkout who may see the wallet and saved addresses and save a card; the
             // `terms_` buyers accept the Terms of Service as `terms_api` says.
             // The `withheld_`, `eligible_`, `held_` and `wallet_` buyers hold the wallets `wallet_of` says.
-            "payer" | "card_keeper" | "terms_accepted" | "terms_late" | "terms_inactive" | "terms_unconfirmed" | "terms_elsewhere"
+            "agreements_old"|"agreements_down"|"agreements_complete"|"payer" | "card_keeper" | "terms_accepted" | "terms_late" | "terms_inactive" | "terms_unconfirmed" | "terms_elsewhere"
             | "terms_broken" | "terms_stuck" | "withheld_small" | "withheld_ten" | "withheld_rich" | "eligible_rich" | "held_rich" | "wallet_empty"
             | "wallet_unread" | "wallet_garbled" | "wallet_frozen" => actor(&["accounts.view", "payouts.view", "orders.view", "orders.manage"]),
             // Saved payment methods: `card_reader` may only see them, `card_none` has none.
@@ -978,10 +979,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if let Some(answer) = team_api(session, &method, &uri, &headers, &body) {
         return answer;
     }
-    if let Some(answer) = terms_api(session, &method, &uri) {
-        return answer;
-    }
-    if let Some(answer) = consents_api(&method, &uri, &headers) {
+    if let Some(answer) = consents_api(session, &method, &uri, &headers, &body) {
         return answer;
     }
     if let Some(answer) = payout_setup_api(session, &method, &uri) {
@@ -1082,6 +1080,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     }
     // conn_ext_raced's extension pairs once the page asks to pair it.
     let raced = stand.calls.lock().unwrap().iter().any(|c| c.method == Method::POST && c.path == RACED_PAIRING);
+    if uri.path() == MISSING_CARDS {
+        return missing_cards(session, &body);
+    }
     if let Some(answer) = channels_api(&method, &uri, &body, raced) {
         return answer;
     }
@@ -1476,6 +1477,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         })).into_response();
     }
     if let Some(answer) = imports_api(&method, &uri, &headers, &body) {
+        return answer;
+    }
+    if let Some(answer) = slab_correction(&method, &uri, &body) {
         return answer;
     }
     if let Some(answer) = inventory_items(&stand, &method, &uri, &headers, &body) {
@@ -2732,6 +2736,7 @@ fn sell_payout(session: &str) -> Value {
     let (status, missing) = match session {
         "trader" | "trader_full" | "lister" | "lookout_moved" | "lookout_changed" => ("ready", json!([])),
         "lookout_pending" => ("pending", json!([])),
+        "trader_agree" => ("not-started", json!(["seller-agreement"])),
         "lookout_restricted" => ("restricted", json!(["individual.verification.document"])),
         _ => ("not-started", json!(["external_account", "provider-onboarding", "bank account", "tax.id"])),
     };
@@ -21554,6 +21559,10 @@ fn offer_matches(session: &str, method: &Method, path: &str) -> Option<Response>
         ("POST", "/off_taken/decline") => {
             refusal(StatusCode::BAD_REQUEST, "offer_command_rejected", "Offer match has already been declined.")
         }
+        // Nobody knows whether these were stored. `off_left` is no longer a match when the page reads it.
+        ("POST", "/off_short/decline" | "/off_left/decline") => {
+            refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Private words.")
+        }
         ("POST", rest) if rest.ends_with("/decline") => {
             committed(StatusCode::CREATED, "marketplace", "61", json!({ "id": "off_ready", "status": "declined" }))
         }
@@ -21947,6 +21956,8 @@ fn submitted_offers(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
         ("POST", rest) if rest.starts_with("/off_taken/") => {
             refusal(StatusCode::CONFLICT, "offer_transition_rejected", "Offer is final.")
         }
+        // Nobody knows whether this one was stored.
+        ("POST", "/off_paused/pause") => refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Private words."),
         ("POST", _) => refusal(StatusCode::NOT_FOUND, "not_found", "Submitted offer not found."),
         _ => return None,
     })
@@ -22490,6 +22501,33 @@ async fn the_status_filter_reads_that_status_and_an_unknown_one_reads_all() {
 }
 
 #[tokio::test]
+async fn an_offer_change_without_a_known_result_says_so_and_can_be_sent_again() {
+    let pilot = Pilot::new().await;
+    for page in ["/account/offers/submitted", "/account/offers/submitted/off_paused"] {
+        let (status, _, html) = pilot.send(post(page, "trader", "row=pause%3Aoff_paused", false)).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
+        let words = text(&html).replace("&#39;", "'");
+        assert!(words.contains("We couldn't confirm that change.") && words.contains("Charizard"), "{words}");
+        assert!(!words.contains("Nothing was changed") && !words.contains("Private words"), "{words}");
+    }
+    let key = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+    let (status, _, html) = pilot
+        .send(post("/account/offers/matches/off_short", "trader", &format!("intent=decline-offer&attemptId={key}"), false))
+        .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
+    let words = text(&html).replace("&#39;", "'");
+    assert!(words.contains("We couldn't confirm that this offer was declined.") && !words.contains("Private"), "{words}");
+    // The page asked once more, as the same attempt.
+    let sent = format!(r#"POST /api/marketplace/account/offers/matches/off_short/decline {{"attemptId":"{key}"}}"#);
+    assert_eq!(list_calls(&pilot, "/api/marketplace/account/offers/matches/off_short/decline"), [sent.clone(), sent]);
+    // An offer that has left the matches has no page any more, so the seller goes back to the list.
+    let (status, headers, _) = pilot
+        .send(post("/account/offers/matches/off_left", "trader", &format!("intent=decline-offer&attemptId={key}"), false))
+        .await;
+    assert_eq!((status, &headers[header::LOCATION]), (StatusCode::SEE_OTHER, &"/account/offers/matches".parse().unwrap()));
+}
+
+#[tokio::test]
 async fn submitted_offers_need_offers_view_to_read_and_offers_manage_to_change() {
     let pilot = Pilot::new().await;
     let (status, _, _) = pilot.send(get(SUBMITTED_OFFERS, Some("lookout"))).await;
@@ -22778,6 +22816,12 @@ fn inventory_items(stand: &Stand, method: &Method, uri: &Uri, headers: &HeaderMa
             Some("44") => refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Failed."),
             _ => Json(inventory_detail()).into_response(),
         },
+        ("GET", "/inv_graded") => {
+            let mut item = inventory_detail();
+            item["item_id"] = json!("inv_graded");
+            item["product_summary"] = json!("Form: Graded | Grading Company: CGC | Grade: 9.5");
+            Json(item).into_response()
+        }
         ("GET", "/inv_gone") => refusal(StatusCode::NOT_FOUND, "inventory_item_not_found", "Inventory item not found."),
         ("GET", id) if id.starts_with("/inv_p") => {
             let mut item = printed_stock(id["/inv_p".len()..].parse().unwrap());
@@ -23135,9 +23179,11 @@ async fn a_graded_inventory_item_sends_only_its_certification_number_and_invento
     let (_, _, html) =
         pilot.send(get("/account/inventory?catalogItemId=cat_card&option.dim_form=chc_graded&redraw=1", Some("seller"))).await;
     assert!(html.contains(r#"name="certificationNumber""#), "{html}");
+    assert!(hrefs(&html, "Ask us to add it").iter().any(|href| href.ends_with("/contact")), "{html}");
     let (_, _, raw) =
         pilot.send(get("/account/inventory?catalogItemId=cat_card&option.dim_form=chc_raw&redraw=1", Some("seller"))).await;
     assert!(!raw.contains(r#"name="certificationNumber""#), "a raw card has none");
+    assert!(!raw.contains("Ask us to add it"), "{raw}");
     // The page sends the number (null when blank), never a card, and shows Inventory's refusal.
     for (typed, sent) in [("12345", json!("12345")), ("%20%20", Value::Null)] {
         let body = format!(
@@ -23356,6 +23402,183 @@ async fn a_sale_that_may_be_recorded_keeps_its_key_and_says_so() {
 }
 
 const STOCK_ITEM: &str = "/account/inventory/items/inv_1";
+
+/// Inventory's correction of a graded card, `inv_slab_<case>`: a CGC 9.5 that can be a CGC 10 too. The number
+/// sent decides what comes of it.
+fn slab_correction(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
+    let path = uri.path().strip_prefix("/api/inventory/items/inv_slab_")?;
+    let (case, step) = path.split_once("/slab-correction")?;
+    if method == Method::POST && step == "/draft" {
+        return Some(
+            Json(json!({ "listingId": (case != "unlisted").then_some("lst_new"), "unfinished": case == "photoless" }))
+                .into_response(),
+        );
+    }
+    if method == Method::POST {
+        let sent: Value = serde_json::from_str(body).unwrap();
+        return Some(match sent["certificationNumber"].as_str() {
+            Some("used") => Json(json!({ "outcome": "refused", "reason": "certificate" })).into_response(),
+            Some("same") => Json(json!({ "outcome": "refused", "reason": "unchanged" })).into_response(),
+            Some("wait") => Json(json!({ "outcome": "refused", "reason": "unconfirmed" })).into_response(),
+            Some("listed") => Json(json!({ "outcome": "refused", "reason": "ebay-live" })).into_response(),
+            Some("lost") => refusal(StatusCode::BAD_GATEWAY, "internal_error", "Failed."),
+            _ => Json(json!({
+                "outcome": "corrected", "itemId": "inv_slab_new", "listing": { "listingId": "lst_new", "unfinished": false }
+            }))
+            .into_response(),
+        });
+    }
+    let choice = |grade: &str| json!({ "companyOptionId": "chc_cgc", "company": "CGC", "gradeOptionId": format!("chc_{grade}"), "grade": grade, "current": grade == "9.5" });
+    let later = (case == "old").then_some("inv_slab_new");
+    Some(
+        Json(json!({
+            "title": "Dragonite", "subtitle": "Fossil #4", "company": "CGC", "grade": "9.5", "certificationNumber": "12345678",
+            "choices": [choice("9.5"), choice("10")],
+            "refusal": match case {
+                "old" => Some("already-corrected"),
+                "plain" | "new" | "stopped" | "photoless" | "unlisted" => None,
+                reason => Some(reason),
+            },
+            "earlierItemId": (case == "new").then_some("inv_slab_old"), "laterItemId": later,
+            "listing": { "listingId": (case == "new").then_some("lst_new"), "unfinished": matches!(case, "stopped" | "photoless" | "unlisted") },
+            "channels": { "ownListing": case == "new", "ebayConnectionId": (case != "ebay-disconnected").then_some("chn_ebay") },
+        }))
+        .into_response(),
+    )
+}
+
+#[tokio::test]
+async fn a_graded_card_s_correction_says_first_what_it_does() {
+    let pilot = Pilot::new().await;
+    let at = |case: &str| format!("/account/inventory/items/inv_slab_{case}/correct");
+    let (status, _, html) = pilot.send(get(&at("plain"), Some("slab_lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for shown in [
+        "Dragonite, Fossil #4",
+        "Its listing ends. A new draft takes its place, with the same price and photos.",
+        "It gets the sales fee in effect now.",
+        "Your stock count stays the same.",
+        "Save correction",
+    ] {
+        assert!(words.contains(shown), "{shown}: {words}");
+    }
+    assert!(html.contains(r#"value="chc_cgc|chc_9.5" selected"#) && html.contains(r#"value="chc_cgc|chc_10""#), "{html}");
+    assert!(html.contains(r#"value="12345678""#), "{html}");
+    assert!(!words.contains("watchers") && !words.contains("Make the draft"), "{words}");
+
+    // A card that can’t be corrected says why and has no form.
+    for (case, why) in [
+        ("held", "This card is on hold."),
+        ("old", "It continues as another item."),
+        ("unconfirmed", "isn’t confirmed yet. Try again in a few minutes."),
+        ("order", "An order for this card is still open."),
+        ("ebay-managed", "Once eBay shows it as ended, you can correct the card."),
+        ("channel", "Take it off sale there first"),
+        ("ebay-disconnected", "Connect eBay again"),
+        ("ebay-ended", "confirm that you still have the card"),
+        ("ebay-unread", "in the last hour"),
+        ("ebay-unclear", "didn’t give a clear answer"),
+        ("ebay-live", "may still be for sale on eBay"),
+        ("something-new", "This card can’t be corrected."),
+    ] {
+        let (_, _, html) = pilot.send(get(&at(case), Some("slab_lister"))).await;
+        assert!(text(&html).contains(why) && !html.contains(r#"name="choice""#), "{case}: {html}");
+    }
+    // What eBay stands in the way of has a link to the page where the seller settles it.
+    for (case, to) in [
+        ("ebay-managed", "/account/channels/ebay/chn_ebay/listings"),
+        ("ebay-unread", "/account/channels/ebay/chn_ebay/listings"),
+        ("ebay-unclear", "/account/channels/ebay/chn_ebay/listings"),
+        ("ebay-live", "/account/channels/ebay/chn_ebay/listings"),
+        ("ebay-ended", "/account/channels/ebay/cards"),
+        ("ebay-disconnected", "/account/channels/ebay"),
+    ] {
+        let (_, _, html) = pilot.send(get(&at(case), Some("slab_lister"))).await;
+        assert!(html.contains(&format!("href=\"{to}\"")), "{case}: {html}");
+    }
+    let (_, _, html) = pilot.send(get(&at("old"), Some("slab_lister"))).await;
+    assert!(html.contains(r#"href="/account/inventory/items/inv_slab_new/correct""#), "{html}");
+    // Someone who may not change listings only reads it.
+    let (status, _, html) = pilot.send(get(&at("stopped"), Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!html.contains(r#"name="choice""#) && !text(&html).contains("Make the draft"), "{html}");
+}
+
+#[tokio::test]
+async fn a_correction_leads_to_the_corrected_card_or_says_where_it_stands() {
+    let pilot = Pilot::new().await;
+    let path = "/account/inventory/items/inv_slab_plain/correct";
+    let (status, headers, _) = pilot.send(post(path, "slab_lister", "choice=chc_cgc|chc_10&number= 12345678 ", false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/account/inventory/items/inv_slab_new/correct");
+    let sent: Value = serde_json::from_str(&pilot.writes()[0].body).unwrap();
+    assert_eq!(sent, json!({ "companyOptionId": "chc_cgc", "gradeOptionId": "chc_10", "certificationNumber": "12345678" }));
+    let (_, _, html) = pilot.send(get("/account/inventory/items/inv_slab_new/correct", Some("slab_lister"))).await;
+    assert!(
+        html.contains(r#"href="/account/listings/lst_new""#) && html.contains(r#"href="/account/inventory/items/inv_slab_old""#)
+    );
+    assert!(text(&html).contains("This card came from your own eBay listing"), "{html}");
+
+    for (number, code, said, button) in [
+        ("wait", StatusCode::UNPROCESSABLE_ENTITY, "isn’t confirmed yet", "Save correction"),
+        // Only the new number is on another eBay listing, so the card itself shows nothing.
+        ("listed", StatusCode::UNPROCESSABLE_ENTITY, "may still be for sale on eBay", "Check your eBay listings"),
+        (
+            "used",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Another card in your stock has this certification number.",
+            "Save correction",
+        ),
+        ("same", StatusCode::UNPROCESSABLE_ENTITY, "These are the details it has now.", "Save correction"),
+        ("lost", StatusCode::BAD_GATEWAY, "You won’t get a second card.", "Save correction"),
+    ] {
+        let (status, _, html) =
+            pilot.send(post(path, "slab_lister", &format!("choice=chc_cgc|chc_10&number={number}"), false)).await;
+        assert_eq!(status, code, "{number}: {html}");
+        assert!(text(&html).contains(said) && text(&html).contains(button), "{number}: {html}");
+        // What was chosen and typed is kept.
+        assert!(html.contains(r#"value="chc_cgc|chc_10" selected"#), "{number}: {html}");
+        assert!(html.contains(&format!(r#"value="{number}""#)), "{number}: {html}");
+    }
+    let writes = pilot.writes().len();
+    let (status, _, html) = pilot.send(post(path, "slab_lister", "choice=&number=", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&html).contains("Choose a company and grade from the list."), "{html}");
+    assert_eq!(pilot.writes().len(), writes, "nothing was sent");
+}
+
+#[tokio::test]
+async fn a_correction_that_stopped_makes_its_draft_again() {
+    let pilot = Pilot::new().await;
+    let path = "/account/inventory/items/inv_slab_stopped/correct";
+    let (_, _, html) = pilot.send(get(path, Some("slab_lister"))).await;
+    assert!(text(&html).contains("The old listing has ended.") && html.contains(r#"value="draft""#), "{html}");
+    let (status, headers, _) = pilot.send(post(path, "slab_lister", "intent=draft", false)).await;
+    assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, path));
+    assert!(pilot.writes()[0].path.ends_with("/inv_slab_stopped/slab-correction/draft"));
+    assert!(cookies_set(&headers)["__Host-corten-notice"].contains("m=The+draft+is+ready"), "{headers:?}");
+    // A card that had no listing gets no draft.
+    let (_, headers, _) =
+        pilot.send(post("/account/inventory/items/inv_slab_unlisted/correct", "slab_lister", "intent=draft", false)).await;
+    assert!(cookies_set(&headers)["__Host-corten-notice"].contains("m=The+card+is+corrected"), "{headers:?}");
+    let (status, _, html) =
+        pilot.send(post("/account/inventory/items/inv_slab_photoless/correct", "slab_lister", "intent=draft", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&html).contains("We couldn’t finish the draft.") && html.contains(r#"value="draft""#), "{html}");
+}
+
+#[tokio::test]
+async fn only_a_graded_card_s_page_leads_to_its_correction() {
+    let pilot = Pilot::new().await;
+    for (id, session, leads) in
+        [("inv_graded", "slab_lister", true), ("inv_graded", "seller", false), ("inv_1", "slab_lister", false)]
+    {
+        let (status, _, html) = pilot.send(get(&format!("/account/inventory/items/{id}"), Some(session))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert_eq!(html.contains(&format!(r#"href="/account/inventory/items/{id}/correct""#)), leads, "{id} {session}: {html}");
+    }
+}
 
 /// marketplace's `pending` and `unverified`: a read after a write the API has not caught up to
 /// is the page saying the item is still updating, which reads it again; one that failed for good
@@ -27586,9 +27809,11 @@ const BALANCE_CANT_PAY: &str =
     "You can’t pay with your balance yet Pay by card or bank account instead. Your balance stays as it is.";
 
 /// Identity's Terms of Service acceptance calls the stand-in received.
+const TERMS_REVIEW: &str = "intent=agree&policy_key=terms-of-service&version=v3&fingerprint=sha256%3Ashown&revision=cns_revision&back=payment%3Aord_pay&agree=yes";
+
 fn terms_accepts(pilot: &Pilot) -> usize {
     let calls = pilot.stand.calls.lock().unwrap();
-    calls.iter().filter(|c| c.method == Method::POST && c.path == "/api/identity/consents/terms-of-service/accept").count()
+    calls.iter().filter(|c| c.method == Method::POST && c.path == "/api/identity/consents/agreements/accept").count()
 }
 
 #[tokio::test]
@@ -27598,15 +27823,18 @@ async fn a_buyer_whose_wallet_awaits_the_terms_accepts_them_and_then_pays_from_t
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     assert!(page.contains(BALANCE_CANT_PAY), "{page}");
-    // Accepting changes nothing at Payments today, so the page does not ask for it.
+    // A new page sends the buyer to the displayed document, never a blind acceptance.
+    assert!(html.contains("/account/consents?back=payment"), "{html}");
     assert!(!html.contains(r#"name="intent""#) && !page.contains("Accept Terms of Service"), "{page}");
     assert!(html.contains(r#"<option value="none" selected>"#), "{html}");
     assert!(!page.contains("Refresh wallet status"), "{page}");
 
-    // A page drawn before posts the acceptance: Identity records it, once, and the page is read
-    // again after its write.
-    let (status, headers, html) =
+    // A stale payment form may only open the review, never accept or start payment.
+    let (_, headers, _) =
         pilot.send(post("/account/payments/new", "payer", "order_ids=ord_pay&intent=accept-terms", false)).await;
+    assert!(headers[header::LOCATION].to_str().unwrap().starts_with("/account/consents?back=payment"));
+    assert_eq!(terms_accepts(&pilot), 0);
+    let (status, headers, html) = pilot.send(post(CONSENTS, "payer", TERMS_REVIEW, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
     let to = headers[header::LOCATION].to_str().unwrap().to_owned();
     assert!(to.starts_with("/account/payments/new?orderIds=ord_pay&afterWrite="), "{to}");
@@ -27868,14 +28096,13 @@ async fn an_acceptance_identity_does_not_confirm_keeps_the_orders_and_the_wallet
     let pilot = Pilot::new().await;
     // No terms in effect to accept, an answer with no write, and a receipt that is not Identity's.
     for (n, session) in ["terms_inactive", "terms_unconfirmed", "terms_elsewhere"].into_iter().enumerate() {
-        let (status, _, html) =
-            pilot.send(post("/account/payments/new", session, "order_ids=ord_pay&intent=accept-terms", false)).await;
+        let (status, _, html) = pilot.send(post(CONSENTS, session, TERMS_REVIEW, false)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{session}: {html}");
         let page = text(&html);
-        assert!(
-            page.contains("Terms acceptance could not be confirmed. Review the Terms or continue without wallet balance."),
-            "{session}: {page}"
-        );
+        assert!(page.contains("confirm your agreement. Check the list below before trying again."), "{session}: {page}");
+        let (_, _, payment) = pilot.send(get("/account/payments/new?orderIds=ord_pay", Some(session))).await;
+        let html = payment;
+        let page = text(&html);
         assert!(page.contains("Purchase ord_pay") && page.contains("Total due $638.83"), "{session}: {page}");
         assert!(page.contains(BALANCE_CANT_PAY), "{session}: {page}");
         assert!(html.contains(r#"<option value="max" disabled>Use up to $0.00</option>"#), "{session}: {html}");
@@ -27888,22 +28115,22 @@ async fn an_acceptance_identity_does_not_confirm_keeps_the_orders_and_the_wallet
 #[tokio::test]
 async fn keeps_withheld_credit_honest_when_terms_recovery_does_not_complete() {
     let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/payments/new?orderIds=ord_pay", Some("terms_inactive"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(!html.contains("/account/consents?back=payment"), "no document to accept: {html}");
     // Identity fails: the page again, withheld, saying so in its own words and not Identity's.
-    let (status, _, html) =
-        pilot.send(post("/account/payments/new", "terms_broken", "order_ids=ord_pay&intent=accept-terms", false)).await;
+    let (status, _, html) = pilot.send(post(CONSENTS, "terms_broken", TERMS_REVIEW, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     let page = text(&html);
-    assert!(
-        page.contains("Terms acceptance could not be confirmed. Review the Terms or continue without wallet balance."),
-        "{page}"
-    );
+    assert!(page.contains("confirm your agreement. Check the list below before trying again."), "{page}");
     assert!(!html.contains("upstream-secret-marker") && !html.contains("upstream detail"), "{html}");
+    let (_, _, html) = pilot.send(get("/account/payments/new?orderIds=ord_pay", Some("terms_broken"))).await;
+    let page = text(&html);
     assert!(page.contains("Wallet balance used $0.00") && page.contains("Card charge $638.83"), "{page}");
     assert_eq!(wallet_choices(&html), (true, true, true, true), "{html}");
     // Identity records the acceptance but Payments' quote after it still withholds the wallet:
     // the page says so, offers no wallet, and starts nothing.
-    let (status, headers, _) =
-        pilot.send(post("/account/payments/new", "terms_stuck", "order_ids=ord_pay&intent=accept-terms", false)).await;
+    let (status, headers, _) = pilot.send(post(CONSENTS, "terms_stuck", TERMS_REVIEW, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     let to = headers[header::LOCATION].to_str().unwrap().to_owned();
     let (status, _, html) = pilot.send(get(&to, Some("terms_stuck"))).await;
@@ -27921,8 +28148,7 @@ async fn keeps_withheld_credit_honest_when_terms_recovery_does_not_complete() {
 #[tokio::test]
 async fn while_the_read_after_accepting_catches_up_the_wallet_stays_withheld_with_a_refresh() {
     let pilot = Pilot::new().await;
-    let (status, headers, _) =
-        pilot.send(post("/account/payments/new", "terms_late", "order_ids=ord_pay&intent=accept-terms", false)).await;
+    let (status, headers, _) = pilot.send(post(CONSENTS, "terms_late", TERMS_REVIEW, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     let to = headers[header::LOCATION].to_str().unwrap().to_owned();
     let (status, _, html) = pilot.send(get(&to, Some("terms_late"))).await;
@@ -29190,10 +29416,10 @@ const CONSENTS: &str = "/account/consents";
 /// are `indeterminate`); the old Privacy Policy is refused as superseded.
 /// Identity's Terms of Service acceptance, as each `terms_` buyer's answers: `payer`'s is
 /// Identity's write at 51, `terms_late`'s at 52 (which Payments' quote has not caught up with),
-/// `terms_inactive` has no terms in effect to accept, `terms_unconfirmed`'s says accepted with no
-/// write (they already were), and `terms_elsewhere`'s receipt is not Identity's.
+/// `terms_inactive` has no terms in effect to accept, `terms_unconfirmed`'s does not confirm a
+/// write, and `terms_elsewhere`'s receipt is not Identity's.
 fn terms_api(session: &str, method: &Method, uri: &Uri) -> Option<Response> {
-    if *method != Method::POST || uri.path() != "/api/identity/consents/terms-of-service/accept" {
+    if *method != Method::POST || uri.path() != "/api/identity/consents/agreements/accept" {
         return None;
     }
     let status = json!({ "accepted": true, "requiredVersion": "2026-05-01", "acceptedVersion": "2026-05-01" });
@@ -29203,7 +29429,7 @@ fn terms_api(session: &str, method: &Method, uri: &Uri) -> Option<Response> {
         "terms_stuck" => committed(StatusCode::CREATED, "identity", "53", status),
         "terms_broken" => (StatusCode::INTERNAL_SERVER_ERROR, "upstream detail upstream-secret-marker").into_response(),
         "terms_elsewhere" => committed(StatusCode::CREATED, "settlement", "51", status),
-        "terms_unconfirmed" => Json(status).into_response(),
+        "terms_unconfirmed" => Json(json!({"accepted":false})).into_response(),
         "terms_inactive" => {
             refusal(StatusCode::CONFLICT, "terms_of_service_not_active", "No Terms of Service version is active.")
         }
@@ -29211,7 +29437,7 @@ fn terms_api(session: &str, method: &Method, uri: &Uri) -> Option<Response> {
     })
 }
 
-fn consents_api(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response> {
+fn consents_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Option<Response> {
     let path = uri.path();
     let attempt = headers.get("idempotency-key").and_then(|v| v.to_str().ok()).unwrap_or_default();
     if path == "/api/identity/account-management/attempts" {
@@ -29229,6 +29455,39 @@ fn consents_api(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Respo
         });
     }
     let rest = path.strip_prefix("/api/identity/consents")?;
+    if rest == "/agreements" && *method == Method::GET {
+        if session == "agreements_old" {
+            return Some(StatusCode::NOT_FOUND.into_response());
+        }
+        if session == "agreements_down" {
+            return Some(StatusCode::SERVICE_UNAVAILABLE.into_response());
+        }
+        let mut agreements = Vec::new();
+        if session == "agreements_complete" {
+            agreements.push(json!({"policyKey":"seller-agreement","version":"v2","contentFingerprint":"sha256:shown","revision":"cns_revision","accepted":true,"canAccept":false,"otherAccount":false}));
+        }
+        if session == "payer" {
+            for key in ["terms-of-service", "privacy-policy", "seller-agreement", "payments-terms"] {
+                agreements.push(json!({"policyKey":key,"version":"v3","contentFingerprint":"sha256:shown","revision":"cns_revision",
+                    "otherAccount":key=="terms-of-service","canAccept":key!="seller-agreement","accepted":key=="privacy-policy" || waits_for_source(headers,"identity")}));
+            }
+        }
+        return Some(Json(json!({"agreements":agreements})).into_response());
+    }
+    if rest == "/agreements/accept" && *method == Method::POST {
+        let data: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(data["accepted"], true);
+        assert_eq!(data["revision"], "cns_revision");
+        assert_eq!(data["contentFingerprint"], "sha256:shown");
+        if session.starts_with("terms_") {
+            return terms_api(session, method, uri);
+        }
+        return Some(if data["version"] == "v3" {
+            committed(StatusCode::CREATED, "identity", "51", json!({"accepted":true}))
+        } else {
+            refusal(StatusCode::CONFLICT, "agreement_changed", "Review the new version.")
+        });
+    }
     let consent = |id: &str,
                    subject: &str,
                    user: &str,
@@ -29248,9 +29507,10 @@ fn consents_api(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Respo
             "projection_freshness_timeout",
             "Projection read model did not catch up to the requested write receipt before the freshness timeout.",
         ),
+        ("GET", "") if session == "agreements_complete" => Json(json!({"items":[],"total":0,"count":0})).into_response(),
         ("GET", "") => {
             let items = [
-                consent("cns_terms", "user", "usr_seller", None, "terms-of-service", "2026-05-01", None, true),
+                consent("cns_terms", "user", "usr_seller", Some("acc_seller"), "terms-of-service", "2026-05-01", None, true),
                 consent("cns_seller", "account", "usr_seller", Some("acc_seller"), "seller-agreement", "2026-06-01", None, true),
                 consent(
                     "cns_privacy_old",
@@ -29262,7 +29522,11 @@ fn consents_api(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Respo
                     Some("2026-10-05T15:00:00.000Z"),
                     false,
                 ),
-                consent("cns_odd", "user", "usr_seller", None, "beta-terms", "1.0", None, false),
+                if session == "payer" {
+                    consent("cns_elsewhere", "user", "usr_seller", Some("acc_elsewhere"), "privacy-policy", "v3", None, true)
+                } else {
+                    consent("cns_odd", "user", "usr_seller", None, "beta-terms", "1.0", None, false)
+                },
             ];
             Json(json!({ "items": items, "total": 4, "count": 4 })).into_response()
         }
@@ -29294,6 +29558,112 @@ fn consent_writes(pilot: &Pilot) -> Vec<(String, String)> {
 }
 
 #[tokio::test]
+async fn agreement_review_posts_only_the_document_shown_and_returns_to_a_known_page() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/consents?back=payment%3Aord_pay", Some("payer"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let main = main_of(&html);
+    assert!(main.find("Agreements to review").unwrap() < main.find("Agreed on").unwrap());
+    assert!(main.contains("You agreed on another account") && main.contains("Ask an account owner"), "{main}");
+    assert!(main.contains(r#"href="http://localhost:7754/payments-terms""#), "{main}");
+    assert_eq!(main.matches(r#"name="agree""#).count(), 2, "{main}");
+    assert!(
+        main.split("<input ")
+            .skip(1)
+            .map(|tag| tag.split('>').next().unwrap())
+            .filter(|tag| tag.contains(r#"name="agree""#))
+            .all(|tag| !tag.contains(" checked") && tag.contains("required"))
+    );
+    assert!(main.contains(r#"name="back" value="payment:ord_pay""#), "{main}");
+    assert!(main.contains("Agreed in another account") && !main.contains("withdraw-consent-dialog-cns_elsewhere"));
+    let data = "intent=agree&policy_key=terms-of-service&version=v3&fingerprint=sha256%3Ashown&revision=cns_revision&back=payment%3Aord_pay";
+    let (status, _, _) = pilot.send(post(CONSENTS, "payer", data, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(consent_writes(&pilot).is_empty());
+    let data = format!("{data}&agree=yes");
+    let (status, _, html) = pilot.send(post(CONSENTS, "payer", &data.replace("v3", "v2"), false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(text(&html).contains("Read the current version") && html.contains(r#"name="version" value="v3""#), "{html}");
+    let (status, headers, _) = pilot.send(post(CONSENTS, "payer", &data, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(headers[header::LOCATION].to_str().unwrap().starts_with("/account/payments/new?orderIds=ord_pay&afterWrite="));
+    for (key, back, session, read) in [
+        ("payments-terms", "funds", "funder_terms", "/api/marketplace/account/wallet-fundings/availability"),
+        ("terms-of-service", "checkout%3Achk_1", "payer", "/api/marketplace/account/checkout/preview-status"),
+        ("seller-agreement", "sell-list", "trader_agree", "/api/identity/consents/agreements"),
+        ("seller-agreement", "desk", "trader_agree", "/api/identity/consents/agreements"),
+    ] {
+        let form = data.replace("terms-of-service", key).replace("payment%3Aord_pay", back);
+        let (status, headers, _) = pilot.send(post(CONSENTS, "payer", &form, false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        let to = headers[header::LOCATION].to_str().unwrap();
+        let params = query(to);
+        let receipt = params.get("afterWrite").or_else(|| params.get("after_write")).unwrap();
+        assert!(!to.starts_with(CONSENTS) && receipt.contains("identity"), "{to}");
+        let before = pilot.stand.calls.lock().unwrap().len();
+        let (status, _, _) = pilot.send(get(to, Some(session))).await;
+        assert_eq!(status, StatusCode::OK, "{to}");
+        let calls = pilot.stand.calls.lock().unwrap();
+        assert!(
+            calls[before..].iter().any(|c| c.path.starts_with(read) && waits_for_source(&c.headers, "identity")),
+            "{to} did not carry the agreement to {read}"
+        );
+    }
+    let (_, headers, _) = pilot.send(post(CONSENTS, "payer", &data.replace("&back=payment%3Aord_pay", ""), false)).await;
+    let (_, _, saved) = pilot.send(get(headers[header::LOCATION].to_str().unwrap(), Some("payer"))).await;
+    assert!(saved.contains("Your agreement was saved.") && saved.contains("autofocus"), "{saved}");
+    for back in ["https%3A%2F%2Fevil.example", "checkout%3Achk_%2F..%2Fbad", "payment%3Aord_x%26next%3Devil"] {
+        let (_, headers, _) = pilot.send(post(CONSENTS, "payer", &data.replace("payment%3Aord_pay", back), false)).await;
+        assert!(headers[header::LOCATION].to_str().unwrap().starts_with("/account/consents?after_write="));
+    }
+}
+
+#[tokio::test]
+async fn agreement_review_keeps_the_checked_shortfall_and_way_back_from_add_funds() {
+    let pilot = Pilot::new().await;
+    for (kind, id) in [("checkout", "chk_1"), ("labels", KEPT_REVIEW)] {
+        let from = format!("{ADD_FUNDS}?need=14.72&{kind}={id}");
+        let (_, _, page) = pilot.send(get(&from, Some("funder_terms"))).await;
+        let review = page.split('"').find(|s| s.starts_with("/account/consents?back=")).unwrap();
+        let (_, _, form) = pilot.send(get(review, Some("payer"))).await;
+        let action = hidden(&form, "back");
+        assert_eq!(action, format!("funds:{kind}:{id}:14.72"));
+        let data = format!(
+            "intent=agree&agree=yes&policy_key=payments-terms&version=v3&fingerprint=sha256%3Ashown&revision=cns_revision&back={action}"
+        );
+        let (status, headers, _) = pilot.send(post(CONSENTS, "payer", &data, false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        let to = headers[header::LOCATION].to_str().unwrap();
+        assert!(to.starts_with(ADD_FUNDS));
+        let params = query(to);
+        assert_eq!(params[kind], id);
+        assert_eq!(params["need"], "14.72");
+        let (_, _, returned) = pilot.send(get(to, Some("funder"))).await;
+        assert!(returned.contains(r#"value="14.72""#), "{to}");
+    }
+    assert!(crate::add_funds::Place::after_agreement("funds:labels:bad:10").is_none());
+    assert!(crate::add_funds::Place::after_agreement("funds:checkout:../outside:10").is_none());
+    assert!(crate::add_funds::Place::after_agreement("funds:checkout:chk_1:-1").unwrap().need.is_none());
+}
+
+#[tokio::test]
+async fn agreement_review_keeps_history_when_only_the_review_fails() {
+    let pilot = Pilot::new().await;
+    for session in ["agreements_old", "agreements_down"] {
+        let (status, _, html) = pilot.send(get(CONSENTS, Some(session))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(text(&html).contains("show agreements to review right now."), "{html}");
+        assert!(
+            html.contains("withdraw-consent-dialog-cns_terms")
+                && !html.contains("policies yet.")
+                && !html.contains(r#"name="agree""#)
+        );
+    }
+    let (_, _, html) = pilot.send(get(CONSENTS, Some("agreements_complete"))).await;
+    assert!(text(&html).contains("nothing you need to agree to right now."), "{html}");
+}
+
+#[tokio::test]
 async fn the_consent_history_lists_the_users_consents_and_offers_withdraw_on_a_current_one() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(CONSENTS, Some("buyer"))).await;
@@ -29305,6 +29675,7 @@ async fn the_consent_history_lists_the_users_consents_and_offers_withdraw_on_a_c
     );
     let shown = text(&html);
     assert!(html.contains("<title>Your agreements | Marketplace</title>"), "{html}");
+    assert!(!html.contains("Agreements to review") && !html.contains(r#"name="agree""#));
     assert!(shown.contains("Your agreements The policies you agreed to, and when."), "{shown}");
     assert!(
         shown.contains("Terms of Service Agreed Agreed on Oct 1, 2026 Version 2026-05-01 Read the current policy Withdraw"),
@@ -30682,6 +31053,7 @@ async fn an_account_that_cannot_add_funds_is_told_why_and_never_sent_to_pay() {
         assert!(shown.contains("You can’t add funds right now") && shown.contains(says), "{session}: {shown}");
         assert!(!shown.contains("Add money to your prepaid balance"), "{session}: {shown}");
         assert_eq!(shown.contains("Contact support") && page.contains("/account/support"), support, "{session}: {shown}");
+        assert_eq!(page.contains("/account/consents?back=funds"), session == "funder_terms", "{session}: {page}");
         assert!(!page.contains(r#"name="quote""#) && !page.contains(r#"name="amount""#), "{session}: {page}");
         assert!(shown.contains("Back to Money"), "{session}: {shown}");
         // A form left open from before is refused by Payments, and the page says nothing was charged.
@@ -37228,6 +37600,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
                 {"title":PONYTA,"quantity":1,"priceUsd":"45.00","certificate":"14800123","items":1,"match":"unknown","matches":0,"blocker":"unmatched","adoptKey":null},
                 {"title":"Muk 13/62 CGC 9","quantity":1,"priceUsd":null,"certificate":"5550001","items":1,"match":"unmatched","matches":0,"blocker":"missing-sku","adoptKey":null},
                 {"title":"Mew 8/64 PSA 8","quantity":1,"priceUsd":"80.00","certificate":"777","items":1,"match":"matched","matches":1,"blocker":"stock","adoptKey":null},
+                {"title":"Gengar 5/62 PSA 9","quantity":1,"priceUsd":"90.00","certificate":"999","items":1,"match":"matched","matches":1,"blocker":"format","adoptKey":null},
                 {"title":"Abra 43/102 PSA 7","quantity":0,"priceUsd":"8.00","certificate":"888","items":1,"match":"unmatched","matches":0,"blocker":"quantity","adoptKey":null},
                 {"title":"Pidgey 57/102 raw","quantity":1,"priceUsd":"2.00","certificate":null,"items":1,"match":"unmatched","matches":0,"blocker":"unmatched","adoptKey":null}
             ]}),
@@ -39893,6 +40266,9 @@ async fn ebay_matches_lead_to_labels_only_where_they_are_offered() {
         let link = format!("/account/channels/ebay/{id}/labels");
         assert_eq!(hrefs(&html, "Add custom labels"), if offered { vec![link] } else { vec![] }, "{id}");
         assert_eq!(text(&html).contains("business policies with immediate payment"), id == "ebay_legacy", "{id}: {html}");
+        // Only for a card in stock whose listing can never move.
+        let end_first = text(&html).matches("To sell it here, end that listing on eBay first").count();
+        assert_eq!(end_first, usize::from(id == "ebay_slabs"), "{id}: {html}");
     }
     // Only a check that found listings without a label asks for more.
     let asked = |id: &str| pilot.stand.calls.lock().unwrap().iter().any(|c| c.path.ends_with(&format!("/{id}/listing-labels")));
@@ -39999,7 +40375,8 @@ fn ebay_stock(id: &str, body: &str) -> Response {
                 result("2", json!("certificate")),
                 result("3", json!("location")),
                 result("4", json!("card")),
-                result("5", json!("unchecked"))
+                result("5", json!("unchecked")),
+                result("7", json!("grade"))
             ]);
         }
         _ => {}
@@ -40272,6 +40649,118 @@ async fn ebay_stock_adds_exactly_the_cards_the_seller_chose() {
     }
 }
 
+const MISSING_CARDS: &str = "/api/channels/ebay/missing-cards";
+
+/// The cards of `gone_cards` and `gone_clerk` whose eBay listing is gone: one off sale here, one being taken off, and
+/// one Channels knows little of since eBay was disconnected. Anyone else has none. The word about `sold` comes too
+/// late, and the one about `lost` gets no answer.
+fn missing_cards(session: &str, body: &str) -> Response {
+    if session == "gone_dark" || body.contains("lost") {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    if body.contains("sold") {
+        return (StatusCode::CONFLICT, Json(json!({"error":{"code":"generation-conflict"}}))).into_response();
+    }
+    if !["gone_cards", "gone_clerk"].contains(&session) {
+        return Json(json!({ "total": 0, "cards": [] })).into_response();
+    }
+    let card = |item: &str, title: Option<&str>, state: &str, listing: Option<&str>| {
+        json!({
+            "itemId": item, "title": title, "subtitle": title.map(|_| "Base Set #58"), "certificate": title.map(|_| "70000001"),
+            "externalListingId": (state == "ended").then(|| format!("11000-{item}")), "state": state,
+            "missingAt": (state == "ended").then_some("2026-12-30T10:00:00.000Z"), "seen": (state == "ended").then_some("1798624800000000"), "listingId": title.map(|_| "lst_1"),
+            "listingStatus": listing, "staysOnSale": state == "unknown",
+        })
+    };
+    let cards = [
+        card("inv_off", Some("Pikachu"), "ended", Some("paused")),
+        card("inv_going", Some("Raichu"), "ended", Some("active")),
+        card("inv_unknown", None, "unknown", Some("active")),
+        card("inv_draft", Some("Mew"), "ended", Some("draft")),
+    ];
+    Json(json!({ "total": 103, "cards": cards })).into_response()
+}
+
+#[tokio::test]
+async fn ebay_gone_names_each_card_and_takes_the_sellers_word() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/cards";
+    let (status, _, html) = pilot.send(get(path, Some("gone_cards"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for expected in [
+        "Showing 4 of 103 cards.",
+        "Pikachu",
+        "11000-inv_off",
+        "70000001",
+        "Its eBay listing sold or ended. We noticed on",
+        "It’s off sale here until you answer.",
+        "We’re taking it off sale here.",
+        "Your eBay account isn’t connected, so we can’t tell whether it sold there.",
+        "It’s still for sale here.",
+        "If you paused it, it stays paused until you publish it.",
+        "It goes back on sale here after you confirm.",
+        "It stays on sale here.",
+        "It stays off sale here. You can publish it after you confirm.",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    let sales = hrefs(&html, "It sold: record the sale");
+    assert_eq!(sales.len(), 4, "{html}");
+    assert_eq!(html.matches(r#"name="seen" value="1798624800000000""#).count(), 3, "{html}");
+    assert!(sales[0].starts_with("/account/inventory/items/inv_off#"), "{sales:?}");
+
+    let (_, _, html) = pilot.send(get(path, Some("gone_none"))).await;
+    assert!(text(&html).contains("No cards to check"), "{html}");
+    let (status, _, html) = pilot.send(get(path, Some("gone_dark"))).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(text(&html).contains("We couldn’t read your cards."), "{html}");
+    // Someone who may not change stock or listings sees the cards, and no answers to give.
+    let (_, _, html) = pilot.send(get(path, Some("gone_clerk"))).await;
+    assert!(text(&html).contains("You need permission to manage inventory and listings"), "{html}");
+    assert!(hrefs(&html, "It sold: record the sale").is_empty() && !html.contains(r#"name="itemId""#), "{html}");
+    let (status, ..) = pilot.send(get(path, Some("channel_reader"))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    for (body, status, expected) in [
+        ("itemId=inv_off", StatusCode::UNPROCESSABLE_ENTITY, "Tick the box to confirm"),
+        ("itemId=sold&offEbay=yes", StatusCode::CONFLICT, "eBay may be selling this card again, or it just sold there."),
+        ("itemId=lost&offEbay=yes", StatusCode::CONFLICT, "We couldn’t confirm that."),
+    ] {
+        let (answered, _, html) = pilot.send(post(path, "gone_cards", body, false)).await;
+        assert_eq!(answered, status, "{body}");
+        let words = text(&html);
+        assert!(words.contains(expected) && words.contains("Pikachu"), "{expected}: {words}");
+    }
+    let (status, headers, _) =
+        pilot.send(post(path, "gone_cards", "itemId=inv_off&seen=1798624800000000&offEbay=yes", false)).await;
+    assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, path));
+    let calls = pilot.stand.calls.lock().unwrap();
+    let writes = calls.iter().filter(|call| call.method == Method::POST && call.path == MISSING_CARDS);
+    let bodies: Vec<Value> = writes.map(|call| serde_json::from_str(&call.body).unwrap()).collect();
+    // Without the tick nothing was asked.
+    let said = |item: &str, seen: Option<&str>| json!({ "itemId": item, "seen": seen, "confirm": true });
+    assert_eq!(bodies, [said("sold", None), said("lost", None), said("inv_off", Some("1798624800000000"))]);
+}
+
+#[tokio::test]
+async fn ebay_gone_is_pointed_at_from_the_channel_pages_while_a_card_waits() {
+    let pilot = Pilot::new().await;
+    for page in [CHANNELS_SCREEN, "/account/channels/ebay?connectionId=conn_active", "/account/channels/ebay/ebay_slabs/listings"]
+    {
+        let (status, _, html) = pilot.send(get(page, Some("gone_cards"))).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert!(text(&html).contains("Tell us which ones sold, so nothing sells twice."), "{page}: {}", text(&html));
+        assert_eq!(hrefs(&html, "Check your cards"), ["/account/channels/ebay/cards"], "{page}");
+        // Nothing to say, or nothing known: the page is as it always was.
+        for session in ["gone_none", "gone_dark"] {
+            let (status, _, html) = pilot.send(get(page, Some(session))).await;
+            assert_eq!(status, StatusCode::OK, "{page}");
+            assert!(hrefs(&html, "Check your cards").is_empty(), "{page}: {html}");
+        }
+    }
+}
+
 /// What the page asked Channels to do.
 fn photo_writes(pilot: &Pilot) -> Vec<Value> {
     let calls = pilot.stand.calls.lock().unwrap();
@@ -40461,6 +40950,7 @@ async fn ebay_stock_says_where_it_stands_and_what_became_of_each_listing() {
                 "Its certificate number is already in your inventory.",
                 "That storage location can’t be used.",
                 "Choose another card.",
+                "We can’t add this card with this grader and grade yet. Nothing was added.",
                 "Your last eBay check didn’t see it for sale.",
                 "This card is already an item in your inventory, with none in stock.",
                 "No graded card can be added right now",
@@ -40469,7 +40959,7 @@ async fn ebay_stock_says_where_it_stands_and_what_became_of_each_listing() {
             }
             // Marketplace makes the draft later and can refuse it, so nothing here says or links to one that exists.
             assert!(words.contains("Added") && !html.contains("lst_1"), "{html}");
-            assert_eq!(words.matches("Not added").count(), 5, "{words}");
+            assert_eq!(words.matches("Not added").count(), 6, "{words}");
             assert_eq!(hrefs(&html, "Open in inventory"), ["/account/inventory/items/inv_old", "/account/inventory/items/inv_1"]);
         }
     }

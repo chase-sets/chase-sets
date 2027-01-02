@@ -64,10 +64,21 @@ export type ProposeProviderScopeMappingCommand = Readonly<{
   actor: string;
 }>;
 
+/** An operator's own mapping. Unlike a provider's proposal it may replace one that was already decided. */
+export type CorrectProviderScopeMappingCommand = Readonly<{
+  type: "CorrectProviderScopeMapping";
+  candidate: ProviderScopeMappingCandidate;
+  actor: string;
+  accept: boolean;
+  reason?: string | null;
+}>;
+
 export type AcceptProviderScopeMappingCommand = Readonly<{
   type: "AcceptProviderScopeMapping";
   actor: string;
   reason?: string | null;
+  /** Accept it only while it waits for a decision. One that was rejected or revoked meanwhile stays so. */
+  waitingOnly?: boolean;
 }>;
 
 export type RejectProviderScopeMappingCommand = Readonly<{
@@ -84,6 +95,7 @@ export type RevokeProviderScopeMappingCommand = Readonly<{
 
 export type ProviderScopeMappingCommand =
   | ProposeProviderScopeMappingCommand
+  | CorrectProviderScopeMappingCommand
   | AcceptProviderScopeMappingCommand
   | RejectProviderScopeMappingCommand
   | RevokeProviderScopeMappingCommand;
@@ -163,48 +175,24 @@ export const decideProviderScopeMapping: AggregateDecider<
         return [];
       }
 
-      return [
-        {
-          type: "catalog.provider-scope-mapping.proposed",
-          data: {
-            mappingId: candidate.mappingId,
-            scopeRecordId: candidate.scopeRecordId,
-            providerKey: candidate.providerKey,
-            unitKey: candidate.unitKey,
-            coordinates: candidate.coordinates,
-            confidence: candidate.confidence,
-            reviewStatus: candidate.reviewStatus,
-            provenance: candidate.provenance,
-            evidence: candidate.evidence,
-            disposition: candidate.disposition,
-            dispositionReason: candidate.dispositionReason,
-            actor: command.actor.trim(),
-            policyVersion: CATALOG_PROVIDER_SCOPE_MAPPING_POLICY_VERSION,
-          },
-        },
-      ];
+      return [proposedEvent(candidate, command.actor)];
     }
+    case "CorrectProviderScopeMapping":
+      return correctProviderScopeMapping(state, command);
     case "AcceptProviderScopeMapping": {
       requireProposed(state);
       assert(command.actor.trim().length > 0, "Accepting a Provider Scope Mapping requires an actor.");
       if (isProviderScopeMappingAccepted(state.reviewStatus)) {
         return [];
       }
+      if (command.waitingOnly && state.reviewStatus !== "proposed") {
+        return [];
+      }
       assert(
         state.reviewStatus === "proposed" || state.reviewStatus === "rejected" || state.reviewStatus === "revoked",
         `Cannot accept a Provider Scope Mapping in '${state.reviewStatus}' state.`,
       );
-      return [
-        {
-          type: "catalog.provider-scope-mapping.accepted",
-          data: {
-            reviewStatus: "accepted",
-            actor: command.actor.trim(),
-            reason: command.reason?.trim() || null,
-            policyVersion: CATALOG_PROVIDER_SCOPE_MAPPING_POLICY_VERSION,
-          },
-        },
-      ];
+      return [acceptedEvent(command.actor, command.reason)];
     }
     case "RejectProviderScopeMapping": {
       requireProposed(state);
@@ -256,6 +244,113 @@ export const decideProviderScopeMapping: AggregateDecider<
       return assertNever(command);
   }
 };
+
+function correctProviderScopeMapping(
+  state: ProviderScopeMappingState,
+  { candidate: given, actor, accept, reason }: CorrectProviderScopeMappingCommand,
+): readonly ProviderScopeMappingEvent[] {
+  assert(actor.trim().length > 0, "Correcting a Provider Scope Mapping requires an actor.");
+  assert(given.mappingId === computeProviderScopeMappingId(given), "Provider Scope Mapping id is invalid.");
+  assert(
+    !given.scopeRecordId.startsWith("proposed-scope-"),
+    "This Scope Record is only proposed. Accept its proposal first, then map the Scope Record.",
+  );
+  const candidate = withUnitCoordinates(given, state);
+  const accepted = accept ? [acceptedEvent(actor, reason)] : [];
+  if (state.reviewStatus === null || state.reviewStatus === "proposed") {
+    return [...(isIdenticalProposal(state, candidate) ? [] : [proposedEvent(candidate, actor)]), ...accepted];
+  }
+  const inUse = isProviderScopeMappingAccepted(state.reviewStatus);
+  if (saysTheSame(state, candidate) && (inUse || accept)) return inUse ? [] : accepted;
+  refuseHalfASet(state, candidate);
+  assert(
+    accept || !inUse,
+    "This provider unit has a mapping that is already accepted. Accept the new one at once to replace it.",
+  );
+  return [proposedEvent(candidate, actor), ...accepted];
+}
+
+/** Whether a decided mapping already names the operator's set. A series that was not given is not compared. */
+function saysTheSame(state: ProviderScopeMappingState, candidate: ProviderScopeMappingCandidate): boolean {
+  if (state.disposition !== candidate.disposition || state.dispositionReason !== candidate.dispositionReason)
+    return false;
+  if (candidate.disposition !== null) return true;
+  const [held, given] = [state.coordinates, candidate.coordinates];
+  return (
+    held !== null &&
+    held.productLineId === given.productLineId &&
+    held.setId === given.setId &&
+    held.setName === given.setName &&
+    (given.seriesId === null || given.seriesId === held.seriesId) &&
+    stableJsonStringify(held.language) === stableJsonStringify(given.language)
+  );
+}
+
+/**
+ * A mapping can hold a set's id and name. When an operator gives only the one it already has, the other may be
+ * what is wrong, and providers go by the id first. So it is asked for, and neither kept nor dropped silently.
+ */
+function refuseHalfASet({ coordinates: held }: ProviderScopeMappingState, candidate: ProviderScopeMappingCandidate) {
+  const given = candidate.coordinates;
+  if (!held || candidate.disposition !== null) return;
+  assert(
+    given.setId !== null || held.setId === null || given.setName === null || given.setName !== held.setName,
+    `The mapping has this set name with the set id '${held.setId}'. Enter the set id too.`,
+  );
+  assert(
+    given.setName !== null || held.setName === null || given.setId === null || given.setId !== held.setId,
+    `The mapping has this set id with the set name '${held.setName}'. Enter the set name too.`,
+  );
+}
+
+/** The product line and language belong to the provider unit, so an operator's own mapping keeps them. */
+function withUnitCoordinates(
+  candidate: ProviderScopeMappingCandidate,
+  { coordinates: held }: ProviderScopeMappingState,
+): ProviderScopeMappingCandidate {
+  const given = candidate.coordinates;
+  const reviewStatus = "proposed" as const;
+  if (!held || candidate.disposition !== null) return { ...candidate, reviewStatus };
+  const coordinates = {
+    ...given,
+    productLineId: given.productLineId ?? held.productLineId,
+    language: Object.values(given.language).some((value) => value !== null) ? given.language : held.language,
+  };
+  return { ...candidate, reviewStatus, coordinates };
+}
+
+function proposedEvent(candidate: ProviderScopeMappingCandidate, actor: string): ProviderScopeMappingProposedEvent {
+  return {
+    type: "catalog.provider-scope-mapping.proposed",
+    data: {
+      mappingId: candidate.mappingId,
+      scopeRecordId: candidate.scopeRecordId,
+      providerKey: candidate.providerKey,
+      unitKey: candidate.unitKey,
+      coordinates: candidate.coordinates,
+      confidence: candidate.confidence,
+      reviewStatus: candidate.reviewStatus,
+      provenance: candidate.provenance,
+      evidence: candidate.evidence,
+      disposition: candidate.disposition,
+      dispositionReason: candidate.dispositionReason,
+      actor: actor.trim(),
+      policyVersion: CATALOG_PROVIDER_SCOPE_MAPPING_POLICY_VERSION,
+    },
+  };
+}
+
+function acceptedEvent(actor: string, reason: string | null | undefined): ProviderScopeMappingAcceptedEvent {
+  return {
+    type: "catalog.provider-scope-mapping.accepted",
+    data: {
+      reviewStatus: "accepted",
+      actor: actor.trim(),
+      reason: reason?.trim() || null,
+      policyVersion: CATALOG_PROVIDER_SCOPE_MAPPING_POLICY_VERSION,
+    },
+  };
+}
 
 export const evolveProviderScopeMapping: AggregateEvolver<ProviderScopeMappingState, ProviderScopeMappingEvent> = (
   state,

@@ -1,15 +1,16 @@
 # Catalog promotions API
 
-The routes of the Catalog that decide what a promotion decides, and those that tell what may run and what a
-provider's kept lists have, for the
+The routes of the Catalog that decide what a promotion decides, those that start imports, and those that tell what
+may run and what a provider's kept lists have, for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). They are a crate and a
 mount of their own, because they use the rules of
 [the lane that promotes](../../../features/source-observations/api/bulk-review-jobs-runner/README.md),
-which itself uses [the crate of the Catalog's other routes](../catalog-api/README.md).
+which itself uses [the crate of the Catalog's other routes](../catalog-api/README.md). What starts an import uses
+the rules of [the lane that starts the sets of a batch](../../../features/scope-sync-batches/api/batch-runner/README.md).
 
 The TypeScript routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog-promotions`,
-as staging and previews do. It can be named with or without `catalog`. Both write the same streams, so requests may be split between
-them.
+as staging and previews do. In staging the two routes that start imports stay with TypeScript. It can be named with
+or without `catalog`. Both write the same streams, so requests may be split between them.
 
 | Route | Handler |
 | --- | --- |
@@ -17,6 +18,8 @@ them.
 | `POST /api/catalog/source-observations/bulk-promote/preview` | `preview.rs` |
 | `POST /api/catalog/source-observations/bulk-promote/jobs` | `admission.rs` |
 | `POST /api/catalog/source-observations/reapply` | `reapply.rs` |
+| `POST /api/catalog/source-observations/catalog-sync-scope/runs` | `starts.rs` |
+| `POST /api/catalog/source-observations/integration-jobs` | `starts.rs` |
 | `POST /api/catalog/source-observations/provider-profiles/{providerKey}/{profileVersion}/activate` | `activation.rs` |
 | `GET /api/catalog/source-observations/integration-control-plane/rollout-evidence` | `evidence.rs` |
 | `GET /api/catalog/source-observations/integration-options` | `options.rs` |
@@ -43,6 +46,13 @@ again what was promoted before: the observations of a scope, or those that are n
 versions in force now, or with `original-source-profile` by those the observations were read with. A scope makes a
 job of the lane that imports, and anything else one of the lane that reviews. The versions in force are chosen here
 and kept in the job, so that a version activated later does not change what the job does.
+
+**What is imported.** An operator has a set imported from every provider that it is mapped to. What each of them is
+asked for is planned anew, and what was imported already, in the same way, is not asked for again, unless the operator
+wants that. The rules are `postgres/start.rs` of the lane that starts the sets of a batch. The sync, its imports, what
+the operator's browser is asked and how the set stands are stored in one transaction, which asks no provider. The
+workers and the browser do that later. `integration-jobs` stores one import by itself, or has the workers read anew
+what a scope finds, as `reapply` does.
 
 **A profile version that is put in force.** A version of a provider's profile says how the Catalog reads that
 provider's records. Before an operator's version replaces the one in force, it has to read every fixture of its
@@ -94,12 +104,18 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. The log
    observations as they are until their job is stored needs the second right.
 4. `SELECT` on `catalog_blueprints`, `catalog_categories`, `catalog_fields`, `catalog_display_templates`,
    `catalog_reference_types`, `catalog_reference_records`, `catalog_reference_record_aliases`,
-   `catalog_scope_records`, `catalog_items`, `catalog_item_aliases`, `catalog_external_catalog_item_references`
-   and `catalog_external_product_references`, and on `catalog_provider_option_query_cache`.
+   `catalog_scope_records`, `catalog_provider_scope_mappings`, `catalog_provider_scope_observations`,
+   `catalog_merge_candidates`, `catalog_items`, `catalog_item_aliases`, `catalog_external_catalog_item_references`
+   and `catalog_external_product_references`, on `catalog_provider_option_query_cache` and
+   `catalog_scope_sync_count_history`, which hold what is known of a set that Scrydex is asked for, and on
+   `catalog_merge_candidate_observations`, `catalog_scope_sync_batches` and `catalog_scope_sync_batch_units`.
 5. `SELECT, INSERT` on `catalog_source_observation_bulk_review_jobs`,
    `catalog_source_observation_bulk_review_job_events` and `catalog_source_observation_bulk_review_work_units`.
-6. The same on `catalog_source_observation_integration_durable_jobs`, `catalog_source_observation_integration_job_events`
-   and `catalog_source_observation_integration_work_units`.
+6. The same on `catalog_source_observation_integration_job_events`, `catalog_source_observation_integration_work_units`,
+   `catalog_set_name_request_run_links` and `catalog_sealed_request_run_links`.
+7. `SELECT, INSERT, UPDATE` on `catalog_source_observation_integration_durable_jobs`, `catalog_scope_sync_state` and
+   `catalog_set_name_requests`, `SELECT, UPDATE` on `catalog_sealed_request_parts`, and
+   `SELECT, INSERT, UPDATE, DELETE` on `catalog_sync_fanout_leases`.
 
 It uses the indexes and functions `catalog_promotion_*` on `event_store_events`, which the Catalog's schema
 has, and refuses to search without them.
@@ -127,6 +143,9 @@ has, and refuses to search without them.
     a later page has no token.
 11. A promotion without a token, or with one that no longer holds, is 409 `stale_promotion_preview` and
     stores nothing. That is also the answer where somebody changes one of the observations at that moment.
+    While an import is queued or running for a set that one of the observations is in, a promotion whose token
+    holds is 409 `set_import_running` and names the sets ([when a set counts as
+    imported](../catalog-api/README.md#what-it-refuses-and-what-it-keeps), 60). Nothing is stored then either.
 12. What stands in the way of one observation does not keep the job from being stored. The workers refuse that
     observation and go on with the others.
 13. The job, its first event and its units are stored together. Its units are all that the filter finds, however
@@ -145,6 +164,21 @@ has, and refuses to search without them.
     everything that is wrong.
 19. The versions of the provider are locked before they are looked at, so nobody changes one between the look and
     the change.
+20. A sync whose scope names no set, or a set that no provider can be asked for, is 400 `invalid_scope` and stores
+    nothing. While a sync of the caller's for the same set and plan is under way, the same request is told of that
+    one. Two that are sent at the same moment may each start a sync.
+21. To import a set again needs `previewedAt`, when the operator read it. What was asked for since then counts as
+    imported again, so the same request twice starts one sync. Such requests take turns. One that waits for more
+    than five seconds is 503 `sync_run_busy` and can be sent again.
+22. A sync never asks a provider whose requests are paid for. It is 409 `credit_limit_required` and stores nothing
+    unless what is paid for was imported already. A batch has limits for that.
+23. An import by itself has to lead to one version in force, as a scope that is read anew does. The same import that
+    the caller asked for before and that is under way answers for it. TCGplayer's is 409 `unsupported_action`, since
+    only the operator's browser reads it. One from Scrydex is 409 `credit_limit_required`, as in 22.
+
+An import that names one product by the provider's id, and a `previewedAt` in another form than ISO 8601, go to the
+TypeScript API whole. So does a sync whose plan has a unit of Scrydex, once everything that is paid for was imported:
+that API tells what the account has left with the plan, and nobody is asked for that here.
 
 The routes that store a job are answered here only where no setting stops the work or binds it to a
 send window, and a version is put in force here only where none stops that. The host gets the settings that
@@ -158,7 +192,7 @@ These answers differ from the TypeScript API's, which is 500 to each but the las
 
 1. A reference whose provider or key is only blanks, and text with the character NUL, are 400
    `validation_failed` here.
-2. A preview whose body is `null` is answered as one that names nothing.
+2. A preview, a sync or an import whose body is `null` is answered as one that names nothing.
 3. Observations named for `reapply` of which one has no version in force that could promote it are 400
    `validation_failed`.
 4. A version without a contract, or with one that cannot be read, is 400 `profile_activation_blocked`.

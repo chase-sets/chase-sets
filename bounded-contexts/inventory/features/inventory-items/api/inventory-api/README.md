@@ -21,6 +21,7 @@ a change the other made.
 | `POST /items/{id}/holds` | `holds.rs` |
 | `POST /holds/{id}/release` | `holds.rs` |
 | `POST /checkout-reservations` | `checkouts.rs`, `checkout_sessions.rs`, `holds.rs` |
+| `POST /checkout-reservations/batch` | `checkouts.rs`, `checkout_sessions.rs`, `holds.rs` |
 | `POST /checkout-reservations/{id}/extend` | `checkouts.rs`, `checkout_sessions.rs` |
 | `POST /checkout-reservations/{id}/release` | `checkouts.rs`, `checkout_sessions.rs`, `holds.rs` |
 | `GET /items/{itemId}/channel-stock-allocation` | `items.rs` |
@@ -61,15 +62,11 @@ a change the other made.
 | `POST /channel-skus/tcgplayer/{skuId}/ignore` | `channel_sku_changes.rs` |
 | `GET /turnaround` | `turnaround.rs` |
 
-The host relays the rest:
-
-1. `POST /checkout-reservations/batch`, which keeps up to 50 lines of a checkout in one request. Each line has
-   its own attempt and receipt, so either host goes on with what the other kept.
-2. The stream `GET /import-batches/jobs/{jobId}/events`, while the host is not told where
-   [streams](../../../../../../deployables/platform-api/native/README.md#streams) are counted
-   (`PLATFORM_CONTROL_DATABASE_URL`).
-
-Every other route is here, and a test fails when one is neither here nor left.
+Every route is here but the three of a graded card's correction, `GET` and `POST /items/{id}/slab-correction`
+and `POST /items/{id}/slab-correction/draft`. A test fails when another is not. The host relays the stream
+`GET /import-batches/jobs/{jobId}/events` while it is not told where
+[streams](../../../../../../deployables/platform-api/native/README.md#streams) are counted
+(`PLATFORM_CONTROL_DATABASE_URL`).
 
 `selection.rs` reads a card's product schema: which options were chosen, which are graded and which are
 still to choose. The source profiles that `GET /import-batches/sources` tells are those the
@@ -85,7 +82,8 @@ files have rows that only their seller can put right, and needs `SELECT` on `inv
 seller](../../../../../channels/features/ebay-connection/api/ebay-seller-api/README.md) ask it which graded cards are
 in stock, and add those a seller confirms from their listings at eBay. A listing always comes to the same item, which is
 made with the message for its draft listing or not at all, by the same rules as `POST /items`. Only one is added for an
-account at a time.
+account at a time. What stands in the way is told in one word: the `location`, the `certificate`, the `grade` where
+the card can be graded and leaves out this grading company or this grade beside it, and the `card` for all else.
 
 ## What agents read
 
@@ -145,8 +143,7 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
    is refused in words. The same call may be sent again where the key is an attempt's.
 8. A new file is refused in fewer words than at its route, which tells a seller the row of the spreadsheet. Its stock may go
    to a place that is named, among those that are not archived. That looks the places up, so the tool is answered only
-   while their list is native too. A row with more than 2,000 columns or 256 KiB, or with a number above
-   2,147,483,647, is refused.
+   while their list is native too.
 
 ## Who may do what
 
@@ -220,6 +217,8 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
 1. `POST /items/{id}/adjustments` adds stock, takes it away, or corrects what a lot of it cost. What
    there is and what is kept of it is read from the events of the item and of its holds (`stock.rs`),
    by the rules the native order reservations go by. A history that does not hold together is refused.
+   Once a graded card's details were corrected, the card is another item, and what it cost is changed
+   there. A lot of several can still be changed here, for the cards that stayed.
 2. Less than was asked for is taken away where orders need the rest (`reductions.rs`, `collisions.rs`).
    An owner, a manager or a platform administrator may let a sale outside Chase Sets win instead: the newest orders
    give way, each hold and its reservation in the same transaction, and each release has a receipt below
@@ -256,7 +255,9 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
    `intake.rs`, so there is no second copy of what a column means.
 2. The file is taken whole or not at all. What cannot be read is 400 `validation_failed` with the row
    of the spreadsheet to look at. Rows of eBay that contradict each other are 400 `ebay_import_conflict`:
-   the first 20, and how many there are.
+   the first 20, and how many there are. A row of more than 2,000 columns or 256 KiB is not read: it is
+   kept as one that is refused, with its number and why, and the other rows go on. Where the row with the
+   names of the columns is that large, the file is refused.
 3. The rows, the hashes that prove them, the new batch, the job that checks it, its first event, a piece of
    work for each row and the receipt are one transaction. The answer is 202 with the job and the batch.
 4. The same attempt with the same rows is told the same job as it was when it was made, however they are
@@ -268,9 +269,8 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
    attempt is then told the job it made. There is never a second one.
 7. What this host has [no room for](../../../../../../deployables/platform-api/native/README.md#how-much-answers-may-hold)
    is left to the TypeScript API as it came, before any of it is stored: a request of more than 8 MiB
-   (more on a [host with more memory](../../../../../../deployables/platform-api/native/README.md#how-much-answers-may-hold)), a
-   file of more than 100,000 rows, and a row of more than 2,000 columns or 256 KiB. A request of more than
-   about 1.2 MiB takes most of what one may hold, so it is left there above about 65,000 rows already, a
+   (more on a [host with more memory](../../../../../../deployables/platform-api/native/README.md#how-much-answers-may-hold)),
+   and a file of more than 100,000 rows. A request of more than about 1.2 MiB takes most of what one may hold, so it is left there above about 65,000 rows already, a
    file of eBay above about 9,000, and any of them while other requests hold the rest.
 
 ## How a row of a file is fixed
@@ -303,8 +303,14 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
 4. The same attempt again is told the same job as it was when it was made. Its caller asks
    `GET /import-batches/jobs/{jobId}` how far it is.
 5. Everything it refuses is 400 `validation_failed` with a text of its own. Its body is not looked at.
-6. The accepted rows are read and stored as one value, so a file of some thousands of them needs more than
-   a request may hold here. It is then left to the TypeScript API, and nothing of it is stored before.
+6. The database copies the accepted rows itself, and their hash is then taken 250 rows at a time. So a file
+   is no longer left to the TypeScript API because it has many rows, only where a page of it needs more than a
+   request may hold here, or there is no room for one in time. Nothing of it is stored before. Each of these
+   statements has 20 seconds instead of 5. If they take longer together than the host gives a request, its
+   caller is told 503 and the work goes on: the same attempt is then told its job. PostgreSQL keeps at most 256 MiB of rows in one value, whichever
+   API is asked: 100,000 rows fitted, and 200,000 did not. What is stored and its hash are the same, except
+   that a number in a column of the file itself stays written as it was, `0.10` for example, where the
+   TypeScript API stores `0.1`. Both read and hash it alike.
 
 ## How stock is set aside and shared
 
@@ -328,21 +334,28 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
    checkout, the line, the item, the seller and how many. It has to be what the checkout showed its buyer:
    one item of a seller's once, for all its copies, under the key of its first line
    (`checkout_sessions.rs`). What it showed before counts as well, so that an earlier hold can be let go.
-2. The id of the hold is made of the checkout, the line, the item and which of the line's holds it is. So the
+2. `POST /checkout-reservations/batch` asks for 1 to 50 such lines at once. Each names its own attempt, and is
+   the same change as the line asked for alone, so one request finds what the other kept. They go one after
+   the other, each in a transaction of its own, and the checkout is read once for all. The answer says of each
+   line that it is held, refused, unconfirmed or not tried. Where too few are free the next is tried. Any other
+   refusal, and a line that may be held or not, is the last. None is begun after 10 seconds, but the first is
+   always tried. So the same request again gets further.
+3. The id of the hold is made of the checkout, the line, the item and which of the line's holds it is. So the
    same line asked for again is told the hold it has. Where that is over, the next of 25 names is tried.
-3. What this seller keeps for checkouts nobody came back to is free first, up to 100 of them. The list says
+4. What this seller keeps for checkouts nobody came back to is free first, up to 100 of them. The list says
    which, and the events of each decide. The TypeScript worker ends the others.
-4. `POST /checkout-reservations/{id}/extend` gives 5 minutes from now, three times at most.
+5. `POST /checkout-reservations/{id}/extend` gives 5 minutes from now, three times at most.
    `POST /checkout-reservations/{id}/release` lets the hold go, and tells one that is over as it is. A
    checkout that was cancelled or has its orders keeps nothing more, and can still let go.
-5. The events and the receipts are for the seller's account, by the buyer who asked. The receipt names the
+6. The events and the receipts are for the seller's account, by the buyer who asked. The receipt names the
    buyer's account too, and only the buyer is told it. More time has no receipt: the same request again
    gives more.
-6. What cannot be kept is 409. Its code is `checkout_reservation_unavailable` where too few are free, and
+7. What cannot be kept is 409. Its code is `checkout_reservation_unavailable` where too few are free, and
    `validation_failed` for anything else that Inventory refuses. Many buyers may want one item at once: each
    waits for the one before, for 5 seconds at most. Where that is too short, or anything else fails, it is
-   500, because the stock may be kept all the same. The checkout then looks its attempt up.
-7. The TypeScript API cancels a checkout and asks for the release over HTTP. Checkout's native route calls
+   500, because the stock may be kept all the same. The checkout then looks its attempt up. A line of a
+   batch is `unconfirmed` then.
+8. The TypeScript API cancels a checkout and asks for the release over HTTP. Checkout's native route calls
    `for_checkout.rs` instead, which is the same work, for the same callers, with the same attempt and
    answers, over Inventory's own database access. It does so even where the environment does not name
    `inventory`, or hands that route back to TypeScript.
@@ -397,20 +410,20 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
    sold elsewhere stays held until a later look at the channel agrees too, which the TypeScript worker
    checks.
 5. Neither changes any stock. Each is one transaction, and those of one account wait for each other.
-6. A record that needs more than a request may hold here is left to the TypeScript API, as a file is.
+6. A record is read 500 rows at a time, both for the comparison with the stock and for the digest a start
+   keeps. Of each row and each item only its numbers are kept, about 100 bytes for the two and up to twice
+   that with the room the tables have left, and the few that are told in full are read again. So the largest
+   record fits in what a request may hold, beside some 100,000 items. A seller with more of them
+   is left to the TypeScript API, as is a file that needs more.
 
 ## Before the TypeScript routes go
 
-Four things are left to them that this host has to do itself first:
+Two things are left to them that this host has to do itself first:
 
-1. A file above the limits of "How a file is sent". The largest request the TypeScript API takes is 18 MiB,
-   which is a file of 8 MiB as text in JSON.
-2. The commit of a file whose accepted rows need more than 32 MiB. `inventory_import_commit_inputs` keeps
-   them as one JSON value, which both the route and the import jobs read whole. They have to be kept in
-   pages.
-3. The start from a seller's own record that needs more than that. Its digest is taken of all its rows at
-   once, and they are compared with all of the seller's stock.
-4. `POST /checkout-reservations/batch`.
+1. A file above the limits of "How a file is sent". The largest request the TypeScript API takes is 18 MiB, which is a
+   file of 8 MiB as text in JSON.
+2. Correcting the company, grade and number of a graded card. It also ends the card's listings, makes a new draft
+   and asks Channels where else the card is for sale, which the TypeScript API does in its own process.
 
 ## Database access
 
@@ -457,9 +470,9 @@ For its changes it also needs:
    `inventory_switch_parts` and `inventory_switch_members`, and `DELETE` on `inventory_switch_runs`.
 5. `UPDATE` on `inventory_import_batches` and `inventory_import_batch_rows`, and `INSERT` and `UPDATE` on
    `inventory_import_account_sku_mappings`. `INSERT` on `inventory_import_batch_job_inputs`,
-   `inventory_import_snapshot_rows`, `inventory_import_batches`, `inventory_import_commit_inputs` and
-   `inventory_import_batch_jobs`, and `SELECT` and `INSERT` on `inventory_import_batch_job_events` and
-   `inventory_import_batch_work_units`.
+   `inventory_import_snapshot_rows`, `inventory_import_batches` and `inventory_import_batch_jobs`, `SELECT`
+   and `INSERT` on `inventory_import_batch_job_events` and `inventory_import_batch_work_units`, and
+   `SELECT`, `INSERT` and `UPDATE` on `inventory_import_commit_inputs`.
 6. In Marketplace's database, `SELECT` on `event_configuration_store_identity`, and `SELECT` and
    `UPDATE` on `event_request_terminals`.
 
@@ -526,10 +539,7 @@ For its changes it also needs:
     it as well. Nothing reads either.
 25. A row's version on a day the calendar does not have, or in the year 0, is 400 `invalid_row_facts`
     here. The TypeScript refuses it with another code, or not before it looks for the row. No row has one.
-26. A row of a file whose source or stored columns cannot be read is 500 here, as in 9. The TypeScript
-    answers 400 with a general text. It does the same for a fix that waited 5 seconds for another one,
-    which is 409 `conflict` here and can be sent again. Both hold for a file that is sent or put into
-    stock too, where the TypeScript also answers 400 while its database fails. That is 500 here.
+26. A row of a file with a stored column that cannot be read is 500 here, as in 9.
 27. A request that sends a file and names one thing twice is 400 here.
 28. The export says which items it has, in which order, and which options have a column at one moment. It
     then reads 500 items at a time, each page once the one before it is on its way, so an item that

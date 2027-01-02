@@ -1,3 +1,5 @@
+import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
+
 export const identityConsentSchemaSql = `CREATE TABLE IF NOT EXISTS identity_consents (
   consent_id text PRIMARY KEY,
   subject_type text NOT NULL,
@@ -30,3 +32,15 @@ CREATE UNLOGGED TABLE IF NOT EXISTS identity_consent_current_states (
   updated_at timestamptz NOT NULL,
   PRIMARY KEY (subject_type, subject_id, policy_key)
 );`;
+
+export const identityConsentSchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20270101_identity_personal_consent_by_account",
+    description: "Find the latest personal agreement for the paying person in this account.",
+    statements: [
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS identity_consents_person_account_policy_idx
+       ON identity_consents (user_id, account_id, policy_key, recorded_at DESC, consent_id DESC)
+       WHERE subject_type = 'user'`,
+    ],
+  },
+];

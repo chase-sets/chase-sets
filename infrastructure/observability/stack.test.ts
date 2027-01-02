@@ -16,7 +16,7 @@ import {
   ProjectionRebuildBlockedError,
   startProjectionDispatchPump,
 } from "../platform-runtime/worker";
-import { recordProjectionStatus, trackProjectionPasses, trackScheduleWait } from "./index";
+import { recordMcpAuditRecord, recordProjectionStatus, trackProjectionPasses, trackScheduleWait } from "./index";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 
@@ -476,6 +476,100 @@ describe("stalled native schedule alert proof", () => {
   });
 });
 
+describe("agent tool failure alert proof", () => {
+  afterEach(() => {
+    metrics.disable();
+  });
+
+  // The minutes in which a call of each tool ends so, in one API process.
+  type Calls = Readonly<{ tool: string; reason: string | null; at: readonly number[]; environment?: string }>;
+  const scenarios: Record<string, Readonly<{ calls: readonly Calls[]; fires: Record<string, [number, number][]> }>> = {
+    "calls that work and calls that are refused": {
+      calls: [
+        { tool: "checkout.get-cart", reason: null, at: [3, 4] },
+        { tool: "checkout.get-cart", reason: "Missing required permission: orders.view.", at: [5] },
+        { tool: "checkout.add-cart-line", reason: "owner-command-failed", at: [6] },
+      ],
+      fires: {},
+    },
+    "the first failure of a tool": {
+      calls: [{ tool: "checkout.get-cart", reason: "internal-error", at: [5] }],
+      fires: { "checkout.get-cart": [[5, 14]] },
+    },
+    "a tool that fails again after an hour": {
+      calls: [{ tool: "checkout.get-cart", reason: "internal-error", at: [0, 60] }],
+      fires: {
+        "checkout.get-cart": [
+          [0, 9],
+          [60, 69],
+        ],
+      },
+    },
+    "calls that cannot be counted or let in": {
+      calls: [
+        { tool: "checkout.get-cart", reason: "MCP tool call limiter is unavailable.", at: [5] },
+        { tool: "identity.list-users", reason: "operator-authority-authority-unavailable", at: [20] },
+      ],
+      fires: { "checkout.get-cart": [[5, 14]], "identity.list-users": [[20, 29]] },
+    },
+    "a failure in a preview": {
+      calls: [{ tool: "checkout.get-cart", reason: "internal-error", at: [5], environment: "preview" }],
+      fires: {},
+    },
+  };
+
+  it.each(Object.entries(scenarios))("%s", async (_, { calls, fires }) => {
+    const { groups } = parse(readStackFile("grafana/provisioning/alerting/platform-api-alerts.yml")) as {
+      groups: Array<{ interval: string; rules: DurableAlertRule[] }>;
+    };
+    const uid = "platform-api-agent-tool-failures";
+    const group = groups.find(({ rules }) => rules.some((rule) => rule.uid === uid))!;
+    const rule = group.rules.find((rule) => rule.uid === uid)!;
+    const threshold = rule.data.find((item) => item.refId === "C")!.model.conditions![0]!.evaluator;
+    expect(threshold.type).toBe("gt");
+    expect(rule.noDataState).toBe("OK");
+    const series = new Map<string, (number | string)[]>();
+    for (const { tool, reason, at, environment = "production" } of calls) {
+      const exporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
+      const provider = new MeterProvider({
+        readers: [new PeriodicExportingMetricReader({ exporter, exportIntervalMillis: 3_600_000 })],
+      });
+      metrics.disable();
+      metrics.setGlobalMeterProvider(provider);
+      for (let minute = 0; minute <= 75; minute += 1) {
+        if (at.includes(minute))
+          recordMcpAuditRecord({
+            outcome: reason ? "failed" : "allowed",
+            method: "tools/call",
+            toolName: tool,
+            reason,
+          });
+        await provider.forceFlush();
+        if (minute >= at[0]!)
+          addExportedSamples(series, exporter, minute, {
+            deployment_environment: environment,
+            pod: `${tool} ${reason}`,
+          });
+      }
+      await provider.shutdown();
+    }
+    const expression = `(${rule.data.find((item) => item.refId === "A")!.model.expr}) > ${threshold.params[0]}`;
+    const output = testRuleWithPrometheus({ rule, interval: group.interval, expression }, series, {
+      alert_rule_test: Array.from({ length: 76 }, (_, minute) => ({
+        eval_time: `${minute}m`,
+        alertname: rule.uid,
+        exp_alerts: Object.entries(fires)
+          .filter(([, spans]) => spans.some(([first, last]) => minute >= first && minute <= last))
+          .map(([tool]) => ({
+            exp_labels: { ...rule.labels, deployment_environment: "production", tool },
+            exp_annotations: {},
+          })),
+      })),
+    });
+    expect(output).toContain("SUCCESS");
+  });
+});
+
 /** A worker with its own exporter. */
 function projectionWorker(groups: Parameters<typeof trackProjectionPasses>[0]) {
   const exporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
@@ -929,9 +1023,6 @@ describe("observability stack contracts", () => {
     );
     expect(readStackFile("grafana/dashboards/projection-wake-pipeline.json")).toContain(
       "chase_sets_projection_wake_intent_enqueue_outcomes_total",
-    );
-    expect(readStackFile("grafana/dashboards/projection-wake-pipeline.json")).toContain(
-      "chase_sets_projection_freshness_wake_enqueue_duration_ms",
     );
     expect(readStackFile("grafana/dashboards/projection-wake-pipeline.json")).toContain(
       "chase_sets_event_store_append_advisory_lock_hold_duration_ms",

@@ -116,7 +116,7 @@ fn a_checkpoint_is_read_and_written_as_the_incumbent_does() {
 #[test]
 fn an_export_is_admitted_as_the_incumbent_admits_it() {
     let base = two_rows();
-    let admitted = |value: &Value| Snapshot::read(value, LIMITS).is_some();
+    let admitted = |value: &Value| Snapshot::read(&value.to_string(), LIMITS).is_some();
     assert!(admitted(&base));
     let check = |parent: &str, cases: &[(&str, Value, bool)]| {
         for (path, to, taken) in cases {
@@ -220,58 +220,69 @@ fn an_export_is_measured_as_the_incumbent_writes_it() {
         row("123", 4, Some(""), &none),
     ]);
     assert_eq!(js::stringify(&three).len(), 1_436);
-    let fits = |records, bytes| Snapshot::read(&three, Limits { records, bytes }).is_some();
+    let sent = serde_json::to_string_pretty(&three).unwrap();
+    let fits = |records, bytes| Snapshot::read(&sent, Limits { records, bytes }).is_some();
     assert!(fits(3, 1_436));
     assert!(!fits(3, 1_435));
     assert!(!fits(2, 1_436));
     let name = json!({ "Product Name": format!("Pok\u{e9}mon {FACE} \"x\"") });
     let wide = export(&[row("123", 2, Some("Near Mint"), &name)]);
     assert_eq!(js::stringify(&wide).len(), 830);
+    // However its text writes them.
+    let sent = wide.to_string().replace('\u{e9}', "\\u00e9");
+    let fits = |bytes| Snapshot::read(&sent, Limits { records: 1, bytes }).is_some();
+    assert!(fits(830) && !fits(829));
 }
 
-/// The SKUs and what each is, as `listedSkus` answered for the same rows.
+/// The SKUs, what each is and whether it is in stock, as `listedSkus` answered for
+/// the same rows.
 #[test]
 fn the_skus_an_export_lists_are_the_incumbents() {
     let long = FACE.repeat(128);
     let rows = [
-        ("9", json!({})),
-        ("9", json!({ "TCGplayer Id": "other", "Title": "x" })),
-        ("10", json!({ "Condition": " Near Mint " })),
-        ("11", json!({})),
-        ("11", json!({ "Condition": "Lightly Played" })),
-        ("11", json!({})),
-        ("12", json!({ "Set Name": long })),
-        ("13", json!({ "Set Name": format!("{long}x") })),
-        ("12345678901234567", json!({})),
-        ("14", json!({ "Number": null })),
-        ("8", json!({ "Product Name": "" })),
-        ("15", json!({ "Condition": "a" })),
-        ("15", json!({ "Condition": "b".repeat(257) })),
+        ("9", 0, json!({})),
+        ("9", 3, json!({ "TCGplayer Id": "other", "Title": "x" })),
+        ("10", 0, json!({ "Condition": " Near Mint " })),
+        ("11", 1, json!({})),
+        ("11", 1, json!({ "Condition": "Lightly Played" })),
+        ("11", 1, json!({})),
+        ("12", 1, json!({ "Set Name": long })),
+        ("13", 1, json!({ "Set Name": format!("{long}x") })),
+        ("12345678901234567", 1, json!({})),
+        ("14", 1, json!({ "Number": null })),
+        ("8", 2, json!({ "Product Name": "" })),
+        ("8", 0, json!({ "Product Name": "" })),
+        // A row that is left out has no say.
+        ("15", 0, json!({ "Condition": "a" })),
+        ("15", 5, json!({ "Condition": "b".repeat(257) })),
     ];
     // An export holds no key twice under one condition, so each row has its own.
-    let own = |((sku, over), number): (&(&str, Value), i64)| {
-        row(sku, number, Some(&number.to_string()), over)
+    let own = |((sku, quantity, over), number): (&(&str, i64, Value), i64)| {
+        let row = row(sku, number, Some(&number.to_string()), over);
+        with(&row, "/totalQuantity", Some(json!(quantity)))
     };
     let value = export(&rows.iter().zip(2..).map(own).collect::<Vec<_>>());
     let limits = Limits {
         records: 20,
         bytes: 100_000,
     };
-    let listed = Snapshot::read(&value, limits).unwrap().listed();
+    let sent = value.to_string();
+    let listed = Snapshot::read(&sent, limits).unwrap().listed();
     let lotus = ["Magic", "Alpha", "Black Lotus", "232", "Near Mint"];
     let expected = [
-        ("9", lotus),
-        ("10", lotus),
+        ("9", lotus, true),
+        ("10", lotus, false),
         (
             "12",
             ["Magic", long.as_str(), "Black Lotus", "232", "Near Mint"],
+            true,
         ),
-        ("8", ["Magic", "Alpha", "", "232", "Near Mint"]),
-        ("15", ["Magic", "Alpha", "Black Lotus", "232", "a"]),
+        ("8", ["Magic", "Alpha", "", "232", "Near Mint"], true),
+        ("15", ["Magic", "Alpha", "Black Lotus", "232", "a"], false),
     ];
     assert_eq!(
         listed,
-        expected.map(|(sku, said)| Listed::new(sku, said).unwrap())
+        expected.map(|(sku, said, in_stock)| Listed::new(sku, said, in_stock).unwrap())
     );
 }
 
@@ -283,8 +294,11 @@ fn an_export_is_stored_and_checked_as_the_incumbent_does() {
     second["priceAmountMinor"] = Value::Null;
     second["priceAmountText"] = json!("a \"b\"");
     second["pendingQuantityDelta"] = json!(-3);
-    let snapshot = Snapshot::read(&value, LIMITS).unwrap();
-    let stored: Value = serde_json::from_str(&snapshot.stored()).unwrap();
+    let sent = value.to_string();
+    let snapshot = Snapshot::read(&sent, LIMITS).unwrap();
+    let pages: Vec<String> = snapshot.stored().map(Option::unwrap).collect();
+    assert_eq!(pages.len(), 1);
+    let stored: Value = serde_json::from_str(&pages[0]).unwrap();
     let columns = columns(&json!({}));
     assert_eq!(
         stored,
@@ -301,15 +315,36 @@ fn an_export_is_stored_and_checked_as_the_incumbent_does() {
             },
         ])
     );
-    let listings = snapshot.listings();
+    let listings: Vec<_> = (0..3).filter_map(|at| snapshot.listing(at)).collect();
     let checked = listings
         .iter()
-        .map(|listing| (listing.number, listing.delta, listing.price));
+        .map(|listing| (listing.number, listing.delta, listing.price.as_str()));
     let checked: Vec<_> = checked.collect();
     assert_eq!(checked, [(2, 0, "1.00"), (5, -3, "a \"b\"")]);
     assert_eq!(json!(listings[1].columns), columns);
     let id = "cisn_7d4e5a76eae6d8c165410ac19fe6756521ba86ed";
     assert_eq!(snapshot::id("evt_1"), id);
+}
+
+/// A page is one statement, and every row is in one of them, in order.
+#[test]
+fn a_large_export_is_stored_a_page_at_a_time() {
+    let rows = (0..2_001).map(|at| row(&(100 + at).to_string(), at + 2, None, &json!({})));
+    let sent = export(&rows.collect::<Vec<_>>()).to_string();
+    let limits = Limits {
+        records: 2_001,
+        bytes: 2_000_000,
+    };
+    let snapshot = Snapshot::read(&sent, limits).unwrap();
+    let mut numbers = Vec::new();
+    let mut sizes = Vec::new();
+    for page in snapshot.stored() {
+        let page: Vec<Value> = serde_json::from_str(&page.unwrap()).unwrap();
+        sizes.push(page.len());
+        numbers.extend(page.iter().map(|row| row["row_number"].as_i64().unwrap()));
+    }
+    assert_eq!(sizes, [1_000, 1_000, 1]);
+    assert!(numbers.into_iter().eq(2..2_003));
 }
 
 /// What an identity names, and the SKU in it, as the incumbent reads them.
@@ -875,7 +910,7 @@ fn the_decisions_are_the_incumbents() {
                 include_str!("../../../domain/listed-skus.ts"),
                 "export function listedSkus(",
             ),
-            "df56f39c2fa4a223fd3f2e3eaf59b91c266e70130640721c96b4811c5af9f237",
+            "b8701c5e3d9520db252c590c64d329abb48f9a03e6ce789e7726ba2fff4aabdc",
         ),
         (
             "liveExportShadowRows",

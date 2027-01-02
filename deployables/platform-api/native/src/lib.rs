@@ -5,6 +5,7 @@
 mod agent_commerce;
 pub mod agent_grant_revocation;
 mod agent_tools;
+mod authenticity_cases;
 pub mod caller;
 pub mod config;
 mod errors;
@@ -20,11 +21,14 @@ pub mod policy_console;
 pub mod preview_databases;
 mod realtime;
 pub mod relay;
+pub mod release_bootstrap;
 pub mod release_start;
 pub mod schema_apply;
 pub mod schema_look;
 pub mod seed;
+pub mod session_capability;
 pub mod streams;
+mod unported;
 pub mod wakes;
 pub mod workers_stopped;
 
@@ -32,7 +36,7 @@ use chase_sets_api_mounts::Context;
 use chase_sets_platform_control_api::health;
 use corten::{App, Routes};
 use native::Native;
-use observe::Observed;
+use observe::{Handovers, Observed};
 use relay::Relay;
 use std::{io, time::Duration};
 use streams::Streams;
@@ -48,6 +52,7 @@ pub static CONTEXTS: &[&Context] = &[
     &chase_sets_agent_documents_api::CONTEXT,
     &agent_tools::CONTEXT,
     &chase_sets_auth_api::CONTEXT,
+    &authenticity_cases::CONTEXT,
     &chase_sets_catalog_api::CONTEXT,
     &chase_sets_catalog_promotions_api::CONTEXT,
     &chase_sets_catalog_providers_api::CONTEXT,
@@ -112,6 +117,12 @@ pub fn app(config: config::Config) -> App {
     built(config, native).0
 }
 
+/// The tools and resources of agents that a host with these settings answers, and those it could but leaves to the
+/// TypeScript API. None where it leaves all of `/mcp`. For tests.
+pub fn called(config: &config::Config) -> Option<[Vec<&'static str>; 2]> {
+    Native::new(config).called()
+}
+
 fn built(config: config::Config, native: Native) -> (App, Option<Streams>) {
     for (route, reason) in &config.handed_back {
         tracing::warn!(
@@ -119,6 +130,12 @@ fn built(config: config::Config, native: Native) -> (App, Option<Streams>) {
             route,
             reason,
             "A route of an enabled context stays with the TypeScript API."
+        );
+    }
+    if config.is_alone {
+        tracing::warn!(
+            r#type = "platform-api.native.alone",
+            "The TypeScript API is asked nothing. What only it answers is refused."
         );
     }
     chase_sets_event_store::watch(observe::stored);
@@ -158,7 +175,12 @@ fn built(config: config::Config, native: Native) -> (App, Option<Streams>) {
         })
         .layer(Observed::for_service())
         .layer(chase_sets_observability::SpansWithRemoteParent)
-        .layer(Relay::new(config.upstream, config.ownership, native));
+        .layer(Relay::new(
+            config.upstream,
+            config.ownership,
+            native,
+            Handovers::for_service(config.is_alone),
+        ));
     (app, streams)
 }
 

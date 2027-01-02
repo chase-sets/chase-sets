@@ -41,6 +41,13 @@ const POOLER: u16 = 25_061;
 const DEPLOYED: &str = "DEPLOYMENT_ENVIRONMENT";
 /// How many lanes of imports the worker has.
 const IMPORT_LANES: &str = "SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT";
+/// How many lanes promote sets, and how many records they all may have claimed at a time: of every
+/// job together and of one.
+const PROMOTION_LANES: &str = "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT";
+const PROMOTION_CLAIMS: [&str; 2] = [
+    "SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS",
+    "SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB",
+];
 
 const GROUPS_LISTED: &str = "WORKER_NATIVE_PROJECTION_GROUPS";
 const JOBS_LISTED: &str = "WORKER_NATIVE_JOBS";
@@ -62,13 +69,6 @@ pub struct Start {
     pub given: Given,
     /// The listed jobs that run in no worker with these settings, as in the TypeScript one: for a switch
     /// that is off, an interval that is none, or an account there is no need for.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "For the log of a worker without Node, which is not built yet."
-        )
-    )]
     pub left_out: Vec<&'static str>,
 }
 
@@ -290,6 +290,10 @@ impl Worker<'_> {
         let pools = self.pools(&served, &bound, is_local);
         if pools.is_none() {
             missing.push(refused("native-idle-check", "binding"));
+            // They read how far those who show a set's cards are at the same addresses.
+            let waiting = served.iter().map(|part| part.name());
+            let waiting = waiting.filter(|name| jobs::PROMOTIONS.contains(name));
+            missing.extend(waiting.map(|name| refused(name, "idle-check")));
         }
         let control = self.pool("control", &bound, is_local);
         if pools.is_none() || control.is_none() || !owner_name(self.owner) {
@@ -372,15 +376,24 @@ impl Worker<'_> {
             jobs::EMBEDDING => settings.voyage.embeds(),
             name if jobs::QUEUING.contains(&name) => settings.google_merchant.is_on,
             "catalog.display-identity-recompute" => settings.recomputes_display_identities,
-            "channels.ebay-credential-refresh"
+            "channels.ebay-card-origins"
+            | "channels.ebay-credential-refresh"
             | "job:channels.ebay-listing-labels.lane-1"
             | "job:channels.ebay-listing-stock.lane-1"
             | jobs::PHOTOGRAPHING => sells,
             "channels.ebay-listing-comparison" => sells && settings.ebay_listings.comparison,
             jobs::DELETING => self.may_delete_evidence(),
             jobs::SINCE => settings.lost_dispute_cancellation_from.is_some(),
+            jobs::PROMOTING_TOO => self.lanes(PROMOTION_LANES) >= 2.0,
             _ => true,
         }
+    }
+
+    /// How many lanes, or claims of theirs, the variable of this name asks for.
+    pub fn lanes(&self, variable: &str) -> f64 {
+        let mut lanes = self.settings.lanes.iter();
+        let count = lanes.find(|(name, _)| *name == variable);
+        count.map_or(1.0, |(_, count)| *count)
     }
 
     fn may_delete_evidence(&self) -> bool {
@@ -402,9 +415,10 @@ impl Worker<'_> {
         Binding::parse(evidence.binding.as_deref(), scope).ok()
     }
 
-    /// What the host has whatever it serves. How it trusts a database's certificate also depends on
-    /// variables that it reads from its own process (`TRUST_ENVIRONMENT` in the TypeScript worker), so
-    /// this is enough only for a host in the worker's process, not for a child of it.
+    /// What the host has whatever it serves. How it trusts a database's certificate, and which site the
+    /// waitlist's emails link to, also depend on variables that it reads from its own process
+    /// (`TRUST_ENVIRONMENT` and `CHASE_SETS_PUBLIC_ORIGIN` in the TypeScript worker), so this is enough
+    /// only for a host in the worker's process, not for a child of it.
     fn own(&self) -> Given {
         let socket = |name: &str| format!("{}/{name}.sock", self.sockets);
         let aliases = self.settings.decisions.searches_aliases;
@@ -624,6 +638,7 @@ fn interval(name: &str, settings: &Settings) -> Option<f64> {
         | "fulfillment.postage-operation-reconciliation"
         | "fulfillment.carrier-event-retry" => Some(300_000.0),
         "channels.ebay-credential-refresh" => Some(450_000.0),
+        "channels.ebay-card-origins" => Some(30_000.0),
         "channels.ebay-account-deletion-receipt-expiry" => Some(1_800_000.0),
         "channels.ebay-account-deletion-consumer"
         | "retention-sweeps"
@@ -673,6 +688,7 @@ fn is_apart(name: &str) -> bool {
             "channels.ebay-account-deletion-consumer",
             "channels-ebay-orders",
             "channels.ebay-listing-comparison",
+            "channels.ebay-card-origins",
             "inventory.channel-sku-rematch",
             "inventory.checkout-hold-expiry",
             "catalog.provider-scope-refresh",
@@ -975,6 +991,11 @@ fn catalog_promotions(worker: &Worker<'_>) -> Option<Given> {
         jobs::PROMOTES_IN_PRODUCTION.to_owned(),
         on_or_off(is_production),
     );
+    // At least one, as the TypeScript lanes round it.
+    for (name, variable) in jobs::CLAIMS.into_iter().zip(PROMOTION_CLAIMS) {
+        let most = worker.lanes(variable).floor().max(1.0);
+        given.insert(name.to_owned(), whole(most)?.to_string());
+    }
     Some(given)
 }
 
@@ -986,8 +1007,7 @@ fn catalog_imports(worker: &Worker<'_>) -> Option<Given> {
         let value = (worker.env)(name).map(|value| value.trim().to_owned());
         value.filter(|value| !value.is_empty())
     };
-    let mut lanes = worker.settings.lanes.iter();
-    let has_more = lanes.any(|(name, count)| *name == IMPORT_LANES && *count != 1.0);
+    let has_more = worker.lanes(IMPORT_LANES) != 1.0;
     if has_more || text("SCRYDEX_API_KEY").is_some() {
         return None;
     }

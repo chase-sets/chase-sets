@@ -17,6 +17,60 @@ const CONDITION: &str = "dim_seed_condition";
 const GRADING_COMPANY: &str = "dim_seed_grading_company";
 const GRADE: &str = "dim_seed_grade";
 
+// Which grades a company awards, as the Catalog's first data has them. Six companies give each
+// grade a name. The others have numbers, and a name for the higher of two 10s.
+const COMPANY: &str = "chc_seed_grading_company_";
+const AWARDED: &str = "chc_seed_grade_";
+const NAMED: [&str; 13] = [
+    "pristine_10",
+    "gem_mint_10",
+    "mint_95",
+    "mint_9",
+    "nm_mt_85",
+    "nm_mt_8",
+    "nm_7",
+    "ex_6",
+    "ex_5",
+    "vg_4",
+    "good_3",
+    "good_2",
+    "poor_1",
+];
+const WHOLE: [&str; 10] = ["10", "9", "8", "7", "6", "5", "4", "3", "2", "1"];
+const HALVES: [&str; 9] = [
+    "9_5", "8_5", "7_5", "6_5", "5_5", "4_5", "3_5", "2_5", "1_5",
+];
+
+/// The grades a company awards. None for a company that an operator added.
+fn grades_of(company: &str) -> Option<[&'static [&'static str]; 3]> {
+    Some(match company.strip_prefix(COMPANY)? {
+        "psa" | "bgs" | "cgc" | "sgc" | "ace" | "tag" => [&NAMED, &[], &[]],
+        "rcg" => [&["crown_jewel_10"], &WHOLE, &HALVES],
+        "bccg" => [&[], &WHOLE, &[]],
+        "ags" => [&["legendary_10"], &WHOLE, &HALVES],
+        "fcg" => [&[], &WHOLE, &HALVES],
+        _ => return None,
+    })
+}
+
+/// Whether one of these companies can have awarded a grade. What an operator added, a company
+/// or a grade, is not limited, and neither is a number beside no company.
+fn is_awarded(companies: &[&str], grade: &str) -> bool {
+    let named = grade.strip_prefix(AWARDED);
+    let has = |lists: [&[&str]; 3]| {
+        lists
+            .iter()
+            .any(|list| named.is_some_and(|g| list.contains(&g)))
+    };
+    let is_known =
+        has([&NAMED, &WHOLE, &HALVES]) || has([&["crown_jewel_10", "legendary_10"], &[], &[]]);
+    companies.is_empty()
+        || !is_known
+        || companies
+            .iter()
+            .any(|company| grades_of(company).is_none_or(has))
+}
+
 pub fn catalog_options_statement() -> Statement {
     Statement {
         kind: Some(super::StatementKind::CatalogOptions),
@@ -213,7 +267,8 @@ impl Selection<'_> {
         }
     }
 
-    fn consume_grade(&mut self, word: Option<&PreparedWord>) -> bool {
+    /// A number that names a grade, after the word "grade" or the companies named just before.
+    fn consume_grade(&mut self, companies: &[&str], word: Option<&PreparedWord>) -> bool {
         let Some(value) = word
             .filter(|word| bare_number(&word.key))
             .and_then(|word| word.key.parse::<f64>().ok())
@@ -224,14 +279,25 @@ impl Selection<'_> {
         let grades = vocabulary.options.iter().filter(|option| {
             option.dimension_id == vocabulary.grade_dimension_id
                 && option.numeric_value == Some(value)
+                && is_awarded(companies, &option.option_id)
         });
         if grades.clone().next().is_none() {
             return false;
         }
-        match self.decide_dimension(
-            &vocabulary.grade_dimension_id,
-            grades.clone().map(|grade| grade.option_id.as_str()),
-        ) {
+        // Several grades can share a number. Filters that name only some of them already say
+        // which one is meant.
+        let mut ids = grades.clone().map(|grade| grade.option_id.as_str());
+        let explicit = self.explicit.get(vocabulary.grade_dimension_id.as_str());
+        let is_told = explicit.is_some_and(|selected| {
+            let is_one = |id: &&str| ids.clone().any(|grade| grade == *id);
+            selected.iter().all(is_one)
+        });
+        let decision = if is_told {
+            Decision::Consume
+        } else {
+            self.decide_dimension(&vocabulary.grade_dimension_id, &mut ids)
+        };
+        match decision {
             Decision::Literal => false,
             Decision::Consume => true,
             Decision::Apply => {
@@ -351,13 +417,18 @@ pub fn interpret(
                 }
             }
             if matches!(first, Target::Dimension(option) if option.dimension_id == vocabulary.grading_company_dimension_id)
-                && selected.consume_grade(words.get(position))
             {
-                position += 1;
+                let named = targets.iter().filter_map(|target| match target {
+                    Target::Dimension(option) => Some(option.option_id.as_str()),
+                    Target::Language(..) => None,
+                });
+                if selected.consume_grade(&named.collect::<Vec<_>>(), words.get(position)) {
+                    position += 1;
+                }
             }
         } else if !word.identifier
             && word.key == "grade"
-            && selected.consume_grade(words.get(position + 1))
+            && selected.consume_grade(&[], words.get(position + 1))
         {
             position += 2;
         } else {
@@ -370,4 +441,124 @@ pub fn interpret(
     }
     selected.output.remaining_query = remaining.join(" ");
     Some(selected.output)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, HashSet};
+
+    use serde_json::Value;
+
+    use super::{
+        super::text::TextDraft, CatalogOptionRow, GRADE, GRADING_COMPANY, Interpretation,
+        Vocabulary, interpret, is_awarded,
+    };
+    use crate::DimensionFilter;
+
+    /// The Catalog's first data, which says of each grade which companies award it.
+    const RECORDS: &str = include_str!(
+        "../../../../../../../catalog/support/authoring-support/catalog-api/src/first/records.json"
+    );
+
+    /// The options of a dimension.
+    fn options(dimension: &str) -> Vec<Value> {
+        let records: Vec<Value> = serde_json::from_str(RECORDS).unwrap();
+        let record = records.iter().find(|it| it["id"] == dimension).unwrap();
+        let events = record["events"].as_array().unwrap().iter();
+        events
+            .filter(|event| event[0] == "catalog.dimension.option-added")
+            .map(|event| event[1].clone())
+            .collect()
+    }
+
+    fn vocabulary() -> Vocabulary {
+        let rows = [GRADING_COMPANY, GRADE].into_iter().flat_map(|dimension| {
+            options(dimension).into_iter().map(|option| {
+                let text = |value: &Value| value.as_str().unwrap().to_owned();
+                CatalogOptionRow {
+                    dimension_id: dimension.into(),
+                    option_id: text(&option["optionId"]),
+                    code: text(&option["code"]),
+                    label: text(&option["label"]["values"]["en"]),
+                    numeric_value: option["numericValue"].as_f64().map(|it| it.to_string()),
+                }
+            })
+        });
+        Vocabulary::from_catalog_rows(rows.collect())
+    }
+
+    fn grades(named: &[&str]) -> Vec<DimensionFilter> {
+        let filters = named.iter().map(|name| DimensionFilter {
+            dimension_id: GRADE.into(),
+            option_id: format!("chc_seed_grade_{name}"),
+        });
+        filters.collect()
+    }
+
+    fn read(text: &str, vocabulary: &Vocabulary, named: &[&str]) -> Option<Interpretation> {
+        let words = TextDraft::new(text).prepare(&HashSet::new(), &BTreeMap::new());
+        interpret(&words.words, vocabulary, None, &grades(named))
+    }
+
+    /// What is left to search for, and the ids of what was chosen, without what they begin with.
+    fn told(found: Option<Interpretation>) -> Option<(String, Vec<String>)> {
+        let found = found?;
+        let chosen = found.dimension_filters.iter().map(|filter| {
+            let id = filter.option_id.trim_start_matches("chc_seed_");
+            id.trim_start_matches("grading_company_").to_owned()
+        });
+        Some((found.remaining_query, chosen.collect()))
+    }
+
+    #[test]
+    fn a_company_awards_what_the_catalog_says() {
+        let companies = options(GRADING_COMPANY);
+        assert_eq!(companies.len(), 10);
+        for grade in options(GRADE) {
+            let id = grade["optionId"].as_str().unwrap();
+            let awarding = grade["appliesWhen"][0]["optionIds"].as_array().unwrap();
+            for company in &companies {
+                let company = company["optionId"].as_str().unwrap();
+                let expected = awarding.iter().any(|it| it == company);
+                assert_eq!(is_awarded(&[company], id), expected, "{company} {id}");
+            }
+            // Beside no company, or one that an operator added, every grade counts.
+            assert!(is_awarded(&[], id) && is_awarded(&["chc_new"], id));
+        }
+        let psa = "chc_seed_grading_company_psa";
+        assert!(is_awarded(&[psa], "chc_new_grade"));
+        assert!(!is_awarded(&[psa], "chc_seed_grade_10"));
+        let either = ["chc_seed_grading_company_bccg", psa];
+        assert!(is_awarded(&either, "chc_seed_grade_10"));
+    }
+
+    #[test]
+    fn a_number_after_a_company_names_only_its_grades() {
+        let vocabulary = vocabulary();
+        for (text, chosen) in [
+            ("charizard psa 10", ["psa", "grade_gem_mint_10"].as_slice()),
+            ("charizard bccg 9", &["bccg", "grade_9"]),
+            ("charizard fcg 9.5", &["fcg", "grade_9_5"]),
+            ("charizard grade 9.5", &["grade_mint_95", "grade_9_5"]),
+            ("charizard crown jewel 10", &["grade_crown_jewel_10"]),
+        ] {
+            let chosen = chosen.iter().map(|it| (*it).to_owned()).collect();
+            let expected = Some(("charizard".to_owned(), chosen));
+            assert_eq!(told(read(text, &vocabulary, &[])), expected, "{text}");
+        }
+        // BCCG has no halves, so the number stays a word.
+        let half = told(read("charizard bccg 9.5", &vocabulary, &[]));
+        assert_eq!(half, Some(("charizard 9.5".into(), vec!["bccg".into()])));
+    }
+
+    #[test]
+    fn a_grade_chosen_already_says_which_of_two_with_one_number_is_meant() {
+        let vocabulary = vocabulary();
+        let read = |named: &[&str]| told(read("charizard grade 9.5", &vocabulary, named));
+        let consumed = Some(("charizard".to_owned(), Vec::new()));
+        assert_eq!(read(&["mint_95"]), consumed);
+        assert_eq!(read(&["mint_95", "9_5"]), consumed);
+        assert_eq!(read(&["mint_95", "gem_mint_10"]), None);
+        assert_eq!(read(&["gem_mint_10"]), None);
+    }
 }

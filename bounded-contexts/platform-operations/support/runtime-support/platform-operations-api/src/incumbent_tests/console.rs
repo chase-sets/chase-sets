@@ -54,7 +54,7 @@ fn the_typescript_of_the_console_is_the_one_this_follows() {
             CONSOLE,
             "  app.post(\"/:policyKey/revisions\", async (c) => {",
             ROUTE,
-            0x57a8_874c_9042_6b4b,
+            0x6c99_e56c_38f0_3112,
         ),
         (
             CONSOLE,

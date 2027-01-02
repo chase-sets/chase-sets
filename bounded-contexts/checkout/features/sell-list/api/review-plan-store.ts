@@ -4,6 +4,7 @@ import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { JsonObject } from "@chase-sets/primitives/json";
+import { isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import { CheckoutDomainError } from "../../../support/runtime-support/common";
 import { computeCheckoutCommandAttemptRequestHash } from "../../command-attempts/api/contracts";
 import type { SellListReviewReadiness } from "./review-plan-contracts";
@@ -75,7 +76,7 @@ export function createSellListReviewPlans(eventStore: EventStore) {
     } catch (error) {
       const code = (error as { code?: unknown })?.code;
       if (code === "payload_too_large") throw sellListTooLong();
-      if (code !== "concurrency_conflict") throw error;
+      if (!isStoreConflict(error)) throw error;
       const prior = await read(review.sellerAccountId, review.readiness.snapshotId);
       if (
         (await computeCheckoutCommandAttemptRequestHash(prior)) !==

@@ -17,6 +17,8 @@ components:
     enabled: true
     kind: "service"
     replicas: 1
+    terminationGracePeriodSeconds: 45
+    preStopSleepSeconds: 5
     image: ""
     command: "exec /usr/local/bin/corten-pilot-admin"
     env:
@@ -62,6 +64,8 @@ components:
     enabled: true
     kind: "service"
     replicas: 1
+    terminationGracePeriodSeconds: 45
+    preStopSleepSeconds: 5
     image: ""
     command: "exec /usr/local/bin/corten-pilot-marketplace"
     env:
@@ -127,6 +131,8 @@ components:
     enabled: true
     kind: "service"
     replicas: 1
+    terminationGracePeriodSeconds: 45
+    preStopSleepSeconds: 5
     image: ""
     command: "exec /usr/local/bin/corten-pilot-public"
     env:
@@ -229,10 +235,10 @@ components:
           memory: "32Mi"
         limits:
           cpu: "1"
-          memory: "128Mi"
+          memory: "160Mi"
       env:
-        PLATFORM_API_NATIVE_CONTEXTS: "catalog,catalog-promotions,channels,checkout,collections,commercial-terms,customer-feedback,discovery,fulfillment,identity,inventory,marketplace,notifications,operator-session,ordering,payments,platform-control,platform-operations,policy-console,pricing,public-presence,settlement"
-        PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/items,POST /api/marketplace/account/listings/{id}/photos,POST /api/marketplace/account/listings/{id}/photos/{photoId}/replace,GET /api/marketplace/account/listings/{id}/photos/{photoId}/jpeg,POST /api/marketplace/account/listings/{id}/photos/views,GET /api/channels/connections/{connectionId}/manual-sync,POST /api/channels/connections/{connectionId}/manual-sync/compose,POST /api/channels/connections/{connectionId}/manual-sync/ingest,POST /api/channels/connections/{connectionId}/manual-sync/resume-listings,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/download,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/release,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/retry-clamp,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/validation-cancelled,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/verify,POST /api/channels/connections/{id}/activate,POST /api/channels/connections/{id}/disconnect,POST /api/inventory/checkout-reservations,payments:writes,settlement:writes"
+        PLATFORM_API_NATIVE_CONTEXTS: "auth,authenticity,catalog,catalog-promotions,channels,checkout,collections,commercial-terms,customer-feedback,discovery,fulfillment,identity,inventory,marketplace,notifications,operator-session,ordering,payments,platform-control,platform-operations,policy-console,pricing,public-presence,settlement"
+        PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/items,POST /api/marketplace/account/listings/{id}/photos,POST /api/marketplace/account/listings/{id}/photos/{photoId}/replace,GET /api/marketplace/account/listings/{id}/photos/{photoId}/jpeg,POST /api/marketplace/account/listings/{id}/photos/views,GET /api/channels/connections/{connectionId}/manual-sync,POST /api/channels/connections/{connectionId}/manual-sync/compose,POST /api/channels/connections/{connectionId}/manual-sync/ingest,POST /api/channels/connections/{connectionId}/manual-sync/resume-listings,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/download,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/release,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/retry-clamp,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/validation-cancelled,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/verify,POST /api/catalog/source-observations/catalog-sync-scope/runs,POST /api/catalog/source-observations/integration-jobs,POST /api/channels/connections/{id}/activate,POST /api/channels/connections/{id}/disconnect,POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm,POST /api/inventory/checkout-reservations,POST /api/inventory/checkout-reservations/batch,POST /api/settlement/payouts,POST /api/settlement/payouts/preview,GET /api/auth/admin/pilot/social/google/start,GET /api/auth/admin/social/google/start,GET /api/auth/social/{provider}/callback,GET /api/auth/social/{provider}/start,GET /api/auth/registration-consent,auth:writes"
         DATABASE_POOL_MAX: "2"
         REALTIME_STREAM_LIMITER: "memory"
       componentEnv:
@@ -247,6 +253,8 @@ components:
         - "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED"
         - "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS"
         - "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED"
+        - "ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS"
+        - "ADMIN_REGISTRATION_ENABLED"
         - "CATALOG_ASSET_PUBLIC_BASE_URL"
         - "CATALOG_INTEGRATION_ACTIVATION_MODE"
         - "CATALOG_INTEGRATION_CONTROL_PLANE_MODE"
@@ -267,13 +275,20 @@ components:
         - "CHASE_SETS_DEPLOYMENT_INSTANCE"
         - "CHASE_SETS_IMPLEMENTATION_SHA"
         - "CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED"
+        - "CHASE_SETS_MARKETPLACE_ORIGIN"
         - "CHASE_SETS_OFFER_LIFECYCLE_OPEN"
+        - "CHASE_SETS_RATE_LIMIT_AUTH_REGISTER_IP_MAX"
         - "CHASE_SETS_RUNTIME_PROFILE"
         - "CHASE_SETS_TRUST_FORWARDED_HEADERS"
         - "DISCOVERY_QUERY_EMBEDDING_CACHE_MAX_ENTRIES"
         - "DISCOVERY_QUERY_EMBEDDING_CACHE_TTL_MS"
         - "DISCOVERY_SEARCH_EMBEDDINGS"
         - "DISCOVERY_SEARCH_RESCUE"
+        - "FACEBOOK_SOCIAL_LOGIN_CLIENT_ID"
+        - "FACEBOOK_SOCIAL_LOGIN_CLIENT_SECRET"
+        - "GOOGLE_SOCIAL_LOGIN_CLIENT_ID"
+        - "GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET"
+        - "PLATFORM_INTERNAL_AUTH_SECRET"
         - "SES_EVENT_TOPIC_ARN"
         - "SETTLEMENT_PREPAID_BALANCE_ENABLED"
         - "STRIPE_PUBLISHABLE_KEY"
@@ -568,10 +583,6 @@ components:
         value: "false"
       - name: "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED"
         value: "true"
-      - name: "READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED"
-        value: "false"
-      - name: "READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED"
-        value: "false"
       - name: "REALTIME_BACKGROUND_MAINTENANCE_ENABLED"
         value: "false"
       - name: "REALTIME_STREAM_LIMITER"
@@ -642,6 +653,7 @@ components:
       - name: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256"
         secret: true
         secretKey: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256"
+        optional: true
   platform-worker:
     # Keep one warm worker for health and deploy continuity; KEDA adds a second when eligible wake intents accumulate.
     # Two is what the larger node holds beside both API pods; a worker without room there is evicted mid-run.
@@ -1000,6 +1012,22 @@ components:
         secretKey: "EBAY_SANDBOX_RUNAME"
       - name: "EBAY_LISTING_PHOTOS_ENABLED"
         value: "true"
+      - name: "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND"
+        value: "s3"
+      - name: "MARKETPLACE_LISTING_PHOTO_S3_BUCKET"
+        value: "chase-sets-staging-catalog-assets"
+      - name: "MARKETPLACE_LISTING_PHOTO_S3_REGION"
+        value: "nyc3"
+      - name: "MARKETPLACE_LISTING_PHOTO_S3_ENDPOINT"
+        value: "https://nyc3.digitaloceanspaces.com"
+      - name: "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL"
+        value: "https://assets.staging.chasesets.com"
+      - name: "MARKETPLACE_LISTING_PHOTO_S3_ACCESS_KEY_ID"
+        secret: true
+        secretKey: "CATALOG_ASSET_S3_ACCESS_KEY_ID"
+      - name: "MARKETPLACE_LISTING_PHOTO_S3_SECRET_ACCESS_KEY"
+        secret: true
+        secretKey: "CATALOG_ASSET_S3_SECRET_ACCESS_KEY"
       - name: "SETTLEMENT_PREPAID_BALANCE_ENABLED"
         value: "true"
       - name: "MALLOC_ARENA_MAX"
@@ -1100,7 +1128,9 @@ components:
       WORKER_PROJECTION_WAKE_RELAY_ENABLED: "true"
   platform-bootstrap:
     envOverrides:
+      CHASE_SETS_NATIVE_SCHEMA_APPLY: "true"
       CHASE_SETS_NATIVE_SCHEMA_LOOK: "true"
+      CHASE_SETS_NATIVE_SEED: "true"
     job:
       ttlSecondsAfterFinished: 3600
       hook:

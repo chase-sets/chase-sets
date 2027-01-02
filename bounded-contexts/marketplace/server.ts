@@ -42,6 +42,7 @@ export type {
 export type { ListingPhotoDelivery } from "./features/listings/domain/listing-photo-urls";
 export { readSellerListingPhotos } from "./features/listings/read-model/channel-photos";
 export { createMarketplaceDraftPhotoPort } from "./features/listings/api/draft-photos";
+export { createMarketplaceReplacementDraftPort } from "./features/listings/api/replacement-draft";
 export { readSellerListingNames } from "./features/listings/read-model/listing-names";
 export { evaluateEvidenceCoverage } from "./features/listings/domain/evidence-coverage";
 export type {

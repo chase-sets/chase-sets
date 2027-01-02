@@ -184,7 +184,7 @@ describe("identity API-key MCP handlers", () => {
       commandHandler,
       projectors: [],
       db: { query: vi.fn() },
-      auth: { issueOpaqueToken: vi.fn(), hashSecret: vi.fn(), verifySecret: vi.fn(), issueChallenge: vi.fn() },
+      auth: { issueOpaqueToken: vi.fn(), hashSecret: vi.fn(), issueChallenge: vi.fn() },
       getUser: vi.fn(),
     });
     const app = new Hono<IdentityApiEnv>();
@@ -213,7 +213,6 @@ describe("identity API-key MCP handlers", () => {
       auth: {
         issueOpaqueToken: vi.fn(),
         hashSecret: vi.fn(),
-        verifySecret: vi.fn(),
         issueChallenge: vi.fn(),
       },
       getUser: vi.fn(),

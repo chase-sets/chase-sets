@@ -9,8 +9,10 @@ import {
   buildPlatformHelmProductionValues,
   buildPlatformHelmStagingValues,
   nativeApiContexts,
+  nativeApiDrillSettings,
   nativeApiHostOf,
   nativeApiPreviewContexts,
+  nativeApiPreviewExcept,
   nativeApiPreviewHost,
   nativeApiProductionContexts,
   nativeApiProductionExcept,
@@ -21,6 +23,8 @@ import {
   manualSyncRoutes,
   nativeApiStagingExcept,
   nativeApiStagingHost,
+  socialSignInRoutes,
+  nativeApiStreamRoutes,
 } from "./render-platform-helm-values.mjs";
 
 const chart = "infrastructure/helm/platform";
@@ -71,9 +75,11 @@ const withApi = (values, change) => ({
 });
 
 const crates = {
+  "agent-tools": "deployables/platform-api/native",
   auth: "bounded-contexts/auth/support/runtime-support/auth-api",
   catalog: "bounded-contexts/catalog/support/authoring-support/catalog-api",
   "catalog-promotions": "bounded-contexts/catalog/support/authoring-support/catalog-promotions-api",
+  "channel-connector": "bounded-contexts/channels/features/connections/api/channels-api",
   channels: "bounded-contexts/channels/features/connections/api/channels-api",
   checkout: "bounded-contexts/checkout/features/sessions/api/checkout-api",
   collections: "bounded-contexts/collections/features/saved-lists/api/collections-api",
@@ -96,18 +102,39 @@ const crates = {
   settlement: "bounded-contexts/settlement/features/payouts/api/settlement-api",
 };
 /** The file of a mount, where it is not the `routes.rs` of its crate. */
-const mountFiles = { "operator-session": "lib.rs", "policy-console": "policy_console.rs" };
-/** The context whose projections the reads of a mount that is no context wait for. */
+const mountFiles = {
+  "agent-tools": "agent_tools.rs",
+  "channel-connector": "connector.rs",
+  "operator-session": "lib.rs",
+  "policy-console": "policy_console.rs",
+};
+/** A mount of the host itself has one file and no crate. */
+const hostFiles = { authenticity: "deployables/platform-api/native/src/authenticity_cases.rs" };
+/** The sources of a mount without its tests. That of agents' tools is a part of the host itself. */
+const sourcesOf = (context) =>
+  context in hostFiles
+    ? [hostFiles[context]]
+    : globSync(
+        context === "agent-tools"
+          ? ["agent_tools.rs", "agent_tools/**/*.rs"].map((files) => `${crates[context]}/src/${files}`)
+          : `${crates[context]}/src/**/*.rs`,
+      ).filter((file) => !file.endsWith("tests.rs"));
+const mountFileOf = (context) => hostFiles[context] ?? `${crates[context]}/src/${mountFiles[context] ?? "routes.rs"}`;
+/** The context whose projections the reads of a mount that is no context wait for, or null where none waits. */
 const waited = {
+  "agent-tools": null,
+  authenticity: null,
   "catalog-promotions": "catalog",
+  "channel-connector": "channels",
   "operator-session": "catalog",
   "platform-control": "platform-operations",
   "policy-console": "platform-operations",
 };
-const waitsAs = (context) => waited[context] ?? context;
+const waitsAs = (context) => (context in waited ? waited[context] : context);
+const waiting = (answered) => Object.keys(answered).filter((context) => waitsAs(context) !== null);
 /**
- * Where open streams are counted, and how. The host leaves every stream to the TypeScript API unless it has
- * the database and counts them there too, which is what turns its streams on.
+ * Where open streams and the calls of agents' tools are counted, and how. The host leaves all of them to the
+ * TypeScript API unless it has the database and counts them there too.
  */
 const streams = ["PLATFORM_CONTROL_DATABASE_URL", "REALTIME_STREAM_LIMITER"];
 /**
@@ -208,7 +235,7 @@ describe("the platform API's native host in its pod", () => {
     );
     const { containers, volumes } = workload(all).spec.template.spec;
     const [api, native] = containers.map(settings);
-    const except = environment === "staging" ? nativeApiStagingExcept : [];
+    const except = environment === "staging" ? nativeApiStagingExcept : nativeApiPreviewExcept;
     expect(native.PLATFORM_API_NATIVE_CONTEXTS).toEqual({ value: Object.keys(contexts).sort().join(",") });
     const service = all.find((one) => one.kind === "Service" && isApi(one) && !one.metadata.name.endsWith("-canary"));
     expect(native.HOSTS).toEqual({ value: `${service.metadata.name},api.example.test,shop.example.test` });
@@ -220,7 +247,7 @@ describe("the platform API's native host in its pod", () => {
       ...(except.length > 0 ? ["PLATFORM_API_NATIVE_EXCEPT"] : []),
       // Staging keeps fewer connections than the TypeScript API, as production does.
       ...(environment === "staging" ? ["DATABASE_POOL_MAX"] : []),
-      "REALTIME_STREAM_LIMITER",
+      ...("agent-tools" in contexts ? [] : ["REALTIME_STREAM_LIMITER"]),
     ];
     expect(native.PLATFORM_API_NATIVE_EXCEPT?.value).toBe(except.length > 0 ? except.join(",") : undefined);
     const shared = Object.entries(native).filter(([name]) => !own.includes(name));
@@ -239,6 +266,7 @@ describe("the platform API's native host in its pod", () => {
 
   it("makes the changes of these contexts alone in staging, and of all it answers in a preview", () => {
     const changed = [
+      "authenticity",
       "catalog",
       "catalog-promotions",
       "channels",
@@ -254,11 +282,13 @@ describe("the platform API's native host in its pod", () => {
       "notifications",
       "operator-session",
       "ordering",
+      "payments",
       "platform-control",
       "platform-operations",
       "policy-console",
       "pricing",
       "public-presence",
+      "settlement",
     ];
     const others = Object.keys(nativeApiContexts).filter((context) => !changed.includes(context));
     const writes = others.sort().map((context) => `${context}:writes`);
@@ -270,17 +300,36 @@ describe("the platform API's native host in its pod", () => {
       "GET {id}/photos/{photoId}/jpeg",
       "POST {id}/photos/views",
     ].map((route) => route.replace(" ", " /api/marketplace/account/listings/"));
-    const stock = "POST /api/inventory/checkout-reservations";
-    const except = ["GET /api/marketplace/items", ...photos, ...manualSyncRoutes, ...connections, stock, ...writes];
+    const confirm = "POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm";
+    const stock = ["", "/batch"].map((path) => `POST /api/inventory/checkout-reservations${path}`);
+    const payouts = ["", "/preview"].map((path) => `POST /api/settlement/payouts${path}`);
+    const signIn = [...socialSignInRoutes, "GET /api/auth/registration-consent"];
+    const imports = ["catalog-sync-scope/runs", "integration-jobs"].map(
+      (what) => `POST /api/catalog/source-observations/${what}`,
+    );
+    const kept = [...connections, confirm, ...stock, ...payouts, ...signIn];
+    const except = [
+      "GET /api/marketplace/items",
+      ...[...photos, ...manualSyncRoutes, ...imports],
+      ...[...kept, ...writes],
+    ];
     expect(nativeApiStagingExcept).toEqual(except);
-    expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
+    expect(nativeApiPreviewHost.nativeHost.env.PLATFORM_API_NATIVE_EXCEPT).toBe(nativeApiStreamRoutes.join(","));
   });
 
-  it("signs people in and registers them in previews only", () => {
-    const { auth, ...others } = nativeApiPreviewContexts;
-    expect(auth).toBeDefined();
+  it("answers agents' calls, pairs a seller's extension and gives it its work in previews only", () => {
+    const { "agent-tools": tools, "channel-connector": databases, ...others } = nativeApiPreviewContexts;
+    expect(tools).toBeDefined();
+    expect(databases).toBeDefined();
     expect(others).toEqual(nativeApiContexts);
+  });
+
+  it("signs people in and registers them in previews only, and tells staging's who they are", () => {
+    const consent = "GET /api/auth/registration-consent";
+    for (const left of ["auth:writes", consent, ...socialSignInRoutes]) expect(nativeApiStagingExcept).toContain(left);
+    expect(nativeApiPreviewContexts).toHaveProperty("auth");
     expect(nativeApiProductionContexts).not.toHaveProperty("auth");
+    expect(nativeApiProductionContexts).not.toHaveProperty("agent-tools");
   });
 
   it("answers its contexts in production with the TypeScript API's own settings and no others", () => {
@@ -340,13 +389,14 @@ describe("the platform API's native host in its pod", () => {
   it.each([
     ["staging", nativeApiContexts, nativeApiStagingHost, nativeApiStagingExcept],
     ["production", nativeApiProductionContexts, nativeApiProductionHost, nativeApiProductionExcept],
-    ["preview", nativeApiPreviewContexts, nativeApiPreviewHost, []],
+    ["preview", nativeApiPreviewContexts, nativeApiPreviewHost, nativeApiPreviewExcept],
   ])("is given the database of every context it reads in %s", (_environment, answered, { nativeHost }, except) => {
     for (const [context, reads] of Object.entries(answered)) {
-      const files = globSync(`${crates[context]}/src/**/*.rs`).filter((file) => !file.endsWith("tests.rs"));
-      const source = files.map((file) => readFileSync(file, "utf8")).join("\n");
+      const source = sourcesOf(context)
+        .map((file) => readFileSync(file, "utf8"))
+        .join("\n");
       // A crate may have another mount beside its context's.
-      const mount = readFileSync(`${crates[context]}/src/${mountFiles[context] ?? "routes.rs"}`, "utf8");
+      const mount = readFileSync(mountFileOf(context), "utf8");
       const [, listed] =
         /^ {4}reads: &\[([^\]]*)\],$/mu.exec(mount) ??
         /^pub(?:\(crate\))? const (?:READS|OWNERS): &\[&str\] = &\[([^\]]*)\];$/mu.exec(mount);
@@ -356,6 +406,7 @@ describe("the platform API's native host in its pod", () => {
       const named = new Map([...constants].map(([, name, value]) => [name, value]));
       // The policy console calls the context of its crate by another name than its own.
       named.set("PLATFORM_OPERATIONS", "platform-operations");
+      if (context === "channel-connector") named.set("CHANNELS", "channels");
       const namesIn = (list) =>
         [...list.matchAll(/"([^"]+)"|([A-Z_]+)/gu)].map(([, text, name]) => text ?? named.get(name));
       expect(namesIn(listed)).toEqual(reads);
@@ -371,17 +422,23 @@ describe("the platform API's native host in its pod", () => {
 
   it("is given what only the changes of a context read once one of them is made here", () => {
     const { checkout } = nativeApiContexts;
-    const byChanges = nativeApiReadByChanges.checkout.map((name) => `DATABASE_URL_${name.toUpperCase()}`);
+    // The platform's own database has a setting of its own.
+    const urlOf = (name) =>
+      name === "control" ? "PLATFORM_CONTROL_DATABASE_URL" : `DATABASE_URL_${name.toUpperCase()}`;
+    const byChanges = nativeApiReadByChanges.checkout.map(urlOf).sort();
     expect(byChanges).not.toEqual([]);
     const given = (except, contexts = { checkout }) =>
-      nativeApiHostOf(contexts, { except }).nativeHost.componentEnv.filter((name) => byChanges.includes(name));
+      nativeApiHostOf(contexts, { except })
+        .nativeHost.componentEnv.filter((name) => byChanges.includes(name))
+        .sort();
     expect(given(["checkout:writes"])).toEqual([]);
     // All of them, and all but one.
     expect(given([])).toEqual(byChanges);
     expect(given(["POST /api/marketplace/account/checkout-sessions"])).toEqual(byChanges);
-    // Another context reads the same whether or not it makes changes.
+    // Another context reads one of them whether or not it makes changes.
     const both = { checkout, collections: nativeApiContexts.collections };
-    expect(given(["checkout:writes", "collections:writes"], both)).toEqual(byChanges);
+    expect(both.collections).toContain("pricing");
+    expect(given(["checkout:writes", "collections:writes"], both)).toEqual([urlOf("pricing")]);
   });
 
   // Without the database of a source, a read that follows a change there waits for a checkpoint, and may be 503
@@ -396,7 +453,7 @@ describe("the platform API's native host in its pod", () => {
       const mounts = "infrastructure/bounded-context-runtime/native-api-mounts";
       const handled = JSON.parse(readFileSync(`${mounts}/handled-events.json`, "utf8"));
       const { componentEnv } = host.nativeHost;
-      const unread = Object.keys(answered).flatMap((context) =>
+      const unread = waiting(answered).flatMap((context) =>
         Object.entries(handled[waitsAs(context)] ?? {})
           // A reaction keeps to its checkpoint in both.
           .filter(([, events]) => events !== null)
@@ -406,7 +463,7 @@ describe("the platform API's native host in its pod", () => {
       );
       expect([...new Set(unread)]).toEqual([]);
       // Each of them, so that none of these passes for want of a list.
-      expect(Object.keys(answered).filter((context) => !(waitsAs(context) in handled))).toEqual([]);
+      expect(waiting(answered).filter((context) => !(waitsAs(context) in handled))).toEqual([]);
     },
   );
 
@@ -422,15 +479,48 @@ describe("the platform API's native host in its pod", () => {
     expect(staging).toBeLessThanOrEqual(Number(env.DATABASE_POOL_MAX));
   });
 
+  // The digest of the secret that the connector's drill signs in with, in staging alone. Without the key in its Secret
+  // a container starts all the same, and has no such sign-in.
+  const drill = "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256";
+  it("has the sign-in of the connector's drill only where staging makes the changes of Auth", () => {
+    const entry = (container) => container.env.filter(({ name }) => name === drill);
+    const secretKeyRef = { name: expect.any(String), key: drill, optional: true };
+    const contexts = { auth: nativeApiPreviewContexts.auth };
+    for (const [except, isGiven] of [
+      [[], true],
+      [["auth:writes"], false],
+    ]) {
+      const more = nativeApiDrillSettings(contexts, except);
+      const values = withApi(buildPlatformHelmStagingValues(), nativeApiHostOf(contexts, { except, more }));
+      const [api, native] = workload(documents(render(values))).spec.template.spec.containers;
+      expect(entry(api)).toEqual([{ name: drill, valueFrom: { secretKeyRef } }]);
+      expect(entry(native)).toEqual(isGiven ? entry(api) : []);
+    }
+    expect(nativeApiDrillSettings(nativeApiProductionContexts, nativeApiProductionExcept)).toEqual([]);
+  });
+
+  it.each([
+    ["production", buildPlatformHelmProductionValues],
+    ["preview", buildPlatformHelmPreviewValues],
+  ])("gives no container in %s the sign-in of the connector's drill", (_environment, build) => {
+    const all = documents(render(build()));
+    const pods = all.map((one) => one?.spec?.template?.spec ?? one?.spec?.jobTemplate?.spec?.template?.spec);
+    const containers = pods.flatMap((pod) => [...(pod?.initContainers ?? []), ...(pod?.containers ?? [])]);
+    const names = containers.map(({ name }) => name);
+    expect(names).toEqual(expect.arrayContaining(["platform-api", "platform-api-native", "platform-worker"]));
+    expect(JSON.stringify(all)).not.toContain(drill);
+  });
+
   const ofOrders = ["CATALOG_ASSET_PUBLIC_BASE_URL", "STRIPE_PUBLISHABLE_KEY"];
   const ofSomeContexts = ["CATALOG_ASSET_PUBLIC_BASE_URL", "DISCOVERY_SEARCH_EMBEDDINGS", "STRIPE_PUBLISHABLE_KEY"];
   it.each([
     ["staging", nativeApiContexts, buildPlatformHelmStagingValues, ofSomeContexts, nativeApiStagingExcept],
     ["production", nativeApiProductionContexts, buildPlatformHelmProductionValues, ofOrders, nativeApiProductionExcept],
-    ["preview", nativeApiPreviewContexts, buildPlatformHelmPreviewValues, ofSomeContexts, []],
+    ["preview", nativeApiPreviewContexts, buildPlatformHelmPreviewValues, ofSomeContexts, nativeApiPreviewExcept],
   ])(
     "is given every setting it reads that the TypeScript API has in %s",
     (_environment, answered, build, some, except) => {
+      const crated = Object.keys(answered).filter((context) => !(context in hostFiles));
       const gallery = "bounded-contexts/marketplace/features/listings/domain/native-public-gallery";
       const usesGallery = (context) =>
         readFileSync(`${crates[context]}/Cargo.toml`, "utf8").includes(path.basename(gallery));
@@ -442,14 +532,10 @@ describe("the platform API's native host in its pod", () => {
         "deployables/platform-api/native/src/config.rs",
         "deployables/platform-api/native/src/wakes.rs",
         "infrastructure/observability/native/src/lib.rs",
-        ...(Object.keys(answered).some(usesGallery) ? [`${gallery}/src/lib.rs`] : []),
-        ...(Object.keys(answered).some(usesReviews)
-          ? globSync(`${reviews}/src/promotion/{rollout.rs,rollout/*.rs}`)
-          : []),
+        ...(crated.some(usesGallery) ? [`${gallery}/src/lib.rs`] : []),
+        ...(crated.some(usesReviews) ? globSync(`${reviews}/src/promotion/{rollout.rs,rollout/*.rs}`) : []),
         // Wherever its crate names one.
-        ...Object.keys(answered).flatMap((context) =>
-          globSync(`${crates[context]}/src/**/*.rs`).filter((file) => !file.endsWith("tests.rs")),
-        ),
+        ...Object.keys(answered).flatMap(sourcesOf),
       ].map((file) => readFileSync(file, "utf8").split("#[cfg(test)]\nmod tests")[0]);
       const read = new Set(
         sources.flatMap((source) => [...source.matchAll(/"([A-Z][A-Z0-9_]+)"/gu)].map(([, name]) => name)),
@@ -472,13 +558,17 @@ describe("the platform API's native host in its pod", () => {
       expect(shared).toEqual(expect.arrayContaining(streams));
       // Some contexts tell a browser the publishable key whether or not Stripe is asked.
       const withheld = [...carrier, ...stripe.filter((name) => !some.includes(name))];
-      const apart = [...streams, ...withheld];
+      // The sign-in of the connector's drill is one of Auth's changes.
+      const ofDrill = nativeApiDrillSettings(answered, except);
+      const apart = [...streams, ...withheld, ...(ofDrill.length > 0 ? [] : [drill])];
       expect(native).toEqual(expect.arrayContaining(shared.filter((name) => !apart.includes(name))));
       expect(native.filter((name) => [...withheld, stripeKey].includes(name))).toEqual([]);
-      // Streams stay with the TypeScript API, which counts them in that database.
+      // Streams stay with the TypeScript API, which counts them in that database. Where agents' calls are counted
+      // here too, both are told the same and the exceptions name the streams.
       const isControlRead = nativeApiReads(answered, except).has("control");
       expect(native.filter((name) => streams.includes(name)).sort()).toEqual(isControlRead ? streams : []);
-      expect(given.REALTIME_STREAM_LIMITER).toEqual(isControlRead ? { value: "memory" } : undefined);
+      const counted = "agent-tools" in answered ? settings(containers[0]).REALTIME_STREAM_LIMITER : { value: "memory" };
+      expect(given.REALTIME_STREAM_LIMITER).toEqual(isControlRead ? counted : undefined);
     },
   );
 

@@ -21,8 +21,10 @@ again in the same pass. A second time that finds work left ends the pass.
    whatever starts later is refused and whatever started earlier is found below.
 2. For each Connection it ends the access of a paired connector in Auth, has Marketplace
    end what it may still write for the Connection, and then disconnects it in one
-   transaction. The one that ends the eBay Connections also deletes the seller's eBay setup
-   and clears what its checks found, which names the seller's policies and locations.
+   transaction. Which cards were added to stock from eBay listings, and which of those
+   were managed here, is noted before that is forgotten. The one that ends the eBay
+   Connections also deletes the seller's eBay setup and clears what its checks found,
+   which names the seller's policies and locations.
 3. It deletes the TCGplayer data in statements of at most 5,000 rows, 200 of them for
    one closure.
 
@@ -78,10 +80,12 @@ every group's target needs, the Channels role needs:
   `event_configuration_guard_history` and
   `channel_seller_market_evidence_pending_withdrawals`;
 - SELECT, INSERT and UPDATE on `event_store_streams`, `event_configuration_journal_heads`,
-  `channel_tcgplayer_seller_binding_accounts` and `channel_connector_liveness_authority`;
+  `channel_tcgplayer_seller_binding_accounts`, `channel_connector_liveness_authority` and
+  `channels_ebay_card_origins`;
 - SELECT and DELETE on the eBay, evidence and seller binding tables a disconnect clears,
   and on the tables listed in `src/tcgplayer.rs`. The parity test's `setup` names each;
-- SELECT on `channel_connector_inbound_events` and `channel_order_observations`;
+- SELECT on `channel_connector_inbound_events`, `channel_order_observations` and
+  `channels_ebay_listing_stock`;
 - USAGE on `event_store_events_global_position_seq`.
 
 The Marketplace role needs SELECT on `event_configuration_store_identity`, SELECT and

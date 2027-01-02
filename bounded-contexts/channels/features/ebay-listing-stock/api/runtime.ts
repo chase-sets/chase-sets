@@ -13,6 +13,7 @@ import {
   spendListingCensusCall,
 } from "../../ebay-connection/read-model/listing-census-budget";
 import { CensusRefused, failure, naming } from "../../ebay-listing-labels/api/runtime";
+import { rememberCardToAdd } from "../../ebay-card-origins/read-model/store";
 import { readListedSlabs } from "../../ebay-publication/read-model/new-listings";
 import {
   groupSkipped,
@@ -54,6 +55,8 @@ export type ListedSlabPort = Readonly<{
   readKnownSlabs: (
     params: Readonly<{ accountId: string; certificationNumbers: readonly string[] }>,
   ) => Promise<readonly Readonly<{ gradingCompany: string; certificationNumber: string }>[]>;
+  /** The item that `addListedSlab` makes of this source. */
+  listedSlabItemId: (slab: Readonly<{ accountId: string; source: string }>) => string;
   /** A repeat for the same source answers with the same item. */
   addListedSlab: (
     slab: Readonly<{
@@ -69,7 +72,7 @@ export type ListedSlabPort = Readonly<{
     context: EventStoreContext,
   ) => Promise<
     | Readonly<{ outcome: "added"; itemId: string; listingId: string }>
-    | Readonly<{ outcome: "refused"; reason: "certificate" | "location" | "card" }>
+    | Readonly<{ outcome: "refused"; reason: "certificate" | "location" | "card" | "grade" }>
     | Readonly<{ outcome: "refused"; reason: "sold-out"; itemId: string }>
   >;
 }>;
@@ -266,12 +269,19 @@ export function createEbayListingStock(deps: {
       if (row.status !== "waiting") continue;
       if (Date.now() >= until) return;
       const { listing } = row;
+      const source = ["ebay", deps.ebayConnection.environment, listing.listingId].join(":");
       try {
+        const itemId = slabs.listedSlabItemId({ accountId: target.accountId, source });
+        if (
+          listed.has(listing.certificate) &&
+          !(await rememberCardToAdd(deps.db, target, { listingId: row.listingId, itemId }))
+        )
+          throw new EbaySetupError("generation-conflict");
         const result = listed.has(listing.certificate)
           ? await slabs.addListedSlab(
               {
                 accountId: target.accountId,
-                source: ["ebay", deps.ebayConnection.environment, listing.listingId].join(":"),
+                source,
                 catalogItemId: row.catalogItemId,
                 selectedOptions: slabOptions(listing.companyId, row.gradeId),
                 certificationNumber: listing.certificate,

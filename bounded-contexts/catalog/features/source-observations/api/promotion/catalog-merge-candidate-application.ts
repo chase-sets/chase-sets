@@ -284,7 +284,7 @@ export async function applyCatalogMergeCandidatePromotion(
           unit.candidateId,
           "skipped-not-eligible",
           backfill?.diagnosticCode
-            ? "Catalog Merge Candidate application is already complete; its picture could not be prepared."
+            ? `Catalog Merge Candidate application is already complete; its picture could not be prepared: ${backfill.pictureFailure}.`
             : "Catalog Merge Candidate application is already complete.",
           backfill?.diagnosticCode,
         );
@@ -1120,7 +1120,7 @@ async function backfillAppliedCandidateItem(
   loaded: LoadedCandidate,
   snapshot: CatalogMergeCandidateReviewSnapshot,
   plan: CatalogMergeCandidatePromotionPlan,
-): Promise<Readonly<{ changed: boolean; diagnosticCode?: "asset-processing-failed" }> | null> {
+): Promise<(Readonly<{ changed: boolean }> & Partial<FailedPicture>) | null> {
   const profiles = plan.profiles.flatMap(({ providerKey, profileKey, profileVersion }) => {
     const pinned = getCatalogProviderIntegrationProfileVersion(providerKey, profileVersion, { profileKey });
     return pinned ? [pinned.profile] : [];
@@ -1287,18 +1287,24 @@ async function backfillAppliedCandidateItem(
   )
     return null;
   verifyBoundTargetHistory(baseline, plan, "applied-prefix");
+  let pictureFailure = recut?.pictureFailure;
+  const noteFailure = (error: unknown) => {
+    pictureFailure = pictureFailureWords(error);
+  };
   const assets = needsCandidatePicture(target, baseline)
-    ? await prepareCandidateAssets(ports.deps, pictureAuthors, target.id!, target).catch(
+    ? await prepareCandidateAssets(ports.deps, pictureAuthors, target.id!, target, noteFailure).catch(
         (error: unknown): CandidateAssetPlan | null => {
           // Pictures that disagree or fail add none; the Item's other repairs still apply.
           if (isAmbiguousPicture(error)) return null;
-          if (isFailedPicture(error)) return { diagnosticCode: "asset-processing-failed" };
-          throw error;
+          if (!isFailedPicture(error)) throw error;
+          noteFailure(error);
+          return { diagnosticCode: "asset-processing-failed" };
         },
       )
     : null;
-  const diagnosticCode = assets?.diagnosticCode ?? recut?.diagnosticCode;
-  const diagnostic = diagnosticCode ? { diagnosticCode } : {};
+  const diagnostic: Partial<FailedPicture> = pictureFailure
+    ? { diagnosticCode: "asset-processing-failed", pictureFailure }
+    : {};
   const cardVariantCommands: CatalogItemCommand[] =
     cardVariant && cardVariantFieldId && needsFieldValue(target, baseline, cardVariantFieldId)
       ? [{ type: "SetCatalogItemFieldValue", fieldId: cardVariantFieldId, value: cardVariant.value }]
@@ -1992,12 +1998,12 @@ async function cutCardPicture(
   catalogItemId: CatalogItemId,
   current: ProductAssetSet,
   shape: ProductAssetShape,
-): Promise<Readonly<{ picture?: ProductAssetSet; diagnosticCode?: "asset-processing-failed" }>> {
+): Promise<Readonly<{ picture?: ProductAssetSet; pictureFailure?: string }>> {
   try {
     return { picture: await remakePromotedPicture({ deps, catalogItemId, current, shape }) };
   } catch (error) {
     // The Item keeps the picture it has, and its other repairs still apply.
-    if (error instanceof CatalogAssetStorageError) return { diagnosticCode: "asset-processing-failed" };
+    if (error instanceof CatalogAssetStorageError) return { pictureFailure: pictureFailureWords(error) };
     throw error;
   }
 }
@@ -2383,6 +2389,7 @@ async function prepareCandidateAssets(
   members: readonly ItemAuthor[],
   catalogItemId: CatalogItemId,
   target: CatalogItemState,
+  noteFailure?: (error: unknown) => void,
 ): Promise<CandidateAssetPlan | null> {
   const withImages = members.flatMap((member) => {
     const evidence = imageEvidence(member);
@@ -2425,14 +2432,17 @@ async function prepareCandidateAssets(
     if (catalogOwned) {
       // Keep an image-only failure with the retained plan so a completed
       // application reports the same diagnostic when its unit is replayed.
-      if (error instanceof CatalogAssetStorageError) return { diagnosticCode: "asset-processing-failed" };
-      throw error;
+      if (!(error instanceof CatalogAssetStorageError)) throw error;
+      noteFailure?.(error);
+      return { diagnosticCode: "asset-processing-failed" };
     }
     // TCGdex has no picture there, and asking again would not change that. Where its record names none, any other
     // answer without one says the same.
     const failure = pictureRequestFailure(error);
-    if (failure === "not-found" || (failure === "response-invalid" && showsUnnamedPicture(source.member)))
+    if (failure === "not-found" || (failure === "response-invalid" && showsUnnamedPicture(source.member))) {
+      noteFailure?.(error);
       return { diagnosticCode: "asset-processing-failed" };
+    }
     throw new CatalogMergeCandidateApplicationError("asset-processing-failed", errorText(error), undefined, {
       cause: error,
     });
@@ -2461,6 +2471,32 @@ export function isPassingPictureFailure(error: unknown): boolean {
 function pictureRequestFailure(error: unknown): BoundedHttpObjectErrorCode | null {
   const failure = error instanceof CatalogAssetStorageError ? error.cause : null;
   return failure instanceof Error && failure.cause instanceof BoundedHttpObjectError ? failure.cause.code : null;
+}
+
+type FailedPicture = Readonly<{ diagnosticCode: "asset-processing-failed"; pictureFailure: string }>;
+
+/** Why a picture could not be prepared, for the operator who promoted its card. It never names the address. */
+function pictureFailureWords(error: unknown): string {
+  const failure = error instanceof CatalogMergeCandidateApplicationError ? error.cause : error;
+  const cause = failure instanceof CatalogAssetStorageError ? failure.cause : null;
+  const request = cause instanceof BoundedHttpObjectError ? cause : cause instanceof Error ? cause.cause : null;
+  if (!(request instanceof BoundedHttpObjectError)) return "its file could not be read as a picture, or not be stored";
+  switch (request.code) {
+    case "not-found":
+      return "its host has no file at the address";
+    case "response-invalid":
+      return request.httpStatus
+        ? `its host answered with HTTP ${request.httpStatus} instead of a picture`
+        : "its host answered with something that is not a picture";
+    case "response-too-large":
+      return "its file is too large";
+    case "deadline-exceeded":
+      return "its host took too long";
+    case "redirect-refused":
+      return "its host redirects to an address Catalog does not follow";
+    case "transport-failed":
+      return "its host could not be reached";
+  }
 }
 
 /** Whether an applied Item without a picture gets the one its provider supplies later. */

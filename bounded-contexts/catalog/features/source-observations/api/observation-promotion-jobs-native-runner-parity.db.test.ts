@@ -114,6 +114,7 @@ it.skipIf(!config)(
         answer,
         tcgdex,
         promo,
+        filed,
         withdraw,
         replace,
         restore,
@@ -775,6 +776,8 @@ it.skipIf(!config)(
               broken: { ...png, body: garbage },
               moved: { status: 302, to: front },
               large: { ...png, body: Buffer.alloc((10 << 20) + 1) },
+              away: { status: 302, to: "https://images.fixture.invalid/away.png" },
+              around: { status: 302, to: "https://cards.scryfall.io/png/around.png" },
             }).entries()) {
               ids.push(await magic("21" + number, { imageUrls: [scryfall(`png/${name}.png`, given)] }));
               labels.set(ids.at(-1)!, "magic " + name);
@@ -808,16 +811,20 @@ it.skipIf(!config)(
               ["images.lorcanajson.org", "cards/en/1/041.webp", "webp"],
               ["images.scrydex.com", "lorcana/tfc-041.png", "png"],
               ["cards.scryfall.io", "png/front/0/0/0000579f-7b35-4ed3-b44c-db2a538066fe.png", "png"],
-              ["ms.yugipedia.com", "/placeholder/LOB-EN-box.png", "png"],
+              ["img.yugipedia.com", "placeholder/LOB-EN-box.png", "png"],
             ] as const)
               answer(host, name, { type: "image/" + format, body: await drawn(33, format, 734, 1024) });
+            answer("ms.yugipedia.com", "/placeholder/LOB-EN-box.png", {
+              status: 301,
+              to: "https://img.yugipedia.com/placeholder/LOB-EN-box.png",
+            });
             const kinds = await fixtures(CARDS);
             await pictured("p-kinds", await submit(kinds, false, picturing), { hashes: true });
             // A source that was kept as it came is known by the file's own hash, also while the Item's row is behind.
             const called = (label: string) => [...ids, ...kinds].find((id) => labels.get(id) === label)!;
             const received = [called("ygojson-yugioh-sealed-product-reference-data"), called("lorcana drawn")];
             const files = [
-              "https://ms.yugipedia.com//placeholder/LOB-EN-box.png",
+              "https://img.yugipedia.com/placeholder/LOB-EN-box.png",
               "https://images.scrydex.com/drawn.png",
             ].map((address) => answers.get(address)!.body!);
             const setsOf = async (id: string) => {
@@ -1551,6 +1558,23 @@ it.skipIf(!config)(
             );
             await both("z-behind-after", await submit([hashed, changed]));
           },
+
+          async "z: pictures of pokemon-tcg-data, whose host may be gone"() {
+            const ids: string[] = [];
+            for (const [at, [name, given]] of Object.entries<Answer>({
+              drawn: { ...png, body: await drawn(95) },
+              untyped: { body: await drawn(97) },
+              absent: { status: 404 },
+              unavailable: { status: 503 },
+              dropped: { dropped: true },
+              page: { ...png, body: Buffer.from("<p>") },
+              webp: { ...webp, body: await drawn(99, "webp") },
+            }).entries())
+              ids.push(await pokemon("obs_elsewhere_" + name, "57" + at, filed(name, "57" + at, given)));
+            await pictured("z-elsewhere", await submit(ids, false, picturing));
+            answers.set("https://images.pokemontcg.io/synthetic/dropped.png", { ...png, body: await drawn(101) });
+            await pictured("z-elsewhere-again", await reapply(ids, NOW, picturing));
+          },
         };
         for (const [name, run] of Object.entries(cases)) {
           await run();
@@ -1679,21 +1703,21 @@ const RECEIPTS: readonly string[] = [
   "o-interrupted-says=obs_named_dying: promoted",
   "o-reapplied=ran 1 1 1 0 | processed 1",
   "o-reapplied-says=obs_named_dying: reapplied",
-  "p-pictures=ran 17 17 17 0 | processed 17",
-  "p-pictures-says=lorcana absent: failed asset-processing-failed Lorcana image asset request failed with 410 for https://images.scrydex.com/absent.png.; lorcana around: failed asset-processing-failed A picture address redirected too many times.; lorcana away: promoted; lorcana drawn: promoted; lorcana moved: promoted; lorcana text: failed asset-processing-failed Lorcana image asset response must be an image for https://images.scrydex.com/text.png.; magic absent: failed asset-processing-failed not-found; magic broken: failed asset-processing-failed Input buffer contains unsupported image format; magic drawn: promoted; magic large: failed asset-processing-failed response-too-large; magic moved: failed asset-processing-failed transport-failed; obs_pictured_absent: failed asset-processing-failed TCGdex asset request failed with 404 for https://assets.tcgdex.net/en/absent/high.webp.; obs_pictured_away: promoted; obs_pictured_broken: failed asset-processing-failed Input buffer contains unsupported image format; obs_pictured_drawn: promoted; obs_pictured_elsewhere: promoted; obs_pictured_png: failed asset-processing-failed TCGdex high quality asset must be image/webp for https://assets.tcgdex.net/en/png/high.webp.",
-  "p-pictures-kept=20 asked, 28 kept",
-  "p-again=ran 17 17 17 0 | processed 17",
-  "p-again-says=lorcana absent: failed asset-processing-failed Lorcana image asset request failed with 410 for https://images.scrydex.com/absent.png.; lorcana around: failed asset-processing-failed A picture address redirected too many times.; lorcana away: promoted; lorcana drawn: promoted; lorcana moved: promoted; lorcana text: failed asset-processing-failed Lorcana image asset response must be an image for https://images.scrydex.com/text.png.; magic absent: failed asset-processing-failed not-found; magic broken: failed asset-processing-failed Input buffer contains unsupported image format; magic drawn: promoted; magic large: failed asset-processing-failed response-too-large; magic moved: failed asset-processing-failed transport-failed; obs_pictured_absent: failed asset-processing-failed TCGdex asset request failed with 404 for https://assets.tcgdex.net/en/absent/high.webp.; obs_pictured_away: promoted; obs_pictured_broken: failed asset-processing-failed Input buffer contains unsupported image format; obs_pictured_drawn: promoted; obs_pictured_elsewhere: promoted; obs_pictured_png: failed asset-processing-failed TCGdex high quality asset must be image/webp for https://assets.tcgdex.net/en/png/high.webp.",
-  "p-again-kept=19 asked, 0 kept",
+  "p-pictures=ran 19 19 19 0 | processed 19",
+  "p-pictures-says=lorcana absent: failed asset-processing-failed Lorcana image asset request failed with 410 for https://images.scrydex.com/absent.png.; lorcana around: failed asset-processing-failed A picture address redirected too many times.; lorcana away: promoted; lorcana drawn: promoted; lorcana moved: promoted; lorcana text: failed asset-processing-failed Lorcana image asset response must be an image for https://images.scrydex.com/text.png.; magic absent: failed asset-processing-failed not-found; magic around: failed asset-processing-failed redirect-refused; magic away: failed asset-processing-failed redirect-refused; magic broken: failed asset-processing-failed Input buffer contains unsupported image format; magic drawn: promoted; magic large: failed asset-processing-failed response-too-large; magic moved: promoted; obs_pictured_absent: failed asset-processing-failed TCGdex asset request failed with 404 for https://assets.tcgdex.net/en/absent/high.webp.; obs_pictured_away: promoted; obs_pictured_broken: failed asset-processing-failed Input buffer contains unsupported image format; obs_pictured_drawn: promoted; obs_pictured_elsewhere: promoted; obs_pictured_png: failed asset-processing-failed TCGdex high quality asset must be image/webp for https://assets.tcgdex.net/en/png/high.webp.",
+  "p-pictures-kept=26 asked, 35 kept",
+  "p-again=ran 19 19 19 0 | processed 19",
+  "p-again-says=lorcana absent: failed asset-processing-failed Lorcana image asset request failed with 410 for https://images.scrydex.com/absent.png.; lorcana around: failed asset-processing-failed A picture address redirected too many times.; lorcana away: promoted; lorcana drawn: promoted; lorcana moved: promoted; lorcana text: failed asset-processing-failed Lorcana image asset response must be an image for https://images.scrydex.com/text.png.; magic absent: failed asset-processing-failed not-found; magic around: failed asset-processing-failed redirect-refused; magic away: failed asset-processing-failed redirect-refused; magic broken: failed asset-processing-failed Input buffer contains unsupported image format; magic drawn: promoted; magic large: failed asset-processing-failed response-too-large; magic moved: promoted; obs_pictured_absent: failed asset-processing-failed TCGdex asset request failed with 404 for https://assets.tcgdex.net/en/absent/high.webp.; obs_pictured_away: promoted; obs_pictured_broken: failed asset-processing-failed Input buffer contains unsupported image format; obs_pictured_drawn: promoted; obs_pictured_elsewhere: promoted; obs_pictured_png: failed asset-processing-failed TCGdex high quality asset must be image/webp for https://assets.tcgdex.net/en/png/high.webp.",
+  "p-again-kept=23 asked, 0 kept",
   "p-repainted=ran 1 1 1 0 | processed 1",
   "p-repainted-says=magic drawn: promoted",
   "p-repainted-kept=0 asked, 0 kept",
   "p-kinds=ran 9 9 9 0 | processed 9",
   "p-kinds-says=lorcanajson-card-reference: promoted; scrydex-lorcana-card-print: promoted; scrydex-one-piece-card-print: promoted; scrydex-one-piece-sealed-product: promoted; scryfall-card-print: failed asset-processing-failed not-found; tcgplayer-lorcana-sealed-product: promoted; tcgplayer-mtg-sealed-product: promoted; tcgplayer-pokemon-sealed-product: promoted; ygojson-yugioh-sealed-product-reference-data: promoted",
-  "p-kinds-kept=4 asked, 21 kept",
+  "p-kinds-kept=5 asked, 21 kept",
   "p-received=ran 2 2 2 0 | processed 2",
   "p-received-says=lorcana drawn: reapplied; ygojson-yugioh-sealed-product-reference-data: reapplied",
-  "p-received-kept=2 asked, 0 kept",
+  "p-received-kept=3 asked, 0 kept",
   "p-planned=ran 1 1 1 0 | processed 1",
   "p-planned-says=obs_planned_picture: promoted",
   "p-planned-kept=1 asked, 0 kept",
@@ -1811,7 +1835,7 @@ const RECEIPTS: readonly string[] = [
   "u-unstored-says=obs_re_picture_away: failed Catalog asset storage is required to promote source observation image assets.; obs_re_picture_kept: failed Catalog asset storage is required to promote source observation image assets.; obs_re_picture_lost: failed Catalog asset storage is required to promote source observation image assets.; obs_re_picture_redrawn: failed Catalog asset storage is required to promote source observation image assets.",
   "u-items=ran 9 9 8 0 | processed 9",
   "u-items-says=lorcanajson-card-reference: reapplied; scrydex-lorcana-card-print: failed promotion-target-retained-history-conflict; scrydex-one-piece-card-print: reapplied; scrydex-one-piece-sealed-product: reapplied; scryfall-card-print: skipped Source observation is observed.; tcgplayer-lorcana-sealed-product: reapplied; tcgplayer-mtg-sealed-product: reapplied; tcgplayer-pokemon-sealed-product: reapplied; ygojson-yugioh-sealed-product-reference-data: reapplied",
-  "u-items-kept=2 asked, 0 kept",
+  "u-items-kept=3 asked, 0 kept",
   "u-withdrawn=ran 1 1 1 0 | processed 1",
   "u-withdrawn-says=obs_re_picture_late: failed promotion-target-profile-selection-changed",
   "u-withdrawn-kept=1 asked, 0 kept",
@@ -1883,4 +1907,10 @@ const RECEIPTS: readonly string[] = [
   "z-behind-reapplied-says=obs_behind_promoted: skipped Source observation is changed.",
   "z-behind-after=ran 2 2 2 0 | processed 2",
   "z-behind-after-says=obs_behind_changed: promoted; obs_behind_hash: promoted",
+  "z-elsewhere=ran 7 7 7 0 | processed 7",
+  "z-elsewhere-says=obs_elsewhere_absent: promoted; obs_elsewhere_drawn: promoted; obs_elsewhere_dropped: promoted; obs_elsewhere_page: promoted; obs_elsewhere_unavailable: promoted; obs_elsewhere_untyped: promoted; obs_elsewhere_webp: promoted",
+  "z-elsewhere-kept=7 asked, 14 kept",
+  "z-elsewhere-again=ran 7 7 7 0 | processed 7",
+  "z-elsewhere-again-says=obs_elsewhere_absent: reapplied; obs_elsewhere_drawn: reapplied; obs_elsewhere_dropped: reapplied; obs_elsewhere_page: reapplied; obs_elsewhere_unavailable: reapplied; obs_elsewhere_untyped: reapplied; obs_elsewhere_webp: reapplied",
+  "z-elsewhere-again-kept=7 asked, 7 kept",
 ];

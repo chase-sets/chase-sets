@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { defaultPostagePolicy, type PostagePolicy } from "@chase-sets/product-measures";
+import { storeThatLosesAnswers } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import type { FulfillmentApiEnv } from "../../../api";
 import { createChannelShippingPreferencesMcpHandlers } from "../api/mcp";
 import { createChannelShippingPreferences, type ChannelShippingPreferencesView } from "../api/shipping-preferences";
@@ -252,5 +253,25 @@ describe("channel shipping preferences", () => {
     // A field it does know is still checked: a value it cannot use is never guessed.
     await append({ ...mine, maxLetterCards: "many" });
     await expect(services.saved("acc_seller")).rejects.toThrow("cannot be read");
+  });
+
+  it("does not say that the preferences changed when this save may be stored", async () => {
+    const store = storeThatLosesAnswers(createInMemoryEventStore().eventStore);
+    const services = createChannelShippingPreferences({
+      store: store.eventStore,
+      policy: async () => defaultPostagePolicy,
+    });
+    const save = () =>
+      services.save(
+        {
+          tenantId: "tnt_1" as never,
+          audit: { performedByUserId: "usr_1" as never, forAccountId: "acc_seller" as never },
+        },
+        { version: 0, preferences: mine },
+      );
+    store.loseNextAnswer("under way");
+    await expect(save()).rejects.toThrow("Retryable Postgres conflict.");
+    await store.arrive();
+    expect(await save()).toMatchObject({ saved: true, version: 1, preferences: mine });
   });
 });

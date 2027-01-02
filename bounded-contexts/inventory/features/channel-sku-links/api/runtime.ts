@@ -47,6 +47,7 @@ import {
   readTcgplayerProductIdsForSkus,
   refuseChannelSkuCandidate,
   reopenHeldOutChannelSkuPrintings,
+  reopenSettledChannelSkuPrintingQuestions,
   setChannelSkuFormAssertion,
   setChannelSkuLinkIgnored,
   writeChannelSkuResolution,
@@ -254,6 +255,7 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       productReferenceCatalogItemId: product?.catalog_item_id ?? null,
       cardVariant: item.card_variant ?? null,
       cardNumber: item.card_number ?? null,
+      blueprintId: item.blueprint_id,
     };
   }
 
@@ -301,7 +303,12 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         ...fence,
         assertionRevision: statement.revision,
         catalogEvidence: target
-          ? { catalogItemId: target.catalogItemId, cardVariant: target.cardVariant, cardNumber: target.cardNumber }
+          ? {
+              catalogItemId: target.catalogItemId,
+              languageCode: target.languageCode,
+              cardVariant: target.cardVariant,
+              cardNumber: target.cardNumber,
+            }
           : null,
         now: now(),
       });
@@ -410,13 +417,15 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
     /**
      * Records the SKUs a channel export listed. New SKUs and SKUs whose row evidence changed are
      * opened for matching; unchanged ones keep their link, so each is enriched once. SKUs held out
-     * for their printing are matched again once Catalog can place that printing.
+     * for their printing are matched again once Catalog can place that printing, and SKUs asked about
+     * it once their card settles the question. SKUs in stock are read before sold-out ones; stock is
+     * not evidence, so a sale never opens a SKU again.
      */
     async noteListedSkus(
       input: Readonly<{
         accountId: string;
         connectionId: string;
-        listings: readonly Readonly<{ skuId: string; listing: ChannelSkuListing }>[];
+        listings: readonly Readonly<{ skuId: string; listing: ChannelSkuListing; inStock?: boolean }>[];
         /** The channel's admission order of the export; rows from an export older than one already noted open nothing. */
         exportSequence?: string;
       }>,
@@ -425,7 +434,10 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       if (input.listings.length > MAX_LISTED) invalid("Too many channel SKUs in one listing.");
       if (input.exportSequence !== undefined && !EXPORT_SEQUENCE.test(input.exportSequence))
         invalid("Channel export sequence is invalid.");
-      const bySku = new Map<string, { skuId: string; evidenceDigest: string; listing: ChannelSkuListing }>();
+      const bySku = new Map<
+        string,
+        { skuId: string; evidenceDigest: string; listing: ChannelSkuListing; inStock: boolean }
+      >();
       for (const entry of input.listings) {
         if (!SKU_ID.test(entry.skuId)) invalid("Channel SKU id is invalid.");
         const listing = Object.fromEntries(
@@ -435,7 +447,8 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         const previous = bySku.get(entry.skuId);
         // One export lists a SKU once; two different rows for it are not evidence of either.
         if (previous && previous.evidenceDigest !== evidenceDigest) invalid("A channel SKU is listed twice.");
-        bySku.set(entry.skuId, { skuId: entry.skuId, evidenceDigest, listing });
+        const inStock = entry.inStock === true || previous?.inStock === true;
+        bySku.set(entry.skuId, { skuId: entry.skuId, evidenceDigest, listing, inStock });
       }
       const skus = [...bySku.values()];
       const at = now();
@@ -453,6 +466,7 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         opened += chunk;
       }
       await reopenHeldOutChannelSkuPrintings(deps.db, { accountId: input.accountId, now: at });
+      await reopenSettledChannelSkuPrintingQuestions(deps.db, { accountId: input.accountId, now: at });
       return { opened };
     },
 

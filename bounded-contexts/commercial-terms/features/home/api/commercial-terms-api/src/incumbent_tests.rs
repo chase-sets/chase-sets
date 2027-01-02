@@ -85,7 +85,7 @@ fn the_typescript_is_the_one_this_follows() {
             SEED,
             "async function reconcileCriticalCommercialTermsPolicies(",
             "\n}\n",
-            0x9f7c_d42a_625e_f847,
+            0x471e_6be2_2223_20c3,
         ),
         (
             PUBLISHED,
@@ -212,8 +212,8 @@ fn the_typescript_is_the_one_this_follows() {
             FUNCTION,
             0x5b94_3743_ac12_6cdc,
         ),
-        (SCHEDULE_ROUTES, MAKE, ROUTE, 0x57e7_ed53_6c58_7fca),
-        (SCHEDULE_ROUTES, CHANGE, ROUTE, 0xbd99_70f4_8f53_b055),
+        (SCHEDULE_ROUTES, MAKE, ROUTE, 0x7483_c5b5_e4dc_54fb),
+        (SCHEDULE_ROUTES, CHANGE, ROUTE, 0x57c2_df7d_9945_b59c),
         (
             SCHEDULE_CHANGES,
             "    async createSchedule(",
@@ -232,8 +232,8 @@ fn the_typescript_is_the_one_this_follows() {
             FUNCTION,
             0x0b48_62e3_cd7a_754d,
         ),
-        (AGREEMENT_ROUTES, MAKE, ROUTE, 0xe6ae_96bf_6f9c_8e15),
-        (AGREEMENT_ROUTES, CHANGE, ROUTE, 0xc5c9_69d6_75cc_7cf6),
+        (AGREEMENT_ROUTES, MAKE, ROUTE, 0xa879_5673_fb99_78dc),
+        (AGREEMENT_ROUTES, CHANGE, ROUTE, 0x2068_c589_74fa_ff47),
         (
             AGREEMENT_CHANGES,
             "function statedShippingAllowance(",
@@ -260,8 +260,8 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (CHECKOUT_ROUTES, VALUE, FUNCTION, 0xf2b1_1cd7_fcd4_c2c5),
         (CHECKOUT_ROUTES, COMMAND, FUNCTION, 0xe607_4390_3598_2e71),
-        (CHECKOUT_ROUTES, MAKE, ROUTE, 0xc363_5e24_2b6c_77c0),
-        (CHECKOUT_ROUTES, CHANGE, ROUTE, 0x5ec6_9686_3a30_31eb),
+        (CHECKOUT_ROUTES, MAKE, ROUTE, 0xe506_2323_5dfc_76d9),
+        (CHECKOUT_ROUTES, CHANGE, ROUTE, 0x6187_c627_93c7_acb2),
         (AUTHENTICITY_ROUTES, VALUE, FUNCTION, 0x313a_3a10_0128_54a1),
         (
             AUTHENTICITY_ROUTES,
@@ -269,8 +269,8 @@ fn the_typescript_is_the_one_this_follows() {
             FUNCTION,
             0xe607_4390_3598_2e71,
         ),
-        (AUTHENTICITY_ROUTES, MAKE, ROUTE, 0x5242_df93_cb76_29dc),
-        (AUTHENTICITY_ROUTES, CHANGE, ROUTE, 0x893f_9c54_1a3b_7a6b),
+        (AUTHENTICITY_ROUTES, MAKE, ROUTE, 0x9791_cf02_01d9_44d5),
+        (AUTHENTICITY_ROUTES, CHANGE, ROUTE, 0xd1ba_0786_b215_3132),
         (RESOLUTION_ROUTES, ACCESS, FUNCTION, 0xcc00_9b4d_4a47_5862),
         (
             RESOLUTION_ROUTES,
@@ -330,7 +330,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  function isConcurrencyConflict(",
             "    resolvePolicy: resolver",
-            0xc514_439b_e0a1_9bf9,
+            0xc1b4_bb9b_f7c9_6ca2,
         ),
         (
             WINDOWS,

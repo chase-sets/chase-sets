@@ -1557,9 +1557,9 @@ jobs:
       - name: Look for native hosts main compiled
         id: native_hosts
         # As in a release (platform-production.yml): a host whose inputs this pull request does not change comes from
-        # main, and the script waits up to 10 minutes while main still compiles it. Any other host compiles in the build.
+        # main, and the script waits up to 15 minutes while it still compiles. Any other host compiles in the build.
         continue-on-error: true
-        timeout-minutes: 13
+        timeout-minutes: 18
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ github.sha }}
@@ -1681,6 +1681,18 @@ jobs:
           node ./scripts/preview-native-discovery-host.mjs \
             --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
             --release "$CHASE_SETS_HELM_RELEASE"
+
+      # The check that a release runs in staging and production, with the same script and the same kind of login.
+      - name: Check the groups only the native host runs
+        timeout-minutes: 8
+        env:
+          PREVIEW_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          node ./scripts/native-only-groups-check.mjs \
+            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            --release "$CHASE_SETS_HELM_RELEASE" \
+            --image-digest "$PREVIEW_IMAGE_DIGEST"
 
       - name: Capture preview Kubernetes deploy diagnostics
         if: failure()

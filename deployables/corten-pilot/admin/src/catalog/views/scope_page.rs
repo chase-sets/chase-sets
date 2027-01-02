@@ -24,7 +24,7 @@ use super::{
 };
 use crate::{
     catalog::{
-        api::{AliasCandidate, AliasReview, Coverage, CoverageRow, PromotionRun, PromotionStatus, ReviewJob},
+        api::{AliasCandidate, AliasReview, Coverage, CoverageMapping, CoverageRow, PromotionRun, PromotionStatus, ReviewJob},
         attention::ACCEPT_ELIGIBLE,
         daily::{self, Daily, HOME, ImportJob, WorksetUnit, at, with_query},
         integrations::{HealthJob, HealthUnit, evidence_ref},
@@ -46,13 +46,13 @@ use crate::{
 #[derive(Id, Clone, Copy)]
 pub struct ScopeProposeDialogId;
 
-/// The page: `cursor` is the completed jobs' page shown, `notice` the toast of the write before,
+/// The page: `at` is its address's query, `notice` the toast of the write before,
 /// `back` a refused write's message or Propose mapping's form, and `manage` whether the viewer
 /// may write (`catalog.manage`). The words are the request's (`req`).
 pub fn scope_page<'a>(
     req: &'a Req,
     screen: &'a ScopeScreen,
-    cursor: Option<&'a str>,
+    at: &'a ScopeAt,
     notice: Option<String>,
     back: ScopeBack,
     manage: bool,
@@ -79,6 +79,7 @@ pub fn scope_page<'a>(
                     id={id}
                     coverage={screen.coverage.as_ref()}
                     propose={propose.as_ref()}
+                    kept_ids={at.kept_ids()}
                     manage={manage}
                     via={Via::Scope}
                 />
@@ -91,7 +92,7 @@ pub fn scope_page<'a>(
                     manage={manage}
                 />
                 <WorkspacePart t={t} p={p} req={req} screen={screen} href={&workspace} />
-                <JobsPart t={t} p={p} id={id} jobs={screen.jobs.as_ref()} cursor={cursor} manage={manage} />
+                <JobsPart t={t} p={p} id={id} jobs={screen.jobs.as_ref()} cursor={at.jobs.as_deref()} manage={manage} />
                 if let Some(editions) = &screen.editions {
                     <EditionsPart t={t} action={&aliases} editions={editions} manage={manage} />
                 }
@@ -338,7 +339,14 @@ fn JourneyPart<'a>(t: Cat, p: Pilot, screen: &'a ScopeScreen) -> impl Render {
     let run = screen.promotion.as_ref();
     let open = run.filter(|run| run.is_open());
     let ended = run.filter(|run| !run.is_open() && !journey.complete);
+    // Nothing may be promoted while the scope is imported, so nothing here says to. A banner that asks for something else
+    // stays.
+    let importing = journey.importing && open.is_none();
+    let import_leads = importing && matches!(journey.condition, Condition::Empty | Condition::ProjectionLag | Condition::Ready);
     let (status, tone, banner, title, description) = match journey.condition {
+        _ if import_leads => {
+            (t.scope_detail_journey_status_importing(), Tone::Info, Callout::INFO, t.wb_merge_bulk_promotion_importing(), "")
+        }
         Condition::Empty => (
             t.scope_detail_journey_status_empty(),
             Tone::Neutral,
@@ -424,19 +432,22 @@ fn JourneyPart<'a>(t: Cat, p: Pilot, screen: &'a ScopeScreen) -> impl Render {
     if let Some(run) = open {
         waiting.extend(promotion_progress(t, run));
     }
-    if journey.complete && open.is_none() {
+    if importing && !import_leads {
+        waiting.push(t.wb_merge_bulk_promotion_importing().to_owned());
+    }
+    if journey.complete && open.is_none() && !importing {
         waiting.push(t.scope_detail_journey_banner_complete_description(cards.promoted).to_string());
     }
     if cards.blocked > 0 {
         waiting.push(t.scope_detail_journey_banner_blocked_candidates(cards.blocked).to_string());
     }
-    if cards.stale > 0 {
+    if cards.stale > 0 && !importing {
         waiting.push(t.scope_detail_journey_banner_stale_candidates(cards.stale).to_string());
     }
     if cards.ready > 0 && open.is_none() {
         waiting.push(t.scope_detail_journey_banner_ready_candidates(cards.ready).to_string());
     }
-    if journey.newer > 0 {
+    if journey.newer > 0 && !importing {
         waiting.push(t.scope_detail_journey_promotion_again_cards(journey.newer).to_string());
     }
     waiting.extend(ended.into_iter().flat_map(|run| promotion_end(t, run)));
@@ -664,9 +675,53 @@ fn coverage_tone(state: &str) -> Tone {
     }
 }
 
+/// A row of the coverage matrix.
+struct CoverageLine<'a> {
+    provider: &'a str,
+    /// The provider unit the row decides about; none for what a provider with several has in all.
+    unit: Option<&'a str>,
+    state: &'a str,
+    mapping: Option<&'a CoverageMapping>,
+    /// The observations synced and settled, which are counted for the provider and not for each unit.
+    counts: Option<(u64, u64)>,
+}
+
+/// A provider's rows: one that names its unit, or with several units what the provider has in all and
+/// then each unit with the decision on its own mapping.
+fn coverage_lines(row: &CoverageRow) -> Vec<CoverageLine<'_>> {
+    let counts = Some((row.synced_observations, row.promoted_observations));
+    let provider = row.provider_key.as_str();
+    if row.mappings.len() + row.units_without_mapping.len() < 2 {
+        let (unit, mapping) = (row.unit_key.as_deref(), row.mapping.as_ref());
+        return vec![CoverageLine { provider, unit, state: &row.state, mapping, counts }];
+    }
+    let units = row.mappings.iter().map(|mapping| CoverageLine {
+        provider,
+        unit: mapping.unit_key.as_deref(),
+        state: match mapping.review_status.as_deref() {
+            Some("accepted" | "auto-accepted") => "mapped",
+            Some("proposed") => "available",
+            Some(decided @ ("rejected" | "revoked")) => decided,
+            _ => "not-offered",
+        },
+        mapping: Some(mapping),
+        counts: None,
+    });
+    let missing = row.units_without_mapping.iter().map(|unit| CoverageLine {
+        provider,
+        unit: Some(unit),
+        state: "not-offered",
+        mapping: None,
+        counts: None,
+    });
+    let all = CoverageLine { provider, unit: None, state: &row.state, mapping: None, counts };
+    std::iter::once(all).chain(units).chain(missing).collect()
+}
+
 /// The coverage matrix (`CatalogScopeCoverageMatrixPanel`): its counts, its commands, and each
 /// provider's row. A coverage that could not be read is its banner, never an empty table. `via`
-/// is the page it is on, which its writes answer with.
+/// is the page it is on, which its writes answer with, and `kept_ids` how many items kept a product
+/// id when a mapping was just replaced.
 #[component(css = ScopePage)]
 pub fn CoveragePart<'a>(
     t: Cat,
@@ -674,15 +729,18 @@ pub fn CoveragePart<'a>(
     id: &'a str,
     coverage: Option<&'a Coverage>,
     propose: Option<&'a (ProposeInput, String)>,
+    kept_ids: Option<u32>,
     manage: bool,
     via: Via,
 ) -> impl Render {
+    let kept = kept_ids.map(|count| p.scope_mapping_replaced_ids(count).to_string());
     let via = url::ViaQuery { via: (via == Via::Coverage).then_some(via) };
     let rows: &[CoverageRow] = coverage.map_or(&[], |c| c.providers.as_slice());
     let count = |state: &str| rows.iter().filter(|r| r.state == state).count();
     let (mapped, synced, settled) = (count("mapped"), count("synced"), count("settled"));
+    let lines: Vec<CoverageLine> = rows.iter().flat_map(coverage_lines).collect();
     let available: Vec<&str> =
-        rows.iter().filter(|r| r.state == "available").filter_map(|r| Some(r.mapping.as_ref()?.mapping_id.as_str())).collect();
+        lines.iter().filter(|l| l.state == "available").filter_map(|l| Some(l.mapping?.mapping_id.as_str())).collect();
     let draft = coverage.is_some_and(|c| c.lifecycle_status == "draft");
     let action = url::ScopeCoverage { id, via }.href();
     let propose_action = url::ScopePropose { id, via }.href();
@@ -709,6 +767,13 @@ pub fn CoveragePart<'a>(
                     <TonePill text={&settled_text} tone={if settled > 0 { Tone::Success } else { Tone::Neutral }} />
                 </span>
             </div>
+            if let Some(kept) = &kept {
+                <div class={Callout::WARNING} role="status" data-mapping-replaced="ids-kept">
+                    <p class={BannerTitle}>{p.scope_mapping_replaced()}</p>
+                    <p>{kept}</p>
+                    <p>{p.scope_mapping_replaced_next()}</p>
+                </div>
+            }
             if manage && coverage.is_some() {
                 <div class={Actions}>
                     if draft {
@@ -748,10 +813,10 @@ pub fn CoveragePart<'a>(
                         <Empty title={t.coverage_no_coverage_yet()} description="" />
                     } else {
                         <SheetRows sheet={TableSheet::PLAIN} label={t.coverage_coverage_matrix()} head={&head}>
-                            for row in rows {
+                            for line in &lines {
                                 <CoverageRowView
                                     t={t}
-                                    row={row}
+                                    row={line}
                                     action={&action}
                                     propose_action={&propose_action}
                                     manage={manage}
@@ -768,23 +833,30 @@ pub fn CoveragePart<'a>(
     }
 }
 
-/// A provider's row: its state, confidence and counts, and what can be done with its mapping.
+/// A row: its provider and unit, its state, confidence and counts, and what can be done with its mapping.
 #[component(css = ScopePage)]
-fn CoverageRowView<'a>(t: Cat, row: &'a CoverageRow, action: &'a str, propose_action: &'a str, manage: bool) -> impl Render {
+fn CoverageRowView<'a>(t: Cat, row: &'a CoverageLine<'a>, action: &'a str, propose_action: &'a str, manage: bool) -> impl Render {
     let f = MappingInput::FIELDS;
-    let mapping = row.mapping.as_ref();
-    let reviewable = matches!(row.state.as_str(), "mapped" | "synced" | "settled");
+    let mapping = row.mapping;
+    let count = |of: fn((u64, u64)) -> u64| row.counts.map_or("\u{2014}".to_owned(), |counts| of(counts).to_string());
+    let (synced, settled) = (count(|counts| counts.0), count(|counts| counts.1));
+    let reviewable = matches!(row.state, "mapped" | "synced" | "settled");
     let commands = mapping.filter(|_| manage).is_some() && (row.state == "available" || reviewable);
-    let no_equivalent = manage && row.unit_key.is_some() && !reviewable;
+    let no_equivalent = manage && row.unit.is_some() && !reviewable;
     html! {
         <tr>
             <td>
                 <CellLabel>{t.coverage_provider()}</CellLabel>
-                {&row.provider_key}
+                <span class={(KitStack { gap: Gap::App }, gap_1(), Stack)}>
+                    <span>{row.provider}</span>
+                    if let Some(unit) = row.unit {
+                        <span class={Muted}>{unit}</span>
+                    }
+                </span>
             </td>
             <td>
                 <CellLabel>{t.coverage_coverage()}</CellLabel>
-                <TonePill text={&row.state} tone={coverage_tone(&row.state)} />
+                <TonePill text={row.state} tone={coverage_tone(row.state)} />
             </td>
             <td>
                 <CellLabel>{t.coverage_confidence()}</CellLabel>
@@ -796,11 +868,11 @@ fn CoverageRowView<'a>(t: Cat, row: &'a CoverageRow, action: &'a str, propose_ac
             </td>
             <td>
                 <CellLabel>{t.coverage_synced_observations()}</CellLabel>
-                {row.synced_observations.to_string()}
+                {&synced}
             </td>
             <td>
                 <CellLabel>{t.coverage_settled_observations()}</CellLabel>
-                {row.promoted_observations.to_string()}
+                {&settled}
             </td>
             <td class={(!commands && !no_equivalent).then_some(Blank)}>
                 if let Some(m) = mapping.filter(|_| manage) {
@@ -835,8 +907,8 @@ fn CoverageRowView<'a>(t: Cat, row: &'a CoverageRow, action: &'a str, propose_ac
                     <NoEquivalentForm
                         t={t}
                         action={propose_action}
-                        provider={&row.provider_key}
-                        unit={row.unit_key.as_deref().unwrap_or_default()}
+                        provider={row.provider}
+                        unit={row.unit.unwrap_or_default()}
                     />
                 }
             </td>

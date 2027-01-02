@@ -87,12 +87,23 @@ or goes on with a purchase, whichever context it is of. Here each of those route
 reads the body, and its context needs `CHASE_SETS_CHECKOUT_CLOSED`. A test of the host reads the TypeScript's
 list and fails for a context that has such a route without the setting.
 
+A handler asks a route of another context through an `AskedRoute`, where the TypeScript calls it over HTTP. The
+route runs in this process with its own refusal, wait and body, and `Told` has its status, its body and what it
+committed. `Asker` is the caller the host has resolved, with the headers that `createForwardedAuthHeaders` sends
+on; the key of an attempt is named anew for each question. The context that asks names the databases and settings
+of the one it asks as its own, and the host makes the handlers of a context once, so its limits count both. The
+route is a task of its own, because one thread's stack is not enough for the handlers of both in a debug build. It
+ends with the request that asked. A route that fails, or that only the TypeScript API can answer, is
+`Failed` for whoever asks. After a change it is then unknown whether anything was stored, and the one who asked has
+to look it up under the key of the attempt.
+
 Also here, because handlers of several contexts need them: `Query` reads a query string as Hono
 does, and `Query::raw` is the text for a route that reads it otherwise; `coerce` holds JavaScript's
 conversions, `money` counts in whole cents, `instant` tells a time that can be recorded, `origin` says at which
 address the caller asked, and none where the host is no host's name, and `Limiter` is the
-policy-backed rate limiter. It keeps the SHA-256 of a key, so a key takes as much room however long it is, and
-it holds 10,000 at the most. For a surface that no policy changes, `Limit::configured` reads its rule from the
+policy-backed rate limiter. Where the policy cannot be read again it goes on with the one it has, whose age the host
+records as `chase_sets_platform_policy_stale_served_age_ms`. It keeps the SHA-256 of a key, so a key takes as much
+room however long it is, and it holds 10,000 at the most. For a surface that no policy changes, `Limit::configured` reads its rule from the
 context's settings and `Limiter::limited_as_made` counts under it. `Limiter::full_as_made` looks without counting,
 for a surface that counts only what went wrong. `Hosted::shared` gives handlers of several contexts the one value of a
 type that a host has, for what they have to count or keep together.
@@ -108,8 +119,10 @@ About the wait:
    uses `Waits::Through`, which also waits until the projections in `Reaction::readers` have applied
    the events the reaction appended. `Waits::On` must not name a reaction.
 4. `Waits::Through` reads the events of the write from the context that wrote them, so
-   `Context::reads` must name it. All projections of a mount are of one context, and the wait asks
-   that context's database, also for a mount that is no context itself.
+   `Context::reads` must name it.
+   A mount waits in its own context, and one that is no context waits in that of its projections.
+   A projection of another context can stand among them too. Only a read whose `Waits::On` names it
+   waits for it, in that context's database, which `Context::reads` must name.
 5. A write too large to name its events waits until the readers reach the last event the context has.
    Both hosts read that without the append fence.
 6. With `Patience::handled_events_only` a projection has to reach only the last event of the write

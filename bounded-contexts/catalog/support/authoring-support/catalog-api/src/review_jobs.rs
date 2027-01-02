@@ -11,6 +11,7 @@ use crate::{
     queue::{Lane, Queued, Units, lane},
     reviews::said,
     sent,
+    set_imports::{Chosen, refuse},
 };
 use catalog_observation_bulk_review_status::{ReadStage, normalized_scope};
 use catalog_source_observation_list::{ListInput, reviewable};
@@ -61,7 +62,7 @@ const DONE: &str = "SELECT unit_id, state, result FROM catalog_source_observatio
 /// A finished unit never opens again, so a higher count is the newer one.
 const COUNT: &str = "UPDATE catalog_source_observation_bulk_review_jobs SET progress = $2::jsonb, result = $3::jsonb, updated_at = now() WHERE job_id = $1 AND status = 'failed' AND error_message = $4 AND ((progress->>'completed')::integer < $5::integer OR coalesce(jsonb_array_length(result->'outcomes'), 0) < $5::integer)";
 /// How a stored job says that an operator stopped it: there is no status for that.
-const STOPPED: &str = "Operator cancelled candidate review job.";
+pub const STOPPED: &str = "Operator cancelled candidate review job.";
 
 fn refused(code: &str, told: &str) -> Stop {
     Stop::Told(Answer::error(StatusCode::BAD_REQUEST, code, told))
@@ -257,7 +258,8 @@ async fn review(of: &Asked<'_>, work: &Review) -> Result<Value, Stop> {
 }
 
 /// `enqueueBulkReviewJob` of a promotion, in the transaction that `db` has open: of the
-/// observations with these ids, or of `found`, which are those the scope finds.
+/// observations with these ids, or of `found`, which are those the scope finds. Refused while a set
+/// with one of them is being imported.
 pub async fn promote(
     db: &mut Session,
     (caller, trace): (&Caller, Option<&Trace>),
@@ -272,7 +274,9 @@ pub async fn promote(
         ids: ids.to_vec(),
         scope: if is_named { Map::new() } else { scope.clone() },
     };
-    let queued = work.queued(if is_named { ids } else { found }, as_draft);
+    let units = if is_named { ids } else { found };
+    refuse(db, Chosen::Observations(units)).await?;
+    let queued = work.queued(units, as_draft);
     REVIEW.add_in(db, caller, trace, &queued).await
 }
 
@@ -356,6 +360,23 @@ impl Reapplied<'_> {
     }
 }
 
+/// `enqueueIntegrationJob` of an import that no sync asked for. The worker finds out what there is.
+pub async fn import(of: &Asked<'_>, scope: &Value, snapshot: &Value) -> Result<Value, Stop> {
+    let queued = Queued {
+        kind: "import",
+        payload: json!({
+            "action": "import",
+            "scope": scope,
+            "syncRunId": null,
+            "profileSnapshot": snapshot,
+            "reapplyProfileMode": null,
+        }),
+        total: 0,
+        units: vec![],
+    };
+    IMPORTS.add(of.db, of.caller, of.trace, &queued).await
+}
+
 /// What becomes of every candidate of a scope that still needs it.
 #[derive(Debug, PartialEq)]
 struct Scoped {
@@ -396,6 +417,10 @@ impl Scoped {
 /// `enqueueCatalogMergeCandidateBulkJob`. Whether a candidate can take it is for its unit to find
 /// out. One that was promoted may still have to be applied.
 async fn scoped(of: &Asked<'_>, work: &Scoped) -> Result<Value, Stop> {
+    if work.promotes {
+        let mut db = of.db.session().await?;
+        refuse(&mut db, Chosen::Set(&work.scope)).await?;
+    }
     let open = ["ready", "has-conflicts", "stale", "deferred", "promoted"];
     let statuses = if work.promotes { &open[..] } else { &open[..4] };
     let binds = [Bind::Text(&work.scope), Bind::Texts(statuses)];

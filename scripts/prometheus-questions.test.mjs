@@ -90,6 +90,47 @@ describe("questions to Prometheus", () => {
     expect(quiet.marked).toEqual([]);
   });
 
+  it("tells how much of the API the native host answers, and what it leaves", async () => {
+    const of = (answer, environment) => asked(answer, environment, "api-relays");
+    const left = (reason, route, count) => [{ reason, method: "GET", route, service_name: "hidden" }, count];
+    const { lines, seen, marked } = await of(
+      (place) =>
+        [
+          [from(nativeApi, 36)],
+          [
+            [{ reason: "not-enabled" }, 500],
+            [{ reason: "excepted" }, 3],
+          ],
+          [
+            left("excepted", "/api/orders/:id/lines", 3),
+            left("not-enabled", "/.well-known/ucp", 480),
+            left("no-rule", "none", 12),
+            left("no-rule", "/api/identity/*", 10),
+            left("no-rule", "/api/*/usr_1", 9),
+            left("no-rule", "/api/orders/::error::", 8),
+          ],
+        ][place],
+      "production",
+    );
+    const metric = "chase_sets_api_relayed_requests_total";
+    expect(marked).toEqual([]);
+    expect(lines).toEqual([
+      "What the API's native host leaves to the TypeScript API, pods of the last hour, in production:",
+      "Requests it answered itself since each pod started (chase_sets_http_server_requests_total): platform-api-native 36.",
+      `Requests it left, by reason (${metric}): excepted 3, not-enabled 500.`,
+      `The 50 routes it left most often (${metric}): not-enabled GET /.well-known/ucp 480, no-rule GET none 12, no-rule GET /api/identity/* 10, no-rule GET (other) 9, no-rule GET (other) 8, excepted GET /api/orders/:id/lines 3.`,
+      "platform-api-native answered 36 of 539 requests itself (6.7 percent).",
+    ]);
+    for (const { url } of seen) {
+      expect(url.searchParams.get("query")).toContain(
+        '{service_name="platform-api-native",deployment_environment="production"}[1h]',
+      );
+    }
+    expect((await of(() => [])).marked).toEqual([expect.stringMatching(/^::error::No request at all/u)]);
+    const alone = await of((place) => (place === 0 ? [from(nativeApi)] : []));
+    expect(alone.marked).toEqual([expect.stringMatching(/^::warning::platform-api-native left none/u)]);
+  });
+
   it("reads how long reactions held the append lock at either host of the worker", async () => {
     const of = (answer) => asked(answer, "staging", "worker-hosts");
     const { lines, seen } = await of((place) =>
@@ -117,6 +158,43 @@ describe("questions to Prometheus", () => {
       "utf8",
     );
     expect(alert).toContain(`${name}_bucket{holder_kind="reaction"}`);
+  });
+
+  it("reads how long events took until their group's turn had ended, and how long checkouts took to be fresh", async () => {
+    const { lines, seen, marked } = await asked(
+      (place) =>
+        place < 3
+          ? [
+              [{ wake: "told" }, 102.4],
+              [{ wake: "stored" }, 906],
+            ]
+          : [from(nativeApi, 31)],
+      "staging",
+      "event-to-turn",
+    );
+    const turns = "chase_sets_projection_event_to_turn_ms_milliseconds";
+    const waits = "chase_sets_projection_freshness_wait_duration_ms_milliseconds";
+    expect(marked).toEqual([]);
+    expect(lines).toEqual([
+      "From an event to the end of its group's turn, pods of the last hour, in staging:",
+      `Turns by how the schedule learnt of the event, since each pod started (${turns}_count): stored 906, told 102.`,
+      `Milliseconds that half of them took at most (${turns}_bucket): stored 906, told 102.`,
+      `Milliseconds that 90 percent of them took at most (${turns}_bucket): stored 906, told 102.`,
+      `Checks that found a checkout session's projection fresh, since each pod started (${waits}_count): platform-api-native 31.`,
+      `Milliseconds that 90 percent of those took at most (${waits}_bucket): platform-api-native 31.`,
+    ]);
+    const queries = seen.map(({ url }) => url.searchParams.get("query"));
+    const worker = '{service_name=~"platform-worker|platform-worker-native",deployment_environment="staging"}[1h]';
+    expect(queries[2]).toBe(`histogram_quantile(0.9, sum by (wake, le) (max_over_time(${turns}_bucket${worker}))) > 0`);
+    const board = readFileSync(
+      resolve("infrastructure/observability/stack/grafana/dashboards/projection-freshness.json"),
+      "utf8",
+    );
+    expect(board).toContain(`${waits}_bucket{route_path`);
+    for (const label of ['projection="checkout.session-projection"', 'source_context="checkout"', 'outcome="fresh"']) {
+      expect(queries[4]).toContain(label);
+      expect(board).toContain(JSON.stringify(label).slice(1, -1));
+    }
   });
 
   it("prints no label value that is not short and plain", async () => {
@@ -161,6 +239,8 @@ describe("questions to Prometheus", () => {
   it("asks for the name the native host reports by", () => {
     const main = readFileSync(resolve("deployables/platform-api/native/src/main.rs"), "utf8");
     expect(main).toContain(`chase_sets_observability::init("${nativeApi}"`);
+    const observe = readFileSync(resolve("deployables/platform-api/native/src/observe.rs"), "utf8");
+    for (const { metric } of lists["api-relays"].questions) expect(observe).toContain(`.u64_counter("${metric}")`);
     const worker = readFileSync(resolve("deployables/platform-worker/native/src/projections/telemetry.rs"), "utf8");
     expect(worker).toContain(`const SERVICE: &str = "${nativeWorker}";`);
   });

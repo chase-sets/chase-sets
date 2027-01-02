@@ -20,6 +20,7 @@ export interface BalanceCreditResolver {
   resolveBalanceCredit(
     input: Readonly<{
       buyerAccountId: AccountId;
+      buyerUserId: string | null | undefined;
       currencyCode: CurrencyCode;
       requestedAmount: string;
       orderTotalAmount: string;

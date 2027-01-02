@@ -46,6 +46,7 @@ export type SettlementBalanceCreditResolver = Readonly<{
   resolveBalanceCredit(
     input: Readonly<{
       buyerAccountId: AccountId;
+      buyerUserId: string | null | undefined;
       currencyCode: CurrencyCode | string;
       requestedAmount: string;
       orderTotalAmount: string;
@@ -95,7 +96,7 @@ export type SettlementBalanceCreditResolver = Readonly<{
  */
 export type TermsAcceptanceResolver = Readonly<{
   resolveTermsAcceptanceStatus(
-    subject: Readonly<{ accountId: AccountId }>,
+    subject: Readonly<{ userId: string; accountId: AccountId }>,
   ): Promise<Readonly<{ accepted: boolean; requiredVersion: string }>>;
 }>;
 
@@ -207,9 +208,12 @@ export function createSettlementBalanceCreditResolver(
         };
       }
 
-      const termsStatus = await deps.termsAcceptanceResolver?.resolveTermsAcceptanceStatus({
-        accountId: input.buyerAccountId,
-      });
+      const termsStatus = input.buyerUserId
+        ? await deps.termsAcceptanceResolver?.resolveTermsAcceptanceStatus({
+            userId: input.buyerUserId,
+            accountId: input.buyerAccountId,
+          })
+        : undefined;
       if (!termsStatus?.accepted) {
         return {
           requestedAmount,

@@ -148,6 +148,18 @@ MCP tool calls are concurrency-limited before handler execution by the platform 
 
 The platform smoke script checks native `/mcp` anonymous discovery on every run. When admin credentials produce a session with an account id, or `SMOKE_NATIVE_MCP_ACCOUNT_ID` is supplied, it performs authenticated native discovery and the safe `inventory.list-import-sources` read across the `2025-06-18`, `2025-11-25`, and `2026-07-28` native MCP matrix with the same deployment.
 
+### Which server answers `/mcp`
+
+Two servers can answer a native `/mcp` request. The API's native host stands in front and sends on what it does not answer. It answers once `agent-tools` is in `PLATFORM_API_NATIVE_CONTEXTS`, which previews have and staging and production do not. Then:
+
+1. It answers discovery, the lists, and every call of a tool whose routes it answers itself. What `PLATFORM_API_NATIVE_EXCEPT` names is left to the TypeScript API, and with a route every tool that does the same. `<context>:writes` leaves all changes of a context.
+2. Everything else goes to the TypeScript API as it came: the other tools, requests of web pages, and bodies over 64 KiB. [What agents find](../../deployables/platform-api/native/README.md#what-agents-find) lists both.
+3. Both keep one audit log, one count of calls that run at once and one record of idempotency keys, so a call that is repeated after the switch is not made twice. How often a grant used a write tool is counted in each process.
+
+To see who answered a call, look for its `mcp.audit.record` line: it is in the log of the container `platform-api-native` or of `platform-api`. A call that fails is an HTTP 200 with an error inside, so the alert on HTTP errors stays silent. Compare `chase_sets_mcp_audit_records_total` by `outcome` before and after a release that changes who answers.
+
+To hand `/mcp` back, take `agent-tools` out of the contexts in `scripts/render-platform-helm-values.mjs`, render the values and release them. To hand back one tool, name its route in the exceptions there; the route itself and every other tool that needs it then go back with it. There is no data to convert.
+
 Account-scoped checkout and order calls require the OAuth access token issued by `/ucp/oauth/token`. If ChatGPT calls `complete_checkout` or `cancel_checkout` with OAuth but without UCP HTTP Message Signature headers, the runtime must return a trusted checkout handoff and must not create orders, payments, or spend authorizations.
 
 ## Signed Checkout Writes
@@ -244,6 +256,19 @@ For suspected replay or agent abuse:
 - A key answers `idempotency_key_in_progress` for two minutes after it was reserved. After that `idempotency_outcome_unknown` means no answer was recorded, because the process ended, the call failed on our side or the answer could not be stored. `idempotency_key_too_old` means the call finished more than seven days ago. Neither runs the call again. Look up the checkout, order or other record the call was about, and use a new key only when it shows no effect. Do not delete the row to free the key.
 - Compare `Content-Digest` values for duplicate or tampered requests.
 - Confirm no duplicate Ordering or Payments facts were emitted.
+
+## Agent Tool Failure Alert
+
+The alert "Agent tool calls fail on our side" looks at `/mcp`, not at `/ucp`. It names a tool and an environment, and stays for ten minutes after the last such call. A failed call is an HTTP 200 with an error inside, so the alert on HTTP errors does not see it. A call that is refused, or that fails at a provider, does not raise it. `tool` is `none` where a resource was read.
+
+1. Find the `mcp.audit.record` lines of that tool with `outcome` `failed` or `denied`. They are in the log of the container that answered, `platform-api` or `platform-api-native`. Their `reason` says what failed:
+   - `internal-error`: the call itself. The cause is in the log line just before it.
+   - `operator-authority-authority-unavailable`: who operates the platform could not be read from Identity, so operators are refused.
+   - `MCP tool call limiter is unavailable.`: the control database could not count the call, so it did not run.
+2. Several tools at once point at a database or at the last release, one tool at its own context.
+3. A change that failed this way may have been made. Look at the record it changes before anybody repeats it under a new key.
+4. After the observability stack was away for a few minutes the alert can name failures from before that. Look at the time of the audit lines first.
+5. No alert is no proof that every call works. An error the API does not recognise as its own keeps its own text as the `reason`, and only the audit lines show it.
 
 ## Production Readiness Gates
 

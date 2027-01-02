@@ -1,7 +1,7 @@
 use super::*;
 use crate::promotion::{
     Correction, Entry,
-    pictures::Unmade,
+    pictures::{Unmade, Why},
     profile::{registry, tests::version},
     rollout::Work,
     tests::{MOVED, World, done},
@@ -485,7 +485,8 @@ pub(super) fn pokemon(base: Value) -> World {
 
 fn unmade(cause: Option<Cause>) -> Made {
     let words = "Words.".into();
-    Err(Unmade { words, cause })
+    let why = Why::Answered(403);
+    Err(Unmade { words, cause, why })
 }
 
 const BASE: &str = "https://assets.tcgdex.net/en/a/1";

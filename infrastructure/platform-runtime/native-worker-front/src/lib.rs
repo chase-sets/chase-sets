@@ -24,8 +24,7 @@ pub trait Worker {
     fn unverified(&self) -> Option<Unverified>;
 
     /// The members of `/internal/workers/status` that no database holds: `runtimeProfile`,
-    /// `workerKind`, `loop`, `loops`, `capacity`, `databasePoolPressure`, `projectionWakeControls`,
-    /// `projectionWakeRelay` and one for each kind of native work.
+    /// `workerKind`, `runtime` and one for each kind of native work.
     fn status(&self) -> Map<String, Value>;
 
     /// The metadata of its heartbeat, as of now.

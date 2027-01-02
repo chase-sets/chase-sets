@@ -6,7 +6,13 @@ import {
 } from "@chase-sets/tcgplayer-market-observations/option-vocabulary";
 import type { TcgplayerSkuFacts } from "@chase-sets/tcgplayer-market-observations/sku-facts";
 import type { InventorySelectedOptionEntry } from "../../inventory-items/integrations/catalog/versioning";
-import type { ChannelSkuFormAssertion, ChannelSkuFormEvidence, ChannelSkuRawCandidate } from "../domain/resolution";
+import {
+  channelSkuPrintingConfirmationDimensionId,
+  provesOnlyEdition,
+  type ChannelSkuFormAssertion,
+  type ChannelSkuFormEvidence,
+  type ChannelSkuRawCandidate,
+} from "../domain/resolution";
 import {
   completesChannelSkuReviewLook,
   partitionHeldChannelSkus,
@@ -205,7 +211,7 @@ export async function openChannelSkuLinks(
   input: Readonly<{
     accountId: string;
     connectionId: string;
-    skus: readonly Readonly<{ skuId: string; evidenceDigest: string; listing: ChannelSkuListing }>[];
+    skus: readonly Readonly<{ skuId: string; evidenceDigest: string; listing: ChannelSkuListing; inStock: boolean }>[];
     /**
      * The channel's admission order of the export these rows came from. An export older than one
      * already noted for the connection opens nothing (null is returned), so a late delivery can
@@ -236,11 +242,14 @@ export async function openChannelSkuLinks(
       input.accountId,
       skus.map((sku) => sku.skuId),
     );
+    // A SKU in stock is due 100 years early. That is longer than any SKU waits, and the claims take the
+    // earliest due SKU, so every SKU in stock is read before a sold-out one.
     const result = await db.query<{ sku_id: string }>(
       `INSERT INTO inventory_channel_sku_links AS link
          (account_id, provider_key, sku_id, connection_id, evidence_digest, listing, state, next_attempt_at, updated_at)
-       SELECT $1, 'tcgplayer', entry.sku_id, $2, entry.evidence_digest, entry.listing, 'matching', $4, $4
-       FROM jsonb_to_recordset($3::jsonb) AS entry(sku_id text, evidence_digest text, listing jsonb)
+       SELECT $1, 'tcgplayer', entry.sku_id, $2, entry.evidence_digest, entry.listing, 'matching',
+         $4::timestamptz - CASE WHEN entry.in_stock THEN interval '100 years' ELSE interval '0' END, $4
+       FROM jsonb_to_recordset($3::jsonb) AS entry(sku_id text, evidence_digest text, listing jsonb, in_stock boolean)
        ON CONFLICT (account_id, provider_key, sku_id) DO UPDATE SET
          connection_id = EXCLUDED.connection_id,
          evidence_digest = EXCLUDED.evidence_digest,
@@ -257,11 +266,28 @@ export async function openChannelSkuLinks(
         input.accountId,
         input.connectionId,
         JSON.stringify(
-          skus.map((sku) => ({ sku_id: sku.skuId, evidence_digest: sku.evidenceDigest, listing: sku.listing })),
+          skus.map((sku) => ({
+            sku_id: sku.skuId,
+            evidence_digest: sku.evidenceDigest,
+            listing: sku.listing,
+            in_stock: sku.inStock,
+          })),
         ),
         input.now,
       ],
     );
+    // One that waits unread from an earlier export moves ahead too, with its evidence, revision and claim
+    // as they were. One whose retry or lease has not run out, or that is answered or ignored, stays. So
+    // does one tried so often that it counts as held: moved at every export, it could keep the rest waiting.
+    const inStock = skus.filter((sku) => sku.inStock).map((sku) => sku.skuId);
+    if (inStock.length > 0)
+      await db.query(
+        `UPDATE inventory_channel_sku_links SET next_attempt_at = next_attempt_at - interval '100 years'
+         WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
+           AND state = 'matching' AND facts IS NULL AND NOT ignored AND attempts < $4
+           AND next_attempt_at <= $3 AND next_attempt_at > $3::timestamptz - interval '100 years'`,
+        [input.accountId, inStock, input.now, channelSkuTriesBeforeHeld],
+      );
     return result.rows.length;
   });
 }
@@ -710,6 +736,7 @@ export async function holdsGradedChannelSkuUnit(
 /** The Catalog Item evidence a resolution was computed from, beyond its product schema. */
 export type ChannelSkuCatalogEvidence = Readonly<{
   catalogItemId: string;
+  languageCode: string;
   cardVariant: string | null;
   cardNumber: string | null;
 }>;
@@ -733,12 +760,22 @@ export async function writeChannelSkuResolutionUnderAssertion(
     if (!sameAssertion(current, input.assertionRevision)) return "assertion-changed";
     if (input.catalogEvidence) {
       const evidence = input.catalogEvidence;
-      const item = await db.query<{ card_variant: string | null; card_number: string | null }>(
-        `SELECT card_variant, card_number FROM inventory_catalog_items WHERE catalog_item_id = $1 FOR SHARE`,
+      const item = await db.query<{
+        language_code: string;
+        card_variant: string | null;
+        card_number: string | null;
+      }>(
+        `SELECT language_code, card_variant, card_number FROM inventory_catalog_items
+         WHERE catalog_item_id = $1 FOR SHARE`,
         [evidence.catalogItemId],
       );
       const row = item.rows[0];
-      if (!row || row.card_variant !== evidence.cardVariant || row.card_number !== evidence.cardNumber) {
+      if (
+        !row ||
+        row.language_code !== evidence.languageCode ||
+        row.card_variant !== evidence.cardVariant ||
+        row.card_number !== evidence.cardNumber
+      ) {
         return "catalog-changed";
       }
     }
@@ -1052,6 +1089,62 @@ export async function reopenHeldOutChannelSkuPrintings(
        WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
          AND state = 'excluded' AND reason = 'printing-not-in-catalog' AND facts IS NOT NULL`,
       [input.accountId, skuIds, input.now],
+    );
+    return result.rowCount ?? 0;
+  });
+}
+
+/**
+ * Reopens the account's SKUs whose printing was asked about and whose card settles the question now
+ * (`provesOnlyEdition`), to match from the facts already read. Only an open question is taken back:
+ * an ignored SKU, or one the seller answered anything about, stays as it is.
+ */
+export async function reopenSettledChannelSkuPrintingQuestions(
+  pool: PgTransactionalPool,
+  input: Readonly<{ accountId: string; now: string }>,
+): Promise<number> {
+  const asked = await pool.query<{
+    sku_id: string;
+    printing: string;
+    listing_number: string;
+    blueprint_id: string | null;
+    language_code: string;
+    card_number: string | null;
+  }>(
+    `SELECT link.sku_id, link.facts->>'printing' AS printing, link.listing->>'number' AS listing_number,
+       card.blueprint_id, card.language_code, card.card_number
+     FROM inventory_channel_sku_links AS link
+     JOIN inventory_catalog_items AS card
+       ON card.catalog_item_id = link.catalog_item_id AND card.status = 'active'
+     WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.state = 'needs-you'
+       AND link.reason = 'choose-printing' AND link.dimension_id = $2 AND NOT link.ignored
+       AND link.seller_selection = '[]'::jsonb AND link.facts IS NOT NULL`,
+    [input.accountId, channelSkuPrintingConfirmationDimensionId],
+  );
+  const skuIds = sortedSkuIds(
+    asked.rows
+      .filter((row) =>
+        provesOnlyEdition(
+          { blueprintId: row.blueprint_id, languageCode: row.language_code, cardNumber: row.card_number },
+          row.listing_number,
+          row.printing,
+        ),
+      )
+      .map((row) => row.sku_id),
+  );
+  if (skuIds.length === 0) return 0;
+  return withPgTransaction(pool, async (db) => {
+    await lockChannelSkuFences(db, input.accountId, skuIds);
+    const result = await db.query(
+      `UPDATE inventory_channel_sku_links SET
+         state = 'matching', reason = NULL, catalog_item_id = NULL, dimension_id = NULL,
+         question_options = '[]'::jsonb, selected_options = '[]'::jsonb,
+         attempts = 0, claim_generation = claim_generation + 1, next_attempt_at = $3,
+         revision = revision + 1, updated_at = GREATEST(updated_at, $3::timestamptz)
+       WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
+         AND state = 'needs-you' AND reason = 'choose-printing' AND dimension_id = $4 AND NOT ignored
+         AND seller_selection = '[]'::jsonb AND facts IS NOT NULL`,
+      [input.accountId, skuIds, input.now, channelSkuPrintingConfirmationDimensionId],
     );
     return result.rowCount ?? 0;
   });

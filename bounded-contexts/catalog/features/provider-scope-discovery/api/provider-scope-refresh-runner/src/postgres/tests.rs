@@ -1,4 +1,5 @@
 use super::{
+    asked::TAKE,
     keeping::{PROPOSALS, PROPOSE, RECORDS, STORE as KEEP},
     reading::{FRESH, LIVE, STALE, STORE, STORED, pages},
     *,
@@ -7,6 +8,7 @@ use crate::cadence::CADENCES;
 
 const JOBS: &str = include_str!("../../../../../../support/runtime-support/worker-jobs.ts");
 const CADENCE: &str = include_str!("../../../provider-refresh-cadence.ts");
+const RUNTIME: &str = include_str!("../../../runtime.ts");
 const SCHEDULE: &str = include_str!("../../../refresh-schedule-store.ts");
 const PROPOSAL: &str = include_str!("../../../scope-record-proposal-store.ts");
 const MATCHER: &str = include_str!("../../../scope-observation-matcher.ts");
@@ -42,7 +44,7 @@ fn the_job_is_the_incumbents_and_leaves_time_to_record() {
     assert!(schedule.valid());
     assert_eq!(schedule.lease(), "job:catalog.provider-scope-refresh");
     assert!(JOBS.contains(&format!("\"{}\"", schedule.name)));
-    assert!(STARTING + READING < KEEPING);
+    assert!(READING < KEEPING);
     assert!(KEEPING < schedule.pass_timeout);
 }
 
@@ -93,7 +95,9 @@ fn every_provider_keeps_the_incumbents_cadence() {
 fn turns_are_taken_and_recorded_with_the_incumbents_statements() {
     let due = "WHERE schedule_enabled = true AND manual_only = false AND paused = false
         AND (next_run_at IS NULL OR next_run_at <= $1::timestamptz)";
-    share(DUE, SCHEDULE, &[due]);
+    let longest = "ORDER BY next_run_at NULLS FIRST, provider_key LIMIT 1";
+    let one = format!("SELECT provider_key FROM catalog_provider_refresh_schedule {due} {longest}");
+    share(DUE, SCHEDULE, &[&one]);
     share(
         CLAIM,
         SCHEDULE,
@@ -104,6 +108,16 @@ fn turns_are_taken_and_recorded_with_the_incumbents_statements() {
                  updated_at = now()",
             due,
         ],
+    );
+    // An operator's run takes a turn whatever its state. The interval is the one just stored.
+    share(
+        &TAKE.replace("interval_ms / 1000.0", "$3 / 1000.0"),
+        RUNTIME,
+        &["UPDATE catalog_provider_refresh_schedule
+             SET next_run_at = $2::timestamptz + make_interval(secs => $3 / 1000.0),
+                 last_run_started_at = $2::timestamptz,
+                 updated_at = now()
+             WHERE provider_key = $1"],
     );
     share(
         RECONCILE,

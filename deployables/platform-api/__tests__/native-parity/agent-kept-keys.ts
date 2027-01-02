@@ -33,12 +33,12 @@ const rows = "discovery_google_shopping_feed_rows";
 const doors = ["front", "back"] as const satisfies readonly Door[];
 
 const internal = "Internal server error.";
-const unknown =
+export const unknown =
   "The outcome of the call with this idempotency key is unknown. Look up whether it took effect. The key will not run it again.";
 const tooOld =
   "This idempotency key was used before and its answer is no longer kept. Look up what that call did. The key will not run it again.";
-const inProgress = "A matching MCP tool call is already in progress. Retry later.";
-const otherArguments = "Idempotency key was already used with different MCP tool arguments.";
+export const inProgress = "A matching MCP tool call is already in progress. Retry later.";
+export const otherArguments = "Idempotency key was already used with different MCP tool arguments.";
 
 let keys = 0;
 /** A key nobody has used, which is no UUID. */

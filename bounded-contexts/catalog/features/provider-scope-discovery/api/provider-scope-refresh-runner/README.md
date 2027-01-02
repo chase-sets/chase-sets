@@ -1,13 +1,15 @@
 # Provider scope refresh
 
 The opt-in `native-postgres` feature runs the worker's scheduled job
-`catalog.provider-scope-refresh`. For each provider whose turn it is, a pass:
+`catalog.provider-scope-refresh`. For the provider whose turn it is, a pass:
 
 - asks for the languages, series and sets its active profiles list, and stores them as
   the options operators pick from;
 - keeps each of them as a provider scope observation;
 - proposes which scope record each new or changed one stands for. A certain match is
-  accepted at once. For one that matches nothing, a scope record is proposed too;
+  accepted at once. One by a set code is certain where no other set the provider listed has
+  that code and, where names are compared, its name has every word of a name of the record.
+  For one that matches nothing, a scope record is proposed too;
 - records on the provider's schedule row how its turn came out.
 
 The operators' API uses it for sets that their browser extension saw at TCGplayer: `postgres::extension` keeps and
@@ -23,14 +25,16 @@ pass. A setting the incumbent refuses is refused there too, by name.
 
 ## One pass
 
-- Providers take their turns one after another, the longest due first. None starts later
-  than 15 seconds into a pass, and those not reached stay due.
-- All lists of a provider are read before anything is stored, in at most 40 seconds. Of
+- A pass takes the turn of one provider at most: the one that is due the longest, one that
+  never ran before all others, and by name where two are due alike. The others stay due
+  for later passes, so those that fall due together take one interval of the job each.
+- All lists of the provider are read before anything is stored, in at most 40 seconds. Of
   one list, at most 1,250 options are kept. A series or set of TCGdex without an id is none.
 - What it listed is stored 25 at a time. Each batch commits with the mappings it leads to.
   Nothing more is stored after 60 seconds, and a pass ends after 70.
-- A turn that ran out of time, or whose lease was lost, is given back. The next pass asks
-  again and proposes only what the first did not get to.
+- A turn that ran out of time, or whose lease was lost, is given back. The provider is due
+  again, after those that were due before that turn. It is then asked again, and only what
+  the first turn did not get to is proposed.
 - A provider fails alone, also when one of its profiles is malformed.
 - While a provider send window is armed, and after it ended, no provider is asked and no
   turn is taken. Requests of a turn that began before it was armed may still go out.
@@ -45,9 +49,9 @@ provider, on a provider or on an ingestion unit, are read before anything is ask
 stopped unit's queries are neither looked at nor asked. The provider's other units are
 read and kept, and the run is then recorded as `failed`, with what it kept.
 
-A pass counts the providers whose turn it was, those it was done with and those whose
-lists it kept. A provider with no profile to ask by, one whose turn an operator took
-meanwhile and one reached after a send window was armed count as done with. Each other one
+A pass counts the provider whose turn it was, whether it was done with it and whether it
+kept its lists. A provider with no profile to ask by, one whose turn an operator took
+meanwhile and one reached after a send window was armed count as done with. Any other one
 is named with a code: `refresh-failed`, `out-of-time`, `record-refused` or
 `record-unavailable`. Why is on its schedule row, never in the log.
 `provider-send-window:in-force` means that no provider was asked because of the window.

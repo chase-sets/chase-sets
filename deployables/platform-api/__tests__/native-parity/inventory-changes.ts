@@ -294,6 +294,8 @@ export async function relayed(bench: Bench) {
   await bench.restart();
 }
 
+/** The database copies a file's rows with their numbers as they are written. Both runtimes read the same of them. */
+const read = (row: string) => JSON.stringify(JSON.parse(row));
 const ofJob = "(SELECT created_at FROM inventory_import_batch_jobs job WHERE job.job_id = row.job_id)";
 const ofInput = "(SELECT created_at FROM inventory_import_batch_job_inputs input WHERE input.input_id = row.input_id)";
 
@@ -339,7 +341,11 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["inventory_channel_sku_fences", "account_id, sku_id"],
     ["inventory_channel_sku_review_looks", "account_id, actor_id"],
     ["inventory_turnaround_sales", "event_id"],
-    ["inventory_turnaround_receipt_entries", "entry_id"],
+    // Ids made in the same moment have no order. Their events have one.
+    [
+      "inventory_turnaround_receipt_entries",
+      "(SELECT global_position FROM event_store_events WHERE event_id = entry_id), entry_id",
+    ],
     ["inventory_turnaround_listing_states", "event_id"],
     ["event_store_events", "global_position"],
     ["event_store_streams", inOrder("row.stream_id")],
@@ -351,6 +357,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
       table,
       on,
       `SELECT (to_jsonb(row) - '${minted}')::text AS row FROM ${table} row ORDER BY ${key}`,
+      table === "inventory_import_commit_inputs" ? read : undefined,
     );
     compare.note(`${table} at all`, rows > 0 ? null : "none");
   }

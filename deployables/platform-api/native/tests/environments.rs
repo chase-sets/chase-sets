@@ -3,7 +3,8 @@
 //! decided so.
 
 use chase_sets_api_mounts::{Asked, Rule};
-use chase_sets_platform_api::{CONTEXTS, config::Config};
+use chase_sets_auth_api::persona::VERIFIER;
+use chase_sets_platform_api::{CONTEXTS, called, config::Config, streams::ROUTES};
 use corten::http::{HeaderMap, HeaderName, HeaderValue, Method, header::CONTENT_LENGTH};
 
 const STAGING: &str = include_str!("../../../../infrastructure/helm/platform/values.staging.yaml");
@@ -36,9 +37,17 @@ const CHANGES: &[&str] = &[
     "DELETE /api/marketplace/account/order-capacity",
     "DELETE /api/public-presence/admin/promo-bar-messages/{messageId}",
     "DELETE /api/public/catalog/operator-session/grant",
+    "DELETE /api/settlement/accounts/{accountId}/payout-review-hold",
     "PATCH /api/catalog/source-observations/provider-profiles/{providerKey}/{profileVersion}/sections/{section}",
     "PATCH /api/inventory/storage-locations/{id}",
     "PATCH /api/marketplace/account/offers/submitted/{id}/price",
+    "POST /api/authenticity/cases",
+    "POST /api/authenticity/cases/{id}/forward",
+    "POST /api/authenticity/cases/{id}/inbound-tracking",
+    "POST /api/authenticity/cases/{id}/inspection/start",
+    "POST /api/authenticity/cases/{id}/receive",
+    "POST /api/authenticity/cases/{id}/return",
+    "POST /api/authenticity/cases/{id}/verdict",
     "POST /api/catalog/alias-review/commands",
     "POST /api/catalog/attention-queue/commands",
     "POST /api/catalog/blueprints",
@@ -202,6 +211,7 @@ const CHANGES: &[&str] = &[
     "POST /api/identity/api-keys",
     "POST /api/identity/api-keys/{id}/revoke",
     "POST /api/identity/api-keys/{id}/rotate",
+    "POST /api/identity/consents/agreements/accept",
     "POST /api/identity/consents/terms-of-service/accept",
     "POST /api/identity/consents/{id}/withdraw",
     "POST /api/identity/invitations",
@@ -288,6 +298,7 @@ const CHANGES: &[&str] = &[
     "POST /api/marketplace/account/offers/submitted/{id}/resume",
     "POST /api/marketplace/account/offers/submitted/{id}/withdraw",
     "POST /api/marketplace/account/order-capacity",
+    "POST /api/marketplace/account/payment-methods/{instrumentId}/default",
     "POST /api/marketplace/account/pricing-health/{policyId}/apply-goal",
     "POST /api/marketplace/account/pricing-health/{policyId}/compare",
     "POST /api/marketplace/account/pricing-health/{policyId}/compute",
@@ -446,6 +457,20 @@ const CHANGES: &[&str] = &[
     "POST /api/public-presence/waitlist/emails",
     "POST /api/public-presence/waitlist/{signupId}/cohort-quality",
     "POST /api/public/catalog/operator-session/scope-observations/tcgplayer-set-names",
+    "POST /api/settlement/accounts/{accountId}/payout-review-hold",
+    "POST /api/settlement/accounts/{accountId}/support-holds/{supportRequestId}/release",
+    "POST /api/settlement/clearance-policy",
+    "POST /api/settlement/payout-bounds-policy",
+    "POST /api/settlement/payouts/reconciliation/run",
+    "POST /api/settlement/wallet-adjustments",
+    "POST /api/settlement/wallet-adjustments/preview",
+    "POST /api/settlement/wallet-adjustments/{adjustmentId}/approve",
+    "POST /api/settlement/wallet-adjustments/{adjustmentId}/reject",
+    "POST /api/settlement/wallet-adjustments/{adjustmentId}/reverse",
+    "POST /api/settlement/wallet/negative-balances/evaluate-collections",
+    "POST /api/settlement/wallet/prepaid/funding-refund-attention/{fundingId}/{index}/acknowledge",
+    "POST /api/settlement/wallet/prepaid/kept-facts/{eventId}/return",
+    "POST /api/settlement/wallet/prepaid/kept-facts/{eventId}/set-aside",
     "PUT /api/catalog/blueprints/{id}",
     "PUT /api/catalog/blueprints/{id}/dimensions",
     "PUT /api/catalog/blueprints/{id}/fields",
@@ -490,12 +515,16 @@ const CHANGES: &[&str] = &[
     "PUT /api/platform/rate-limit-policy/{id}",
     "PUT /api/platform/support-deadline-policy/{id}",
     "PUT /api/public-presence/admin/promo-bar-messages/{messageId}",
+    "PUT /api/settlement/clearance-policy/{id}",
+    "PUT /api/settlement/payout-bounds-policy/{id}",
 ];
 
 /// The changes a preview's host leaves to the TypeScript API, though it answers their context. It makes every other one.
 const NOT_IN_PREVIEWS: &[&str] = &[
     // Those of photos need a bucket and the program that draws them, and no preview gives the host either. The
-    // others ask Stripe or check what it sent, and no preview gives it a key.
+    // others ask Stripe or check what it sent, and no preview gives it a key. The connector's drill signs in in
+    // staging alone.
+    "POST /api/auth/staging-persona-sign-in",
     "POST /api/marketplace/account/checkout/recover",
     "POST /api/marketplace/account/payment-methods/reconcile",
     "POST /api/marketplace/account/payment-methods/setup-sessions",
@@ -519,6 +548,28 @@ const NOT_IN_PREVIEWS: &[&str] = &[
     "POST /api/settlement/provider/money-movement/webhooks",
     "POST /api/settlement/wallet/prepaid/funding-refunds/{fundingId}/{refundId}/recheck",
     "POST /api/settlement/wallet/prepaid/funding-refunds/{fundingId}/{refundId}/settle-outside-refund",
+    // And this starts a payment after it has made the orders.
+    "POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm",
+];
+
+/// The tools of agents that previews leave to the TypeScript API although they are written here. A tool whose route
+/// is not answered goes here with it.
+const TOOLS_NOT_IN_PREVIEWS: &[&str] = &[
+    // Without `catalog-providers`.
+    "catalog.create-scopes-from-proposals",
+    // Without the account at the carrier.
+    "checkout.select-saved-address",
+    "fulfillment.advance-shipment",
+    "fulfillment.purchase-label",
+    "fulfillment.void-label",
+    // Without `seller-desk`.
+    "marketplace.get-seller-attention-queue",
+    // Without a key of this host's own at Stripe.
+    "payments.confirm-payment-method-setup",
+    "payments.start-payment-method-setup",
+    "settlement.create-payout-onboarding-link",
+    "settlement.refresh-readiness",
+    "settlement.request-payout",
 ];
 
 /// The reads production answers natively, by context. A context's next read reaches production with the
@@ -602,6 +653,7 @@ const PRODUCTION_READS: &[(&str, &[&str])] = &[
             "/api/identity/api-keys",
             "/api/identity/api-keys/{id}",
             "/api/identity/consents",
+            "/api/identity/consents/agreements",
             "/api/identity/consents/terms-of-service",
             "/api/identity/current-actor-display",
             "/api/identity/invitations",
@@ -764,6 +816,14 @@ fn setting(values: &str, name: &str) -> Option<String> {
     value
 }
 
+/// The platform's own database, which also turns open streams on where the limiter does not keep them away.
+const CONTROL: &str = "PLATFORM_CONTROL_DATABASE_URL";
+
+fn is_given_control(values: &str) -> bool {
+    let named = format!("- \"{CONTROL}\"");
+    values.lines().any(|line| line.trim() == named)
+}
+
 /// What decides whether the Catalog's promotions run, and with it who answers them.
 fn is_control(name: &str) -> bool {
     name.starts_with("CATALOG_INTEGRATION_")
@@ -784,21 +844,52 @@ fn charted(values: &str, name: &str) -> Option<String> {
     setting(values, name).or_else(given)
 }
 
-/// How a host with these values starts. Every database has one address here, whether or not the chart gives it one.
+/// Whether the chart gives this host a setting of the TypeScript API.
+fn is_given(values: &str, name: &str) -> bool {
+    let (_, named) = values.split_once("componentEnv:\n").unwrap();
+    let mut names = named
+        .lines()
+        .map_while(|line| line.trim().strip_prefix("- \"")?.strip_suffix('"'));
+    names.any(|given| given == name)
+}
+
+/// How a host with these values starts. Every context's database has one address here, whether or not the chart gives
+/// it one, and the platform's own only where the chart does.
 fn configured(values: &str) -> Config {
+    lacking(values, "")
+}
+
+/// The same where somebody has not given the environment one of its settings.
+fn lacking(values: &str, absent: &str) -> Config {
+    // The chart tells it to a host that makes Auth's changes.
+    let is_named = |list: &str, one: &str| {
+        setting(values, list).is_some_and(|said| said.split(',').any(|it| it.trim() == one))
+    };
+    let has_drill = values.contains(VERIFIER)
+        && is_named("PLATFORM_API_NATIVE_CONTEXTS", "auth")
+        && !is_named("PLATFORM_API_NATIVE_EXCEPT", "auth:writes");
     let var = |name: &str| match name {
         "PLATFORM_API_NATIVE_CONTEXTS" | "PLATFORM_API_NATIVE_EXCEPT" => setting(values, name),
+        CONTROL if is_given_control(values) => {
+            Some("postgresql://nobody@localhost:1/control".into())
+        }
         "PLATFORM_API_UPSTREAM" => Some("http://localhost:8081".into()),
         "HOSTS" => Some("localhost".into()),
         // No environment has one yet. With it the queued decisions of the Catalog go to the TypeScript API.
         "CATALOG_PROVIDER_SEND_WINDOW_ENABLED" => Some("false".into()),
         "DATABASE_URL" => Some("postgresql://nobody@localhost:1/none".into()),
-        _ if is_control(name) => charted(values, name),
+        "REALTIME_STREAM_LIMITER" => charted(values, name),
+        // Set where the connector's drill signs in, and no host starts with it that is not staging's.
+        VERIFIER => has_drill.then(|| "0".repeat(64)),
+        "DEPLOYMENT_ENVIRONMENT" if has_drill => Some("staging".into()),
+        // The host leaves the search to the TypeScript API over a number that it cannot read.
+        _ if is_control(name) || name.starts_with("DISCOVERY_") => charted(values, name),
         _ => None,
     };
     let settings = |name: &str| {
         let mut known = CONTEXTS.iter().flat_map(|context| context.settings);
         let is_one = known.any(|setting| setting.name == name) && !is_control(name);
+        let is_one = is_one && name != VERIFIER && name != absent && is_given(values, name);
         is_one.then(|| "something".to_owned())
     };
     Config::from(|name| var(name).or_else(|| settings(name)), CONTEXTS).unwrap()
@@ -855,6 +946,12 @@ fn reads(values: &str) -> Vec<(&'static str, Vec<&'static str>)> {
 }
 
 #[test]
+fn the_connectors_drill_signs_in_in_staging_alone() {
+    let told = [STAGING, PREVIEW, PRODUCTION].map(|values| values.contains(VERIFIER));
+    assert_eq!(told, [true, false, false]);
+}
+
+#[test]
 fn a_change_is_native_in_staging_only_where_that_was_decided() {
     assert_eq!(changes(STAGING), CHANGES);
 }
@@ -862,7 +959,8 @@ fn a_change_is_native_in_staging_only_where_that_was_decided() {
 /// A preview is where a change can be tried before staging makes it.
 #[test]
 fn a_preview_makes_every_change_of_the_contexts_it_answers() {
-    assert_eq!(setting(PREVIEW, "PLATFORM_API_NATIVE_EXCEPT"), None);
+    let except = setting(PREVIEW, "PLATFORM_API_NATIVE_EXCEPT").unwrap();
+    assert!(except.split(',').all(|route| route.starts_with("GET ")));
     let named = setting(PREVIEW, "PLATFORM_API_NATIVE_CONTEXTS").unwrap();
     let mounts = CONTEXTS.iter().map(|context| context.mount);
     let mounts = mounts.filter(|mount| named.split(',').any(|name| name == mount.name));
@@ -874,7 +972,9 @@ fn a_preview_makes_every_change_of_the_contexts_it_answers() {
         .filter(|change| !made.contains(change))
         .collect();
     left.sort();
-    assert_eq!(left, NOT_IN_PREVIEWS);
+    let mut kept = NOT_IN_PREVIEWS.to_vec();
+    kept.sort_unstable();
+    assert_eq!(left, kept);
 }
 
 #[test]
@@ -884,6 +984,27 @@ fn a_read_is_native_in_production_only_where_that_was_decided() {
         .map(|&(name, paths)| (name, paths.to_vec()))
         .collect();
     assert_eq!(reads(PRODUCTION), decided);
+}
+
+/// Staging signs nobody in here. Signing in with another company begins and ends with a `GET`, so what leaves the
+/// changes to the TypeScript API does not cover it.
+#[test]
+fn staging_reads_who_somebody_is_and_signs_nobody_in() {
+    let all = reads(STAGING);
+    let (_, auth) = all.iter().find(|(name, _)| *name == "auth").unwrap();
+    assert_eq!(
+        auth,
+        &[
+            "/api/auth/admin/session",
+            "/api/auth/guest-checkout/contact",
+            "/api/auth/passkeys",
+            "/api/auth/password",
+            "/api/auth/session",
+            "/api/auth/sessions",
+            "/api/auth/sessions/{id}",
+            "/api/auth/social/providers",
+        ],
+    );
 }
 
 /// A read that follows a change waits for the events of it that a projection handles, and only the database of the
@@ -912,6 +1033,18 @@ fn production_makes_no_change_natively() {
     assert_eq!(changes(PRODUCTION), [""; 0]);
 }
 
+/// A context that reads the platform's own database brings its setting along, and that alone would turn streams on.
+/// Previews count the calls of agents' tools there, and `no_environment_answers_with_a_stream` holds their streams back.
+#[test]
+fn only_previews_count_natively() {
+    assert!(configured(PREVIEW).streams.is_some());
+    for values in [STAGING, PRODUCTION] {
+        assert!(configured(values).streams.is_none());
+    }
+    // Only changes read it, and production makes none.
+    assert!(!is_given_control(PRODUCTION));
+}
+
 /// It tells how this process is, and whoever asks means the TypeScript API behind it.
 #[test]
 fn no_environment_answers_for_the_health_of_the_typescript_api() {
@@ -922,5 +1055,42 @@ fn no_environment_answers_for_the_health_of_the_typescript_api() {
                 .split(',')
                 .any(|name| name.trim() == "platform-health")
         );
+    }
+}
+
+/// Calls of agents' tools are counted where streams are, so a host that answers those would answer these too.
+#[test]
+fn no_environment_answers_with_a_stream() {
+    for values in [STAGING, PREVIEW, PRODUCTION] {
+        let config = configured(values);
+        let rules = config.ownership.answered();
+        let streams = rules.filter(|rule| ROUTES.contains(&rule.path));
+        assert_eq!(streams.count(), 0);
+    }
+}
+
+/// What a tool needs and a host lacks leaves the tool to the TypeScript API without a word, so it is said here.
+#[tokio::test]
+async fn agents_are_answered_in_previews_by_every_tool_but_these() {
+    let [answered, left] = called(&configured(PREVIEW)).unwrap();
+    assert_eq!(left, TOOLS_NOT_IN_PREVIEWS);
+    assert!(answered.len() > 200, "{}", answered.len());
+
+    // Without the key of who knows what words mean, each tool that searches goes where the item search goes.
+    let [fewer, left] = called(&lacking(PREVIEW, "VOYAGE_API_KEY")).unwrap();
+    let went = left
+        .iter()
+        .filter(|name| !TOOLS_NOT_IN_PREVIEWS.contains(*name));
+    assert!(
+        went.eq([
+            "discovery.get-chatgpt-product-feed",
+            "discovery.search-market"
+        ]
+        .iter())
+    );
+    assert_eq!(fewer.len() + 2, answered.len());
+
+    for values in [STAGING, PRODUCTION] {
+        assert_eq!(called(&configured(values)), None);
     }
 }

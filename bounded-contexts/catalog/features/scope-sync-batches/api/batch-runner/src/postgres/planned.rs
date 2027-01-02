@@ -10,7 +10,8 @@ use chase_sets_catalog_integration_jobs_runner::{
     run,
 };
 use chase_sets_catalog_sync_scope_planner::{
-    game, mapping::Mapping, plan, profile::Profile, scope::ReferenceKind, scrydex::Counts,
+    game, mapping::Mapping, plan, plan_for_page, profile::Profile, scope::ReferenceKind,
+    scrydex::Counts,
 };
 use chase_sets_projection_runner::{js, postgres::Error};
 use serde_json::Value;
@@ -181,6 +182,28 @@ pub async fn already_imported(db: &impl Reads, plans: &[&Value]) -> Result<usize
 /// `previewCatalogSyncScope`, by these versions of the profiles. The inner error is what the scope
 /// does not say, for the operator. The counts of a provider's sets are those of `environment`.
 pub async fn planned(
+    db: &impl Reads,
+    environment: &str,
+    stored: &[Stored],
+    scope: &Value,
+) -> Result<Result<Value, &'static str>, Error> {
+    planned_by(plan, db, environment, stored, scope).await
+}
+
+/// The same as a set's own page asks for it.
+pub async fn planned_for_page(
+    db: &impl Reads,
+    environment: &str,
+    stored: &[Stored],
+    scope: &Value,
+) -> Result<Result<Value, &'static str>, Error> {
+    planned_by(plan_for_page, db, environment, stored, scope).await
+}
+
+type Plan = fn(&Value, &[Mapping], &[Profile], &Counts) -> Result<Value, &'static str>;
+
+async fn planned_by(
+    plan: Plan,
     db: &impl Reads,
     environment: &str,
     stored: &[Stored],

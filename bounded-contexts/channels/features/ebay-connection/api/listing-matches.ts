@@ -39,6 +39,8 @@ import {
   saveProgress,
 } from "../read-model/listing-checks";
 import { refusedCensus, spendListingCensusCall } from "../read-model/listing-census-budget";
+import { readOriginListings } from "../../ebay-card-origins/domain/card-origin";
+import { recordOriginReading, rememberAddedCards } from "../../ebay-card-origins/read-model/store";
 import { endEbayListingSales, startEbayListingSales } from "../../ebay-orders/read-model/store";
 import { discoverEbayOffers } from "./listing-discovery";
 import { discoverLegacyListings, postEbayJson, requestEbayMove, type EbayPost } from "./legacy-discovery";
@@ -318,6 +320,10 @@ export function createEbayListingMatches(deps: {
           envelope.rowId,
         );
         if (fence !== job.fence) throw new EbaySetupError("generation-conflict");
+        const saveOrigins = async () => {
+          await rememberAddedCards(db, target.accountId);
+          await recordOriginReading(db, scope.bindingId, readOriginListings(offers, census, open), job.startedAt);
+        };
         const stock = await matchingStock(db, target.accountId, setup, identities, await deps.resolveBuffer?.(db));
         const previous = head?.payload ?? null;
         const { approved, ended, adopt, screen, scan } = matchEbayListings(
@@ -333,6 +339,7 @@ export function createEbayListingMatches(deps: {
         );
         const result = { ...screen, ...adoption };
         if (!scope.writable) {
+          await saveOrigins();
           await finishCheck(db, job, fence, result, null);
           await reconcile(db);
           return;
@@ -355,6 +362,7 @@ export function createEbayListingMatches(deps: {
             quantitiesReadBy.toISOString(),
           );
         }
+        await saveOrigins();
         const committed = (payload?: Scan) => JSON.stringify([payload?.proof, payload?.legacy, payload?.adopted ?? []]);
         // A move is recorded before it is sent: its answer may never come, and without this a listing
         // eBay did move could not be linked.

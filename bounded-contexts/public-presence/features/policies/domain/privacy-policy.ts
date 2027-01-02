@@ -21,7 +21,7 @@ export const requiredPrivacyPolicySubjectIds = [
 export type PrivacyPolicySubjectId = (typeof requiredPrivacyPolicySubjectIds)[number];
 
 /**
- * The owner-approved text from Todd's rewritten legal package, word for word.
+ * Owner-approved v3 adds the sign-up agreement to section 6 of the owner's v2 text.
  *
  * It describes providers by function, never by legal role: the `service provider` characterization is reserved for the
  * N6 counsel question below and must not appear in any `draftText`.
@@ -31,20 +31,18 @@ export type PrivacyPolicySubjectId = (typeof requiredPrivacyPolicySubjectIds)[nu
  * `../integrations/privacy-product-truth-inventory.mjs`. The text names stored values in plain words; the bindings
  * record which words disclose which cookie, storage key or provider page, and which facts the text leaves out.
  *
- * `owner-approved` is Todd's go-ahead before general availability. No lawyer has reviewed the text, and each section's
- * open questions list what counsel still has to confirm and what the product does not do yet.
+ * Each section's open questions list what counsel still has to confirm and what the product does not do yet.
  */
 export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", PrivacyPolicySubjectId> = {
   metadata: {
     policyKey: "privacy-policy",
-    version: "v2",
+    version: "v3",
     locale: "en",
     href: "/privacy",
-    // docs/runbooks/legal-corpus-publication.md says when this changes to `published` with a date.
-    publicationStatus: "approved-not-in-effect",
-    effectiveAt: null,
+    publicationStatus: "published",
+    effectiveAt: "2027-01-03T06:00:00.000Z",
     counselApprovalReference: null,
-    ownerApprovalReference: "todd-ruling-4388-6115402920",
+    ownerApprovalReference: "todd-ruling-4388-8285142938",
     rolloutJurisdictionsOrProductLimits: ["Orders shipped within the United States, before general availability."],
     launchRequired: true,
   },
@@ -314,6 +312,7 @@ If you buy a return label for one of these orders, we send the name and address 
 | Purpose | What is stored |
 | --- | --- |
 | Signing in | Your session, the account you are using, and a guest checkout session. A session normally lasts up to 14 days. |
+| Signing up | The terms you agreed to, for up to 30 minutes while you finish signing up through Google, Facebook or an emailed link. |
 | Remembering things before you sign in | Your cart, sell list, saved lists, product alerts, listing drafts and reports |
 | Preferences | Light or dark mode, and your time zone for up to a year |
 | Work in progress | Recent searches, an unfinished review, a chosen sign-up method, short confirmation messages, and identifiers that let us finish an interrupted change |
@@ -337,7 +336,6 @@ You can delete or block cookies in your browser. If you block the sign-in cookie
           "bounded-contexts/public-presence/features/waitlist/domain/common.ts:42-50",
         ],
         openQuestions: [
-          "Not disclosed in the text (registration agreement): before activation, name the agreement kept in chase_sets_registration_consent for up to 30 minutes while a person finishes signing up through Google, Facebook or an emailed link.",
           "Cookie and tracking-technology classification (strictly necessary versus functional or analytics, and whether any consent banner or cookie-preference control is required in a launch jurisdiction) is a counsel judgment. Nothing in the derived inventory decides it.",
           "The provider-controlled storage that Stripe.js and Stripe Connect.js may set — its names, contents, durations, purposes, and cookie classification — is not entailed by Chase Sets source. It is a Stripe-documentation and counsel question, and the text states only that those scripts load and may use Stripe's own storage.",
           "Whether the marketplace service-worker cache is material to a privacy notice at all, and whether the paths it leaves to the network need describing, are counsel judgments. The text says which kinds of file it keeps and that visited pages are not saved.",
