@@ -55,7 +55,7 @@ export type RepricingRoundCapture = Readonly<{
   sellerMarketPolicies?: SellerMarketCurvePolicies;
   /** The seller's own names for a product no shared sale names; without it such a product has no private curve. */
   sellerMarketNames?: OwnMarketNamesReader;
-  /** TCGplayer's prices in the seller's own Live export; without them such an anchor is absent. */
+  /** TCGplayer's market prices in the seller's own Live export; without them there is no TCGplayer floor. */
   sellerExportPrices?: SellerExportPriceReaders;
 }>;
 
