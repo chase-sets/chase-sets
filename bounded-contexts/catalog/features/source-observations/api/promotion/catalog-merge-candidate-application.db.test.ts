@@ -1501,7 +1501,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       expectCatalogPicture(fixture, "scrydex");
       expect(fixture.fetcher).toHaveBeenCalledExactlyOnceWith(
         scrydexYugiohImage,
-        expect.objectContaining({ redirect: "error" }),
+        expect.objectContaining({ redirect: "manual" }),
       );
     },
   );
@@ -1518,7 +1518,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       expectCatalogPicture(fixture, "ygojson");
       expect(fixture.fetcher).toHaveBeenCalledExactlyOnceWith(
         imageUrls.ygojson,
-        expect.objectContaining({ redirect: "error" }),
+        expect.objectContaining({ redirect: "manual" }),
       );
     }
   });
@@ -1859,6 +1859,36 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     expect(fixture.item().productAssetSets).toEqual([]);
     expect(fixture.fetcher).toHaveBeenCalledTimes(2);
     expect(fixture.putObject).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, () => Response]>([
+    ["its host has no file at the address", () => new Response("gone", { status: 404 })],
+    ["its host answered with HTTP 403 instead of a picture", () => new Response("no", { status: 403 })],
+    [
+      "its host redirects to an address Catalog does not follow",
+      () => new Response(null, { status: 301, headers: { location: "https://synthetic.invalid/card.jpg" } }),
+    ],
+    ["its file is too large", () => new Response("x", { headers: { "content-length": String(11 * 1024 * 1024) } })],
+    [
+      "its host could not be reached",
+      () => {
+        throw new Error("synthetic transport failure");
+      },
+    ],
+    [
+      "its file could not be read as a picture, or not be stored",
+      () => new Response("<html></html>", { headers: { "content-type": "text/html" } }),
+    ],
+  ])("says of a promoted card still without a picture that %s", async (words, answer) => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const fixture = await arrange([member("scryfall", "magic-card-print")]);
+    fixture.fetcher.mockImplementation(async () => answer());
+    await expect(fixture.apply()).resolves.toMatchObject({ diagnosticCode: "asset-processing-failed" });
+    await expect(fixture.apply("job_synthetic_picture_retry")).resolves.toMatchObject({
+      status: "skipped-not-eligible",
+      reason: `Catalog Merge Candidate application is already complete; its picture could not be prepared: ${words}.`,
+      diagnosticCode: "asset-processing-failed",
+    });
   });
 
   it("fills an already-applied candidate's missing picture without rewriting its retained promotion", async () => {

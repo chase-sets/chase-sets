@@ -25,16 +25,14 @@ describe("Discovery market listing json columns", () => {
 
 describe("marketplace.listing.created in the Discovery market projection", () => {
   it.each([
-    { source: "the event payload", payload: { productMeasureSnapshot: snapshot, gradedCard }, stored: null },
-    { source: "the stored Product Measure", payload: { gradedCard: null }, stored: snapshot },
-    { source: "neither", payload: {}, stored: null },
-  ])("writes the snapshot from $source as an object or SQL NULL", async ({ payload, stored }) => {
+    { source: "the event payload", payload: { productMeasureSnapshot: snapshot, gradedCard } },
+    { source: "no measure", payload: { productMeasureSnapshot: null, gradedCard: null } },
+    { source: "an event that names none", payload: {} },
+  ])("writes the snapshot from $source as an object or SQL NULL", async ({ payload }) => {
     const listingWrites: { sql: string; values: readonly unknown[] }[] = [];
     const db: PgQueryable = {
       async query<Row>(sql: string, values: readonly unknown[] = []) {
         if (sql.includes("INSERT INTO discovery_market_listings")) listingWrites.push({ sql, values });
-        if (sql.includes("FROM discovery_market_product_measures") && stored)
-          return { rows: [{ measure_snapshot: stored }] as Row[] };
         return { rows: [] as Row[] };
       },
     };
@@ -78,7 +76,7 @@ describe("marketplace.listing.created in the Discovery market projection", () =>
       expect(sql).not.toContain(`$${index + 1}::jsonb`);
       return values[index];
     };
-    const expectedSnapshot = (payload as { productMeasureSnapshot?: object }).productMeasureSnapshot ?? stored;
+    const expectedSnapshot = (payload as { productMeasureSnapshot?: object | null }).productMeasureSnapshot ?? null;
     const expectedGradedCard = (payload as { gradedCard?: object | null }).gradedCard ?? null;
 
     expect(parameter("product_measure_snapshot")).toBe(expectedSnapshot ? JSON.stringify(expectedSnapshot) : null);

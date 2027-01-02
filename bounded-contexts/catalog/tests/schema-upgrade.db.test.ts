@@ -754,6 +754,50 @@ describeDb("catalog schema upgrades", () => {
     expect(migration.rows).toEqual([{ migration_id: "20260718_catalog_scope_sync_state_scope_record_id" }]);
   });
 
+  it("lets one sync run ask the extension for several units, and no longer calls a unit that was never asked settled", async () => {
+    const pool = pools.catalog;
+    const migrationId = "20270102_catalog_sealed_request_links_per_unit";
+    const primaryKey = async () =>
+      (
+        await pool.query<{ definition: string }>(
+          `SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
+            WHERE conrelid = 'catalog_sealed_request_run_links'::regclass AND contype = 'p'`,
+        )
+      ).rows.map((row) => row.definition);
+    await bootstrapContextDatabase(catalogModule, pool);
+    const fresh = await primaryKey();
+    expect(fresh).toEqual(["PRIMARY KEY (sync_run_id, child_job_id)"]);
+
+    // The table and the states as the releases before this one left them.
+    await pool.query(`
+      ALTER TABLE catalog_sealed_request_run_links DROP CONSTRAINT catalog_sealed_request_run_links_pkey;
+      ALTER TABLE catalog_sealed_request_run_links ADD PRIMARY KEY (sync_run_id);
+      INSERT INTO catalog_source_observation_integration_durable_jobs (job_id, job_kind, status, payload, progress, created_at, updated_at)
+      VALUES ('job_run', 'catalog-sync-scope', 'completed', '{}', '{}', now(), now()),
+             ('job_sealed', 'extension-sealed-products', 'completed', '{"scope":{"ingestionUnitKey":"sealed"}}', '{}', now(), now()),
+             ('job_cards', 'extension-sealed-products', 'completed', '{"scope":{"ingestionUnitKey":"cards"}}', '{}', now(), now());
+      INSERT INTO catalog_sealed_request_run_links (sync_run_id, child_job_id) VALUES ('job_run', 'job_sealed');
+      INSERT INTO catalog_scope_sync_state (scope_key, provider_key, unit_key, product_domain, display_name, role,
+        requirement, state, last_job_id, last_operator_status, observed_count, last_completed_at)
+      VALUES ('both', 'tcgplayer', 'sealed', 'pokemon', 'Sealed', 'r', 'optional', 'settled', 'job_sealed', 'completed', 4, now()),
+             ('both', 'tcgplayer', 'cards', 'pokemon', 'Cards', 'r', 'optional', 'settled', 'job_sealed', 'completed', 4, now()),
+             ('own', 'tcgplayer', 'cards', 'pokemon', 'Cards', 'r', 'optional', 'settled', 'job_cards', 'completed', 9, now());`);
+    await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [migrationId]);
+
+    await bootstrapContextDatabase(catalogModule, pool);
+    expect(await primaryKey()).toEqual(fresh);
+    await pool.query(
+      "INSERT INTO catalog_sealed_request_run_links (sync_run_id, child_job_id) VALUES ('job_run', 'job_cards')",
+    );
+    const { rows } = await pool.query(
+      "SELECT scope_key, unit_key, state, last_job_id FROM catalog_scope_sync_state ORDER BY scope_key, unit_key",
+    );
+    expect(rows).toEqual([
+      { scope_key: "both", unit_key: "sealed", state: "settled", last_job_id: "job_sealed" },
+      { scope_key: "own", unit_key: "cards", state: "settled", last_job_id: "job_cards" },
+    ]);
+  });
+
   it("keeps Product Measure Profiles in a logged table on a fresh database and returns a retained one to it", async () => {
     const pool = pools.catalog;
     const loggedMigrationId = "20261122_catalog_product_measure_profiles_logged";

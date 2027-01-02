@@ -99,7 +99,9 @@ only while that route is native.
 
 `src/health.rs` answers `GET /api/health`, `/api/health/live` and `/api/health/ready` as a mount of its own,
 `platform-health`. No environment names it either, and none may while the native host has the TypeScript API behind
-it: these answers are about the process that gives them, and callers mean the one that does the work.
+it: these answers are about the process that gives them, and callers mean the one that does the work. The
+development stack names it where the host may hand nothing over (`PLATFORM_API_RELAYS=refused`), since the host does
+all the work then.
 
 - Anybody may ask. One look at the control database serves whoever asks within a second, and one reading of the
   projections whoever asks within ten.

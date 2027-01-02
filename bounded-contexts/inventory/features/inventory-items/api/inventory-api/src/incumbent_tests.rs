@@ -1767,9 +1767,15 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             LISTED_SLABS,
+            "/** Whether the card can be graded, but",
+            "\nexport function createListedSlabServices(",
+            0x2683_acba_9a54_1a01,
+        ),
+        (
+            LISTED_SLABS,
             "export function createListedSlabServices(",
             "",
-            0xdab7_3e25_1681_01fd,
+            0x76f5_360f_8e22_9eb1,
         ),
         (
             DRAFT_DELIVERY,

@@ -477,10 +477,13 @@ export function createSetNameRequestRuntime(deps: {
         const jobKind = input.scope.execution === sealedRequestJobKind ? sealedRequestJobKind : setNameRequestJobKind;
         const links =
           jobKind === sealedRequestJobKind ? "catalog_sealed_request_run_links" : "catalog_set_name_request_run_links";
+        // A run may ask for several units of one set, so only the unit's own job answers for it.
         const linked = (
-          await db.query<{ child_job_id: string }>(`SELECT child_job_id FROM ${links} WHERE sync_run_id = $1`, [
-            input.syncRunId,
-          ])
+          await db.query<{ child_job_id: string }>(
+            `SELECT link.child_job_id FROM ${links} link JOIN ${jobs} job ON job.job_id = link.child_job_id
+              WHERE link.sync_run_id = $1 AND job.payload->'scope'->>'ingestionUnitKey' = $2`,
+            [input.syncRunId, input.scope.ingestionUnitKey],
+          )
         ).rows[0];
         if (linked) return toSourceObservationIntegrationJob((await jobStore.get(linked.child_job_id))!);
         const existing = (

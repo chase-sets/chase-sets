@@ -47,6 +47,12 @@ function authHeaders(env = process.env) {
   return headers;
 }
 
+/** Where the smoke signs in and registers. */
+const authAddress = (env) =>
+  readEnv("PLATFORM_AUTH_BASE_URL", env) ??
+  readEnv("PLATFORM_ADMIN_BASE_URL", env) ??
+  readEnv("PLATFORM_API_BASE_URL", env);
+
 /** The headers of whom the smoke acts for, and the account it registered for that in this run, if it did. */
 async function resolveCaller(env, fetchImpl) {
   const headers = authHeaders(env);
@@ -57,10 +63,7 @@ async function resolveCaller(env, fetchImpl) {
 
   const sellerEmail = readEnv("SMOKE_SELLER_EMAIL", env);
   const sellerPassword = readEnv("SMOKE_SELLER_PASSWORD", env);
-  const authBaseUrl =
-    readEnv("PLATFORM_AUTH_BASE_URL", env) ??
-    readEnv("PLATFORM_ADMIN_BASE_URL", env) ??
-    readEnv("PLATFORM_API_BASE_URL", env);
+  const authBaseUrl = authAddress(env);
   if (sellerEmail && authBaseUrl && readEnv("SMOKE_REGISTER_SELLER", env) === "true") {
     const registration = await registerSellerAccount(
       {
@@ -823,7 +826,14 @@ async function runSellerChecks(baseUrl, { env, fetchImpl, headers, registered, r
   );
 
   const offerPause = await runOfferPauseProbe(baseUrl, { env, fetchImpl, headers });
-  const sellerChanges = await runSellerChangeProbe(baseUrl, { env, fetchImpl, headers, adminHeaders, registered });
+  const sellerChanges = await runSellerChangeProbe(baseUrl, {
+    env,
+    fetchImpl,
+    headers,
+    adminHeaders,
+    registered,
+    readAdminHeaders,
+  });
   const accountChanges = await runAccountChangeProbe(baseUrl, { env, fetchImpl, headers, registered });
   const checkout = await runCheckoutProbe(baseUrl, { env, fetchImpl, headers });
   const walletFunding = await runWalletFundingProbe(baseUrl, { env, fetchImpl, headers });
@@ -936,32 +946,119 @@ async function pauseMissingOffer(baseUrl, options) {
 
 // Changes a setting of the seller this smoke registered, reads it back and undoes it. A seller may do so
 // only with a confirmed email, so the smoke confirms its own seller's first. It never runs for an account
-// that was there before, nor outside staging. With "warn" a failure is told and the release
-// goes on; with "true" it stops the release.
+// that was there before, nor outside staging. A failure is told and the release goes on. With
+// SMOKE_SELLER_CHANGES_STOP another new seller tries everything once more, and the release stops if that fails too.
+// No request whose end is unknown is sent twice.
 async function runSellerChangeProbe(baseUrl, options) {
   const { env, registered } = options;
-  const mode = readEnv("SMOKE_SELLER_CHANGES", env);
   const isStaging = readEnv("STRIPE_MONEY_SMOKE_ENVIRONMENT", env) === "staging";
-  if ((mode !== "true" && mode !== "warn") || !isStaging || !registered) {
+  if (readEnv("SMOKE_SELLER_CHANGES", env) !== "warn" || !isStaging || !registered) {
     return "skipped";
   }
 
+  const stops = readEnv("SMOKE_SELLER_CHANGES_STOP", env) === "true";
   try {
-    const offerPause = await pauseMissingOffer(baseUrl, options);
-    const emailConfirmation = await confirmRegisteredSellerEmail(baseUrl, options);
-    const orderLimit = await changeOrderLimit(baseUrl, options);
-    return { status: "ok", offerPause, emailConfirmation, orderLimit };
+    return await changeAsSeller(baseUrl, { ...options, fetchImpl: withinTry(options) });
   } catch (error) {
-    if (mode === "true") {
+    const isStagingAlone = [baseUrl, authAddress(env)].every((address) => isStagingMarketplace(address, env));
+    const mayRepeat = isStagingAlone && isUnread(registered.email) && !(error instanceof Refusal);
+    if (stops && !mayRepeat) {
       throw error;
     }
-    const reason = error instanceof Error ? error.message : "unknown";
+    const reason = reasonOf(error);
     console.warn(`::warning title=Staging seller changes::${reason}`);
-    return { status: "failed", reason };
+    const failed = { status: "failed", reason };
+    return stops ? { ...(await changeAsAnotherSeller(baseUrl, options, reason)), firstTry: failed } : failed;
+  }
+}
+
+async function changeAsSeller(baseUrl, options) {
+  const offerPause = await pauseMissingOffer(baseUrl, options);
+  const emailConfirmation = await confirmRegisteredSellerEmail(baseUrl, options);
+  const orderLimit = await changeOrderLimit(baseUrl, options);
+  return { status: "ok", offerPause, emailConfirmation, orderLimit };
+}
+
+async function changeAsAnotherSeller(baseUrl, options, firstReason) {
+  const env = { ...options.env, SMOKE_SELLER_EMAIL: options.registered.email.replace("@", "-again@") };
+  const fetchImpl = withinTry(options);
+  let another = { registered: null };
+  let changes;
+  let sellerSuspension;
+  try {
+    another = await registerAnother(env, fetchImpl);
+    changes = await changeAsSeller(baseUrl, { ...options, ...another, env, fetchImpl });
+  } catch (error) {
+    throw new Error(
+      `The staging seller changes failed for two new sellers. First: ${firstReason} Second: ${reasonOf(error)}`,
+    );
+  } finally {
+    sellerSuspension = await suspendRegisteredSeller(baseUrl, { ...options, ...another, env });
+  }
+  return { ...changes, sellerSuspension };
+}
+
+/** A registration that fails may tell the server's own words, so only its last request and status are told. */
+async function registerAnother(env, fetchImpl) {
+  let last = "none.";
+  const asked = async (url, init) => {
+    try {
+      const response = await fetchImpl(url, init);
+      last = `${requestName(url, init)} returned ${response.status}.`;
+      return response;
+    } catch (error) {
+      last = reasonOf(error);
+      throw error;
+    }
+  };
+  try {
+    return await resolveCaller(env, asked);
+  } catch {
+    throw new Error(`Another seller could not be registered. Its last request: ${last}`);
+  }
+}
+
+const reasonOf = (error) => (error instanceof Error ? error.message : "unknown");
+
+/** How one try asks. All its requests have one time limit together. */
+const withinTry = ({ env, fetchImpl }) =>
+  within(positiveIntegerEnv("SMOKE_SELLER_CHANGES_TIMEOUT_MS", 300_000, env), fetchImpl);
+
+/** Names no user and no invitation. */
+const requestName = (url, init) =>
+  `${init?.method ?? "GET"} ${new URL(String(url)).pathname.replace(/(?:usr|ivt)_[A-Za-z0-9_-]+/g, ":id")}`;
+
+function within(ms, fetchImpl) {
+  const signal = AbortSignal.timeout(ms);
+  return async (url, init = {}) => {
+    try {
+      signal.throwIfAborted();
+      const response = await fetchImpl(url, { ...init, signal });
+      const text = await response.text();
+      return new Response(text || null, { status: response.status, headers: response.headers });
+    } catch {
+      throw new Error(`No answer to ${requestName(url, init)}${signal.aborted ? " in time" : ""}.`);
+    }
+  };
+}
+
+/** The smoke may not do this to the seller it has. Another seller would not change that. */
+class Refusal extends Error {}
+
+function assertAllowed(condition, message) {
+  if (!condition) {
+    throw new Refusal(message);
   }
 }
 
 const STAGING_MARKETPLACE_ORIGIN = "https://marketplace.staging.chasesets.com";
+
+const isStagingMarketplace = (baseUrl, env) =>
+  readEnv("STRIPE_MONEY_SMOKE_ENVIRONMENT", env) === "staging" &&
+  URL.parse(baseUrl)?.origin === STAGING_MARKETPLACE_ORIGIN;
+
+/** Nobody can read mail sent to an address of the reserved domain ".test". */
+const isUnread = (email) => /^[^@\s]+@[^@\s]+\.test$/i.test(email.trim());
 
 async function readSellerSession(baseUrl, { headers, fetchImpl }) {
   const session = await requestJson(`${baseUrl}/api/auth/session`, { method: "GET", headers }, fetchImpl);
@@ -974,16 +1071,12 @@ async function readSellerSession(baseUrl, { headers, fetchImpl }) {
 // asks for anything. What is told never names the user.
 async function readRegisteredSellerId(baseUrl, options, purpose) {
   const { env, registered } = options;
-  const isStaging =
-    readEnv("STRIPE_MONEY_SMOKE_ENVIRONMENT", env) === "staging" &&
-    URL.parse(baseUrl)?.origin === STAGING_MARKETPLACE_ORIGIN;
-  assert(isStaging, `Refusing to ${purpose} outside staging.`);
-  const isUnread = /^[^@\s]+@[^@\s]+\.test$/i.test(registered?.email.trim() ?? "");
-  assert(isUnread, `Refusing to ${purpose} whose email does not end in .test.`);
+  assertAllowed(isStagingMarketplace(baseUrl, env), `Refusing to ${purpose} outside staging.`);
+  assertAllowed(isUnread(registered?.email ?? ""), `Refusing to ${purpose} whose email does not end in .test.`);
 
   const seller = await readSellerSession(baseUrl, options);
   const userId = typeof seller?.userId === "string" ? seller.userId : "";
-  assert(
+  assertAllowed(
     /^usr_[A-Za-z0-9_-]+$/.test(userId) && seller.accountId === registered.accountId,
     `Refusing to ${purpose} this run did not register.`,
   );
@@ -992,10 +1085,11 @@ async function readRegisteredSellerId(baseUrl, options, purpose) {
 
 // Nobody goes on with the seller a run on staging registered, so nobody can sign in as it either. A failure is
 // told and changes nothing about the outcome of the run.
-async function suspendRegisteredSeller(baseUrl, options) {
-  if (!options.registered || readEnv("STRIPE_MONEY_SMOKE_ENVIRONMENT", options.env) !== "staging") {
+async function suspendRegisteredSeller(baseUrl, caller) {
+  if (!caller.registered || readEnv("STRIPE_MONEY_SMOKE_ENVIRONMENT", caller.env) !== "staging") {
     return "skipped";
   }
+  const options = { ...caller, fetchImpl: within(60_000, caller.fetchImpl) };
   try {
     const userId = await readRegisteredSellerId(baseUrl, options, "suspend a seller");
     const suspended = await requestJson(
@@ -1006,13 +1100,13 @@ async function suspendRegisteredSeller(baseUrl, options) {
     assertStatusAndCode("suspending the registered seller", suspended);
     return { status: "ok" };
   } catch (error) {
-    const reason = error instanceof Error ? error.message : "unknown";
+    const reason = reasonOf(error);
     console.warn(`::warning title=Staging smoke seller not suspended::${reason}`);
     return { status: "failed", reason };
   }
 }
 
-// Nobody can read mail sent to an address of the reserved domain ".test", so the platform admin confirms it.
+// Nobody can read mail sent to the seller's address, so the platform admin confirms it.
 async function confirmRegisteredSellerEmail(baseUrl, options) {
   const { env, fetchImpl, registered } = options;
   const userId = await readRegisteredSellerId(baseUrl, options, "confirm the email of a seller");
@@ -1037,7 +1131,7 @@ async function confirmRegisteredSellerEmail(baseUrl, options) {
       contact.type === "email" &&
       String(contact.value).toLowerCase() === email,
   );
-  assert(
+  assertAllowed(
     stored.body?.user_id === userId && isTheirs,
     "Refusing to confirm an email the registered seller does not have.",
   );

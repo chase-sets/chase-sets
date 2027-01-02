@@ -40375,7 +40375,8 @@ fn ebay_stock(id: &str, body: &str) -> Response {
                 result("2", json!("certificate")),
                 result("3", json!("location")),
                 result("4", json!("card")),
-                result("5", json!("unchecked"))
+                result("5", json!("unchecked")),
+                result("7", json!("grade"))
             ]);
         }
         _ => {}
@@ -40949,6 +40950,7 @@ async fn ebay_stock_says_where_it_stands_and_what_became_of_each_listing() {
                 "Its certificate number is already in your inventory.",
                 "That storage location can’t be used.",
                 "Choose another card.",
+                "We can’t add this card with this grader and grade yet. Nothing was added.",
                 "Your last eBay check didn’t see it for sale.",
                 "This card is already an item in your inventory, with none in stock.",
                 "No graded card can be added right now",
@@ -40957,7 +40959,7 @@ async fn ebay_stock_says_where_it_stands_and_what_became_of_each_listing() {
             }
             // Marketplace makes the draft later and can refuse it, so nothing here says or links to one that exists.
             assert!(words.contains("Added") && !html.contains("lst_1"), "{html}");
-            assert_eq!(words.matches("Not added").count(), 5, "{words}");
+            assert_eq!(words.matches("Not added").count(), 6, "{words}");
             assert_eq!(hrefs(&html, "Open in inventory"), ["/account/inventory/items/inv_old", "/account/inventory/items/inv_1"]);
         }
     }
