@@ -201,6 +201,37 @@ fn it_shows_itself_as_the_typescript_worker_does() {
     assert!(!consumed.is_empty());
 }
 
+/// A release waits for these (scripts/native-only-groups-check.mjs).
+#[test]
+fn its_status_confirms_each_group_that_its_host_has_served() {
+    let program = program();
+    let confirmed = || {
+        let status = program.status();
+        let of = |group: &Value| group["confirmed"].as_bool().expect("whether it is");
+        [
+            of(&status["discoveryCategoryHost"]),
+            of(&status["discoverySearchHost"]),
+            of(&status["nativeProjectionGroups"]["hold"]),
+        ]
+    };
+    assert_eq!(confirmed(), [false; 3]);
+    let serves = |group: &str| {
+        let ran = json!({ "event": "ran", "group": group, "outcome": "applied", "runMs": 1, "processed": 0 });
+        program.hear_group(&ran.to_string());
+    };
+    serves("category");
+    assert_eq!(confirmed(), [true, false, false]);
+    serves("search");
+    serves("hold");
+    assert_eq!(confirmed(), [true; 3]);
+    // By what the host calls them.
+    let all = known::groups().filter_map(|line| line["group"].as_str());
+    let all: std::collections::BTreeSet<&str> = all.collect();
+    for name in ["category", "search", "hold"] {
+        assert!(all.contains(name), "{name}");
+    }
+}
+
 #[test]
 fn it_names_itself_as_the_typescript_worker_does() {
     for (number, text) in [
