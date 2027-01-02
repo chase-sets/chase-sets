@@ -246,6 +246,26 @@ describe("google shopping export rows", () => {
     expect(row.payloadHash).toMatch(/^[a-f0-9]{64}$/);
   });
 
+  it("sends the original wrapper as new, not as a used loose card", () => {
+    const product = mapGoogleShoppingProductAttributes({
+      catalogItemId: "cat_promo",
+      productId: "cat_promo::dim_seed_form:chc_seed_form_wrapped",
+      title: "Promo",
+      description: "Promo in its original wrapper.",
+      productForm: "single",
+      selectedOptions: [
+        {
+          dimensionId: "dim_seed_form",
+          dimensionName: "Form",
+          optionId: "chc_seed_form_wrapped",
+          optionCode: "wrapped",
+          optionLabel: "Sealed in original wrapper",
+        },
+      ],
+    });
+    expect(product.condition).toBe("new");
+  });
+
   it("maps sealed products conservatively as new when the product form is explicit", () => {
     const product = mapGoogleShoppingProductAttributes({
       catalogItemId: "cat_booster_box",

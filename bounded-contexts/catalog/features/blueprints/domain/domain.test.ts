@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { decideBlueprint, evolveBlueprint, initialBlueprintState, type BlueprintEvent } from "./domain";
+import {
+  decideBlueprint,
+  evolveBlueprint,
+  extendsBlueprint,
+  sameImportLine,
+  initialBlueprintState,
+  type BlueprintEvent,
+} from "./domain";
 import type { BlueprintId, ComponentId, DimensionId, FieldId, OptionId } from "../../../ids";
 import { givenEvents, decide, expectDomainError } from "../../../support/authoring-support/test-helpers";
 import { localizedTextMapFromEnglish } from "../../../support/runtime-support/common";
@@ -56,6 +63,56 @@ function activeState() {
 }
 
 describe("Blueprint aggregate", () => {
+  it("keeps the whole published product structure when another blueprint adds an option", () => {
+    const before = { ...withDimensions(), status: "active" as const };
+    const after = {
+      ...before,
+      id: "bpr_plus" as BlueprintId,
+      dimensionRules: before.dimensionRules.map((rule, i) =>
+        i === 0 ? { ...rule, allowedOptionIds: [...rule.allowedOptionIds, "chc_new" as OptionId] } : rule,
+      ),
+    };
+    expect(extendsBlueprint(before, after)).toBe(true);
+    const withField = { ...before, fieldRules: [{ fieldId: fieldA, required: true }] };
+    expect(sameImportLine(withField, { ...after, fieldRules: [{ fieldId: fieldA, required: false }] })).toBe(true);
+    expect(sameImportLine({ ...before, status: "deprecated" }, after)).toBe(true);
+    expect(
+      sameImportLine(
+        {
+          ...before,
+          dimensionRules: before.dimensionRules.map((rule) => ({
+            ...rule,
+            allowedOptionIds: [...rule.allowedOptionIds, "another_company" as OptionId],
+          })),
+        },
+        after,
+      ),
+    ).toBe(true);
+    expect(sameImportLine(withField, after)).toBe(false);
+    expect(sameImportLine(before, { ...before, componentIds: [...before.componentIds, compA] })).toBe(false);
+    expect(sameImportLine(before, { ...after, canonicalDimensionOrder: [dimB, dimA] })).toBe(false);
+    expect(extendsBlueprint(after, before)).toBe(false);
+    expect(extendsBlueprint(before, { ...before, id: after.id })).toBe(false);
+    for (const status of ["draft", "deprecated", "archived"] as const) {
+      expect(extendsBlueprint(before, { ...after, status })).toBe(false);
+      expect(extendsBlueprint({ ...before, status }, after)).toBe(false);
+    }
+    for (const change of [
+      { componentIds: [compA] },
+      { fieldRules: [{ fieldId: fieldA, required: false }] },
+      { canonicalDimensionOrder: [dimB, dimA] },
+      { dimensionRules: after.dimensionRules.slice(0, 1) },
+      ...[
+        { required: false },
+        { dimensionId: dimA },
+        { allowedOptionIds: [] },
+        { appliesWhen: [{ dimensionId: dimA, optionIds: ["chc_a" as OptionId] }] },
+      ].map((change) => ({
+        dimensionRules: [after.dimensionRules[0], { ...after.dimensionRules[1], ...change }],
+      })),
+    ])
+      expect(extendsBlueprint(before, { ...after, ...change })).toBe(false);
+  });
   describe("decideBlueprint", () => {
     it("creates a blueprint", () => {
       const events = decide(decideBlueprint, initialBlueprintState, {

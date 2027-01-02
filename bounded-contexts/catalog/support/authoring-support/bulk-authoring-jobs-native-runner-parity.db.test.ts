@@ -156,6 +156,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // The lane reads the records' own rows and what an item's display identity is
   // resolved from, keeps its jobs and units, and appends to the records' streams.
   await native.query(`GRANT SELECT ON catalog_dimensions,catalog_fields,catalog_components,catalog_blueprints,catalog_admin_category_list_pages,catalog_reference_types,catalog_reference_records,catalog_admin_catalog_item_list_pages,catalog_admin_catalog_item_detail_pages,catalog_items,catalog_external_product_references,catalog_external_catalog_item_references,catalog_display_templates,catalog_item_aliases,catalog_reference_record_aliases TO authoring_jobs_target_writer;
+        GRANT SELECT ON catalog_product_measure_profiles TO authoring_jobs_target_writer;
         GRANT SELECT,UPDATE ON catalog_item_display_identities,catalog_authoring_bulk_jobs,event_owner_stream_reservations TO authoring_jobs_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON catalog_authoring_bulk_work_units TO authoring_jobs_target_writer;
         GRANT SELECT,INSERT ON catalog_authoring_bulk_job_events,event_store_events TO authoring_jobs_target_writer;
@@ -1381,6 +1382,48 @@ it.skipIf(!config)(
         await gone();
         console.info("d: edits");
 
+        // Re-read both Blueprint streams, not just the item row, before applying a move.
+        for (const [id, options] of [
+          ["bp_loose", ["raw", "graded"]],
+          ["bp_promo", ["raw", "graded", "wrapped"]],
+        ] as const) {
+          await ordered(id, ["form"], ["form"], undefined, { ...allowed, allowedOptionIds: [...options] });
+          await move("blueprints", id, "draft");
+        }
+        await item("itm_promo", { status: "active", blueprint: "bp_loose" });
+        await item("itm_published_late", { status: "draft", blueprint: "bp_loose" });
+        await project();
+        const sizeFor = (id: string) =>
+          inc.query(
+            `INSERT INTO catalog_product_measure_profiles
+             (profile_id, key, name, match_blueprint_id, match_selected_options, measure_snapshot)
+           VALUES ($1, $1, $1, $1, '[{"dimensionId":"form","optionId":"raw"}]', '{}')`,
+            [id],
+          );
+        await sizeFor("bp_loose");
+        const missingSize = await edit({ action: "assignBlueprint", blueprintId: "bp_promo" }, chosen(["itm_promo"]));
+        await copy();
+        await both("d-missing-size", false);
+        expect(await outcomes(native, missingSize)).toBe(
+          "itm_promo skipped The new blueprint needs size profiles for every product the current blueprint covers.",
+        );
+        await sizeFor("bp_promo");
+        await onItem("itm_published_late", "published", { blueprintId: "bp_loose" });
+        const promo = chosen(["itm_promo", "itm_published_late"]);
+        const forward = await edit({ action: "assignBlueprint", blueprintId: "bp_promo" }, promo);
+        await copy();
+        await both("d-promo", false);
+        expect(await outcomes(native, forward)).toBe(
+          "itm_promo succeeded; itm_published_late failed A published item can only move to an active blueprint that adds options without changing or removing any existing choices.",
+        );
+        await project();
+        const back = await edit({ action: "assignBlueprint", blueprintId: "bp_loose" }, promo);
+        await copy();
+        await both("d-back", false);
+        expect(await outcomes(native, back)).toContain("itm_promo skipped A published item can only move");
+        await inc.query("DELETE FROM catalog_product_measure_profiles WHERE profile_id IN ('bp_loose', 'bp_promo')");
+        await gone();
+
         // What a card's blueprint asks and its template shows.
         const shop = async () => {
           for (const [id, key] of [
@@ -2137,7 +2180,7 @@ const RECEIPTS: readonly string[] = [
   "c-items=",
   "c-items-found=45; 45; 15; 45; 24; 9; Choose at least one record.; Choose at least one record.; 45; 10; 7; 6; 7; 4; 1; Choose at least one record.; 5; 10; 7; Choose at least one record.; 8; 15; 20; 45; 6; 3; Choose at least one record.; 15; 10; 11; 6; 5; 40; 45; 7",
   "d-edited=catalog-item.blueprint-assigned 6, catalog-item.category-assigned 7, catalog-item.category-removed 4, catalog-item.tags-set 21",
-  "d-edited-says=itm_plain succeeded; itm_full succeeded; itm_active skipped Blueprint assignment only applies to draft Catalog Items. Current status: active.; itm_archived skipped Blueprint assignment only applies to draft Catalog Items. Current status: archived.; itm_odd succeeded; itm_published_since failed Blueprint may only be assigned while draft.; itm_archived_since skipped Blueprint assignment only applies to draft Catalog Items. Current status: active.; itm_retagged_since succeeded; itm_recategorized_since succeeded; itm_removed_since failed Blueprint may only be assigned while draft.; itm_streamless failed Catalog item must be created first.; itm_unknown skipped Catalog Item was not found.",
+  "d-edited-says=itm_plain succeeded; itm_full succeeded; itm_active skipped A published item can only move to an active blueprint that adds options without changing or removing any existing choices.; itm_archived skipped Only draft or published items can change blueprint.; itm_odd succeeded; itm_published_since failed A published item can only move to an active blueprint that adds options without changing or removing any existing choices.; itm_archived_since skipped A published item can only move to an active blueprint that adds options without changing or removing any existing choices.; itm_retagged_since succeeded; itm_recategorized_since succeeded; itm_removed_since failed Only draft or published items can change blueprint.; itm_streamless failed Catalog item must be created first.; itm_unknown skipped Catalog Item was not found.",
   "d-edited-says=itm_plain succeeded; itm_full succeeded; itm_active succeeded; itm_archived skipped Archived Catalog Items cannot be modified.; itm_odd succeeded; itm_published_since succeeded; itm_archived_since failed Archived items cannot be modified.; itm_retagged_since succeeded; itm_recategorized_since failed Item already belongs to that category.; itm_removed_since failed Removed draft items cannot be modified.; itm_streamless failed Catalog item must be created first.; itm_unknown skipped Catalog Item was not found.",
   "d-edited-says=itm_plain skipped Catalog Item does not belong to that category.; itm_full succeeded; itm_active succeeded; itm_archived skipped Archived Catalog Items cannot be modified.; itm_odd skipped Catalog Item does not belong to that category.; itm_published_since succeeded; itm_archived_since failed Archived items cannot be modified.; itm_retagged_since succeeded; itm_recategorized_since failed Item does not belong to that category.; itm_removed_since failed Removed draft items cannot be modified.; itm_streamless failed Catalog item must be created first.; itm_unknown skipped Catalog Item was not found.",
   "d-edited-says=itm_plain succeeded; itm_full succeeded; itm_active succeeded; itm_archived skipped Archived Catalog Items cannot be modified.; itm_odd succeeded; itm_published_since succeeded; itm_archived_since failed Archived items cannot be modified.; itm_retagged_since succeeded; itm_recategorized_since succeeded; itm_removed_since failed Removed draft items cannot be modified.; itm_streamless failed Catalog item must be created first.; itm_unknown skipped Catalog Item was not found.",
@@ -2149,6 +2192,9 @@ const RECEIPTS: readonly string[] = [
   'd-merged-since-says=itm_retagged_since succeeded | ["Beta", "zeta"]',
   "d-refused=ran 31 31 31 0 | processed 31 | ",
   "d-refused-says=Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Bulk blueprint assignment requires a blueprint ID.; Bulk category edits require a category ID.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Bulk tag edits require at least one tag.; Bulk tag edits require at least one tag.; Catalog authoring bulk job requires a selection.; Catalog authoring bulk job requires a selection.; Catalog Item bulk edit operation is invalid.; Bulk tag edits require at least one tag.; Choose at least one Catalog Item to edit.; Choose at least one record.; Unknown bulk action: paint.; Choose at least one Catalog Item to edit.; Choose at least one record.; Unknown bulk action: paint.; Choose at least one Catalog Item to edit.; Choose at least one record.; Unknown bulk action: paint.; Catalog authoring bulk job requires a selection.; Catalog authoring bulk job requires a selection.; Unknown bulk action: publish.",
+  "d-missing-size=",
+  "d-promo=catalog-item.blueprint-assigned 1",
+  "d-back=",
   "e-published=catalog-item.display-identity-resolved 2, catalog-item.published 12",
   "e-published-says=itm_active skipped Only draft Catalog Items can be bulk published.; itm_archived skipped Only draft Catalog Items can be bulk published.; itm_archived_since failed Only draft items can be published.; itm_bad_locale failed Locale codes must be valid BCP 47 language tags.; itm_bare skipped Catalog Item requires a blueprint before publish.; itm_blank failed Localized text maps require an English value.; itm_british failed Display identity is unavailable. Retry after Catalog projections recover.; itm_categorized failed Display identity is outdated. Recheck and retry publication.; itm_cleared failed Missing required field values: Name fld_name.; itm_current published; itm_degraded failed Display identity is degraded. Missing: field.card-number.; itm_english_less failed Localized text maps require an English value.; itm_foreign failed Localized text maps currently require English as the default locale.; itm_japanese published; itm_linked published; itm_misassigned failed Catalog Item blueprint must be active before publish.; itm_noted published; itm_object_tokens failed Display identity is unavailable. Retry after Catalog projections recover.; itm_odd_language skipped Catalog Item was not found.; itm_odd_tokens failed Display identity is unavailable. Retry after Catalog projections recover.; itm_old_version failed Display identity is unavailable. Retry after Catalog projections recover.; itm_orphaned published; itm_orphaned_unnamed skipped Missing required field values: unnamed field (fld_gone).; itm_published failed Only draft items can be published.; itm_reassigned failed Display identity is outdated. Recheck and retry publication.; itm_refreshed published; itm_refreshed_degraded failed Display identity is degraded. Missing: field.card-number.; itm_refreshed_status published; itm_refreshed_subtitle published; itm_refreshed_template published; itm_refreshed_untitled published; itm_removed failed Only draft items can be published.; itm_retagged published; itm_retitled failed Display identity is outdated. Recheck and retry publication.; itm_revalued failed Display identity is outdated. Recheck and retry publication.; itm_streamless failed Catalog item must be created first.; itm_subtitled failed Display identity is outdated. Recheck and retry publication.; itm_translated failed Display identity is outdated. Recheck and retry publication.; itm_unapproved skipped Catalog Item blueprint must be active before publish.; itm_unidentified failed Display identity is unavailable. Retry after Catalog projections recover.; itm_unknown skipped Catalog Item was not found.; itm_unknown_blueprint skipped Catalog Item blueprint must be active before publish.; itm_unnamed skipped Missing required field values: Name fld_name.; itm_unsorted_tokens failed Display identity is unavailable. Retry after Catalog projections recover.; itm_untemplated failed Display identity is degraded. Missing: template.; itm_untitled published; itm_untitled_british failed Display identity is unavailable. Retry after Catalog projections recover.; itm_untitled_short failed Display identity is degraded. Missing: field.card-number.; itm_valued failed Display identity is outdated. Recheck and retry publication.",
   "e-published-again=",

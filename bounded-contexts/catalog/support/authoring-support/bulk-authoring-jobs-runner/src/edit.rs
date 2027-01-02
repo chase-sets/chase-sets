@@ -2,6 +2,7 @@
 //! category or their tags.
 use crate::{
     Candidate, Outcome, Refusal, Unread,
+    extension::{CLOSED, Extension},
     item::{NOT_FOUND, State, UNCREATED, sort, texts},
     unique,
 };
@@ -78,8 +79,25 @@ impl Operation {
         }
     }
 
+    pub fn change_of<'a>(
+        &'a self,
+        status: &str,
+        current: Option<&'a str>,
+    ) -> Option<(&'a str, &'a str)> {
+        let Self::AssignBlueprint(to) = self else {
+            return None;
+        };
+        let from = current?;
+        (status == "active" && from != to).then_some((from, to))
+    }
+
     /// `classifyBulkEditCandidates` of one item.
-    pub fn candidate(&self, id: &str, row: Option<&Row>) -> Result<Candidate, Unread> {
+    pub fn candidate(
+        &self,
+        id: &str,
+        row: Option<&Row>,
+        proof: Option<&Extension>,
+    ) -> Result<Candidate, Unread> {
         let Some(row) = row else {
             let missing = json!({
                 "catalog_item_id": id, "title": id, "status": "missing",
@@ -95,7 +113,7 @@ impl Operation {
         };
         let categories = kept(&row.categories);
         let tags = normal(kept(&row.tags)).map_err(|_| Unread)?;
-        let why = self.blocked(row, &categories, &tags)?;
+        let why = self.blocked(row, &categories, &tags, proof)?;
         let item = json!({
             "catalog_item_id": id, "title": row.title, "status": row.status,
             "blueprint_id": row.blueprint, "category_ids": categories, "tags": tags,
@@ -112,16 +130,19 @@ impl Operation {
         row: &Row,
         categories: &[String],
         tags: &[String],
+        proof: Option<&Extension>,
     ) -> Result<Option<String>, Unread> {
         let why = match self {
-            AssignBlueprint(_) if row.status != "draft" => {
-                return Ok(Some(format!(
-                    "Blueprint assignment only applies to draft Catalog Items. Current status: {}.",
-                    row.status
-                )));
+            AssignBlueprint(_) if !matches!(row.status.as_str(), "draft" | "active") => {
+                Some(CLOSED)
             }
-            AssignBlueprint(blueprint) => (row.blueprint.as_ref() == Some(blueprint))
-                .then_some("Catalog Item already uses that blueprint."),
+            AssignBlueprint(to) if row.blueprint.as_ref() == Some(to) => {
+                Some("Catalog Item already uses that blueprint.")
+            }
+            AssignBlueprint(to) if row.status == "active" => {
+                Extension::refusal(proof, row.blueprint.as_deref(), to)
+            }
+            AssignBlueprint(_) => None,
             _ if row.status == "archived" => Some("Archived Catalog Items cannot be modified."),
             AssignCategory(category) => categories
                 .contains(category)
@@ -152,16 +173,26 @@ impl Operation {
 
     /// `commandForBulkEdit` and what `decideCatalogItem` makes of it: the event, or
     /// why there is none. A merge adds to the tags the stream has by then.
-    pub fn decide(&self, state: &State) -> Result<Result<(&'static str, Value), Refusal>, Unread> {
+    pub fn decide(
+        &self,
+        state: &State,
+        proof: Option<&Extension>,
+    ) -> Result<Result<(&'static str, Value), Refusal>, Unread> {
         if !state.created() {
             return Ok(Err(UNCREATED.into()));
         }
         if let AssignBlueprint(blueprint) = self {
-            return Ok(if state.status == "draft" {
-                let payload = json!({ "blueprintId": blueprint });
-                Ok(("catalog.catalog-item.blueprint-assigned", payload))
-            } else {
-                Err("Blueprint may only be assigned while draft.".into())
+            let reason = match state.status {
+                "draft" => None,
+                "active" => Extension::refusal(proof, state.blueprint.as_deref(), blueprint),
+                _ => Some(CLOSED),
+            };
+            return Ok(match reason {
+                Some(why) => Err(why.into()),
+                None => Ok((
+                    "catalog.catalog-item.blueprint-assigned",
+                    json!({ "blueprintId": blueprint }),
+                )),
             });
         }
         match state.status {

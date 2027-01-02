@@ -94,7 +94,7 @@ describeDb("grading companies and grades of an environment that has its Dimensio
   const limits = async () =>
     new Map((await options(grade.dimensionId)).map(({ option_id, applies_when }) => [option_id, applies_when]));
 
-  /** The products of a card whose published Blueprint still lists the first companies and grades. */
+  /** The products of a card whose published Blueprint still lists the first forms, companies and grades. */
   async function productsOfACard(): Promise<string[]> {
     await drain();
     const { form, condition } = catalogSeedIds.dimensions;
@@ -104,7 +104,7 @@ describeDb("grading companies and grades of an environment that has its Dimensio
       orderedOptionIds: (listed ?? Object.values(dimension.optionIds)) as OptionId[],
     });
     const rules = cardDimensionRules({
-      form: ids(form),
+      form: ids(form, [form.optionIds.raw, form.optionIds.graded]),
       condition: ids(condition),
       "grading-company": ids(gradingCompany, firstCompanies),
       grade: ids(grade, firstGrades),

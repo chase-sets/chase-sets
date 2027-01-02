@@ -252,7 +252,10 @@ impl Search<'_> {
         }
         must(item.is_open(), INACTIVE)?;
         let is_kind = match item.blueprint() {
-            Some(blueprint) => blueprint == self.blueprint,
+            Some(blueprint) => {
+                crate::promotion::target::accepts(store, Some(self.blueprint), Some(blueprint))
+                    .await?
+            }
             None => target == self.fallback,
         };
         must(

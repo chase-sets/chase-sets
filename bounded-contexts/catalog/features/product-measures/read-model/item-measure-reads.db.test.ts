@@ -23,7 +23,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { module as catalogModule } from "../../../index";
 import { createProductMeasureRuntime } from "../api/runtime";
 import { readChannelPickProducts } from "./pick-products";
-import { listResolvedProductMeasuresByProductIds } from "./queries";
+import { keepsMeasureCoverage, listResolvedProductMeasuresByProductIds } from "./queries";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) {
@@ -133,6 +133,28 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
   });
 
   afterAll(async () => closeMultiContextTestPools({ catalog: pool }));
+
+  it("requires a size for every previously covered form, not just one profile on the destination", async () => {
+    const add = (key: string, blueprint: string | null, form: string, categories: string[] = []) =>
+      pool.query(
+        `INSERT INTO catalog_product_measure_profiles
+          (profile_id, key, name, match_blueprint_id, match_selected_options, match_category_ids, measure_snapshot)
+         VALUES ($1, $1, $1, $2, $3, $4, '{}')`,
+        [key, blueprint, JSON.stringify([{ dimensionId: "form", optionId: form }]), JSON.stringify(categories)],
+      );
+    const covered = () => keepsMeasureCoverage(pool, "ordinary", "promo");
+    await expect(covered()).resolves.toBe(true);
+    await add("raw", "ordinary", "raw");
+    await add("graded", "ordinary", "graded", ["cards"]);
+    await expect(covered()).resolves.toBe(false);
+    await add("raw_promo", "promo", "raw");
+    await add("graded_narrow", "promo", "graded", ["cards", "one-set"]);
+    await expect(covered()).resolves.toBe(false);
+    await add("all_slabs", null, "graded");
+    await expect(covered()).resolves.toBe(true);
+    await pool.query("UPDATE catalog_product_measure_profiles SET status = 'archived' WHERE profile_id='all_slabs'");
+    await expect(covered()).resolves.toBe(false);
+  });
 
   /** One fact as the projection applies it. */
   async function publish(item: string, products: readonly Product[]) {
@@ -350,6 +372,27 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
       productMeasures: { resolveCatalogItemMeasures: async (item) => void unmeasured.push(item) },
     });
     expect(unmeasured).toEqual(["ci_emptied", "ci_none"]);
+  });
+
+  it("names the original wrapper and the printing on a pick, but not the Form of a loose card", async () => {
+    const wrapped = catalogSeedIds.dimensions.form.optionIds.wrapped;
+    const label = "Sealed in original wrapper";
+    await pool.query(
+      "INSERT INTO catalog_dimension_options (option_id, dimension_id, code, label) VALUES ($1, $2, 'original-wrapper', $3)",
+      [wrapped, dimensions.form, label],
+    );
+    const promo = product("ci_none", { [dimensions.form]: wrapped, [dimensions.condition]: "-" });
+    await publish("ci_none", [promo]);
+    const picks = await readChannelPickProducts(pool, [
+      { providerKey: "chase-sets", sku: "", catalogItemId: "ci_none", productId: idOf(promo) },
+      { providerKey: "chase-sets", sku: "", catalogItemId: "ci_card", productId: idOf(card[0]!) },
+    ]);
+    expect(picks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ condition: label, printing: "Holofoil 7" }),
+        expect.objectContaining({ condition: "Near Mint Foil" }),
+      ]),
+    );
   });
 
   it("picks a Product of an item, and a channel's SKU of it", async () => {

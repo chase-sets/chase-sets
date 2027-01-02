@@ -153,7 +153,10 @@ describe("product measure seed", () => {
         )
         .map(({ profileId, key, name, matchBlueprintId, ...measure }) => measure);
     const { pokemonCardSingle, ...others } = catalogSeedIds.blueprints;
-    const cards = Object.entries(others).filter(([name]) => !name.endsWith("SealedProduct"));
+    // The promo ID is reserved, but its Blueprint and sizes are not seeded.
+    const cards = Object.entries(others).filter(
+      ([name]) => name !== "pokemonWrappedPromo" && !name.endsWith("SealedProduct"),
+    );
     expect(cards.map(([name]) => name)).toContain("yugiohCardPrint");
     for (const optionId of [form.optionIds.raw, form.optionIds.graded]) {
       const expected = measuresOf(pokemonCardSingle, optionId);

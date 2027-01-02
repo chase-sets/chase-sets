@@ -28,6 +28,7 @@ export const catalogSeedIds = {
       optionIds: {
         raw: "chc_seed_form_raw" as SeedOptionId,
         graded: "chc_seed_form_graded" as SeedOptionId,
+        wrapped: "chc_seed_form_wrapped" as SeedOptionId,
       },
     },
     condition: {
@@ -207,6 +208,7 @@ export const catalogSeedIds = {
   },
   blueprints: {
     pokemonCardSingle: "bpr_seed_pokemon_card_single" as SeedBlueprintId,
+    pokemonWrappedPromo: "bpr_seed_pokemon_wrapped_promo" as SeedBlueprintId,
     pokemonSealedProduct: "bpr_seed_pokemon_sealed_product" as SeedBlueprintId,
     magicCardPrint: "bpr_seed_magic_card_print" as SeedBlueprintId,
     magicSealedProduct: "bpr_seed_magic_sealed_product" as SeedBlueprintId,

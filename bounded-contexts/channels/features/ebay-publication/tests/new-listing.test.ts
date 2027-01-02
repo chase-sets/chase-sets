@@ -258,6 +258,7 @@ describe("a card the seller has to look at first", () => {
       { scan: { ...scope.scan, assigned: [{ inventoryItemId: "itm_01-A", managed: false } as never] } },
     ],
     ["sealed", facts({ selectedOptions: [] })],
+    ["condition", facts({ selectedOptions: [choose(form.dimensionId, form.optionIds.wrapped)] })],
     ["game", facts({ categoryIds: ["another"] })],
     ["condition", facts({ selectedOptions: [raw[0]!, choose(condition.dimensionId, "another-scale")] })],
     ["price", facts({}, { price: { kind: "absent" } })],

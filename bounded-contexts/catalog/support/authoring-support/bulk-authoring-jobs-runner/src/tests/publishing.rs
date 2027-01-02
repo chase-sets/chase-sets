@@ -23,13 +23,15 @@ fn edits_what_an_item_does_not_have_yet() {
         tags: json!(["promo", 3, " first "]),
     };
     let blocked = |operation: &Operation, status: &str| {
-        let candidate = operation.candidate("item_1", Some(&row(status))).unwrap();
+        let candidate = operation
+            .candidate("item_1", Some(&row(status)), None)
+            .unwrap();
         assert_eq!(candidate.0["tags"], json!(["first", "promo"]));
         candidate.0["reason"].as_str().map(str::to_owned)
     };
     let text = |text: &str| Some(text.to_owned());
     let assign = |id: &str| Operation::AssignBlueprint(id.into());
-    let why = "Blueprint assignment only applies to draft Catalog Items. Current status: active.";
+    let why = crate::extension::INCOMPATIBLE;
     assert_eq!(blocked(&assign("bp_2"), "active"), text(why));
     assert_eq!(
         blocked(&assign("bp_1"), "draft"),
@@ -57,7 +59,9 @@ fn edits_what_an_item_does_not_have_yet() {
     );
     assert_eq!(blocked(&merge(&["holo"]), "active"), None);
     assert_eq!(blocked(&Operation::ClearTags, "active"), None);
-    let missing = Operation::ClearTags.candidate("item_2", None).unwrap();
+    let missing = Operation::ClearTags
+        .candidate("item_2", None, None)
+        .unwrap();
     assert_eq!(
         (missing.label(), missing.text("outcome")),
         ("item_2", "skipped")
@@ -66,9 +70,9 @@ fn edits_what_an_item_does_not_have_yet() {
     let state = |changes: &[(&str, Value)]| State::read(&items(changes)).unwrap();
     let draft = state(&[created()]);
     let candidate = merge(&["holo"])
-        .candidate("item_1", Some(&row("active")))
+        .candidate("item_1", Some(&row("active")), None)
         .unwrap();
-    let decide = |operation: &Operation, state: &State| operation.decide(state).unwrap();
+    let decide = |operation: &Operation, state: &State| operation.decide(state, None).unwrap();
     // The tags of the stream are merged, not those of the row.
     let tagged = state(&[created(), ("tags-set", json!({ "tags": ["promo", "alt"] }))]);
     for (item, tags) in [
@@ -101,7 +105,7 @@ fn edits_what_an_item_does_not_have_yet() {
     );
     assert_eq!(
         decide(&assign("bp_2"), &archived),
-        Err("Blueprint may only be assigned while draft.".into())
+        Err(crate::extension::CLOSED.into())
     );
     let removed = state(&[created(), ("draft-removed", json!({}))]);
     assert_eq!(

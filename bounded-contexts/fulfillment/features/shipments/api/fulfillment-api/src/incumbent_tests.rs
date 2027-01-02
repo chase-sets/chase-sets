@@ -1412,7 +1412,7 @@ fn the_typescript_is_the_one_this_follows() {
             PRODUCTS,
             "const conditionCodes =",
             "",
-            0x1f78_f17b_25f7_927b,
+            0xd0b1_4ddc_4218_f72b,
         ),
         (
             ALIASES,

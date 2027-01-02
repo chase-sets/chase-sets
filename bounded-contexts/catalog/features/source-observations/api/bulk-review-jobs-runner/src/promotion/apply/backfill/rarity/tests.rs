@@ -103,6 +103,16 @@ fn a_promoted_card_gets_the_rarity_of_its_english_print() {
 }
 
 #[test]
+fn a_rarity_backfill_follows_only_a_move_in_the_same_product_line() {
+    for compatible in [false, true] {
+        let (mut world, _) = promoted_without();
+        super::super::super::tests::move_card(&mut world, compatible);
+        let _ = run_with(&mut world, "job_2", &unmade(), 9);
+        assert_eq!(rarity(&world), compatible.then(|| SETTLED.into()));
+    }
+}
+
+#[test]
 fn whoever_comes_next_adds_a_rarity_that_is_still_missing() {
     let (mut world, _) = promoted_without();
     let mut same = world.clone();
