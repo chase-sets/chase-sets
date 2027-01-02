@@ -2734,7 +2734,7 @@ fn the_typescript_is_the_one_this_follows() {
             SYNC_RUNS,
             "  async function toCatalogSyncRun(",
             "\n  const services: ",
-            0xdf2c_383b_e2b8_9afd,
+            0x6b2f_5fcc_0cf5_160d,
         ),
         (
             SCOPE_STATES,

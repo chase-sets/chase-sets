@@ -72,6 +72,11 @@ child job id as a reused active child instead of mutating the existing child
 payload. This keeps the existing child retry, resume, cancel, profile snapshot,
 and mixed-outcome behavior authoritative.
 
+A unit's child job always belongs to that unit. A set's sealed products and its
+cards are two extension requests of one run, so the run ends only once both are
+answered. An older run that names one job for both reports the other unit as
+failed, because its products were never asked for.
+
 Parent progress is an aggregate view over the durable child jobs. It reports
 child job counts by queued, running, completed, partial, failed, cancelled, and
 stale status, plus provider target progress when child jobs expose target
