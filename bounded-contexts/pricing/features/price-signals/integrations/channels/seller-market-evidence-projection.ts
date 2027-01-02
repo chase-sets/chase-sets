@@ -99,8 +99,9 @@ export function buildPricingSellerMarketEvidenceProjectionHandlers(
             product.listings.status,
             product.listings.coverage,
             event.timing.recordedAt,
-            product.listings.printing ?? null,
-            product.listings.language ?? null,
+            // Empty says the asks are of every one. The release before this leaves null: it dropped what the event said.
+            product.listings.printing ?? "",
+            product.listings.language ?? "",
           ],
         );
         // A replayed event leaves the first projection as it was.

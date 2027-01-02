@@ -264,6 +264,8 @@ export function marketPage(seed: number): MarketPage {
           sales_coverage: "complete",
           listings_status: chance(0.9) ? "observed" : pick(["unavailable", "not-requested"]),
           listings_coverage: chance(0.75) ? "complete" : pick(["ceiling-truncated", "inconsistent", "unknown"]),
+          listings_printing: "",
+          listings_language: "",
           recorded_at: capturedAt,
           ...row,
         };

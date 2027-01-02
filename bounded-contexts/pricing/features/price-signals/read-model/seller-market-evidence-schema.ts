@@ -67,7 +67,10 @@ const tables = [
   withdrawn_through timestamptz NOT NULL
 )`,
 ] as const;
-/** The only printing and language the asks were asked for; null when they are of every one. */
+/**
+ * The only printing and language the asks were asked for; empty when they are of every one. Null is a capture
+ * of a worker that did not know the two, so its asks may be of one printing only and set no price.
+ */
 const listingsScope = `ALTER TABLE pricing_seller_market_captures
   ADD COLUMN IF NOT EXISTS listings_printing text, ADD COLUMN IF NOT EXISTS listings_language text`;
 const indexes = [

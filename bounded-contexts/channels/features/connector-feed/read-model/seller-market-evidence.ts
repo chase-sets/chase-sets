@@ -38,6 +38,7 @@ import {
 } from "../domain/seller-market-evidence";
 import {
   fullMarketRead,
+  marketFirstDayMs,
   marketRefreshAfterMs,
   marketRequestIntervalMs,
   marketUnansweredBackoffMs,
@@ -218,10 +219,10 @@ const dueTurnSql = (first: boolean, order: string, limit: string) => `
  * SKU to read, that are due, for each of the two turns. The SKU is one Inventory matched to the card,
  * whatever its listing's state, or one of `marketSkusSql`.
  *
- * A card that was never read is due at once: first the ones with a listing on sale, whose price can
- * be due, then the ones whose copies are worth most, then the ones whose stock changed last. A card that was read is due again
- * after the refresh time: first the ones whose stock changed since, then the longest unread. In both
- * turns a card whose last request got no usable answer comes last for a day.
+ * A card that was never read is due at once: first the ones with the highest price in the seller's own
+ * export, then the ones with a listing on sale, then the ones whose stock changed last. A card that was
+ * read is due again after the refresh time: first the ones whose stock changed since, then the longest
+ * unread. In both turns a card whose last request got no usable answer comes last for a day.
  */
 async function readDueProducts(
   db: PgQueryable,
@@ -258,7 +259,7 @@ async function readDueProducts(
        -- Which cards are due is left to the turns: filtered here, the planner expects a single card
        -- and joins a large store row by row.
        SELECT products.catalog_item_id, products.product_id, products.changed_at, card.read_at,
-         matched.sku_ids AS matched_skus, COALESCE(matched.value_minor, 0) AS value_minor,
+         matched.sku_ids AS matched_skus, COALESCE(matched.price_minor, 0) AS price_minor,
          products.changed_at > card.read_at AS changed,
          listed.catalog_item_id IS NOT NULL AS listed,
          COALESCE(card.full_read_after <= $3, true) AS full_read,
@@ -271,7 +272,7 @@ async function readDueProducts(
          ON card.connection_id=$1 AND card.provider_product_id=products.product_id
         AND card.catalog_item_id=products.catalog_item_id
      ), due AS (
-       (${dueTurnSql(true, "unanswered, listed DESC, value_minor DESC, changed_at DESC, product_id, catalog_item_id", "$6")})
+       (${dueTurnSql(true, "unanswered, price_minor DESC, listed DESC, changed_at DESC, product_id, catalog_item_id", "$6")})
        UNION ALL
        (${dueTurnSql(false, "unanswered, changed DESC, read_at, product_id, catalog_item_id", "$7")})
      )
@@ -351,6 +352,13 @@ export async function admitSellerMarketEvidence(
   // binding. The connection answers for one TCGplayer seller; another is refused.
   if ((await bindTcgplayerSeller(db, scope, submission.seller, now)) === "mismatch") return "seller-mismatch";
   const products = batch.products as readonly SecondaryProduct[];
+  // Requests are kept for a week, so the oldest one says whether this connection began more than a day ago.
+  const [began] = (
+    await db.query<{ first_day: boolean }>(
+      `SELECT min(issued_at) > $2 AS first_day FROM channel_seller_market_evidence_requests WHERE connection_id=$1`,
+      [scope.connectionId, new Date(now.getTime() - marketFirstDayMs)],
+    )
+  ).rows;
   await db.query(
     `UPDATE channel_seller_market_evidence_requests
      SET admitted_digest=$2,admitted_at=$3,product_checks=$4::jsonb,next_request_at=$5,five_sales_products=$6::text[]
@@ -363,6 +371,7 @@ export async function admitSellerMarketEvidence(
       nextMarketRequestAt(now, {
         salesPages: products.reduce((pages, product) => pages + product.sales.pagesFetched, 0),
         allRead: products.every(marketProductRead),
+        firstDay: began!.first_day,
       }),
       marketProductsWithFiveSales(products),
     ],

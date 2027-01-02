@@ -50,12 +50,18 @@ export const marketSalesOverlapMs = 86_400_000;
 export const marketTurnMs = 5 * 60_000;
 /** After an answer that is missing or could not be read in full, wait this long before asking again. */
 export const marketRequestIntervalMs = 15 * 60_000;
+/**
+ * For its first day a connection waits at least this long after any answer: 20 to 30 cards an hour. Nothing
+ * is known yet of how TCGplayer takes these reads from this seller, who may run other tools beside them.
+ */
+export const marketFirstDayWaitMs = 90_000;
+export const marketFirstDayMs = 86_400_000;
 /** A card whose last request got no usable answer lets every other card go first for this long. */
 export const marketUnansweredBackoffMs = 86_400_000;
 
 /**
- * The endpoint policy of every issued request: recent sales and the cheapest live asks from
- * every seller. Sales of listings with their own photo are left out, because such a listing is often
+ * The endpoint policy of every issued request: recent sales and the cheapest live asks of
+ * sellers TCGplayer has verified. Sales of listings with their own photo are left out, because such a listing is often
  * another card under this one's name. Price history is never requested, so the connector needs no
  * history host.
  */
@@ -68,7 +74,7 @@ export const sellerMarketEvidencePosture: TcgplayerMarketObservationPosture = Ob
   salesLanguages: [],
   salesVariants: [],
   salesListingType: "ListingWithoutPhotos",
-  listingsVerifiedOnly: false,
+  listingsVerifiedOnly: true,
   listingsPageSize: 50,
   listingsPageBudget: 2,
   listingsDeliveredCeiling: "10000.00",
@@ -83,7 +89,8 @@ export const newestSalesMarketEvidencePosture: TcgplayerMarketObservationPosture
 
 /**
  * When a connection may be issued its next request, from the time its answer was admitted. A full
- * answer is followed once the pace allows for the pages it read; any other waits the whole interval.
+ * answer is followed once the pace allows for the pages it read, and on the first day not before its own
+ * wait; any other waits the whole interval.
  *
  * The wait never counts from the request: the extension may start a read late or be held up in it, and
  * then its last page is only just read, however old the request is. Counted from there, two reads
@@ -91,10 +98,13 @@ export const newestSalesMarketEvidencePosture: TcgplayerMarketObservationPosture
  */
 export function nextMarketRequestAt(
   admittedAt: Date,
-  answer: Readonly<{ salesPages: number; allRead: boolean }>,
+  answer: Readonly<{ salesPages: number; allRead: boolean; firstDay: boolean }>,
 ): Date {
   const wait = answer.allRead
-    ? Math.max(1, answer.salesPages) * marketSalesPageSpacingMs * marketPaceShare
+    ? Math.max(
+        Math.max(1, answer.salesPages) * marketSalesPageSpacingMs * marketPaceShare,
+        answer.firstDay ? marketFirstDayWaitMs : 0,
+      )
     : marketRequestIntervalMs;
   return new Date(admittedAt.getTime() + wait);
 }

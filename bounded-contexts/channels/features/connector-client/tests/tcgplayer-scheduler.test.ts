@@ -473,6 +473,143 @@ describe("extension-wide TCGplayer scheduler", () => {
     expect(state.lanes["infinite-api"]!.floor).toBe(300);
     expect(state.lanes["infinite-api"]!.delay).toBe(300);
   });
+
+  describe("after TCGplayer turned a price read away", () => {
+    const day = 86_400_000;
+    const page = { headers: { "content-type": "text/html; charset=utf-8" } };
+    const challenge = { "cf-mitigated": "challenge" };
+    const hosts = { session: "sp-api", sales: "mpapi", listings: "mp-search-api", product: "mp-search-api" } as const;
+    type Endpoint = keyof typeof hosts;
+    function answering(f: ReturnType<typeof fixture>, answer: () => Response) {
+      const port = vi.fn(async () => answer());
+      const scheduler = createTcgplayerScheduler({ indexedDB: f.indexedDB, now: f.now, wait: f.wait, request: port });
+      const read = (endpoint: Endpoint, lane: Parameters<typeof scheduler.run>[1] = "market") =>
+        scheduler.run("seller", lane, endpoint, signal, (forward) => forward(request(hosts[endpoint])));
+      return { port, scheduler, read };
+    }
+
+    it.each<[string, Endpoint, () => Response]>([
+      ["403 to a sales read", "sales", () => new Response(null, { status: 403 })],
+      ["429 to a sales read", "sales", () => new Response(null, { status: 429, headers: { "retry-after": "1" } })],
+      ["403 to a listings read", "listings", () => new Response(null, { status: 403 })],
+      ["a page in place of sales", "sales", () => new Response("<html>", page)],
+      ["a marked challenge", "listings", () => new Response(null, { status: 503, headers: challenge })],
+      ["a page with 503", "listings", () => new Response("<html>", { status: 503, ...page })],
+      [
+        "a firewall's challenge",
+        "sales",
+        () => new Response(null, { status: 405, headers: { "x-amzn-waf-action": "captcha" } }),
+      ],
+      ["429 to the seller check", "session", () => new Response(null, { status: 429 })],
+      [
+        "a marked challenge to the seller check",
+        "session",
+        () => new Response(null, { status: 403, headers: challenge }),
+      ],
+    ])("reads no price for a day after %s, also after a restart", async (_name, endpoint, answer) => {
+      const f = fixture();
+      const refused = answering(f, answer);
+      expect(await refused.scheduler.marketStopped()).toBe(false);
+      await refused.read(endpoint);
+      expect(await refused.scheduler.marketStopped()).toBe(true);
+
+      f.advance(day - 1);
+      const restarted = answering(f, () => Response.json({}));
+      expect(await restarted.scheduler.marketStopped()).toBe(true);
+      for (const next of ["session", "sales", "listings"] as const)
+        await expect(restarted.read(next)).rejects.toThrow("tcgplayer-cooling-down");
+      expect(restarted.port).not.toHaveBeenCalled();
+
+      f.advance(1);
+      expect(await restarted.scheduler.marketStopped()).toBe(false);
+      expect((await restarted.read("sales")).status).toBe(200);
+    });
+
+    it("sends no price read after one was turned away, also when that could not be stored", async () => {
+      const f = fixture();
+      const { port, scheduler, read } = answering(f, () => {
+        vi.spyOn(IDBObjectStore.prototype, "put").mockImplementationOnce(() => {
+          throw new Error("synthetic storage failure");
+        });
+        return new Response(null, { status: 429 });
+      });
+      await expect(read("sales")).rejects.toThrow("synthetic storage failure");
+      // Asking is enough to store it after all, so it also outlasts a restart.
+      expect(await scheduler.marketStopped()).toBe(true);
+      expect(await f.scheduler().marketStopped()).toBe(true);
+      await expect(read("listings")).rejects.toThrow("tcgplayer-cooling-down");
+      expect(port).toHaveBeenCalledOnce();
+      vi.restoreAllMocks();
+    });
+
+    it("does not send a price read that already had its place when another was turned away", async () => {
+      const f = fixture();
+      const sent: string[] = [];
+      let turnAway!: () => void;
+      const port = vi.fn(async (input: Request) => {
+        sent.push(new URL(input.url).hostname);
+        await new Promise<void>((resolve) => (turnAway = resolve));
+        return new Response(null, { status: 429 });
+      });
+      const scheduler = createTcgplayerScheduler({ indexedDB: f.indexedDB, now: f.now, wait: f.wait, request: port });
+      const first = scheduler.run("seller", "market", "sales", signal, (send) => send(request("mpapi")));
+      await vi.waitFor(() => expect(port).toHaveBeenCalledOnce());
+      let prepared!: () => void;
+      const second = scheduler.run(
+        "seller",
+        "market",
+        "listings",
+        signal,
+        (send) => send(request("mp-search-api")),
+        () => new Promise<void>((resolve) => (prepared = resolve)),
+      );
+      const refused = expect(second).rejects.toThrow("provider-reservation-expired");
+      await vi.waitFor(() => expect(prepared).toBeDefined());
+      turnAway();
+      await first;
+      prepared();
+      await refused;
+      expect(sent).toEqual(["mpapi.tcgplayer.com"]);
+    });
+
+    it("goes on with everything else once the host's own cooldown is over", async () => {
+      const f = fixture();
+      await answering(f, () => new Response(null, { status: 403 })).read("listings");
+      f.advance(100_000);
+      const { scheduler, read } = answering(f, () => Response.json({}));
+      expect(await scheduler.marketStopped()).toBe(true);
+      expect((await read("product", "skus")).status).toBe(200);
+      expect((await read("session", "history")).status).toBe(200);
+      for (const [lane, endpoint, host] of [
+        ["orders", "search", "order-management-api"],
+        ["readback", "export", "store"],
+      ] as const)
+        expect((await scheduler.run("seller", lane, endpoint, signal, (send) => send(request(host)))).status).toBe(200);
+    });
+
+    it("counts a refusal of another read on a price host, but not the catalog's own", async () => {
+      for (const [lane, stopped] of [
+        ["skus", true],
+        ["catalog", false],
+      ] as const) {
+        const { scheduler, read } = answering(fixture(), () => new Response(null, { status: 403 }));
+        await read("product", lane);
+        expect(await scheduler.marketStopped()).toBe(stopped);
+      }
+    });
+
+    it.each<[string, Endpoint, () => Response]>([
+      ["a card it does not know", "sales", () => new Response(null, { status: 404 })],
+      ["a failure of its own", "listings", () => new Response(null, { status: 503 })],
+      ["a failing gateway's page", "sales", () => new Response("<html>", { status: 502, ...page })],
+      ["nobody signed in", "session", () => new Response(null, { status: 403 })],
+      ["prices", "sales", () => Response.json({})],
+    ])("does not stop for %s", async (_name, endpoint, answer) => {
+      const { scheduler, read } = answering(fixture(), answer);
+      await read(endpoint);
+      expect(await scheduler.marketStopped()).toBe(false);
+    });
+  });
 });
 
 async function schedulerRun(f: ReturnType<typeof fixture>, endpoint: string) {

@@ -198,10 +198,11 @@ export async function readSellerMarketEvidence(
       listings_language: string | null;
     }>(
       `SELECT capture.request_id, capture.provider_product_id, capture.captured_at, capture.listings_coverage,
-              capture.listings_printing, capture.listings_language
+              NULLIF(capture.listings_printing,'') AS listings_printing, NULLIF(capture.listings_language,'') AS listings_language
        FROM pricing_seller_market_captures AS capture
        WHERE capture.seller_account_id=$1 AND capture.catalog_item_id=$2 AND capture.currency_code=$3
          AND capture.listings_status='observed' AND capture.listings_coverage ${setsPriceSql} AND capture.captured_at <= $4
+         AND capture.listings_printing IS NOT NULL AND capture.listings_language IS NOT NULL
        ORDER BY capture.captured_at DESC, capture.request_id DESC, capture.provider_product_id DESC LIMIT 1`,
       [...scope, input.asOf],
     )

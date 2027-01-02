@@ -322,26 +322,30 @@ goes out every five minutes, after any new order. A **full read** takes one item
 with up to 100 of its latest sales; it is an item's first read, and is repeated
 every 90 days or when sales may have been missed. A **later read** takes up to three items with
 only the newest page of 25 sales each. The two take turns while both are due, so
-new items never hold up known ones. First reads start with items on sale, then
-the ones whose matched copies are worth most at the seller's own prices, then the
-most recent stock change; later reads start with items whose stock changed
+new items never hold up known ones. First reads start with the
+highest price in the seller's own export, then items on sale, then the most
+recent stock change; later reads start with items whose stock changed
 since their last read, as a sale changes it, then the longest unread, each no
 sooner than 20 hours after its last read. The wait for the next request counts
 from the answer, not from the request: twice the time its pages take at the
 Connector's starting pace, or fifteen minutes when any item's read failed or
-contradicts itself, which also leaves that item unread. A request without an
+contradicts itself, which also leaves that item unread. In the first day after a
+connection's first request it is never shorter than 90 seconds. A request without an
 answer expires fifteen minutes after it was issued. All these numbers are in
 `connector-feed/domain/seller-market-evidence-pace.ts`. The Connector reads the
 signed-in seller from TCGplayer, stops if it is not the bound seller, then reads
 recent sales with the TCGplayer session and the cheapest live asks without it;
-the session never leaves the browser. Listings with their own photo, and their
+the session never leaves the browser. Asks are those of sellers TCGplayer has
+verified. Listings with their own photo, and their
 sales, are not asked for, because such a listing is often another card under this
 one's name. When all the seller's in-stock SKUs of an item are of one printing or
 one language, the asks are read in that one only, so that the few pages read are
 not spent on others. An answer with exactly five sales counts as no read of the sales:
 TCGplayer may show no more to someone who is not signed in. Price history is
-never requested. Its own spacing, limits and stop on a refusal or slow-down apply
-on top.
+never requested. The Connector's own spacing and limits apply on top. When
+TCGplayer turns one of these reads away (403, 429 or a page to prove that a person
+is there), it asks for no prices for a day and says so; orders, exports and
+inventory updates go on.
 
 ## External Order Reference
 

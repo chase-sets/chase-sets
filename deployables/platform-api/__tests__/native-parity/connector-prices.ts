@@ -254,7 +254,8 @@ export async function priced(bench: Bench) {
   for (const door of doors) {
     const of = await paired(bench, door);
     const brought = (name: string, body: unknown) => takes(bench, name, brings(of.access, of.connection, body), door);
-    const whole = await wants(bench, of);
+    // First asked more than a day ago, so the slower first day is over. `priced` on its first day is below.
+    const whole = await wants(bench, of, { more: { issued_at: ago(25 * hour) } });
     const first = sent(whole, batch(whole, [shown(101, { sold: [24, 72] }), shown(202, { listed: 1 })]));
     await brought("the first prices", first);
     const after = async (name: string, wish: Wish, right: readonly [how: string, known: string, told: string]) => {
@@ -335,6 +336,12 @@ export async function priced(bench: Bench) {
     );
     await tells(bench, `more than one event, ${door}`, large, "101: 100+0; 202: 100+0; 303: 100+0");
     await held.shows(bench, of.connection, "paired", door);
+
+    const begun = await paired(bench, door);
+    const day = await wants(bench, begun);
+    const cards = [shown(101, { sold: [24] }), shown(202)];
+    await takes(bench, "the first day", brings(begun.access, begun.connection, sent(day, batch(day, cards))), door);
+    await stands(bench, `the first day, ${door}`, day, "answered next in 90 of 101 202");
   }
   await alike(bench, "after the prices");
 }

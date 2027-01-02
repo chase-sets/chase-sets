@@ -247,6 +247,13 @@ describeDb("seller-private market evidence", () => {
     const listings = { ...product!.listings, printing: "Holofoil", language: "English" };
     await project({ ...narrow, products: [{ ...product!, listings }] });
     expect(await supply()).toMatchObject({ variant: "Holofoil", language: "English" });
+    // A worker of the release before drops the two, so its asks could be of one printing only. They set no price.
+    for (const column of ["listings_printing", "listings_language"]) {
+      await pool.query(`UPDATE pricing_seller_market_captures SET ${column}=NULL WHERE request_id='req_narrow'`);
+      expect(await supply()).toMatchObject({ capturedAt: "2026-10-07T10:00:00.000Z", variant: null, language: null });
+    }
+    await pool.query("UPDATE pricing_seller_market_captures SET listings_language=NULL");
+    expect(await supply()).toBeNull();
   });
 
   it("counts a sale seen by several reads once and replays an event without a second copy", async () => {
