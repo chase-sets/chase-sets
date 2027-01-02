@@ -1287,6 +1287,31 @@ describeDb("pricing bulk reprice ingestion job engine (#4328)", () => {
     expect(authoritativePrices.lst_1).toBe("10.00");
   });
 
+  it("applies a price written with four decimals, as TCGplayer's exports write it", async () => {
+    const pool = pools.pricing;
+    await seedListings(pool);
+    const runtime = createBulkRepriceIngestionRuntime({ db: pool });
+    const job = await runtime.enqueueJob(
+      { accountId: "acc_seller", csvText: "sellerSku,listingId,newPrice\n,lst_1,21.3500\n,lst_2,21.3501" },
+      eventContext("acc_seller"),
+    );
+    await runtime.processNextBulkRepriceJob({
+      claimOwnerId: "worker_four_decimals",
+      claimTtlMs: 30_000,
+      marketplaceListingGatewayForAccount: () => fakeMarketplaceGateway(),
+      inventorySkuGatewayForAccount: () => fakeInventoryGateway(),
+    });
+    expect(await runtime.listJobRows(job.jobId)).toEqual([
+      expect.objectContaining({ row_number: 2, outcome: "applied", requested_price_amount: "21.35" }),
+      expect.objectContaining({
+        row_number: 3,
+        outcome: "failed",
+        requested_price_amount: null,
+        error_message: "New price '21.3501' has more than two decimals.",
+      }),
+    ]);
+  });
+
   it("records an oversized money value as a row failure without collapsing the job", async () => {
     const pool = pools.pricing;
     await seedListings(pool);

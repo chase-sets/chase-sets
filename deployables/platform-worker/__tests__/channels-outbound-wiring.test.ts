@@ -40,13 +40,13 @@ describe("Channels outbound worker wiring", () => {
     expect(source).toContain('import { isChannelsServices } from "./services"');
     expect(source).toContain("const registry = candidate.providerRegistry;");
     expect(source).toContain('workflowName: "channels.outbound-operations"');
-    expect(source).toContain("channelsOutboundOperationLaneCount");
+    expect(source).toContain("laneCount: 1,");
     expect(source).not.toMatch(/services\.channels\s+as\s+\{/);
     expect(source).not.toMatch(/services\.channels\s+as\s+ChannelsServices/);
   });
 
   it("registers nothing when Channels service validation fails", () => {
-    const config = { workerId: "worker-1", channelsOutboundOperationLaneCount: 2 };
+    const config = { workerId: "worker-1" };
     const candidate = validChannelsCandidate();
     expect(isChannelsServices(candidate)).toBe(true);
     const outboundOnly = {
@@ -84,8 +84,8 @@ describe("Channels outbound worker wiring", () => {
     "requires the integrated %s service before running",
     (member) => {
       const candidate = validChannelsCandidate();
-      const config = { workerId: "worker-1", channelsOutboundOperationLaneCount: 2 };
-      expect(createChannelsOutboundRunners({ services: { channels: candidate }, config: config })).toHaveLength(2);
+      const config = { workerId: "worker-1" };
+      expect(createChannelsOutboundRunners({ services: { channels: candidate }, config: config })).toHaveLength(1);
       const missing = Object.fromEntries(Object.entries(candidate).filter(([key]) => key !== member));
       expect(createChannelsOutboundRunners({ services: { channels: missing }, config: config })).toEqual([]);
     },
@@ -106,24 +106,19 @@ describe("Channels outbound worker wiring", () => {
     });
     const runners = createChannelsOutboundRunners({
       services: { channels: candidate },
-      config: { workerId: "worker-1", channelsOutboundOperationLaneCount: 2 },
+      config: { workerId: "worker-1" },
     });
 
-    expect(runners.map((runner) => runner.name)).toEqual([
-      "job:channels.outbound-operations.lane-1",
-      "job:channels.outbound-operations.lane-2",
-    ]);
+    expect(runners.map((runner) => runner.name)).toEqual(["job:channels.outbound-operations.lane-1"]);
     await expect(Promise.all(runners.map((runner) => runner.runOnce()))).resolves.toEqual([
       { processed: 10, lastGlobalPosition: "0" },
-      { processed: 10, lastGlobalPosition: "0" },
     ]);
-    expect(recoverExpiredClaimedOperations).toHaveBeenCalledTimes(2);
+    expect(recoverExpiredClaimedOperations).toHaveBeenCalledTimes(1);
     // The background tick, never the claim endpoint, calls the bounded order-pull due runner.
-    expect(scheduleDueOrderPulls).toHaveBeenCalledTimes(2);
-    expect(scheduleDueLiveExports).toHaveBeenCalledTimes(2);
+    expect(scheduleDueOrderPulls).toHaveBeenCalledTimes(1);
+    expect(scheduleDueLiveExports).toHaveBeenCalledTimes(1);
     expect(processNextInlineOperation.mock.calls.map(([input]) => input.claimOwnerId)).toEqual([
       "worker-1:job:channels.outbound-operations.lane-1",
-      "worker-1:job:channels.outbound-operations.lane-2",
     ]);
   });
 
@@ -146,7 +141,7 @@ describe("Channels outbound worker wiring", () => {
             [step]: failingStep,
           }),
         },
-        config: { workerId: "worker-1", channelsOutboundOperationLaneCount: 1 },
+        config: { workerId: "worker-1" },
       });
       const statuses: Parameters<PlatformControlPlane["recordRunnerStatus"]>[0][] = [];
       const granted: Partial<PlatformControlPlane> = {
