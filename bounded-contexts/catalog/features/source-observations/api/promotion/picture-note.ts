@@ -12,7 +12,7 @@ type PicturedCard = Extract<NonNullable<Normalized>, { kind: "pokemon-card" }> &
 /** The size Catalog asks TCGdex for, as in its provider profile. */
 export const tcgdexPictureSize = "high.webp";
 
-/** The whole sentences TCGdex records carry (`buildImageDisclaimer`). With one word more they are somebody's own. */
+/** The whole sentences TCGdex records carry (`buildImageDisclaimer`). Words before or after make them somebody's own. */
 const notes = [
   /^There is no image of this print\. This Catalog Item represents the .+ variant, and the image shows the print most like it\.$/,
   /^(?:TCGDex|Pokemon TCG Data) provides one image for this card number\. This Catalog Item represents the .+ variant, so the image may not show the exact foil or pattern\.$/,
