@@ -4,7 +4,7 @@ Puts back on sale the listings that an ended manual channel sync still holds pau
 as `recover` of `createMarketplaceChannelInboundClampRuntime` does. While a sync runs,
 Chase Sets cannot see what the channel sells, so the clamp pauses the listings the sync
 is over. This is the half that ends it, and `postgres::engage` is the half that begins it. It is a library: Channels' native live export
-job calls `postgres::recover` in a pass of its own, on the shared runner's `Steps`.
+job calls `postgres::recover` in a pass of its own, on the shared runner's `Steps`, and the job over cards added from eBay calls both.
 Channels' native API does the same with `clamps`, `put_back` and `held_by`, each in a
 transaction it opens itself, and pauses listings before a seller gets the file of a sync. The live export job
 pauses none. It has no lease, checkpoint, schedule or entry point.
@@ -111,5 +111,5 @@ leave the same rows and events. It is not reported.
 The unit tests compare an attempt's ids, metadata and receipt with the incumbent's, check
 who may be put back, and pin the incumbent's statements and the functions that are
 translated here. Against a database it is proven through its callers: by
-`live-export-snapshots-native-runner-parity.db.test.ts` in Channels, and by
+`live-export-snapshots-native-runner-parity.db.test.ts` and `ebay-card-origins-native-runner-parity.db.test.ts` in Channels, and by
 `deployables/platform-api/__tests__/native-channels-parity.test.ts`.

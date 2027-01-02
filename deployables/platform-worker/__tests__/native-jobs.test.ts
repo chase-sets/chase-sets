@@ -154,6 +154,7 @@ const LISTING_STOCK = "job:channels.ebay-listing-stock.lane-1";
 const LISTING_PHOTOS = "job:channels.ebay-listing-photos.lane-1";
 const SETUP_CHECKS = "channels.ebay-seller-setup-reconciliation";
 const COMPARISON = "channels.ebay-listing-comparison";
+const ORIGINS = "channels.ebay-card-origins";
 // These find their work in Channels' own tables, which know of no parked job.
 const QUESTIONS = new Map<string, string>([
   [OUTBOUND, outboundWorkWaitingSql],
@@ -173,6 +174,7 @@ const EBAY_JOBS = [
   LISTING_STOCK,
   LISTING_PHOTOS,
   COMPARISON,
+  ORIGINS,
 ] as const;
 /** The jobs that work with the listings a seller has only as far as sellers may ask for it. */
 const ON_REQUEST = [
@@ -2927,7 +2929,7 @@ describe("a job on the native host at boot", () => {
       expect(errors).toEqual([]);
       expect(Object.keys(started.jobRunners)).toEqual([RESTORES, ...EBAY_JOBS]);
       expect(env).toMatchObject(nativeEbayEnvironment(ebay));
-      // A pass that waits on eBay holds back no pass of another job.
+      // A pass that waits on eBay holds back no projection.
       for (const name of EBAY_JOBS) {
         await started.jobRunners[name]!.runOnce().catch(() => undefined);
         expect(acquired.at(-1), name).toBe(NOTIFICATION_DISPATCH_ADMISSION_LEASE);
