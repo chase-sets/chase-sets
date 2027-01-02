@@ -413,6 +413,8 @@ export const whole = {
       },
     },
     requirements: { entries: [] },
+    // Stripe tells this apart from the account.
+    external_accounts: { data: [bank] },
   },
 } as const satisfies Readonly<Record<string, Row>>;
 
@@ -455,6 +457,11 @@ export const told = {
     ["a dashboard of its own", { controller: { stripe_dashboard: { type: "full" } } }, incomplete],
     ["no controller", { controller: null }, incomplete],
     ["disabled and nothing due", { requirements: { disabled_reason: "under_review" } }, ["payout-setup-incomplete"]],
+    ["nowhere to pay out to", { external_accounts: { data: [] } }, incomplete],
+    ["only something else to pay out to", { external_accounts: { data: [{ id: "x_1", object: "x" }] } }, incomplete],
+    ["no word of where it pays out to", { external_accounts: null }, []],
+    ["a closed account", { closed: true }, ["payout-setup-incomplete"]],
+    ["the other name for its address", { contact_email: " at-stripe@example.test ", email: "else@example.test" }, []],
   ],
   v2: [
     ["all is well", {}, []],
@@ -520,6 +527,20 @@ export const told = {
       { requirements: { entries: [entry("eventually_due", "person", { reference: { inquiry: "person_1" } })] } },
       [],
     ],
+    ["nowhere to pay out to", { external_accounts: { data: [] } }, incomplete],
+    [
+      "nowhere to pay out to, and payouts on their way",
+      {
+        configuration: recipient({ ...active, payouts: { status: "pending" } }),
+        external_accounts: { data: [] },
+      },
+      ["payout-setup-incomplete"],
+    ],
+    ["a closed account", { closed: true }, ["payout-setup-incomplete"]],
+    ["closed by another word", { closed: "true" }, []],
+    ["an address", { contact_email: " at-stripe@example.test " }, []],
+    ["the other name for its address", { email: " at-stripe@example.test " }, []],
+    ["an empty address", { contact_email: " ", email: "at-stripe@example.test" }, []],
   ],
 } as const satisfies Readonly<Record<string, readonly (readonly [string, Row, readonly string[]])[]>>;
 

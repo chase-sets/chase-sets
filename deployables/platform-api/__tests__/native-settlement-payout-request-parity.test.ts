@@ -9,6 +9,7 @@ describeParity("the native host pays sellers out", async () => (await request())
   "every caller": async () => (await request()).callers,
   "how much is asked for": async () => (await request()).amounts,
   "what is in the way": async () => (await request()).refused,
+  "where a payout goes": async () => (await request()).goes,
   "a payout that is sent": async () => (await request()).sent,
   "the same key again": async () => (await request()).repeated,
   "a wallet that has less than its page": async () => (await request()).uncharged,

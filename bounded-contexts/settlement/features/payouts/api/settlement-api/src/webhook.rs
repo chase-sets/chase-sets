@@ -73,14 +73,18 @@ fn id(event: &Value, reference: &str) -> String {
     named(&event["id"]).map_or_else(|| format!("stripe:{kind}:{reference}"), str::to_owned)
 }
 
-/// `handlesReadinessWebhook`: each interface has its own names.
+/// `handlesReadinessWebhook`: accounts of both interfaces send the names of the first, and those of the second have two
+/// more.
 fn is_of_an_account(kind: &str, api: AccountsApi) -> bool {
-    match api {
-        AccountsApi::V1 => kind == "account.updated",
-        AccountsApi::V2 => matches!(
-            kind,
-            "v2.core.account[requirements].updated" | "v2.core.account.updated"
-        ),
+    match kind {
+        "account.updated"
+        | "account.external_account.created"
+        | "account.external_account.updated"
+        | "account.external_account.deleted" => true,
+        "v2.core.account[requirements].updated" | "v2.core.account.updated" => {
+            api == AccountsApi::V2
+        }
+        _ => false,
     }
 }
 
@@ -99,7 +103,10 @@ fn read(event: &Value, api: AccountsApi) -> Result<Event, Unread> {
             &event["related_object"]["id"],
             &event["account"],
         ];
-        let reference = names.into_iter().find_map(named);
+        // One about a bank account or card has that as its object, and names the account it belongs to beside it.
+        let is_beside = kind.starts_with("account.external_account.");
+        let names = if is_beside { &names[2..] } else { &names[..] };
+        let reference = names.iter().find_map(|name| named(name));
         let reference = reference.ok_or(Unread::Class(Class::Schema))?.to_owned();
         // When it was is not used, but has to be a time.
         occurred_at(&event["created"])?;
@@ -248,6 +255,7 @@ impl Books<'_> {
     async fn account(&self, reference: &str) -> Result<Account, Trouble> {
         let told = self.stripe.account(reference).await;
         let told = told.map_err(|error| Trouble::Other(crate::setup::category(error)))?;
+        let told = told.ok_or_else(|| Trouble::of(crate::setup::UNSAID))?;
         Account::read(&told, self.stripe.accounts())
             .map_err(|_| Trouble::of("Stripe's answer could not be read."))
     }
@@ -345,6 +353,7 @@ mod tests {
     #[test]
     fn a_payout_account_is_named_in_one_of_three_places() {
         const V2: &str = "v2.core.account[requirements].updated";
+        const BANK: &str = "account.external_account.updated";
         let named = |event: Value, api| match read(&event, api) {
             Ok(Event {
                 id,
@@ -370,6 +379,22 @@ mod tests {
                 json!({ "id": "evt_1", "type": "account.updated", "data": { "object": { "id": "acct_3" } }, "account": "acct_2" }),
                 AccountsApi::V1,
                 own("acct_3"),
+            ),
+            // A bank account is not the account it belongs to.
+            (
+                json!({ "id": "evt_1", "type": BANK, "data": { "object": { "id": "ba_1" } }, "account": " acct_2 " }),
+                AccountsApi::V2,
+                own("acct_2"),
+            ),
+            (
+                json!({ "id": "evt_1", "type": BANK, "data": { "object": { "id": "ba_1" } }, "related_object": { "id": "acct_1" } }),
+                AccountsApi::V2,
+                Err(Unread::Class(Class::Schema)),
+            ),
+            (
+                json!({ "id": "evt_1", "type": BANK, "data": { "object": { "id": "ba_1" } }, "account": "acct_2" }),
+                AccountsApi::V1,
+                own("acct_2"),
             ),
             (
                 json!({ "id": " ", "type": "account.updated", "account": "acct_2" }),

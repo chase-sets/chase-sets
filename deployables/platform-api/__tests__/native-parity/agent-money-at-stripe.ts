@@ -14,7 +14,7 @@ import { namesAsked, payouts as made } from "./settlement-payout-request-races";
 import * as setup from "./settlement-setup";
 import { says } from "./settlement-setup-races";
 import { plenty, stripeOf } from "./settlement-stripe";
-import { keys, type Reply } from "./stripe";
+import { keys, page as listed, type Reply } from "./stripe";
 import { ago, hour } from "./times";
 import { deaths } from "./writes";
 
@@ -165,9 +165,7 @@ export async function misfits(bench: Bench) {
     [pay, { dryRun: true, amount: "" }, "dryRun is not supported for settlement payout MCP writes yet."],
     [pay, { amount: "" }, "amount is required."],
     [pay, { amount: " \ufeff" }, "amount is required."],
-    ...["0", "-1", "1e3", "abc", "10.001", "4.99", "500.01", "10000.01"].map(
-      (amount) => [pay, { amount }, undefined] as const,
-    ),
+    ...["0", "-1", "1e3", "abc", "10.001", "4.99", "10000.01"].map((amount) => [pay, { amount }, undefined] as const),
     ...([look, open] as const).map(
       (tool) =>
         [
@@ -270,20 +268,22 @@ export async function paid(bench: Bench) {
     compare.note(its, is === (isSame ? was : undefined) ? null : `is ${is}`);
   }
 
-  for (const [name, known] of [
-    ["a setup that is not finished", { readiness: { status: "pending" } }],
-    ["no account at Stripe", { readiness: { provider_reference: null } }],
-    ["another bank account since an hour", { readiness: { payout_destination_changed_at: ago(hour) } }],
-    ["less than is asked for", { wallet: { available_balance_amount: "9.99" } }],
-    ["collections", { wallet: { negative_balance_status: "collections" } }],
+  // How the payout account is, which is asked first.
+  const now = payouts.look;
+  for (const [name, known, replies] of [
+    ["a setup that is not finished", { readiness: { status: "pending" } }, []],
+    ["no account at Stripe", { readiness: { provider_reference: null } }, []],
+    ["another bank account since an hour", { readiness: { payout_destination_changed_at: ago(hour) } }, []],
+    ["less than is asked for", { wallet: { available_balance_amount: "9.99" } }, [now]],
+    ["collections", { wallet: { negative_balance_status: "collections" } }, [now]],
   ] as const) {
     await payouts.has(bench, known);
-    const { native } = await does(bench, name, asks(bench, pay), [], undefined, () => payouts.same(bench, name));
+    const { native } = await does(bench, name, asks(bench, pay), replies, undefined, () => payouts.same(bench, name));
     compare.note(name, wrong(native) === null ? "was done" : null);
   }
   for (const [name, replies] of [
-    ["too little at Stripe", [{ body: { object: "balance", available: [{ amount: 971, currency: "usd" }] } }]],
-    ["a balance that fails", [refusal(500)]],
+    ["too little at Stripe", [now, { body: { object: "balance", available: [{ amount: 971, currency: "usd" }] } }]],
+    ["a balance that fails", [now, refusal(500)]],
   ] as const satisfies readonly (readonly [string, readonly Reply[]])[]) {
     await payouts.has(bench);
     const kept = { idempotencyKey: `key of ${name}` };
@@ -292,16 +292,30 @@ export async function paid(bench: Bench) {
     await does(bench, `${name}, again`, ask, [], undefined, () => payouts.same(bench, `${name}, again`));
   }
 
+  // It may pass by itself. But the first answer stands under its key, so another one is needed.
+  const unchecked =
+    "We can't check where your payouts go right now, so we didn't start this one. Try again in a few minutes, and " +
+    "contact support if it keeps happening. Use a new idempotencyKey: this one repeats this answer.";
+  for (const [name, reply] of [
+    ["an account that is not told of", refusal(500)],
+    ["a list that breaks off", { ...now, banks: [listed([], true)] }],
+  ] as const satisfies readonly (readonly [string, Reply])[]) {
+    await payouts.has(bench);
+    const { ask } = await pays(name, [reply], unchecked);
+    await does(bench, `${name}, again`, ask, [], unchecked, () => payouts.same(bench, `${name}, again`));
+    await pays(`${name}, under another key`, allWell, null);
+  }
+
   const no = refusal(400, "payouts_not_allowed");
   const back: Reply = { body: { id: "tr_parity_1", object: "transfer", amount: 972, amount_reversed: 0 } };
   const returned: Reply = { body: { id: "trr_parity_1", object: "transfer_reversal" } };
   for (const [name, replies, status] of [
-    ["a transfer that fails", [plenty, refusal(500)], "requested"],
-    ["a transfer nobody hears of", [plenty, { ends: "unsaid" }], "requested"],
-    ["a transfer that may not be", [plenty, no], "failed"],
-    ["a payout that fails", [plenty, transferred, kept, refusal(500)], "requested"],
-    ["a payout nobody hears of", [plenty, transferred, kept, { ends: "unsaid" }], "requested"],
-    ["a payout that may not be", [plenty, transferred, kept, no, back, returned], "failed"],
+    ["a transfer that fails", [now, plenty, refusal(500)], "requested"],
+    ["a transfer nobody hears of", [now, plenty, { ends: "unsaid" }], "requested"],
+    ["a transfer that may not be", [now, plenty, no], "failed"],
+    ["a payout that fails", [now, plenty, transferred, kept, refusal(500)], "requested"],
+    ["a payout nobody hears of", [now, plenty, transferred, kept, { ends: "unsaid" }], "requested"],
+    ["a payout that may not be", [now, plenty, transferred, kept, no, back, returned], "failed"],
   ] as const satisfies readonly (readonly [string, readonly Reply[], string])[]) {
     await payouts.has(bench);
     const { ask } = await pays(name, replies, null, {}, status);
@@ -312,9 +326,9 @@ export async function paid(bench: Bench) {
   const { body } = asks(bench, pay, { reason: "" });
   const reason = "n".repeat(64 * 1_024 - Buffer.byteLength(JSON.stringify(body)) - 4);
   const untaken = "Your payout wasn't requested, and nothing was taken from your balance. Try again.";
-  await pays("too long a reason", [plenty], untaken, { reason });
+  await pays("too long a reason", [now, plenty], untaken, { reason });
   await payouts.has(bench);
-  await pays("a reason with a zero", [plenty], untaken, { reason: "a\u0000b" });
+  await pays("a reason with a zero", [now, plenty], untaken, { reason: "a\u0000b" });
 
   // An agent that was granted it, for the same seller.
   await payouts.has(bench);
@@ -397,6 +411,13 @@ export async function looked(bench: Bench) {
       const change = { idempotencyKey: `${api}: ${its}` };
       await looks(its, {}, [refusal(status)], 0, wanted, change);
       await looks(`${its}, again`, {}, [], 0, later, change);
+    }
+
+    if (api === "v2") {
+      const its = "a list that breaks off to a look";
+      const change = { idempotencyKey: `${api}: ${its}` };
+      await looks(its, {}, [{ ...theirs, banks: [listed([], true)] }], 0, unconfirmed, change);
+      await looks(`${its}, again`, {}, [], 0, inProgress, change);
     }
 
     const moved = `${api}: another bank account`;

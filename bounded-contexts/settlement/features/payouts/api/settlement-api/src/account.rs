@@ -6,7 +6,10 @@ use chase_sets_projection_runner::{
     js,
     time::{self, Parsed},
 };
-use chase_sets_stripe::{accounts::AccountsApi, onboarding::OWNER};
+use chase_sets_stripe::{
+    accounts::{AccountsApi, is_payout_default},
+    onboarding::OWNER,
+};
 use icu_collator::{Collator, CollatorBorrowed, options::CollatorOptions};
 use icu_locale_core::locale;
 use serde_json::{Value, json};
@@ -265,21 +268,36 @@ fn milliseconds(time: &Value) -> Result<Option<f64>, Unreadable> {
     Ok(ms.is_finite().then_some(ms))
 }
 
+/// The bank accounts and cards of an account.
+fn destinations(accounts: &Value) -> Result<Vec<&Value>, Unreadable> {
+    let all = things(&accounts["data"])?.iter();
+    let is_one = |one: &&Value| matches!(one["object"].as_str(), Some("bank_account" | "card"));
+    Ok(all.filter(is_one).collect())
+}
+
 /// `payoutDestinationFingerprint`: of the one that is used unless another is asked for.
-fn destination(accounts: &Value) -> Result<Option<String>, Unreadable> {
-    let mut destinations: Vec<&Value> = things(&accounts["data"])?
-        .iter()
-        .filter(|one| matches!(one["object"].as_str(), Some("bank_account" | "card")))
-        .collect();
-    destinations.sort_by(|left, right| {
-        let is_other = |one: &Value| one["default_for_currency"] != true;
-        let id = |one: &Value| coerce::text(one.get("id")).unwrap_or_default();
-        is_other(left)
-            .cmp(&is_other(right))
-            .then_with(|| compare(&id(left), &id(right)))
-    });
-    let Some(first) = destinations.first() else {
-        return Ok(None);
+fn destination(destinations: &[&Value]) -> Result<Option<String>, Unreadable> {
+    let first = match destinations {
+        [] => return Ok(None),
+        [one] => one,
+        many => {
+            let mut ranked = Vec::new();
+            for one in many {
+                let rank = if is_payout_default(one).map_err(|_| Unreadable)? {
+                    0
+                } else if one["default_for_currency"] == true {
+                    1
+                } else {
+                    2
+                };
+                ranked.push((rank, coerce::text(one.get("id")).unwrap_or_default(), *one));
+            }
+            ranked.sort_by(|left, right| {
+                let by_rank = left.0.cmp(&right.0);
+                by_rank.then_with(|| compare(&left.1, &right.1))
+            });
+            ranked[0].2
+        }
     };
     let Some(id) = said(&first["id"])? else {
         return Ok(None);
@@ -292,6 +310,25 @@ fn destination(accounts: &Value) -> Result<Option<String>, Unreadable> {
         });
     }
     Ok(Some(parts.join(":")))
+}
+
+/// What of a destination stays when Stripe verifies it: all but its status, which is the last part. None for a text
+/// of any other form.
+fn without_status(destination: &str) -> Option<&str> {
+    let (known, status) = destination.rsplit_once(':')?;
+    let parts: Vec<&str> = known.split(':').collect();
+    let is_destination = parts.len() == 5
+        && parts.iter().all(|part| !js::trim(part).is_empty())
+        && matches!(parts[1], "bank_account" | "card")
+        && !status.is_empty()
+        && status.bytes().all(|one| matches!(one, b'a'..=b'z' | b'_'));
+    is_destination.then_some(known)
+}
+
+/// `samePayoutDestination`: whether two of them are of the same bank account or card.
+pub fn is_same_destination(left: &str, right: &str) -> bool {
+    let known = without_status(left);
+    left == right || (known.is_some() && known == without_status(right))
 }
 
 impl Account {
@@ -328,25 +365,42 @@ impl Account {
         if is_open(&payouts["status_details"])? {
             missing.push("payout_account".into());
         }
+        let (capabilities, controller) = (&account["capabilities"], &account["controller"]);
+        // A closed account is never paid, whatever else the answer still says of it.
+        let is_closed = account["closed"] == true;
+        let can = |status| {
+            if is_closed {
+                "inactive"
+            } else {
+                capability(status)
+            }
+        };
+        let can_pay_out = or(&payouts["status"], &capabilities["payouts"]);
+        let payouts = if can_pay_out.is_null() && account["payouts_enabled"] == true && !is_closed {
+            "active"
+        } else {
+            can(can_pay_out)
+        };
+        // Payouts that Stripe calls active need a destination that is seen here: without one, a change of it goes
+        // unnoticed.
+        let accounts = &account["external_accounts"];
+        let destinations = destinations(accounts)?;
+        if payouts == "active" && accounts["data"].is_array() && destinations.is_empty() {
+            missing.push("external_account".into());
+        }
         let missing = sorted(missing);
         let mut advisory = sorted(advisory);
         advisory.retain(|requirement| !missing.contains(requirement));
 
-        let (capabilities, controller) = (&account["capabilities"], &account["controller"]);
         let kept_by = &account["defaults"]["responsibilities"];
         let owner = account["metadata"][OWNER].as_str().map(js::trim);
-        let can_pay_out = or(&payouts["status"], &capabilities["payouts"]);
         Ok(Self {
             reference,
             owner: owner.filter(|owner| !owner.is_empty()).map(str::to_owned),
-            contact_email: said(&account["email"])?,
-            destination: destination(&account["external_accounts"])?,
-            transfers: capability(or(&transfers["status"], &capabilities["transfers"])),
-            payouts: if can_pay_out.is_null() && account["payouts_enabled"] == true {
-                "active"
-            } else {
-                capability(can_pay_out)
-            },
+            contact_email: said(or(&account["contact_email"], &account["email"]))?,
+            destination: destination(&destinations)?,
+            transfers: can(or(&transfers["status"], &capabilities["transfers"])),
+            payouts,
             dashboard: dashboard(or(
                 &account["dashboard"],
                 &controller["stripe_dashboard"]["type"],
@@ -645,6 +699,144 @@ mod tests {
         assert_eq!(first.as_deref(), Some(second));
         assert_eq!(told(json!([])), None);
         assert_eq!(told(json!([bank(" ", true)])), None);
+
+        // Payouts go to the default for US dollars, whatever is the default for another currency.
+        let mut euros = bank("ba_1", true);
+        euros["currency"] = "eur".into();
+        let mut dollars = bank("ba_9", true);
+        dollars["currency"] = "USD".into();
+        let first = told(json!([bank("ba_0", false), euros, dollars])).unwrap();
+        assert_eq!(first, "ba_9:bank_account:US:USD:6789:unknown");
+        let first = told(json!([bank("ba_0", false), euros])).unwrap();
+        assert_eq!(first, "ba_1:bank_account:US:eur:6789:unknown");
+        euros["currency"] = 1.into();
+        let unread = json!([bank("ba_0", false), euros]);
+        let read = json!({ "data": unread });
+        assert_eq!(destination(&destinations(&read).unwrap()), Err(Unreadable));
+    }
+
+    /// Payouts may be on without one that is seen here, and then a change of it would go unnoticed.
+    #[test]
+    fn payouts_that_are_on_need_a_destination() {
+        let card = json!({ "id": "card_1", "object": "card" });
+        for (accounts, missing, status) in [
+            (json!({ "data": [] }), &["external_account"][..], "missing"),
+            (
+                json!({ "data": [{ "id": "x", "object": "other" }] }),
+                &["external_account"],
+                "missing",
+            ),
+            (json!({ "data": [card] }), &[], "ready"),
+            (json!({ "data": null }), &[], "ready"),
+            (json!({}), &[], "ready"),
+            (Value::Null, &[], "ready"),
+        ] {
+            let told = read(account(json!({ "external_accounts": accounts })));
+            assert_eq!(told.missing, missing, "{accounts}");
+            assert_eq!(told.destination_status(), status, "{accounts}");
+        }
+        let off = json!({ "stripe_transfers": { "status": "active" }, "payouts": { "status": "pending" } });
+        let told = read(account(json!({
+            "configuration": { "recipient": { "capabilities": { "stripe_balance": off } } },
+            "external_accounts": { "data": [] },
+        })));
+        assert_eq!(told.missing, [""; 0]);
+    }
+
+    /// Only the word itself closes an account.
+    #[test]
+    fn a_closed_account_is_never_paid() {
+        for (closed, status) in [
+            (json!(true), "restricted"),
+            (json!("true"), "ready"),
+            (json!(false), "ready"),
+            (Value::Null, "ready"),
+        ] {
+            let told = read(account(json!({ "closed": closed })));
+            assert_eq!(told.status(), status, "{closed}");
+        }
+        let told = read(account(json!({ "closed": true, "external_accounts": { "data": [] } })));
+        assert_eq!((told.transfers, told.payouts), ("inactive", "inactive"));
+        assert_eq!(told.missing, [""; 0]);
+        let first = json!({ "id": "acct_1", "closed": true, "payouts_enabled": true });
+        assert_eq!(read(first).payouts, "inactive");
+    }
+
+    #[test]
+    fn each_interface_has_its_own_name_for_the_address() {
+        for (contact, email, told) in [
+            (json!(" a@b.test "), json!("c@d.test"), Some("a@b.test")),
+            (Value::Null, json!(" c@d.test "), Some("c@d.test")),
+            // One that is blank is none, and not made up for.
+            (json!(" "), json!("c@d.test"), None),
+            (Value::Null, Value::Null, None),
+        ] {
+            let account = account(json!({ "contact_email": contact, "email": email }));
+            assert_eq!(read(account).contact_email.as_deref(), told);
+        }
+    }
+
+    #[test]
+    fn only_the_status_of_a_destination_may_change() {
+        const KNOWN: &str = "ba_1:bank_account:US:usd:6789";
+        for (left, right, is_same) in [
+            (
+                "ba_1:bank_account:US:usd:6789:new",
+                "ba_1:bank_account:US:usd:6789:verified",
+                true,
+            ),
+            (
+                "card_1:card:unknown:usd:4242:unknown",
+                "card_1:card:unknown:usd:4242:new",
+                true,
+            ),
+            (
+                "ba_1:bank_account:US:usd:6789:new",
+                "ba_2:bank_account:US:usd:6789:new",
+                false,
+            ),
+            (
+                "ba_1:bank_account:US:usd:6789:new",
+                "ba_1:bank_account:US:usd:1111:new",
+                false,
+            ),
+            (
+                "ba_1:bank_account:US:usd:6789:new",
+                "ba_1:card:US:usd:6789:new",
+                false,
+            ),
+            // A text of another form is only the same as itself.
+            (
+                "ba_1:other:US:usd:6789:new",
+                "ba_1:other:US:usd:6789:verified",
+                false,
+            ),
+            (
+                "ba_1:bank_account: :usd:6789:new",
+                "ba_1:bank_account: :usd:6789:verified",
+                false,
+            ),
+            (
+                "ba_1:bank_account:US:usd:6789:New",
+                "ba_1:bank_account:US:usd:6789:new",
+                false,
+            ),
+            (
+                "ba_1:bank_account:US:usd:6789:",
+                "ba_1:bank_account:US:usd:6789:new",
+                false,
+            ),
+            (
+                "a:ba_1:bank_account:US:usd:6789:new",
+                "a:ba_1:bank_account:US:usd:6789:verified",
+                false,
+            ),
+            (KNOWN, "ba_1:bank_account:US:usd:6789:new", false),
+            (KNOWN, KNOWN, true),
+        ] {
+            assert_eq!(is_same_destination(left, right), is_same, "{left} {right}");
+            assert_eq!(is_same_destination(right, left), is_same, "{right} {left}");
+        }
     }
 
     #[test]
