@@ -1,11 +1,9 @@
 use std::collections::HashMap;
 
 use chase_sets_pricing_repricing_round_planner as planner;
-use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
 
 use crate::{
-    Product,
     opening::{Opening, currency, market, ruled, unlimited},
     policy::Policy,
     shipping::Order,
