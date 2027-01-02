@@ -62,15 +62,26 @@ export async function sessionRecoveredDuring(db: PgQueryable, connectionId: stri
   return result.rows.length > 0;
 }
 
+/**
+ * What waits for each reason. A change for a listing without a TCGplayer row isn't handed to the extension, so nobody
+ * records why it waits: the missing row tells. A blocked listing's last change isn't wanted any more and is not
+ * counted for that, but one that takes a listing down is, whatever became of its row.
+ */
 export async function readStagedHolds(db: PgQueryable, scope: { accountId: string; connectionId?: string }) {
   const result = await db.query<{ reason: string; listings: number; reconnect_id: string | null }>(
-    `SELECT o.last_rejection_code AS reason, count(DISTINCT o.listing_id)::int AS listings,
-       CASE WHEN o.last_rejection_code='staged-session' THEN c.connection_id END AS reconnect_id
+    `SELECT held.reason, count(DISTINCT o.listing_id)::int AS listings,
+       CASE WHEN held.reason='staged-session' THEN c.connection_id END AS reconnect_id
      FROM channel_connections c JOIN channel_outbound_operations o USING (connection_id)
+     LEFT JOIN channels_channel_listing_links link ON link.connection_id=o.connection_id
+       AND link.listing_id=o.listing_id AND link.channel_listing_id=o.channel_listing_id
+     CROSS JOIN LATERAL (SELECT CASE
+       WHEN o.status='pending' AND link.listing_id IS NOT NULL AND link.external_listing_id IS NULL
+         AND (link.publish_state<>'blocked' OR o.operation_kind='delist') THEN 'staged-unlinked'
+       ELSE o.last_rejection_code END AS reason) held
      WHERE c.account_id=$1 AND c.provider_key='tcgplayer' AND c.status='active'
        AND ($2::text IS NULL OR c.connection_id=$2)
-       AND o.status IN ('pending','in-flight') AND o.last_rejection_code = ANY($3::text[])
-     GROUP BY o.last_rejection_code, reconnect_id ORDER BY reconnect_id`,
+       AND o.status IN ('pending','in-flight') AND held.reason = ANY($3::text[])
+     GROUP BY held.reason, reconnect_id ORDER BY reconnect_id`,
     [scope.accountId, scope.connectionId ?? null, stagedHoldReasons.map((reason) => `staged-${reason}`)],
   );
   return stagedHoldReasons

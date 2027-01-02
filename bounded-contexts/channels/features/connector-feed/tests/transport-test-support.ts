@@ -39,6 +39,7 @@ import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/compositi
 import { buildChannelOutboundOperationReactionHandlers } from "../../outbound-sync/integrations/listing-composition";
 import { createConnectorTransportRoutes, type ConnectorTransportRouteServices } from "../api/transport-routes";
 import { connectorTransportPolicy, type ConnectorPolicy } from "../domain/policy";
+import type { ChannelSkuReadPort } from "../domain/sku-reads";
 import { channelOutboundKillSwitchPolicy } from "../../reconciliation/domain/policy";
 
 const baseUrl = process.env.TEST_DATABASE_URL;
@@ -59,6 +60,7 @@ export function transportDatabase(
   hostPorts: Readonly<{
     resolveTcgplayerOrderPullAuthority?: () => Promise<unknown>;
     readChannelHealthHold?: (connectionId: string) => Promise<boolean>;
+    channelSkuReads?: ChannelSkuReadPort;
   }> = {},
 ) {
   let snapshots: MultiContextTestSnapshots<"channels" | "auth"> | undefined;
@@ -492,11 +494,13 @@ export function transportDatabase(
         [`channel_${listingId}`, tcgplayerExternalListingId(externalKey, null)],
       );
     },
+    /** A change for a listing that has a TCGplayer row, since no other is handed out, or for one without. */
     async enqueue(
       listingId: string,
       sequence?: number,
       operationKind: "publish" | "update" | "delist" = "publish",
       quantity?: number,
+      row: "linked" | "no-row" = "linked",
     ): Promise<EnqueueOutboundOperation> {
       const channelListingId = `channel_${listingId}`;
       const store = createPostgresEventStore({ pool: pools.channels });
@@ -591,6 +595,12 @@ export function transportDatabase(
       const reaction = buildChannelOutboundOperationReactionHandlers(services.outboundSync)[event.eventType];
       if (!projection || !reaction) throw new Error("missing-owned-handler");
       await projection(transport);
+      if (row === "linked")
+        await pools.channels.query(
+          `UPDATE channels_channel_listing_links SET external_listing_id=COALESCE(external_listing_id,$2)
+           WHERE channel_listing_id=$1`,
+          [channelListingId, tcgplayerExternalListingId(`product:${listingId}`, null)],
+        );
       await reaction(transport);
       const input: EnqueueOutboundOperation = {
         ...common,

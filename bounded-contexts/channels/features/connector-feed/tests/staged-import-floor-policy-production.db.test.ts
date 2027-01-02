@@ -42,6 +42,11 @@ describeDb("staged-import-floor-policy-production", () => {
       await handlers[event.eventType]?.(toTransportEvent(event));
     return result.documentId;
   }
+  /** The listing's row is gone after its change was handed out. */
+  const loseRow = () =>
+    h.db.query("UPDATE channels_channel_listing_links SET external_listing_id=NULL WHERE connection_id=$1", [
+      target.connectionId,
+    ]);
   async function reserve() {
     await h.enqueue("staged-floor-synthetic");
     const response = await h.request("claim", { capabilities: ["publish"] });
@@ -89,6 +94,7 @@ describeDb("staged-import-floor-policy-production", () => {
   it("binds preparation to current desired membership and never substitutes Catalog IDs for seller SKUs", async () => {
     await activate();
     const reservationId = await reserve();
+    await loseRow();
     const basis = async () => (await read(reservationId, "&basis=current")).json();
     expect(await basis()).toMatchObject({
       dispatch: { connectionId: target.connectionId, pairingId: h.pairingId, reservationId },
@@ -121,6 +127,7 @@ describeDb("staged-import-floor-policy-production", () => {
   it("answers a sparse Staged basis from the newest Live export only while that export is fresh", async () => {
     await activate();
     const reservationId = await reserve();
+    await loseRow();
     const sparse = async () => (await read(reservationId, "&basis=sparse-staged")).json();
     const listing = "tcgplayer:11:product:123:0:";
     // A member with no seller SKU link has no Live row to name.

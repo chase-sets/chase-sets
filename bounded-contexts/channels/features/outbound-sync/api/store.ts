@@ -582,10 +582,14 @@ async function reserveClaimedOutboundOperations(
              AND lane.blocked_operation_id IS NULL
              -- A blocked listing's last change stays queued until it wants a newer one. Claimed, it would be refused
              -- along with every other listing in the reservation, so it waits here instead.
+             -- So does a change for a listing without a TCGplayer row, which the extension can only give back. Linking
+             -- the listing replaces it with one that is due at once.
              AND ($5 <> 'connector' OR NOT EXISTS (
                SELECT 1 FROM channels_channel_listing_links AS link
                WHERE link.connection_id=operation.connection_id AND link.listing_id=operation.listing_id
-                 AND link.channel_listing_id=operation.channel_listing_id AND link.publish_state='blocked'
+                 AND link.channel_listing_id=operation.channel_listing_id
+                 AND (link.publish_state='blocked'
+                   OR ($11 AND link.external_listing_id IS NULL AND operation.operation_kind<>'delist'))
              ))
              -- Only the first waiting change of each listing. They are read once per query: asked for each
              -- change, the whole queue was read again every time while the server's statistics were older than a burst.
@@ -623,6 +627,7 @@ async function reserveClaimedOutboundOperations(
         raiseHold === null || raiseHold.skus !== null,
         raiseHold !== null,
         setAside,
+        admission.providerIdentity.providerKey === "tcgplayer",
       ],
     );
   let selected: { rows: readonly OperationRow[] } = { rows: [] };
