@@ -213,6 +213,8 @@ const bought = (id: string, more: Readonly<Record<string, unknown>> = {}): Reply
     ...more,
   },
 });
+/** The same answer from an account of this mode. */
+const of = (mode: Mode, reply: Reply): Reply => ({ ...reply, body: Object.assign({}, reply.body, { mode }) });
 /** The carrier offers the service and sells the label. */
 const sells = (id: string, more?: Readonly<Record<string, unknown>>): Script => ({
   ["new " + id]: rated(id, rate(id)),
@@ -804,7 +806,7 @@ it.skipIf(!config)(
         easypost.says({
           "new dear": rated("dear"),
           "new refused": { status: 422, body: refusal },
-          "new crossed": { body: Object.assign({}, rated("crossed", rate("crossed")).body, { mode: "production" }) },
+          "new crossed": of("production", rated("crossed", rate("crossed"))),
           ...sells("down"),
           "eps_down/buy": { status: 500, body: refusal },
           ...sells("hung"),
@@ -1197,7 +1199,10 @@ it.skipIf(!config)(
         // Real labels, with the account that pays for them.
         await buys("real", { provider_mode: "production" });
         await buys("mock");
-        easypost.says(sells("real", { mode: "production" }));
+        easypost.says({
+          ...sells("real", { mode: "production" }),
+          "new real": of("production", rated("real", rate("real"))),
+        });
         await again("h-real", "production");
         console.info("h: real labels");
 
