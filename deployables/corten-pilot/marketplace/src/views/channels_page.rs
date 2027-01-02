@@ -1509,7 +1509,7 @@ fn offer_price(t: ChannelsMsg, value: Option<&str>) -> Option<String> {
 fn NotInStock<'a>(t: ChannelsMsg, key: Option<&'a str>) -> impl Render {
     html! {
         if let Some(key) = key {
-            <label class={Row}>
+            <label class={Check}>
                 <input type="checkbox" name={crate::ebay_matches::Choices::FIELDS.choices} value={key}>
                 <span>{t.ebay_matches_not_ours_single()}</span>
             </label>
@@ -1660,7 +1660,7 @@ pub fn EbayMatchesPage<'a>(
                                         <NotInStock t={t} key={row.dismiss_key.as_deref()} />
                                     </div>
                                 }
-                                <label class={Row}>
+                                <label class={Check}>
                                     <input type="checkbox" name={f.confirm_unknown} value="yes">
                                     <span class={Strong}>
                                         {if each { t.ebay_matches_not_ours_all() } else { t.ebay_matches_not_ours() }}
@@ -3740,7 +3740,7 @@ fn ShippedMessageForm<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, detail:
             <form class={(Card, Form)} method="post" action={&here}>
                 <input type="hidden" name={f.expected_stream_version} value={detail.configuration_stream_version.to_string()}>
                 <fieldset class={Choices} disabled={screen.disabled()}>
-                    <label class={Row}>
+                    <label class={Check}>
                         <input type="checkbox" name={f.shipped_message_enabled} value="on" checked={shown.enabled}>
                         {t.publication_settings_shipped_message_toggle()}
                     </label>

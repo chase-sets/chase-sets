@@ -145,6 +145,9 @@ pub struct Config {
     pub claim_token_entry: bool,
     /// Short-lived anonymous Discovery read models. These never hold page markup or account data.
     pub search_results_cache: PublicReadCache<SearchResults>,
+    /// The shared searches a page stopped waiting for, by query, so that everyone who asks meanwhile
+    /// waits for the same one.
+    pub searches_under_way: crate::search::UnderWay,
     pub search_categories_cache: PublicReadCache<Vec<SearchCategory>>,
     pub search_category_cache: PublicReadCache<Option<SearchCategory>>,
     pub sets_cache: PublicReadCache<std::sync::Arc<Vec<crate::api::SetSummary>>>,
@@ -168,6 +171,7 @@ impl Config {
                 [std::env::var("NODE_ENV").ok(), std::env::var("DEPLOYMENT_ENVIRONMENT").ok()],
             ),
             search_results_cache: PublicReadCache::default(),
+            searches_under_way: Default::default(),
             search_categories_cache: PublicReadCache::default(),
             search_category_cache: PublicReadCache::default(),
             sets_cache: PublicReadCache::default(),

@@ -36,7 +36,11 @@
 //!
 //! With JavaScript, Load more also sends itself as the reader comes within 900px of it
 //! (`search.near`, marketplace's `AUTO_LOAD_ROOT_MARGIN`), except after a failed load.
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
+};
 
 use corten::{
     LiveResponse,
@@ -47,6 +51,7 @@ use corten::{
 use futures_util::StreamExt;
 use platform::realtime::Tick;
 use serde::Serialize;
+use tokio::sync::OnceCell;
 
 use crate::{
     api::{
@@ -71,6 +76,37 @@ fn cacheable_public_read(session: Option<&corten::Caller<Session>>, headers: &He
     session.is_none() && !headers.contains_key(header::AUTHORIZATION)
 }
 
+/// The shared searches under way, by query. Nobody finds a failed one here: it is gone once it ends.
+#[derive(Clone, Default)]
+pub struct UnderWay(Arc<Mutex<HashMap<String, SharedSearch>>>);
+
+type SharedSearch = Arc<OnceCell<Option<SearchResults>>>;
+
+impl UnderWay {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, SharedSearch>> {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// A search visitors share, read once however many ask for it meanwhile. It goes on when its caller
+/// stops waiting.
+fn shared_search(shared: &Shared, query: String) -> tokio::task::JoinHandle<Option<SearchResults>> {
+    let shared = shared.clone();
+    let search = shared.searches_under_way.lock().entry(query.clone()).or_default().clone();
+    tokio::spawn(async move {
+        let read = async {
+            let found = cached_search(&shared, &query).await;
+            found.inspect_err(|error| tracing::warn!("a shared search failed: {error}")).ok()
+        };
+        let found = search.get_or_init(|| read).await.clone();
+        let mut under_way = shared.searches_under_way.lock();
+        if under_way.get(&query).is_some_and(|current| Arc::ptr_eq(current, &search)) {
+            under_way.remove(&query);
+        }
+        found
+    })
+}
+
 /// A page's public reads: shared for a moment between visitors nobody knows, and somebody's own for
 /// the rest.
 pub(crate) struct PublicReads<'a> {
@@ -90,6 +126,16 @@ impl<'a> PublicReads<'a> {
             Some(caller) => caller.search(query).await,
             None => cached_search(self.config, query).await,
         }
+    }
+
+    /// What `query` finds, if it comes within `wait`. A read that visitors share goes on after that, for
+    /// whoever asks next.
+    pub async fn search_within(&self, shared: &Shared, query: String, wait: Duration) -> Option<SearchResults> {
+        if self.own.is_none() {
+            return tokio::time::timeout(wait, shared_search(shared, query)).await.ok()?.ok()?;
+        }
+        let found = tokio::time::timeout(wait, self.search(&query)).await.ok()?;
+        found.inspect_err(|error| tracing::warn!("a count failed: {error}")).ok()
     }
 
     async fn categories(&self) -> Result<Vec<SearchCategory>, ApiError> {
