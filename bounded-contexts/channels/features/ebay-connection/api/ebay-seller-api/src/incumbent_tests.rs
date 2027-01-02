@@ -222,7 +222,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             ORIGINS,
             "  const missingCards = (accountId: string)",
-            "  /** Pauses whatever",
+            "  async function processCardOrigins(",
             0x446e_1b4f_bc63_2732,
         ),
         (
