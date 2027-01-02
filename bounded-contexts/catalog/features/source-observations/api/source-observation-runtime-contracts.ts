@@ -37,10 +37,6 @@ import {
 } from "../read-model/queries";
 import type { ProfileLifecycleBlockingJobs } from "../read-model/profile-lifecycle-blocking-jobs";
 import {
-  type CatalogMergeCandidateMatchExclusion,
-  type CatalogMergeCandidateMatchResult,
-} from "./promotion/catalog-merge-candidate-matcher";
-import {
   type CatalogMergeCandidatePromotionCommandPlanResult,
   type CatalogMergeCandidatePromotionCandidate,
   type CatalogMergeCandidatePromotionCatalogMapping,
@@ -1252,17 +1248,6 @@ export type SourceObservationReadServices = Readonly<{
   listProductContentsEvidenceLabels?: () => Promise<ProductContentsEvidenceLabelRows>;
 }>;
 
-export type CatalogMergeCandidateGenerationResult = Readonly<{
-  syncRunId: string | null;
-  scope: SourceObservationFilterScope;
-  observationCount: number;
-  matchedObservationCount: number;
-  excludedObservationCount: number;
-  candidateCount: number;
-  candidates: readonly CatalogMergeCandidateMatchResult[];
-  exclusions: readonly CatalogMergeCandidateMatchExclusion[];
-}>;
-
 export type CatalogMergeCandidateActionResult = Readonly<{
   candidateId: string;
   action: "promote" | "split" | "update" | "ignore" | "defer";
@@ -1280,11 +1265,6 @@ export type CatalogMergeCandidateActionResult = Readonly<{
 }>;
 
 export type CatalogMergeCandidateServices = Readonly<{
-  generateCatalogMergeCandidates: (input: {
-    syncRunId?: string | null;
-    scope?: SourceObservationFilterScope;
-    context: EventStoreContext;
-  }) => Promise<CatalogMergeCandidateGenerationResult>;
   promoteCatalogMergeCandidate: (input: {
     candidateId: string;
     expectedVersion: number;

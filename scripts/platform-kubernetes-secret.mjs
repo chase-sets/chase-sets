@@ -907,6 +907,15 @@ function readNextArg(argv, index, name) {
   return value;
 }
 
+// A GitHub secret that is not set arrives as an empty text, which the Secret would hold and the pods find out only
+// when a picture is stored.
+function refuseMissingStorageKeys(env) {
+  const missing = ["CATALOG_ASSET_S3_ACCESS_KEY_ID", "CATALOG_ASSET_S3_SECRET_ACCESS_KEY"].filter((key) => !env[key]);
+  if (missing.length > 0) {
+    throw new Error(`${missing.join(" and ")} must be set. The Kubernetes Secret was not changed.`);
+  }
+}
+
 async function main(argv, env = process.env) {
   const options = parseArgs(argv, env);
   if (options.kedaManagedPostgresCaSha256 !== undefined) {
@@ -942,6 +951,7 @@ async function main(argv, env = process.env) {
     return 0;
   }
 
+  refuseMissingStorageKeys(env);
   const result = await applyPlatformSecretManifest({ ...options, env });
   console.log(
     `Applied Kubernetes Secret ${result.namespace ? `${result.namespace}/` : ""}${result.name} with ${result.keyCount} keys.`,
