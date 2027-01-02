@@ -29,11 +29,14 @@ A run has four parts:
    be compared. A run of another channel ends as `bounded-unknown`, and as `held` while
    nothing may be sent there.
 3. **Listings.** They are compared a thousand at a time with the export and with what the
-   seller's extension changed since. What differs is kept for the seller, who can keep what
-   the channel shows or have Chase Sets send its own again
+   seller's extension changed since. A listing that an export showed just as Chase Sets
+   wanted it was never sent. It counts as put there with the values it had then, until a
+   run writes something for it, where the extension's clock may be five minutes ahead. That
+   finding explains no drop of a quantity. What differs is kept for the seller, who can
+   keep what the channel shows or have Chase Sets send its own again
    (`chase-sets-channels-desired-state-runner`). A quantity that fell between the two
-   exports without a recorded sale is a finding, and so is a listing Chase Sets put on the
-   channel that nothing here is linked to any more.
+   exports without a recorded sale is a finding, and so is a listing Chase Sets put on
+   the channel that nothing here is linked to any more.
 4. **End.** The run's result, the differences that are open, what it tells the health, its
    metrics and its events commit together. The `finished` event holds the differences that
    are open. When they are more than one event may hold, `drift-changed` events before it say
@@ -105,6 +108,9 @@ its end name what each turn did. It covers:
 - listings that agree and differ, what the seller answers, what then changes, and requests
   to send a listing again that wait for something else to be sent
 - changes the seller's extension made, before, at and after the export's time
+- listings found in place: edited since, changed here since and then found again or proven,
+  within and past the five minutes, under another identity than an older change, a run or a
+  file had, sold out here and back in stock there, and quantities that fell since
 - quantities that fell with and without a recorded sale
 - listings without a link, with a link that moved, with two links, of another seller, in
   another currency or withdrawn

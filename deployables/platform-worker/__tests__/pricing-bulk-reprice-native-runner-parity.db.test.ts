@@ -192,20 +192,19 @@ const marketplaceOf = (side: Side) =>
   });
 
 /** The worker's own runner of a lane over one runtime's databases, whose services have read nothing yet. */
-function incumbent(side: Side, workerId: string, of: string) {
+function incumbent(side: Side, workerId: string) {
   const inventory = inventoryModule.createServices(createProjectionAwarePool(side.inventory), {});
   const runners = pricingModule.workerJobFactories.createBulkRepriceIngestionJobRunners({
     services: { pricing: pricingOf(side), marketplace: marketplaceOf(side), inventory },
     config: {
       workerId,
       leaseTtlMs: 30_000,
-      pricingBulkRepriceJobLaneCount: 2,
       pricingBulkRepriceJobWorkflowMaxActiveClaims: 1,
       pricingBulkRepriceJobMaxActiveClaimsPerJob: 1,
     },
     logger: { info: () => {}, warn: () => {}, error: () => {} },
   } as never);
-  const found = runners.filter((runner) => runner.name === of);
+  const found = runners.filter((runner) => runner.name === lane);
   expect(found.map(({ kind, leaseName }) => ({ kind, leaseName }))).toEqual([{ kind: "job", leaseName: undefined }]);
   return found[0]!;
 }
@@ -702,14 +701,14 @@ it.skipIf(!config)(
         return ask(each(keys), listing.seller);
       };
 
-      type Turn = Readonly<{ worker?: string; signal?: AbortSignal; of?: string }>;
+      type Turn = Readonly<{ worker?: string; signal?: AbortSignal; lease?: string }>;
       // The incumbent runs until its lane is idle, as the worker keeps it running.
-      const ts = async (side: Side = inc, { worker = WORKER, signal, of = lane }: Turn = {}) => {
-        const runner = incumbent(side, worker, of);
+      const ts = async (side: Side = inc, { worker = WORKER, signal, lease = lane }: Turn = {}) => {
+        const runner = incumbent(side, worker);
         for (let processed = 0; ; ) {
           const turn = await tryRunWithRenewedLease(
             createPostgresWorkerLeasePort(side.control),
-            { leaseName: "job:" + of, ownerId: worker, ttlMs: 30_000, renewIntervalMs: 1_500, signal },
+            { leaseName: "job:" + lease, ownerId: worker, ttlMs: 30_000, renewIntervalMs: 1_500, signal },
             (context) => runner.runOnce(context),
           );
           if (!turn.acquired) return "contended";
@@ -1126,21 +1125,21 @@ it.skipIf(!config)(
         await gone();
         console.info("f: a claim and a lease taken over");
 
-        // A lane beside this one, which only the incumbent has, takes another seller's upload meanwhile. A second
-        // worker with this lane waits its turn.
+        // Somebody with a lease of their own takes another seller's upload meanwhile. A second worker with this
+        // lane waits its turn.
         const mine = await upload(["one", "two"]);
         const beside = await upload(["three", "four"], { seller: "acc_second" });
         const first = start();
         await until("a price under way", asleep);
         const [second, other] = await Promise.all([
           probe({ owner: "another-worker" }),
-          ts(native, { worker: "another-worker", of: lane.replace("lane-1", "lane-2") }),
+          ts(native, { worker: "another-worker", lease: "another-lease" }),
         ]);
         note("g-lanes", await first.receipt(), second, other, await state(mine), await state(beside), await ts());
         note("g-lanes-prices", (await news()).split("; ").sort().join("; "));
         await parity("outcome");
         await gone();
-        console.info("g: two lanes at once");
+        console.info("g: two uploads at once");
 
         // Both workers know the lane during a handover. Each goes on with an upload the other began.
         await sized(1, 1);

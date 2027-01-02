@@ -4,6 +4,8 @@ use crate::sql;
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const EXPORTS: &str = include_str!("../../live-export.ts");
 const WRITE_BACKS: &str = include_str!("../../tracking-writeback.ts");
+const IN_PLACE: &str = include_str!("../../listings-in-place.ts");
+const BASIS: &str = include_str!("../../../../connector-feed/domain/staged-live-basis.ts");
 const HOLDS: &str = include_str!("../../staged-holds.ts");
 const ASKED: &str = include_str!("../../../domain/live-export-codec.ts");
 const RUN_ENDS: &str = include_str!("../../../../tcgplayer-csv/domain/lifecycle.ts");
@@ -43,7 +45,13 @@ fn a_report_is_settled_as_the_incumbent_text_says() {
             RUNTIME,
             "async function settleClaimedMember(",
             whole,
-            0x2a6f_aa4d_3035_8ee2,
+            0xf6f8_ce5d_032a_4c26,
+        ),
+        (
+            IN_PLACE,
+            "export async function readInPlaceEvidence(",
+            whole,
+            0x9549_e7dc_ad00_0596,
         ),
         (
             RUNTIME,
@@ -155,6 +163,29 @@ fn the_statements_of_a_report_are_the_incumbent_text() {
         let is_there = ['`', '"'].map(|quote| source.contains(&format!("{quote}{told}{quote}")));
         assert!(is_there.contains(&true), "{told}");
     }
+    let written = part(IN_PLACE, "const writtenAtSql = \"", "\";");
+    let (_, written) = written.split_once('"').unwrap();
+    let in_place = IN_PLACE
+        .replace('\r', "")
+        .replace("${writtenAtSql}", written);
+    for statement in [sql::IDENTITY, sql::IN_PLACE, sql::FOUND_IN_PLACE] {
+        assert!(in_place.contains(&format!("`{statement}`")), "{statement}");
+    }
     let (_, lane) = sql::LANE_TAKES.split_once("WHERE ").unwrap();
     assert!(sql::BLOCK_LANE.ends_with(lane));
+}
+
+/// How old an export may be that shows a change, and how far its clock may run ahead.
+#[cfg(feature = "runs")]
+#[test]
+fn an_export_shows_a_change_for_as_long_as_it_does_to_the_incumbent() {
+    use crate::postgres::in_place::{OLDEST_SECONDS, SKEW_SECONDS};
+    let source = BASIS.replace('_', "");
+    for (name, seconds) in [
+        ("stagedLiveBasisMaxAgeSeconds", OLDEST_SECONDS),
+        ("stagedLiveBasisFutureSkewSeconds", SKEW_SECONDS),
+    ] {
+        let is_so = format!("export const {name} = {seconds};");
+        assert!(source.contains(&is_so), "{is_so}");
+    }
 }

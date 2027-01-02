@@ -96,7 +96,7 @@ describe("TCGplayer option vocabulary", () => {
     expect(proven("Standard Set")).toEqual(["Normal", "Unlimited"]);
     expect(proven("Standard Set Foil")).toEqual(["Holofoil", "Unlimited Holofoil"]);
     expect(proven("1st Edition")).toEqual(["1st Edition", "1st Edition Holofoil"]);
-    for (const label of ["Shadowless", "Shadowless - Red Cheeks"]) {
+    for (const label of ["Shadowless", "Shadowless - Red Cheeks", "1999-2000 Print"]) {
       expect(proven(label)).toEqual(["Unlimited", "Unlimited Holofoil"]);
     }
   });

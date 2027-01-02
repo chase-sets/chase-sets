@@ -152,11 +152,8 @@ function incumbent(pricing: ReturnType<typeof servicesOf>, workerId: string) {
     config: {
       workerId,
       leaseTtlMs: 30_000,
-      pricingRepricingDryRunJobLaneCount: 1,
-      pricingRecommendationJobLaneCount: 1,
       pricingRecommendationJobWorkflowMaxActiveClaims: 1,
       pricingRecommendationJobMaxActiveClaimsPerJob: 1,
-      pricingRepricingEvaluationJobLaneCount: 1,
     },
     logger: { info: () => {}, warn: () => {}, error: () => {} },
   } as never);

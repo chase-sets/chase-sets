@@ -116,7 +116,7 @@ Its cases include every way a row can end, an upload without its rows, a listing
 several waves, more prices than one transaction takes, the same upload sent again,
 an upload over several passes, a stop, a worker that dies while a price is under way,
 one that dies after Marketplace answered and before that was stored, a claim and a
-lease taken over, a second lane and a second worker, a job handed over in each
+lease taken over, two uploads at once, a second worker, a job handed over in each
 direction, a cancellation before a job starts, midway, on a later attempt and while it
 is parked, what the database refuses for now and for good, what ends a job at once and
 midway, a SKU with several items or listings, and a listing that changes or is reserved
