@@ -231,8 +231,7 @@ describe("TCGdex client", () => {
         cardVariantLabel: "Parallel Set - Reverse Foil",
         cardVariantSourceKey: "reverse",
         cardVariantIsPrimaryImage: false,
-        imageDisclaimer:
-          "TCGDex provides one image for this card number. This Catalog Item represents the Parallel Set - Reverse Foil variant, so the image may not show the exact foil or pattern.",
+        imageDisclaimer: "The picture shows another print of this card.",
       },
     });
     expect(requestedUrls).not.toContain("https://assets.tcgdex.net/en/swsh/swsh3/136/high.webp");
@@ -923,7 +922,7 @@ describe("TCGdex client", () => {
       it("says whose picture another finish shows", async () => {
         const observations = await importCard({ ...listed, variants: { holo: true, reverse: true } });
 
-        expect(observations[1]?.normalized.imageDisclaimer).toMatch(/^Pokemon TCG Data provides one image/);
+        expect(observations[1]?.normalized.imageDisclaimer).toBe("The picture shows another print of this card.");
       });
     });
 
@@ -948,14 +947,14 @@ describe("TCGdex client", () => {
         const [, reverse] = await importCard({ ...card, languageCode: "de" });
 
         expect(reverse?.normalized.imageBaseUrl).toBe(image);
-        expect(reverse?.normalized.imageDisclaimer).toMatch(/^TCGDex provides one image/);
+        expect(reverse?.normalized.imageDisclaimer).toBe("The picture shows another print of this card.");
       });
 
       it("says so where it shows the print most like it", async () => {
         const [machamp] = await importCard({ setId: "base1", localId: "8", variants: { holo: true } });
 
         expect(machamp?.normalized.imageBaseUrl).toBe("https://images.scrydex.com/pokemon/base1-8u/large");
-        expect(machamp?.normalized.imageDisclaimer).toMatch(/^There is no image of this print\./);
+        expect(machamp?.normalized.imageDisclaimer).toBe("The picture shows another print of this card.");
       });
     });
 

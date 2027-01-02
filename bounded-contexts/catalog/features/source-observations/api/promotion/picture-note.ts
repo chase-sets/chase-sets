@@ -4,6 +4,7 @@ import type { ProductAssetSet } from "../../../../support/runtime-support/produc
 import type { CatalogItemCommand, CatalogItemState } from "../../../catalog-items/domain/domain";
 import type { SourceObservationState } from "../../domain/domain";
 import { tcgdexPictureFile } from "../providers/tcgdex/card-corrections";
+import { otherPrintNote } from "../providers/tcgdex/other-print-note";
 import { isMadeFrom } from "../seeding/product-asset-normalization";
 
 type Normalized = SourceObservationState["normalized"];
@@ -12,11 +13,16 @@ type PicturedCard = Extract<NonNullable<Normalized>, { kind: "pokemon-card" }> &
 /** The size Catalog asks TCGdex for, as in its provider profile. */
 export const tcgdexPictureSize = "high.webp";
 
-/** The whole sentences TCGdex records carry (`buildImageDisclaimer`). Words before or after make them somebody's own. */
-const notes = [
+/** The note, and the whole sentences records carried before it. Words before or after make them somebody's own. */
+const earlierNotes = [
   /^There is no image of this print\. This Catalog Item represents the .+ variant, and the image shows the print most like it\.$/,
   /^(?:TCGDex|Pokemon TCG Data) provides one image for this card number\. This Catalog Item represents the .+ variant, so the image may not show the exact foil or pattern\.$/,
 ];
+
+/** What a card's record says about its picture, in today's words also when it was imported with earlier ones. */
+export function pictureNoteOf({ imageDisclaimer }: Readonly<{ imageDisclaimer?: string | null }>): string {
+  return imageDisclaimer ? otherPrintNote : "";
+}
 
 /**
  * The description a promotion writes for a Pokemon card: the note that its picture shows another print, if it does.
@@ -31,13 +37,14 @@ export function plannedPictureNote(
 ): string | null | undefined {
   if (!records.some((record) => record?.kind === "pokemon-card")) return undefined;
   if (!mayDescribe(item, history)) return null;
-  if (planned) return recordOf(planned, records)?.imageDisclaimer ?? "";
+  if (planned) return pictureNoteOf(recordOf(planned, records) ?? {});
   return isOperators ? "" : null;
 }
 
 /**
  * Makes the note of an Item that was promoted before fit the picture it has now. Someone's own description stays, and
- * so does one they emptied. An emptied note comes back, because the picture still shows another print. Nothing is said about a picture that none of the records names.
+ * so does one they emptied. An emptied note comes back, because the picture still shows another print. Nothing is
+ * said about a picture that none of the records names.
  */
 export function pictureNoteCommand(
   item: CatalogItemState,
@@ -51,7 +58,7 @@ export function pictureNoteCommand(
   if (!item.title || !picture || others.length > 0) return null;
   const shown = recordOf(picture, records);
   if (!shown) return null;
-  const note = shown.imageDisclaimer ?? "";
+  const note = pictureNoteOf(shown);
   if (note === written) return null;
   return {
     type: "ReviseCatalogItemMetadata",
@@ -87,7 +94,11 @@ function mayDescribe(
 function isSomebodys(description: LocalizedTextMap | null | undefined): boolean {
   const words = wordsOf(description);
   const english = description?.values.en ?? "";
-  return words.length > 1 || (words.length === 1 && !notes.some((note) => note.test(english)));
+  return words.length > 1 || (words.length === 1 && !isNote(english));
+}
+
+function isNote(words: string): boolean {
+  return words === otherPrintNote || earlierNotes.some((earlier) => earlier.test(words));
 }
 
 /** What a description says, in every language it is written in. */

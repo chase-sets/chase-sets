@@ -184,7 +184,7 @@ describe("planCatalogProviderPromotionCommands", () => {
       itemId: "cat_001",
       languageCode: "en",
       title: { defaultLocale: "en", values: { en: "Pikachu" } },
-      description: { defaultLocale: "en", values: { en: "Variant artwork uses provider image reference." } },
+      description: { defaultLocale: "en", values: { en: "The picture shows another print of this card." } },
     });
     expect(result.plan?.commands).toContainEqual({
       type: "SetCatalogItemFieldValue",

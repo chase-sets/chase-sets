@@ -2402,7 +2402,8 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
   describe("the note that a Pokemon card's picture shows another print", () => {
     const shared = "https://assets.tcgdex.net/en/base/base1/4";
     const own = "https://images.scrydex.com/pokemon/base1-4r/large";
-    const note =
+    const note = "The picture shows another print of this card.";
+    const earlierNote =
       "TCGDex provides one image for this card number. This Catalog Item represents the Reverse Holofoil variant, so the image may not show the exact foil or pattern.";
     const { connector } = catalogProviderIntegrationProfileVersions.find(
       ({ providerKey }) => providerKey === "tcgdex",
@@ -2496,10 +2497,23 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       expect(description(fixture)).toBe("");
     });
 
-    it("goes when the Item gets its print's own picture", async () => {
+    it("takes the place of an earlier one, also from a record imported with it", async () => {
+      const fixture = await arrange([reverse(shared, earlierNote)]);
+      await answer(fixture);
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      expect(description(fixture)).toBe(note);
+
+      say(fixture, earlierNote);
+      await expect(fixture.apply("job_synthetic_words")).resolves.toMatchObject({ status: "promoted" });
+      expect(description(fixture)).toBe(note);
+      await expect(fixture.apply("job_synthetic_again")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+    });
+
+    it.each([note, earlierNote])("goes when the Item gets its print's own picture: %s", async (written) => {
       const fixture = await arrange([reverse(shared, note)]);
       await answer(fixture);
       await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      say(fixture, written);
       fixture.recordObservation({ ...reverse(own, null).observation, sourceRecordHash: "synthetic-own-print" });
       await answer(fixture, "png");
       await expect(fixture.apply("job_synthetic_print")).resolves.toMatchObject({ status: "promoted" });

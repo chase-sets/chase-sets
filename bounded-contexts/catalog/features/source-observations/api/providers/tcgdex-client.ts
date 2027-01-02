@@ -6,6 +6,7 @@ import {
   tcgdexPictureFile,
 } from "./tcgdex/card-corrections";
 import { tcgdexCardReferencesByVariant, tcgdexCardVariants } from "./tcgdex/card-variants";
+import { otherPrintNote } from "./tcgdex/other-print-note";
 import { isPrintPicture, printPicture, scrydexCardBack } from "./tcgdex/print-pictures";
 import { BoundedHttpObjectError, readBoundedBody } from "./bounded-http-object";
 import { fetchKnownPicture } from "./picture-hosts";
@@ -428,7 +429,7 @@ async function toObservations(input: {
       releaseDate: input.set.releaseDate ?? null,
       releaseYear,
       imageBaseUrl,
-      imageDisclaimer: imageBaseUrl && !showsThisPrint ? buildImageDisclaimer(variant.displayName, imageBaseUrl) : null,
+      imageDisclaimer: imageBaseUrl && !showsThisPrint ? otherPrintNote : null,
       variants,
       externalCatalogItemReferences,
       mergeIdentity: {
@@ -610,14 +611,6 @@ function normalizeVariants(variants: Readonly<Record<string, boolean>> | undefin
       .filter(([, value]) => typeof value === "boolean")
       .sort(([left], [right]) => left.localeCompare(right)),
   );
-}
-
-function buildImageDisclaimer(variantLabel: string, imageBaseUrl: string): string {
-  if (isPrintPicture(imageBaseUrl)) {
-    return `There is no image of this print. This Catalog Item represents the ${variantLabel} variant, and the image shows the print most like it.`;
-  }
-  const source = isPokemonTcgDataPicture(imageBaseUrl) ? "Pokemon TCG Data" : "TCGDex";
-  return `${source} provides one image for this card number. This Catalog Item represents the ${variantLabel} variant, so the image may not show the exact foil or pattern.`;
 }
 
 function buildObservationId(languageCode: string, cardId: string, variantKey: string | null): string {

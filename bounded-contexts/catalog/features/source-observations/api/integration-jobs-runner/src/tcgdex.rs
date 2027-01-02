@@ -217,8 +217,7 @@ impl Plan {
             let urls: Vec<_> = urls
                 .map(|image| pictures::file(image, &self.picture))
                 .collect();
-            let pictured = picture.as_deref().filter(|_| !is_shown);
-            let disclaimer = pictured.map(|picture| disclaimer(&variant.name, picture));
+            let disclaimer = (picture.is_some() && !is_shown).then_some(OTHER_PRINT_NOTE);
             let references: Vec<_> = references
                 .iter()
                 .map(|(provider, key)| json!({ "providerKey": provider, "externalKey": key }))
@@ -292,21 +291,8 @@ impl Plan {
     }
 }
 
-/// `buildImageDisclaimer`
-fn disclaimer(label: &str, picture: &str) -> String {
-    if pictures::is_of_print(picture) {
-        return format!(
-            "There is no image of this print. This Catalog Item represents the {label} variant, and the image shows the print most like it."
-        );
-    }
-    let of = match pictures::is_of_pokemon_tcg_data(picture) {
-        true => "Pokemon TCG Data",
-        false => "TCGDex",
-    };
-    format!(
-        "{of} provides one image for this card number. This Catalog Item represents the {label} variant, so the image may not show the exact foil or pattern."
-    )
-}
+/// `providers/tcgdex/other-print-note.ts`
+const OTHER_PRINT_NOTE: &str = "The picture shows another print of this card.";
 
 impl Set {
     /// None where it is not a set as TCGdex writes one. One that has a name may name no cards.

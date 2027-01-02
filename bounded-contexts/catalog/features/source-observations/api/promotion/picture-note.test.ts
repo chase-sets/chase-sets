@@ -9,9 +9,10 @@ import { pictureNoteCommand, plannedPictureNote, tcgdexPictureSize } from "./pic
 type Normalized = SourceObservationState["normalized"];
 const shared = "https://assets.tcgdex.net/en/base/base1/4";
 const own = "https://images.scrydex.com/pokemon/base1-4s/large";
-const note =
+const note = "The picture shows another print of this card.";
+const earlierNote =
   "TCGDex provides one image for this card number. This Catalog Item represents the Reverse Holofoil variant, so the image may not show the exact foil or pattern.";
-const otherPrintNote =
+const earlierPrintNote =
   "There is no image of this print. This Catalog Item represents the 1st Edition variant, and the image shows the print most like it.";
 const card = (imageBaseUrl: string | null, imageDisclaimer: string | null = null) =>
   ({ kind: "pokemon-card", imageBaseUrl, imageDisclaimer }) as unknown as Normalized;
@@ -41,14 +42,17 @@ describe("the note of a planned promotion", () => {
 
   it("is the one of the record that names the picture", () => {
     expect(
-      plannedPictureNote(
-        [card(null), card("https://refused.example/4", otherPrintNote), card(shared, note)],
-        item(""),
-        [],
-        planned,
-      ),
+      plannedPictureNote([card(null), card("https://refused.example/4"), card(shared, note)], item(""), [], planned),
     ).toBe(note);
     expect(plannedPictureNote([card(shared)], item(note), [], planned)).toBe("");
+  });
+
+  it.each([earlierNote, earlierPrintNote])("takes the place of an earlier one: %s", (earlier) => {
+    // The record can be older than today's words too.
+    for (const said of [note, earlier])
+      expect(plannedPictureNote([card(shared, said)], item(earlier), [], planned)).toBe(note);
+    expect(plannedPictureNote([card(shared)], item(earlier), [], planned)).toBe("");
+    expect(plannedPictureNote([card(shared, note)], item(earlier), [], { planned: null, isOperators: true })).toBe("");
   });
 
   it("is left as it is without a picture, and is not kept beside an operator's", () => {
@@ -90,14 +94,10 @@ describe("the note of an Item promoted before", () => {
 
   it.each([
     ["the picture is the print's own", note, own, card(own), ""],
-    [
-      "our note went before and the picture is another print's again",
-      "",
-      own,
-      card(own, otherPrintNote),
-      otherPrintNote,
-    ],
-    ["the picture is now another print's", note, own, card(own, otherPrintNote), otherPrintNote],
+    ["the picture is the print's own, after an earlier note", earlierNote, own, card(own), ""],
+    ["the note is an earlier one", earlierNote, `${shared}/high.webp`, card(shared, note), note],
+    ["the note is the other earlier one", earlierPrintNote, own, card(own, earlierPrintNote), note],
+    ["our note went before and the picture is another print's again", "", own, card(own, note), note],
   ])("changes when %s", (_case, before, file, record, after) => {
     const history = [{ payload: { description: text(note) } }, { payload: { description: text(before) } }];
     expect(written(pictureNoteCommand(item(before, file), history, [record], true))).toEqual(text(after));
@@ -115,7 +115,8 @@ describe("the note of an Item promoted before", () => {
     ],
     ["someone emptied it", item(""), [{ payload: { description: text("Words") } }], card(shared, note), true],
     ["the Item was only linked", item(""), [], card(shared, note), false],
-    ["the record names another picture", item(""), [], card(own, otherPrintNote), true],
+    ["someone added to an earlier note", item(`${earlierNote} Signed.`), [], card(shared, note), true],
+    ["the record names another picture", item(""), [], card(own, note), true],
     ["it is right already", item(note), [], card(shared, note), true],
     ["the Item has no picture", { ...item(""), productAssetSets: [] }, [], card(shared, note), true],
   ])("stays as it is when %s", (_case, state, history, record, mayAdd) => {

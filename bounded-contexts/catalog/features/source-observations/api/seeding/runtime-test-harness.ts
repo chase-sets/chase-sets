@@ -302,8 +302,7 @@ export function pokemonObservation(input: {
     cardVariantLabel: input.cardVariantLabel ?? "Parallel Set - Reverse Foil",
     cardVariantSourceKey: input.cardVariantSourceKey ?? "reverse",
     cardVariantIsPrimaryImage: false,
-    imageDisclaimer:
-      "TCGDex provides one image for this card number. This Catalog Item represents the Parallel Set - Reverse Foil variant, so the image may not show the exact foil or pattern.",
+    imageDisclaimer: "The picture shows another print of this card.",
     variants: {},
   };
 }
