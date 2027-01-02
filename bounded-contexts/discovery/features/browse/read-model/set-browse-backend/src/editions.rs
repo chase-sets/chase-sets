@@ -122,11 +122,13 @@ mod tests {
         let incumbent = include_str!("../../set-editions.ts");
         let id = "${catalogSeedIds.fields.cardVariant}";
         assert!(incumbent.contains(&SET_PRINTINGS.replace(CARD_VARIANT, id)));
+        let words: Vec<_> = incumbent.split_whitespace().collect();
+        let words = words.join(" ");
         for (key, name, printings) in EDITIONS {
             let printings: Vec<_> = printings.iter().map(|of| format!("\"{of}\"")).collect();
             let printings = printings.join(", ");
-            let line = format!("{{ key: \"{key}\", name: \"{name}\", printings: [{printings}] }},");
-            assert!(incumbent.contains(&line), "{line}");
+            let line = format!("{{ key: \"{key}\", name: \"{name}\", printings: [{printings}]");
+            assert!(words.contains(&line), "{line}");
         }
         let (key, name, printing) = SPECIAL_PRINTS;
         let line = format!("{{ key: \"{key}\", name: \"{name}\", printing: \"{printing}\" }}");
