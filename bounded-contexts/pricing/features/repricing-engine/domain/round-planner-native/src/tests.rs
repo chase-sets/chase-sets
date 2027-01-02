@@ -377,7 +377,7 @@ fn a_listing_whose_dearer_competitors_were_not_all_read_is_held() {
         goal.plan_portfolio("USD", vec![held], &Map::new())
     });
     let held = &plan.unwrap().outcome.listings[0];
-    assert_eq!(held.plan_price_amount.is_some(), true);
+    assert!(held.plan_price_amount.is_some());
     assert_eq!(
         held.decision.as_ref().unwrap_err().reason(),
         "curve-feature-missing:storeWinShare"

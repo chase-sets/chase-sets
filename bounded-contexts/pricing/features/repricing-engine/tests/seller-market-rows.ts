@@ -320,6 +320,17 @@ export function marketPage(seed: number): MarketPage {
   // Drawn after all the rest, which stays what the seed made of it.
   for (const capture of captures)
     if (chance(0.25)) capture.sales_coverage = pick(["request-cap-truncated", "inconsistent", "unknown"]);
+  // A read of as many sales as the provider ever returns says nothing of the time before them.
+  for (const { request_id, provider_product_id } of captures.filter(() => chance(0.1))) {
+    const shown = sales.filter(
+      (row) => row.request_id === request_id && row.provider_product_id === provider_product_id,
+    );
+    if (shown.length > 0)
+      sales.push(
+        ...many(pick([99, 100]) - shown.length, (index) => ({ ...pick(shown), sale_index: shown.length + index })),
+      );
+  }
+  for (const capture of captures) if (chance(0.1)) capture.sales_status = pick(["unavailable", "not-requested"]);
 
   return {
     ...page,
