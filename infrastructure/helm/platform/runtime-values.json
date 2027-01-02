@@ -1033,14 +1033,6 @@
           "value": "true"
         },
         {
-          "name": "READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED",
-          "value": "false"
-        },
-        {
-          "name": "READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED",
-          "value": "false"
-        },
-        {
           "name": "REALTIME_BACKGROUND_MAINTENANCE_ENABLED",
           "value": "false"
         },

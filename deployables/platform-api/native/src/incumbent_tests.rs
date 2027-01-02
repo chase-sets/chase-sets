@@ -144,7 +144,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "  attachApiMountMiddleware(\n    app,\n    apiMounts\n      .filter((mount) => mount.requiresAuth",
                 "\n  assertApiRouteTableHasNoCollisions(",
             ),
-            0x79cc_a17c_a9c3_5ca7,
+            0x1fb7_f245_67bb_71a6,
         ),
         (
             part(

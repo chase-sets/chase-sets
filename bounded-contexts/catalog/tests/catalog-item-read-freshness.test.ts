@@ -181,7 +181,6 @@ describe("Catalog item read freshness", () => {
         ]),
       );
       const groups = groupsForManifest(manifest, status);
-      const requestWake = vi.fn(async () => 0);
       const audits: unknown[] = [];
       const middlewares: ((context: unknown, next: () => Promise<void>) => Promise<unknown>)[] = [];
       attachReadConsistencyMiddleware(
@@ -197,7 +196,6 @@ describe("Catalog item read freshness", () => {
         {
           timeoutMs: 0,
           pollIntervalMs: 1,
-          workSignalGateway: { requestWake },
           recordReadConsistencyAudit: (audit) => audits.push(audit),
         },
       );
@@ -211,7 +209,6 @@ describe("Catalog item read freshness", () => {
       );
       expect(result).toBeUndefined();
       expect(nextCalls).toBe(1);
-      expect(requestWake).not.toHaveBeenCalled();
       expect(audits[0]).toMatchObject({
         outcome: "fresh",
         waitMode: "exact-dependency",
@@ -374,21 +371,19 @@ describe("Catalog item read freshness", () => {
     for (const expected of expectedRoutes) {
       for (const receipt of [undefined, "malformed-receipt", expiredReceipt]) {
         const groups = groupsForManifest(manifest, new Map());
-        const requestWake = vi.fn(async () => 0);
         const audits: unknown[] = [];
         const middlewares: ((context: unknown, next: () => Promise<void>) => Promise<unknown>)[] = [];
         attachReadConsistencyMiddleware(
           { use: (_path, middleware) => void middlewares.push(middleware) },
           [{ contextName: "catalog", ...mount }],
           groups,
-          { workSignalGateway: { requestWake }, recordReadConsistencyAudit: (audit) => audits.push(audit) },
+          { recordReadConsistencyAudit: (audit) => audits.push(audit) },
         );
         const handler = vi.fn(async () => undefined);
         expect(
           await middlewares[0]!(requestFor(routeRequestPath(expected.routePath), "GET", receipt), handler),
         ).toBeUndefined();
         expect(handler).toHaveBeenCalledTimes(1);
-        expect(requestWake).not.toHaveBeenCalled();
         for (const group of groups) expect(group.subscriptionRunners[0]!.refreshStatus).not.toHaveBeenCalled();
         expect(audits).toEqual([expect.objectContaining({ outcome: "missing-receipt", wakeRequestCount: 0 })]);
       }

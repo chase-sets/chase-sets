@@ -3235,7 +3235,6 @@ describe("busy-group-pass-attribution Postgres", () => {
         },
       };
       const signals = createPostgresWorkSignalStore(pools.platform, {
-        readConsistencyGateway: {},
         observer: {
           projectionWakeIntentEnqueued: (event) => {
             if (event.priorityLane === "hot" && event.outcome !== "blocked" && event.state === "queued") {
@@ -3506,7 +3505,6 @@ describe("busy-group-pass-attribution Postgres", () => {
         {
           timeoutMs: fixture.timeoutMs,
           pollIntervalMs: fixture.pollIntervalMs,
-          workSignalGateway: signals.readConsistencyGateway,
           recordReadConsistencyAudit: (record) =>
             trace("read-audit", {
               outcome: record.outcome,
@@ -3549,6 +3547,16 @@ describe("busy-group-pass-attribution Postgres", () => {
       ).then((response) => {
         readDurationMs = performance.now() - readStartedAt;
         return response;
+      });
+      // The relay's wake for the write the read waits for.
+      await signals.enqueueProjectionWakeIntent({
+        sourceContextName: fixture.sourceContextName,
+        targetContextName: fixture.targetContextName,
+        projectionName: fixture.projectionName,
+        checkpointKey,
+        requiredPosition: position,
+        priorityLane: "hot",
+        origin: "relay",
       });
       if (fixture.shape === "productive-handoff") {
         await firstWakeBusy;
@@ -3773,7 +3781,7 @@ describe("subscription pass checkpoint bounds Postgres", () => {
       const session = runtime.projectionGroups.find((group) => group.projectionName === "session")!;
       const subscription = session.subscriptionRunners[0]!;
       const controlPlane = createPostgresPlatformControlPlane(pools.checkpoint);
-      const signals = createPostgresWorkSignalStore(pools.checkpoint, { readConsistencyGateway: {} });
+      const signals = createPostgresWorkSignalStore(pools.checkpoint);
       const store = createPostgresEventStore({ pool: pools.checkpoint });
       const append = (name: string) =>
         store.appendToStream({
@@ -3820,30 +3828,11 @@ describe("subscription pass checkpoint bounds Postgres", () => {
         ],
       });
       const headers = { [CHASE_SETS_READ_AFTER_WRITE_HEADER]: receipt };
-      const wakeEnqueueGate = testGate();
-      const wakeEnqueues: Promise<number>[] = [];
-      // A timed-out API may leave its wake enqueue running. Hold that boundary deterministically.
-      const workSignalGateway: NonNullable<typeof signals.readConsistencyGateway> = {
-        ...signals.readConsistencyGateway,
-        requestWake: (input) => {
-          const work = (async () => {
-            wakeEnqueueGate.enter();
-            await wakeEnqueueGate.promise;
-            return signals.readConsistencyGateway!.requestWake!({
-              ...input,
-              metadata: { ...input.metadata, testOperationEventId: event.eventId },
-            });
-          })();
-          wakeEnqueues.push(work);
-          return work;
-        },
-      };
       const createApi = (groups: typeof runtime.projectionGroups) => {
         const app = new Hono();
         attachReadConsistencyMiddleware(app, [{ contextName: "checkpoint", mountPath: "/checkpoint" }], groups, {
           timeoutMs: 100,
           pollIntervalMs: 10,
-          workSignalGateway,
         });
         app.get("/checkpoint/composite-review", async (c) =>
           c.json(
@@ -3854,29 +3843,23 @@ describe("subscription pass checkpoint bounds Postgres", () => {
         return app;
       };
       const app = createApi(runtime.projectionGroups);
-      if (origin === "relay") {
-        for (const group of runtime.projectionGroups) {
-          await signals.enqueueProjectionWakeIntent({
-            sourceContextName: "checkpoint",
-            targetContextName: "checkpoint",
-            projectionName: group.projectionName,
-            checkpointKey: group.subscriptionRunners[0]!.checkpointKey,
-            requiredPosition: event.globalPosition,
-            priorityLane: "hot",
-            origin,
-            metadata: { testOperationEventId: event.eventId },
-          });
-        }
-      } else {
-        const pending = await app.request("/checkpoint/composite-review", { headers });
-        expect(pending.status).toBe(503);
-        expect(await pending.json()).toMatchObject({
-          error: { code: "projection_freshness_timeout", waitMode: "target-context" },
+      const pending = await app.request("/checkpoint/composite-review", { headers });
+      expect(pending.status).toBe(503);
+      expect(await pending.json()).toMatchObject({
+        error: { code: "projection_freshness_timeout", waitMode: "target-context" },
+      });
+      for (const group of runtime.projectionGroups) {
+        await signals.enqueueProjectionWakeIntent({
+          sourceContextName: "checkpoint",
+          targetContextName: "checkpoint",
+          projectionName: group.projectionName,
+          checkpointKey: group.subscriptionRunners[0]!.checkpointKey,
+          requiredPosition: event.globalPosition,
+          priorityLane: "hot",
+          origin,
+          metadata: { testOperationEventId: event.eventId },
         });
-        await wakeEnqueueGate.entered;
       }
-      wakeEnqueueGate.resolve();
-      expect(await Promise.all(wakeEnqueues)).toEqual(origin === "api-wait" ? [2] : []);
       const wakeRows = await pools.checkpoint.query(
         `SELECT current_database() AS database, checkpoint_key, state, required_position::text AS required
          FROM platform_projection_wake_intents
