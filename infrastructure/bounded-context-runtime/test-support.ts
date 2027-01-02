@@ -380,7 +380,7 @@ function resolvePgPoolDatabaseTarget(pool: PgTransactionalPool): unknown {
 
 /**
  * Empties what a crash or a failover empties while a context's projection tables are still unlogged: every table that
- * its schema and migrations leave so before the last migration logs them, and the recovery markers. A database whose
+ * its schema and migrations leave so before the bootstrap logs them, and the recovery markers. A database whose
  * tables are logged keeps them through a crash; this stands for one that lost its rows.
  */
 export async function loseProjectionTables(
