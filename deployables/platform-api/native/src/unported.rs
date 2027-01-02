@@ -45,13 +45,18 @@ const CHANGES: &[&str] = &[
     "/api/marketplace/account/listings/{id}/target-price",
     "/api/marketplace/support-requests/ops/{id}/attachment-operations/{operationId}/cleanup",
 ];
+const REPLACEMENTS: &[&str] = &[
+    // To be ported.
+    "/api/catalog/reference-records/{id}/artwork",
+];
 /// What a browser asks before it sends an agent's call from another site. The TypeScript API answers in front of its
 /// routes, so its list of routes doesn't have these.
 const PREFLIGHTS: &[&str] = &["/mcp", "/ucp/mcp"];
 
-const LEFT: [(Method, &[&str]); 3] = [
+const LEFT: [(Method, &[&str]); 4] = [
     (Method::GET, READS),
     (Method::POST, CHANGES),
+    (Method::PUT, REPLACEMENTS),
     (Method::OPTIONS, PREFLIGHTS),
 ];
 
