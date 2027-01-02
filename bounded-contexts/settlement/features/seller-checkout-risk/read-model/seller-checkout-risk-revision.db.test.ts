@@ -347,7 +347,7 @@ describeDb("seller checkout risk source revision persistence", () => {
     }
   });
 
-  it("observes absence after UNLOGGED projection loss and reconstructs source facts/stamps through ordered replay", async () => {
+  it("observes absence after the projection's rows are lost and reconstructs source facts/stamps through ordered replay", async () => {
     await bootstrapContextDatabase(settlementModule, pool);
     const replay = async () => {
       const cases = writerCases(pool);
@@ -375,7 +375,7 @@ describeDb("seller checkout risk source revision persistence", () => {
     expect(
       (await pool.query("SELECT relpersistence FROM pg_class WHERE oid = 'settlement_account_risk_sources'::regclass"))
         .rows,
-    ).toEqual([{ relpersistence: "u" }]);
+    ).toEqual([{ relpersistence: "p" }]);
     await pool.query(`TRUNCATE settlement_account_risk_sources, settlement_account_review_sources, settlement_account_address_risk_sources,
       settlement_account_instrument_risk_sources, settlement_order_trust_signal_sources, settlement_payment_sources`);
     expect(await reader(owner)).toEqual({

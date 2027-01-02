@@ -11,6 +11,7 @@ import {
   createMultiContextTestDatabaseUrls,
   createMultiContextTestPools,
   ensureMultiContextTestDatabases,
+  loseProjectionTables,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import {
@@ -177,14 +178,9 @@ describe("An order has one shipment", () => {
   const pages = async () =>
     (await pools.fulfillment.query("SELECT shipment_id, status FROM fulfillment_shipment_pages")).rows;
 
-  /** What PostgreSQL does to a database it recovers after a crash. */
+  /** What a crash did while the pages were unlogged. */
   async function crash() {
-    const { rows } = await pools.fulfillment.query<{ name: string }>(
-      "SELECT oid::regclass::text AS name FROM pg_class WHERE relkind = 'r' AND relpersistence = 'u'",
-    );
-    const names = rows.map((row) => row.name);
-    expect(names).toEqual(expect.arrayContaining(["fulfillment_shipment_pages", "event_projection_recovery_markers"]));
-    await pools.fulfillment.query(`TRUNCATE ${names.join(", ")}`);
+    expect(await loseProjectionTables(pools.fulfillment, fulfillmentModule)).toContain("fulfillment_shipment_pages");
   }
 
   async function expectClean() {

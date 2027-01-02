@@ -29,6 +29,8 @@ const ledgerInsertSql = `INSERT INTO ${SCHEMA_MIGRATIONS_TABLE} (migration_id, d
 const stepWriteSql = "INSERT INTO data_step_writes (source) VALUES ($1)";
 const statementWriteSql = "INSERT INTO data_step_writes (source) VALUES ('statement')";
 const invalidIndexReadMarker = "NOT index_row.indisvalid";
+/** Every database's last migration. */
+const loggingId = "20270102_log_projection_tables";
 const indexMigration: BcSchemaMigration = {
   migrationId,
   description,
@@ -498,9 +500,11 @@ describeDb("applies a migration data step atomically", () => {
     const observed = observeForwardedSql(pool);
     const failure = await bootstrap([migration], observed.pool).catch((error: unknown) => error);
 
-    // A successful bootstrap also ends with the invalid index report.
+    // A successful bootstrap also looks for its last migration and ends with the invalid index report.
     expect(observed.forwarded).toEqual(
-      baseline.forwarded.filter((entry) => !entry.sql.includes(invalidIndexReadMarker)),
+      baseline.forwarded.filter(
+        (entry) => !entry.values?.includes(loggingId) && !entry.sql.includes(invalidIndexReadMarker),
+      ),
     );
     expect(stepCalls).toBe(0);
     expect(failure).toMatchObject({
@@ -760,7 +764,6 @@ describeDb("applies a migration data step atomically", () => {
 });
 
 describeDb("logs projection tables", () => {
-  const logging = "20270102_log_projection_tables";
   let pool: PgTransactionalPool;
   let pools: Readonly<Record<typeof contextName, PgTransactionalPool>>;
 
@@ -776,22 +779,21 @@ describeDb("logs projection tables", () => {
   });
   afterAll(() => closeMultiContextTestPools(pools));
 
-  const bootstrap = () => bootstrapContextDatabase({ contextName, schemaSql, schemaMigrations: [] }, pool, shortLockWaits);
+  const bootstrap = () =>
+    bootstrapContextDatabase({ contextName, schemaSql, schemaMigrations: [] }, pool, shortLockWaits);
   const unlogged = async () =>
     (
       await pool.query<{ relname: string }>(
         "SELECT relname FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relkind = 'r' AND relpersistence = 'u' ORDER BY relname",
       )
     ).rows.map(({ relname }) => relname);
-  const isRecorded = async () => ((await pool.query(ledgerCheckSql, [logging])).rows.length > 0);
+  const isRecorded = async () => (await pool.query(ledgerCheckSql, [loggingId])).rows.length > 0;
   /** A database from before the migration: these tables and the markers are unlogged. */
   const before = async (sql: string) => {
     await pool.query(sql);
     await pool.query("ALTER TABLE event_projection_recovery_markers SET UNLOGGED");
-    await pool.query(
-      "INSERT INTO event_projection_recovery_markers VALUES ('subscription', 'cards:v1', 7, now())",
-    );
-    await pool.query(`DELETE FROM ${SCHEMA_MIGRATIONS_TABLE} WHERE migration_id = $1`, [logging]);
+    await pool.query("INSERT INTO event_projection_recovery_markers VALUES ('subscription', 'cards:v1', 7, now())");
+    await pool.query(`DELETE FROM ${SCHEMA_MIGRATIONS_TABLE} WHERE migration_id = $1`, [loggingId]);
   };
 
   it("leaves no table of a new database unlogged", async () => {
@@ -872,8 +874,9 @@ function observeForwardedSql(
   };
 }
 
-/** The migration's own SQL, without the invalid index report that ends a successful bootstrap. */
-function migrationSql(forwarded: readonly ForwardedSql[]): readonly string[] {
+/** The migration's own SQL, without the last migration and the invalid index report that end a successful bootstrap. */
+function migrationSql(all: readonly ForwardedSql[]): readonly string[] {
+  const forwarded = all.filter((entry) => !entry.values?.includes(loggingId));
   const start = forwarded.findIndex((entry) => entry.values?.includes(migrationId));
   const reset = forwarded.findIndex((entry) => entry.sql === "RESET lock_timeout");
   const end = forwarded[reset - 1]?.sql.includes(invalidIndexReadMarker) ? reset - 1 : reset;

@@ -819,7 +819,7 @@ describeDb("catalog schema upgrades", () => {
 
     await bootstrapContextDatabase(catalogModule, pool);
     expect(await persistence("catalog_product_measure_profiles")).toEqual(["p"]);
-    expect(await persistence("catalog_blueprints")).toEqual(["u"]);
+    expect(await persistence("catalog_blueprints")).toEqual(["p"]);
 
     // A database first bootstrapped by a build that still set the table UNLOGGED, already seeded.
     await seedProfiles(pool);

@@ -310,7 +310,7 @@ describeDb("auth seed reconciliation", () => {
       );
       return { ...identityEvents.rows[0], ...table.rows[0] };
     };
-    const converged = { grants: 0, persistence: "u", rows: 0, ledger: 1 };
+    const converged = { grants: 0, persistence: "p", rows: 0, ledger: 1 };
 
     // Fresh: every Identity seed profile plus the production platform-admin bootstrap, then Auth's full boot.
     await identityModule.seed!(pools.identity, undefined, {
@@ -339,7 +339,9 @@ describeDb("auth seed reconciliation", () => {
 
     // Upgraded: a retained pre-slice database without the table or its ledger row.
     await pool.query("DROP TABLE auth_identity_account_capabilities");
-    await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [migrationId]);
+    await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = ANY($1)", [
+      [migrationId, "20270102_log_projection_tables"],
+    ]);
     await fullBootstrap();
     expect(await grantState()).toEqual(fresh);
 

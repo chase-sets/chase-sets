@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import { afterAll, afterEach, vi } from "vitest";
 import {
   bootstrapContextDatabase,
+  composeModuleSchemaSql,
   createProjectionAwarePool,
   createProjectionDrainMemory,
   drainContextRuntime,
@@ -375,6 +376,33 @@ function resolvePgPoolDatabaseTarget(pool: PgTransactionalPool): unknown {
   } catch {
     return pool;
   }
+}
+
+/**
+ * Empties what a crash or a failover empties while a context's projection tables are still unlogged: every table that
+ * its schema and migrations leave so before the last migration logs them, and the recovery markers. A database whose
+ * tables are logged keeps them through a crash; this stands for one that lost its rows.
+ */
+export async function loseProjectionTables(
+  pool: PgTransactionalPool,
+  module: Pick<BcApiModule, "schemaMigrations"> & Parameters<typeof composeModuleSchemaSql>[0],
+): Promise<readonly string[]> {
+  const unlogged = new Set(["event_projection_recovery_markers"]);
+  const sql = [composeModuleSchemaSql(module), ...(module.schemaMigrations ?? []).flatMap((m) => m.statements)];
+  for (const [, created, altered, persistence] of sql
+    .join("\n")
+    .matchAll(
+      /CREATE\s+UNLOGGED\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)|ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(\w+)\s+SET\s+(UNLOGGED|LOGGED)/gi,
+    ))
+    if (persistence?.toUpperCase() === "LOGGED") unlogged.delete(altered!);
+    else unlogged.add(created ?? altered!);
+  const { rows } = await pool.query<{ name: string }>(
+    "SELECT relname AS name FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relkind = 'r' AND relname = ANY($1) ORDER BY relname",
+    [[...unlogged]],
+  );
+  const names = rows.map(({ name }) => name);
+  await pool.query(`TRUNCATE ${names.join(", ")}`);
+  return names;
 }
 
 export async function closeMultiContextTestPools(pools: Readonly<Record<string, unknown>>): Promise<void> {

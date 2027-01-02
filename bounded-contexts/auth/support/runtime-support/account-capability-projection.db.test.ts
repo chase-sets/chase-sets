@@ -120,14 +120,14 @@ describeDb("Auth projection of Identity Capability Grants", () => {
     if (pools) await closeMultiContextTestPools(pools);
   });
 
-  it("stores the projection as an unlogged table keyed by tenant, Account and key", async () => {
+  it("stores the projection in a logged table keyed by tenant, Account and key", async () => {
     const result = await pools.auth.query<{ relpersistence: string; key: string }>(
       `SELECT c.relpersistence, pg_get_indexdef(i.indexrelid) AS key
        FROM pg_class c JOIN pg_index i ON i.indrelid = c.oid AND i.indisprimary
        WHERE c.relname = 'auth_identity_account_capabilities'`,
     );
     expect(result.rows).toEqual([
-      { relpersistence: "u", key: expect.stringContaining("(tenant_id, account_id, capability_key)") },
+      { relpersistence: "p", key: expect.stringContaining("(tenant_id, account_id, capability_key)") },
     ]);
   });
 

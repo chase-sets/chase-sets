@@ -177,8 +177,8 @@ The row is keyed by `UNFILTERED_COUNTING_RULE`. A test pins the statements that 
 to them, or to the shape of the counts, takes a new rule name, so counts from the old statements are not read. Rows of
 earlier rules stay and are ignored. The native search route counts in its own process and does not read the row.
 
-Nothing replays the row and no projection owns it. The table is unlogged, so a restored or failed-over database starts
-without it, and a Search Index rebuild leaves it alone: the recount behind the next answer from a row over ten minutes
+Nothing replays the row and no projection owns it. A failover or a restore keeps it with the items it counts, at the
+time they were counted, and a Search Index rebuild leaves it alone: the recount behind the next answer from a row over ten minutes
 old replaces it. To drop stored counts at once, `DELETE FROM discovery_search_unfiltered_counts`; the next unfiltered
 search then counts before it answers.
 

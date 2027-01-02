@@ -57,7 +57,7 @@ if (!base && process.env.CI) throw new Error("TEST_DATABASE_URL is required for 
 
     await bootstrapContextDatabase(identityModule, pool);
     expect(await persistence("identity_account_display_name_reservations")).toEqual(["p"]);
-    expect(await persistence("identity_accounts")).toEqual(["u"]);
+    expect(await persistence("identity_accounts")).toEqual(["p"]);
     expect(await ledgerRows()).toEqual([{ migration_id: loggedMigrationId }]);
 
     // A database first bootstrapped by a build that still set the table UNLOGGED, holding a reservation.
