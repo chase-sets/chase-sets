@@ -1,3 +1,5 @@
+/// The receipt's row lease, which the incumbent takes as well.
+pub(crate) use chase_sets_channels_ebay::lease::{EXTEND, GIVE_BACK, TAKE};
 use chase_sets_channels_ebay::{
     Custody, PROVIDER, closure,
     disconnect::{AUTH, Pairing, Stand, disconnect, forget_seller, stand},
@@ -50,22 +52,6 @@ pub(crate) const RECEIPTS: &str = "SELECT notification_id FROM channels_ebay_acc
               AND (binding.current_connection_id IS NOT NULL OR EXISTS (SELECT 1 FROM channels_ebay_disconnect_records record
                 WHERE record.binding_id=binding.binding_id)))
             ORDER BY notification_id LIMIT $2";
-/// The receipt's row lease (`row-lease.ts`), which the incumbent takes as well.
-pub(crate) const TAKE: &str = "WITH swept AS (
-       DELETE FROM channels_ebay_account_deletion_leases
-       WHERE lease_key <> $1 AND expires_at <= clock_timestamp() - interval '1 hour'
-     )
-     INSERT INTO channels_ebay_account_deletion_leases AS lease (lease_key, holder_id, expires_at)
-     VALUES ($1, gen_random_uuid()::text, clock_timestamp() + $2::double precision * interval '1 millisecond')
-     ON CONFLICT (lease_key) DO UPDATE SET holder_id = EXCLUDED.holder_id, expires_at = EXCLUDED.expires_at
-     WHERE lease.expires_at <= clock_timestamp()
-     RETURNING holder_id";
-pub(crate) const EXTEND: &str = "UPDATE channels_ebay_account_deletion_leases
-       SET expires_at = clock_timestamp() + $3::double precision * interval '1 millisecond'
-       WHERE lease_key = $1 AND holder_id = $2 AND expires_at > clock_timestamp()
-       RETURNING holder_id";
-pub(crate) const GIVE_BACK: &str =
-    "DELETE FROM channels_ebay_account_deletion_leases WHERE lease_key = $1 AND holder_id = $2";
 /// Not free while a consumer of an earlier release has the receipt.
 pub(crate) const EARLIER: &str =
     "SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1, 0)) AS free";

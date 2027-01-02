@@ -300,11 +300,13 @@ async fn a_grant_is_revoked_with_the_incumbent_request_and_tries() {
     ] {
         let (ebay, listener) = stand_in().await;
         // Another request than those answered would find nobody there.
-        let (_, requests) = tokio::join!(
+        let (last, requests) = tokio::join!(
             ebay.revoke("v^1.1#p^3 +/=&~*-._\u{e9}"),
             answer(listener, replies)
         );
         assert_eq!(requests.len(), replies.len());
+        let said = replies.last().unwrap().map(|(status, _)| status);
+        assert_eq!(last, said);
         for request in requests {
             // As URLSearchParams writes it.
             assert_eq!(
