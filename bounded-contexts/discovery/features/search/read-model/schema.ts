@@ -291,7 +291,16 @@ CREATE INDEX IF NOT EXISTS discovery_search_product_contents_search_text_idx
   ON discovery_search_product_contents USING gin (search_text);
 
 CREATE INDEX IF NOT EXISTS discovery_search_product_contents_search_text_simple_idx
-  ON discovery_search_product_contents USING gin (search_text_simple);`;
+  ON discovery_search_product_contents USING gin (search_text_simple);
+
+-- What a search nobody filtered counts, kept from one process to the next (search-facet-store.ts).
+-- No event rebuilds the row and none needs to: without it the search counts again. So the table
+-- is unlogged, a restored or rebuilt database starts without it, and no projection owns it.
+CREATE UNLOGGED TABLE IF NOT EXISTS discovery_search_unfiltered_counts (
+  counting_rule text PRIMARY KEY,
+  counts jsonb NOT NULL,
+  counted_at timestamptz NOT NULL
+);`;
 
 // Only a migration adds this column, never the boot SQL: adding it rewrites the table and its
 // indexes while searches wait, which takes seconds on a full catalog.
