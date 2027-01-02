@@ -115,18 +115,37 @@ const SHARED: [Names; 3] = [
 ];
 
 /// The printings a Card Variant label proves (`catalogCardVariantPrintings`).
-const PROVEN: [Names; 11] = [
+const PROVEN: [Names; 20] = [
     ("standardset", NORMAL),
     ("standardsetfoil", HOLO),
     ("shadowless", UNLIMITED),
     ("shadowlessredcheeks", UNLIMITED),
     ("1stedition", SHARED[1].1),
     ("parallelsetreversefoil", SHARED[2].1),
-    ("premiumparallelsetpokeball", &["holofoil", "holo", "foil"]),
+    ("parallelset", SHARED[2].1),
+    ("parallelsetenergyfoil", SHARED[2].1),
+    ("parallelsetfireworkfoil", SHARED[2].1),
+    ("parallelsetsetlogostamp", SHARED[2].1),
+    (
+        "premiumparallelsetpokeball",
+        &[
+            "holofoil",
+            "holo",
+            "foil",
+            "reverseholofoil",
+            "reverseholo",
+            "reverse",
+        ],
+    ),
     (
         "premiumparallelsetmasterball",
         &["holofoil", "holo", "foil"],
     ),
+    ("premiumparallelsetduskball", SHARED[2].1),
+    ("premiumparallelsetfriendball", SHARED[2].1),
+    ("premiumparallelsetloveball", SHARED[2].1),
+    ("premiumparallelsetquickball", SHARED[2].1),
+    ("premiumparallelsetteamrocket", SHARED[2].1),
     ("nonfoil", &["normal", "standard", "nonfoil"]),
     ("foil", &["foil", "holofoil", "coldfoil"]),
     ("etchedfoil", &["foil", "holofoil", "coldfoil"]),

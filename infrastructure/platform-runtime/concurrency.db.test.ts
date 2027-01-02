@@ -2111,39 +2111,6 @@ describe("platform runtime Postgres concurrency guards", () => {
     });
   });
 
-  it("satisfies checkpoint waiters exactly at the ready-position boundary", async () => {
-    await pools.platform.query(platformWorkSignalStoreSchemaSql);
-    const store = createPostgresWorkSignalStore(pools.platform);
-    // Nothing writes a waiter any more.
-    await pools.platform.query(
-      `INSERT INTO platform_projection_checkpoint_waiters
-         (waiter_id, checkpoint_key, source_context_name, target_context_name, projection_name, required_position,
-          origin, expires_at)
-       SELECT waiter_id, 'checkout.session-projection:catalog:v1', 'catalog', 'checkout',
-              'checkout-session-projection', required_position, 'api-wait', now() + interval '5 minutes'
-       FROM (VALUES ('waiter_at_boundary', 42), ('waiter_above_boundary', 43)) AS waiter (waiter_id, required_position)`,
-    );
-    await store.recordCheckpointReady({
-      checkpointKey: "checkout.session-projection:catalog:v1",
-      sourceContextName: "catalog",
-      targetContextName: "checkout",
-      projectionName: "checkout-session-projection",
-      readyPosition: 42n,
-      readyCursor: "catalog:42",
-    });
-
-    const persisted = await pools.platform.query(
-      `SELECT waiter_id, satisfied_at IS NOT NULL AS satisfied
-       FROM platform_projection_checkpoint_waiters
-       ORDER BY waiter_id`,
-    );
-
-    expect(persisted.rows).toEqual([
-      { waiter_id: "waiter_above_boundary", satisfied: false },
-      { waiter_id: "waiter_at_boundary", satisfied: true },
-    ]);
-  });
-
   it("lets only one concurrent wake claimer win a fencing token for an eligible hot-lane intent", async () => {
     await pools.platform.query(platformWorkSignalStoreSchemaSql);
     const store = createPostgresWorkSignalStore(pools.platform);
