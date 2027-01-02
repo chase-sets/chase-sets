@@ -88,6 +88,77 @@ fn string(s: &str, out: &mut String) {
     out.push_str(&Value::String(s.to_owned()).to_string());
 }
 
+/// node-postgres's `prepareValue` for a parsed value, the text it sends for a
+/// placeholder: NULL for null or undefined, a string itself, a number or
+/// boolean's text, an object's `JSON.stringify` and an array the literal
+/// `arrayString` writes. An object keeps its payload's order only in a crate
+/// that turns on serde_json's `preserve_order`.
+pub fn bound(value: Option<&Value>) -> Option<String> {
+    match value? {
+        Value::Null => None,
+        Value::String(s) => Some(s.clone()),
+        Value::Array(items) => Some(array_string(items)),
+        other => Some(stringify(&own_key_order(other))),
+    }
+}
+
+/// `arrayString`: NULL for null, a nested array in braces, and any other
+/// element its `prepareValue` text, quoted with backslash escapes.
+fn array_string(items: &[Value]) -> String {
+    let mut out = String::from("{");
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        match (item, bound(Some(item))) {
+            (Value::Array(_), Some(nested)) => out.push_str(&nested),
+            (_, Some(text)) => {
+                out.push('"');
+                out.push_str(&text.replace('\\', "\\\\").replace('"', "\\\""));
+                out.push('"');
+            }
+            (_, None) => out.push_str("NULL"),
+        }
+    }
+    out.push('}');
+    out
+}
+
+/// A parsed value with each object's members in JavaScript's own-key order:
+/// array-index keys ascending, then the rest in payload order.
+fn own_key_order(value: &Value) -> Value {
+    fn index(key: &str) -> Option<u32> {
+        let canonical =
+            key == "0" || (!key.starts_with('0') && key.bytes().all(|b| b.is_ascii_digit()));
+        key.parse::<u32>()
+            .ok()
+            .filter(|n| canonical && *n < u32::MAX)
+    }
+    match value {
+        Value::Array(items) => Value::Array(items.iter().map(own_key_order).collect()),
+        Value::Object(fields) => {
+            let mut indexed: Vec<(u32, &String, &Value)> = Vec::new();
+            let mut named = Vec::new();
+            for (key, item) in fields {
+                match index(key) {
+                    Some(n) => indexed.push((n, key, item)),
+                    None => named.push((key, item)),
+                }
+            }
+            indexed.sort_by_key(|(n, _, _)| *n);
+            Value::Object(
+                indexed
+                    .into_iter()
+                    .map(|(_, k, v)| (k, v))
+                    .chain(named)
+                    .map(|(k, v)| (k.clone(), own_key_order(v)))
+                    .collect(),
+            )
+        }
+        other => other.clone(),
+    }
+}
+
 /// JavaScript's WhiteSpace and LineTerminator, which `String.prototype.trim`
 /// removes: Unicode White_Space without U+0085, plus U+FEFF.
 pub fn is_whitespace(c: char) -> bool {
@@ -190,6 +261,26 @@ mod tests {
             identity(&value),
             "{\"10\":true,\"9\":0,\"\u{1f600}\":[{\"a\":\"x\",\"b\":null}],\"\u{ff61}\":1}"
         );
+    }
+
+    #[test]
+    fn a_value_is_bound_as_node_postgres_prepares_it() {
+        assert_eq!(bound(None), None);
+        for (input, text) in [
+            ("null", None),
+            ("\"a \\\"b\\\"\"", Some("a \"b\"")),
+            ("7.50", Some("7.5")),
+            ("false", Some("false")),
+            ("[]", Some("{}")),
+            (
+                "[\"a\\\"b\\\\\",null,1.50,true,[\"c\",[]],{\"k\":\"x\"}]",
+                Some(r#"{"a\"b\\",NULL,"1.5","true",{"c",{}},"{\"k\":\"x\"}"}"#),
+            ),
+            (r#"{"en":"x"}"#, Some(r#"{"en":"x"}"#)),
+        ] {
+            let value: Value = serde_json::from_str(input).unwrap();
+            assert_eq!(bound(Some(&value)).as_deref(), text, "{input}");
+        }
     }
 
     #[test]

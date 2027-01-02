@@ -57,8 +57,12 @@ impl Changes {
         let (db, headers, body) = (&self.db, &HeaderMap::new(), &Value::from(body));
         let made = match tool {
             PUT_ON_SALE => {
-                let (terms, step) = (&self.terms, listing_stock::Step::Publish);
-                listing_stock::made(db, terms, maker, step, id, headers, body).await
+                let of = listing_stock::Sources {
+                    terms: &self.terms,
+                    outside: &self.outside,
+                };
+                let step = listing_stock::Step::Publish;
+                listing_stock::made(db, of, maker, step, id, headers, body).await
             }
             _ => {
                 let step = match tool {

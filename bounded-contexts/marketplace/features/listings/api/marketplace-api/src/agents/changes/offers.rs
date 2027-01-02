@@ -78,6 +78,7 @@ impl Changes {
                     prices: &self.market,
                     terms: &self.terms,
                     orders: &self.orders,
+                    outside: &self.outside,
                 };
                 let asked = offer_acceptance::Asked {
                     id: call.id("offerId", "off")?,
