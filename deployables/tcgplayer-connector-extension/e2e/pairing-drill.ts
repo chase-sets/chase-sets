@@ -2,14 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import {
-  chromium,
-  type BrowserContext,
-  type Page,
-  type Request,
-  type Route,
-  type Worker,
-} from "@playwright/test";
+import { chromium, type BrowserContext, type Page, type Request, type Route, type Worker } from "@playwright/test";
 import { linkIntentOrigins } from "@chase-sets/platform-runtime/link-intents";
 import { TCGPLAYER_CONNECTOR_EXTENSION_ID, TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels/client";
 

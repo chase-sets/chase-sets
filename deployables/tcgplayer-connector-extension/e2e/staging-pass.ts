@@ -113,7 +113,8 @@ async function signIn(page: Page) {
   // Staging gives a test seller three links in ten minutes.
   must(issued.ok, "staging gave a sign-in link for the test seller", { status: issued.status });
   const link = new URL(((await issued.json()) as { link: string }).link);
-  if (link.origin !== platform || link.pathname !== "/sign-in/magic") throw new NotPassed("the link isn't the marketplace's");
+  if (link.origin !== platform || link.pathname !== "/sign-in/magic")
+    throw new NotPassed("the link isn't the marketplace's");
   await page.goto(link.href).catch(() => {
     throw new NotPassed("the sign-in link did not open");
   });
@@ -122,8 +123,7 @@ async function signIn(page: Page) {
 }
 
 async function pass(context: BrowserContext, page: Page, exchanges: Exchange[], provider: string[], stopped: string[]) {
-  const worker =
-    context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker", { timeout: 15_000 }));
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker", { timeout: 15_000 }));
   const profile = () =>
     worker.evaluate(async () => {
       const key = "channel-connector-profile";
@@ -131,7 +131,9 @@ async function pass(context: BrowserContext, page: Page, exchanges: Exchange[], 
     });
   const holdsAccess = () =>
     worker.evaluate(async () =>
-      /cc_(?:at|rt)_/.test(JSON.stringify([await chrome.storage.local.get(null), await chrome.storage.session.get(null)])),
+      /cc_(?:at|rt)_/.test(
+        JSON.stringify([await chrome.storage.local.get(null), await chrome.storage.session.get(null)]),
+      ),
     );
   const wake = () => worker.evaluate(() => chrome.alarms.create("connector-work", { when: Date.now() }));
   const call = (method: string, path: string, body?: object) =>
@@ -147,7 +149,10 @@ async function pass(context: BrowserContext, page: Page, exchanges: Exchange[], 
   session = await context.cookies(platform);
   const list = await call("GET", "/api/channels/connections");
   const inUse = list.body?.items?.filter((row) => row.providerKey === "tcgplayer" && row.status !== "disconnected");
-  must(list.status === 200 && !list.body?.nextCursor && inUse?.length === 0, "the seller has no TCGplayer connection in use");
+  must(
+    list.status === 200 && !list.body?.nextCursor && inUse?.length === 0,
+    "the seller has no TCGplayer connection in use",
+  );
   const places = await call("GET", "/api/inventory/storage-locations");
   const place = places.body?.items?.find((item) => item.is_archived === false)?.storage_location_id;
   unknownConnection = true;
@@ -222,9 +227,13 @@ async function pass(context: BrowserContext, page: Page, exchanges: Exchange[], 
   await wake();
   await new Promise((done) => setTimeout(done, 8_000));
   must(exchanges.length === settled, "it asks for nothing more", { sent: exchanges.slice(settled) });
-  must(provider.length === 1 && !stopped.some((url) => url.includes("tcgplayer")), "one export, nothing else of TCGplayer's", {
-    stopped,
-  });
+  must(
+    provider.length === 1 && !stopped.some((url) => url.includes("tcgplayer")),
+    "one export, nothing else of TCGplayer's",
+    {
+      stopped,
+    },
+  );
 }
 
 /** Ends this run's connection without the browser, which may be gone. Answers whether it is ended. */
@@ -280,7 +289,8 @@ async function main() {
       const request = route.request();
       const url = new URL(request.url());
       if (url.origin === platform) return route.continue();
-      if (url.origin === callbackOrigin) return route.fulfill({ contentType: "text/html", body: "<title>Paired</title>" });
+      if (url.origin === callbackOrigin)
+        return route.fulfill({ contentType: "text/html", body: "<title>Paired</title>" });
       if (url.href === liveExport && request.method() === "GET" && request.serviceWorker()) {
         provider.push(url.pathname);
         return route.fulfill({ headers: { "content-type": "text/csv; charset=utf-8" }, body: exportFile });
@@ -293,7 +303,9 @@ async function main() {
       const path = new URL(request.url()).pathname;
       if (!connectionId || !path.startsWith(`/channel-connector/oauth/connections/${connectionId}/`)) return;
       const action = path.slice(path.lastIndexOf("/") + 1);
-      const sent = (action === "ingest" ? undefined : readable(() => JSON.parse(request.postData() ?? "{}"))) as Sent | undefined;
+      const sent = (action === "ingest" ? undefined : readable(() => JSON.parse(request.postData() ?? "{}"))) as
+        | Sent
+        | undefined;
       const row: Exchange = {
         action:
           action === "claim"
@@ -305,7 +317,8 @@ async function main() {
               ? action
               : "other",
       };
-      if (action === "report") row.outcomes = readable(() => sent?.outcomes?.map((entry) => entry.outcome?.kind ?? "none"));
+      if (action === "report")
+        row.outcomes = readable(() => sent?.outcomes?.map((entry) => entry.outcome?.kind ?? "none"));
       rows.set(request, row);
       exchanges.push(row);
     });
@@ -330,8 +343,10 @@ async function main() {
     await context?.close().catch(() => undefined);
     if (connectionId) say(ended ? "ok: disconnected" : "FAILED: this run's connection is still connected");
     if (!ended) console.log(`disconnect it in the test seller's account: ${connectionId}`);
-    if (unknownConnection) say("FAILED: a connection may exist whose id never arrived; look in the test seller's account");
-    for (const folder of [dist, userData]) rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+    if (unknownConnection)
+      say("FAILED: a connection may exist whose id never arrived; look in the test seller's account");
+    for (const folder of [dist, userData])
+      rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
     if (passed && ended) say("PASSED");
     else process.exitCode = 1;
   }
@@ -339,7 +354,8 @@ async function main() {
 
 main().catch((error: unknown) => {
   // Another error's own text can hold an address or a token.
-  const reason = error instanceof NotPassed ? error.message : `${error instanceof Error ? error.name : "error"} after "${step}"`;
+  const reason =
+    error instanceof NotPassed ? error.message : `${error instanceof Error ? error.name : "error"} after "${step}"`;
   console.error(clean(`NOT PASSED: ${reason}`));
   process.exitCode = 1;
 });
