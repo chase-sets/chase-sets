@@ -1866,10 +1866,10 @@
       "slug": "condition-and-photo-standards",
       "locale": "en",
       "title": "Condition and photo standards for sellers",
-      "description": "Choose the right condition, meet the photo-evidence requirement for top grades and graded cards, enter graded-card certification details, and understand the added trust requirement for high-value listings.",
+      "description": "Choose the right condition, meet the photo requirements for top conditions, Damaged cards and graded cards, enter graded-card certification details, and understand the added trust requirement for high-value listings.",
       "audience": "seller",
       "category": "selling",
-      "reviewed_at": "2026-12-25",
+      "reviewed_at": "2027-01-02",
       "href": "/help/selling/condition-and-photo-standards",
       "headings": [
         {
@@ -1879,8 +1879,8 @@
         },
         {
           "level": 2,
-          "id": "photo-evidence-for-top-conditions",
-          "text": "Photo evidence for top conditions"
+          "id": "photos-by-condition",
+          "text": "Photos by condition"
         },
         {
           "level": 2,
@@ -2073,12 +2073,12 @@
         {
           "type": "heading",
           "level": 2,
-          "id": "photo-evidence-for-top-conditions",
-          "text": "Photo evidence for top conditions",
+          "id": "photos-by-condition",
+          "text": "Photos by condition",
           "content": [
             {
               "type": "text",
-              "value": "Photo evidence for top conditions"
+              "value": "Photos by condition"
             }
           ]
         },
@@ -2087,7 +2087,7 @@
           "content": [
             {
               "type": "text",
-              "value": "The top raw conditions carry a photo requirement because they are the hardest for a buyer to verify from a title alone. A listing at "
+              "value": "A card in one of the top raw conditions needs a photo of the actual card. A Damaged card needs a photo of its front and one of its back. The top raw conditions are "
             },
             {
               "type": "strong",
@@ -2095,7 +2095,7 @@
             },
             {
               "type": "text",
-              "value": " or "
+              "value": " and "
             },
             {
               "type": "strong",
@@ -2103,7 +2103,7 @@
             },
             {
               "type": "text",
-              "value": " needs a clear condition photo of the actual card before it can go live. The "
+              "value": ". The "
             },
             {
               "type": "link",
@@ -2121,6 +2121,15 @@
           "content": [
             {
               "type": "text",
+              "value": "A Damaged card that is already on sale stays on sale without these photos. If it sells out, it goes back on sale only when you have stock again and both photos are there. You also need both photos to accept an offer with it."
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
               "value": "Shoot the real card you are selling, in focus, filling the frame, under even light. A stock or catalog image does not satisfy the requirement and is not a fair representation of the item."
             }
           ]
@@ -2130,7 +2139,7 @@
           "content": [
             {
               "type": "text",
-              "value": "A condition below Mint does not by itself require a photo, but a higher-value listing needs at least one photo at any condition. See "
+              "value": "The conditions from Near Mint to Poor do not by themselves require a photo, but a higher-value listing needs at least one photo at any condition. See "
             },
             {
               "type": "link",
@@ -4040,7 +4049,7 @@
       "description": "What you can list on Chase Sets, why every listing starts from the catalog, which items and photos are never allowed, and how reports and removal work.",
       "audience": "seller",
       "category": "selling",
-      "reviewed_at": "2026-12-25",
+      "reviewed_at": "2027-01-02",
       "href": "/help/selling/prohibited-and-restricted-items",
       "headings": [
         {
@@ -4225,7 +4234,7 @@
             [
               {
                 "type": "text",
-                "value": "A listing at the top raw conditions needs a condition photo of the actual card."
+                "value": "A card in one of the top raw conditions needs a photo of the actual card. A Damaged card needs a photo of its front and one of its back."
               }
             ],
             [

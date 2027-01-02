@@ -616,6 +616,41 @@ export const LISTING_EVIDENCE_LAUNCH_POLICY_VALUE: ListingEvidencePolicyValue = 
       },
     },
     {
+      ruleId: "condition-damaged",
+      explanationCode: "listing-evidence.condition-evidence",
+      priority: 120,
+      selector: {
+        ...emptySelector,
+        options: [
+          {
+            dimensionId: catalogSeedIds.dimensions.condition.dimensionId,
+            optionId: catalogSeedIds.dimensions.condition.optionIds.damaged,
+          },
+        ],
+      },
+      outcome: {
+        minimumPhotoCount: 2,
+        requiredSlots: [
+          {
+            slotId: "front",
+            viewKind: "front",
+            minimumWidthPixels: null,
+            minimumHeightPixels: null,
+            maximumAgeHours: null,
+          },
+          {
+            slotId: "back",
+            viewKind: "back",
+            minimumWidthPixels: null,
+            minimumHeightPixels: null,
+            maximumAgeHours: null,
+          },
+        ],
+        sellerTrust: null,
+        buyerAcknowledgment: "none",
+      },
+    },
+    {
       ruleId: "graded-item-views",
       explanationCode: "listing-evidence.graded-item",
       priority: 200,

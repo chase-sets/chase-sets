@@ -85,6 +85,51 @@ pub const POLICY: &str = r#"{
       }
     },
     {
+      "ruleId": "condition-damaged",
+      "explanationCode": "listing-evidence.condition-evidence",
+      "priority": 120,
+      "selector": {
+        "catalogItemIds": [],
+        "productIds": [],
+        "blueprintIds": [],
+        "categoryIds": [],
+        "options": [
+          {
+            "dimensionId": "dim_seed_condition",
+            "optionId": "chc_seed_condition_damaged"
+          }
+        ],
+        "gradedItem": null,
+        "priceBand": null,
+        "seller": {
+          "minimumReviewCount": null,
+          "badgeKeys": [],
+          "riskLevels": []
+        }
+      },
+      "outcome": {
+        "minimumPhotoCount": 2,
+        "requiredSlots": [
+          {
+            "slotId": "front",
+            "viewKind": "front",
+            "minimumWidthPixels": null,
+            "minimumHeightPixels": null,
+            "maximumAgeHours": null
+          },
+          {
+            "slotId": "back",
+            "viewKind": "back",
+            "minimumWidthPixels": null,
+            "minimumHeightPixels": null,
+            "maximumAgeHours": null
+          }
+        ],
+        "sellerTrust": null,
+        "buyerAcknowledgment": "none"
+      }
+    },
+    {
       "ruleId": "graded-item-views",
       "explanationCode": "listing-evidence.graded-item",
       "priority": 200,
@@ -298,4 +343,4 @@ pub const POLICY: &str = r#"{
 }"#;
 
 /// `listingEvidencePolicyHash` of it.
-pub const HASH: &str = "sha256:63808fc74a25c83de47d5af9006823bb604ba7cbec64697cfef58733a8ccf434";
+pub const HASH: &str = "sha256:f6f5d0226a64f56437268704b6f0800f49d2492f0d3fd33dad93f3b6c6bf5d0b";

@@ -21,6 +21,23 @@ const baseFacts = {
   seller: { reviewCount: 0, badgeKeys: [] as readonly string[], riskLevel: null },
 };
 
+function damagedRequirements(priceAmount: string) {
+  return evaluateListingEvidencePolicy(
+    LISTING_EVIDENCE_LAUNCH_POLICY_VALUE,
+    {
+      ...baseFacts,
+      priceAmount,
+      selectedOptions: [
+        {
+          dimensionId: catalogSeedIds.dimensions.condition.dimensionId,
+          optionId: catalogSeedIds.dimensions.condition.optionIds.damaged,
+        },
+      ],
+    },
+    { policyId: null, policyVersion: null, effectiveFrom: null, effectiveUntil: null },
+  );
+}
+
 describe("Marketplace Listing Evidence Policy", () => {
   it("selects Mint and Pristine by stable Option identity, never a label", () => {
     for (const optionId of [
@@ -40,6 +57,41 @@ describe("Marketplace Listing Evidence Policy", () => {
       ]);
       expect(result.matchedRuleIds).toContain(optionId.endsWith("pristine") ? "condition-pristine" : "condition-mint");
     }
+  });
+
+  it("asks a Damaged card for its front and its back, by stable Option identity", () => {
+    const requirements = damagedRequirements("10.00");
+    expect(requirements.matchedRuleIds).toEqual(["condition-damaged"]);
+    expect(requirements.requirements.minimumPhotoCount).toBe(2);
+    expect(requirements.requirements.requiredSlots.map((slot) => [slot.slotId, slot.viewKind])).toEqual([
+      ["back", "back"],
+      ["front", "front"],
+    ]);
+  });
+
+  it("keeps both photos of a Damaged card when its price asks for one", () => {
+    const result = damagedRequirements("250.00");
+    expect(result.matchedRuleIds).toEqual(["condition-damaged", "high-dollar-evidence"]);
+    expect(result.requirements.minimumPhotoCount).toBe(2);
+    expect(result.requirements.requiredSlots).toHaveLength(2);
+  });
+
+  it("asks for no photo of a Poor card below the high-dollar price", () => {
+    const result = evaluateListingEvidencePolicy(
+      LISTING_EVIDENCE_LAUNCH_POLICY_VALUE,
+      {
+        ...baseFacts,
+        selectedOptions: [
+          {
+            dimensionId: catalogSeedIds.dimensions.condition.dimensionId,
+            optionId: catalogSeedIds.dimensions.condition.optionIds.poor,
+          },
+        ],
+      },
+      { policyId: null, policyVersion: null, effectiveFrom: null, effectiveUntil: null },
+    );
+    expect(result.matchedRuleIds).toEqual([]);
+    expect(result.requirements.minimumPhotoCount).toBe(0);
   });
 
   it("asks a graded card for the front and the back of its slab", () => {
@@ -390,6 +442,7 @@ describe("Certificate Number Formats of the launch policy", () => {
     expect(LISTING_EVIDENCE_LAUNCH_POLICY_VALUE.rules.map((rule) => rule.ruleId)).toEqual([
       "condition-mint",
       "condition-pristine",
+      "condition-damaged",
       "graded-item-views",
       "high-dollar-evidence",
       "certificate-format-psa",
@@ -458,9 +511,9 @@ describe("Certificate Number Formats of the launch policy", () => {
       ).not.toThrow();
   });
 
-  it("changes the launch hash by the four rules and the photos of a graded card alone", () => {
+  it("changes the launch hash by the four rules, the Damaged rule and the photos of a graded card alone", () => {
     // The launch value's hash before the four Certificate Number Format rules were added, when a graded card also
-    // needed a third photo of its slab.
+    // needed a third photo of its slab and a Damaged card none.
     const hashBeforeCertificateFormats = "sha256:c2b91e910cfc256c2c53e36e8ebc773eefb30b182ddc96f943e50c4e685c8001";
     const slab = {
       slotId: "slab",
@@ -469,18 +522,20 @@ describe("Certificate Number Formats of the launch policy", () => {
       minimumHeightPixels: null,
       maximumAgeHours: null,
     };
-    const rules = rulesBeforeCertificateFormats.map((rule) =>
-      rule.ruleId === "graded-item-views"
-        ? {
-            ...rule,
-            outcome: {
-              ...rule.outcome,
-              minimumPhotoCount: 3,
-              requiredSlots: [slab, ...rule.outcome.requiredSlots],
-            },
-          }
-        : rule,
-    );
+    const rules = rulesBeforeCertificateFormats
+      .filter((rule) => rule.ruleId !== "condition-damaged")
+      .map((rule) =>
+        rule.ruleId === "graded-item-views"
+          ? {
+              ...rule,
+              outcome: {
+                ...rule.outcome,
+                minimumPhotoCount: 3,
+                requiredSlots: [slab, ...rule.outcome.requiredSlots],
+              },
+            }
+          : rule,
+      );
 
     expect(rules).toHaveLength(4);
     expect(listingEvidencePolicyHash({ schemaVersion: 1, rules })).toBe(hashBeforeCertificateFormats);

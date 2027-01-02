@@ -6,7 +6,7 @@ Marketplace owns the versioned Listing Evidence Policy because the policy govern
 
 Each policy document contains stable rule IDs and explanation codes. A rule may select Catalog Item, Product, Blueprint, Category, Dimension and Option identities, the graded-item trait, a price band, or seller trust and risk facts. Outcomes may require a minimum photo count, named evidence slots, pixel dimensions, maximum age, seller trust, and buyer acknowledgment.
 
-Selectors never infer meaning from labels such as “Mint” or “Pristine.” The launch rules store the Catalog seed Option IDs for those conditions. Graded-item and high-dollar behavior use typed Marketplace facts.
+Selectors never infer meaning from labels such as “Mint” or “Pristine.” The launch rules store the Catalog seed Option IDs for Mint, Pristine and Damaged. Graded-item and high-dollar behavior use typed Marketplace facts.
 
 All matching rules apply. Evaluation orders matches by priority and stable rule ID, takes the greatest numeric minimum, unions named slots and accepted badges, preserves every seller-trust clause, and lets required buyer acknowledgment win. Within a seller-trust clause, meeting the review threshold or holding any accepted badge satisfies the clause; separate matched clauses remain additive. Validation rejects duplicate rule IDs, invalid ranges, missing stable references, and incompatible view kinds for one slot ID instead of choosing a winner silently.
 
@@ -26,7 +26,9 @@ Lifecycle labels are Draft, Validated, Scheduled, Active, Superseded, and Reject
 
 ## Seed and projection discipline
 
-The Marketplace seed installs the launch policy only when no active Listing Evidence Policy exists. It includes stable Mint and Pristine Option rules, front and back slots for graded items, and the high-dollar photo-plus-trust rule.
+The Marketplace seed installs the launch policy only when no active Listing Evidence Policy exists. It includes stable Mint and Pristine Option rules with one condition photo each, a Damaged Option rule with front and back slots, front and back slots for graded items, and the high-dollar photo-plus-trust rule.
+
+Without an active document, the launch policy in the code applies. An environment that has one keeps it when the launch policy changes. To give it a new launch rule, such as `condition-damaged`, an operator drafts a revision of the active document in the Policy Console, adds the rule, checks the impact preview and activates it. A published Listing is not judged again at that moment: the new rule applies at its next publication, when it comes back after running out of stock, and at Offer Acceptance.
 
 Marketplace's existing Catalog projection subscription is versioned for Category identities and Catalog Item category assignments. Marketplace already declares Catalog as a seed requirement, so the projection is mounted only with the Catalog seed gate and rebuilds those stable selector facts from Catalog events.
 

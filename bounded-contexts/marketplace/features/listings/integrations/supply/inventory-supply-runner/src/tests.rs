@@ -616,6 +616,33 @@ fn the_launch_policy_asks_for_what_a_listing_is() {
 }
 
 #[test]
+fn the_launch_policy_asks_for_both_sides_of_a_damaged_card() {
+    let policy = launch();
+    let damaged = [("dim_seed_condition", "chc_seed_condition_damaged")];
+    let poor = [("dim_seed_condition", "chc_seed_condition_poor")];
+    let high = json!(["condition-damaged", "high-dollar-evidence"]);
+    for (price, rules) in [("10.00", json!(["condition-damaged"])), ("250.00", high)] {
+        let facts = Facts {
+            options: Some(&damaged),
+            price,
+            ..facts()
+        };
+        let requirements = asked(&policy, &facts).stored["requirements"].clone();
+        assert_eq!(matched(&policy, &facts), rules);
+        assert_eq!(requirements["minimumPhotoCount"], 2);
+        let slots = requirements["requiredSlots"].as_array().unwrap();
+        let sides: Vec<&Value> = slots.iter().map(|slot| &slot["slotId"]).collect();
+        assert_eq!(sides, ["back", "front"]);
+    }
+    let poor = Facts {
+        options: Some(&poor),
+        price: "249.99",
+        ..facts()
+    };
+    assert_eq!(matched(&policy, &poor), json!([]));
+}
+
+#[test]
 fn the_launch_policy_takes_a_cgc_number_of_seven_to_thirteen_digits() {
     let cgc = [("dim_seed_grading_company", "chc_seed_grading_company_cgc")];
     let graded = Facts {

@@ -1,5 +1,10 @@
+import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import { describe, expect, it } from "vitest";
-import type { ResolvedListingEvidenceRequirements } from "../../listing-evidence-policy/domain/policy";
+import {
+  evaluateListingEvidencePolicy,
+  LISTING_EVIDENCE_LAUNCH_POLICY_VALUE,
+  type ResolvedListingEvidenceRequirements,
+} from "../../listing-evidence-policy/domain/policy";
 import type {
   MarketplaceListingPhoto,
   MarketplaceListingPhotoAssetRole,
@@ -223,5 +228,47 @@ describe("evidenceCoverageCodeLocaleKey", () => {
     "duplicate-source",
   ] as const)("retains the locale mapping for %s", (code) => {
     expect(evidenceCoverageCodeLocaleKey(code)).toBe(`marketplace.features.listings.evidenceCoverage.${code}`);
+  });
+});
+
+describe("the photos of a Damaged card", () => {
+  const condition = catalogSeedIds.dimensions.condition;
+  const { requirements: damaged } = evaluateListingEvidencePolicy(
+    LISTING_EVIDENCE_LAUNCH_POLICY_VALUE,
+    {
+      catalogItemId: "cat_1",
+      productId: "prd_1",
+      blueprintId: null,
+      categoryIds: [],
+      selectedOptions: [{ dimensionId: condition.dimensionId, optionId: condition.optionIds.damaged }],
+      gradedItem: false,
+      priceAmount: "10.00",
+      seller: { reviewCount: 0, badgeKeys: [], riskLevel: null },
+    },
+    { policyId: null, policyVersion: null, effectiveFrom: null, effectiveUntil: null },
+  );
+  const side = (photoId: string, view: string, sourceHash?: string) =>
+    photo({ photoId, slotId: view, viewKind: view, sourceHash });
+
+  it("are complete with its front and its back", () => {
+    expect(evaluateEvidenceCoverage(damaged, [side("ph_1", "front"), side("ph_2", "back")]).complete).toBe(true);
+  });
+
+  it("count a photo by the slot the seller put it in when it names no view", () => {
+    const placed = (photoId: string, slotId: string) => photo({ photoId, slotId });
+    expect(evaluateEvidenceCoverage(damaged, [placed("ph_1", "front"), placed("ph_2", "back")]).complete).toBe(true);
+    expect(evaluateEvidenceCoverage(damaged, [placed("ph_1", "front"), placed("ph_2", "front")]).complete).toBe(false);
+  });
+
+  it.each([
+    ["no photo", []],
+    ["the front alone", [side("ph_1", "front")]],
+    ["the back alone", [side("ph_1", "back")]],
+    ["two of the front", [side("ph_1", "front"), side("ph_2", "front")]],
+    ["two of the back", [side("ph_1", "back"), side("ph_2", "back")]],
+    ["one picture used for both sides", [side("ph_1", "front", "same"), side("ph_2", "back", "same")]],
+    ["two condition photos", [side("ph_1", "condition"), side("ph_2", "condition")]],
+  ])("are not complete with %s", (_name, photos) => {
+    expect(evaluateEvidenceCoverage(damaged, photos).complete).toBe(false);
   });
 });

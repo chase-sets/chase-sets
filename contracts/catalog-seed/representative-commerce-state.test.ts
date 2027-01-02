@@ -21,6 +21,7 @@ import {
   type RepresentativeMarketplaceServices,
   type RepresentativeQueryable,
 } from "./representative-commerce-state";
+import { catalogSeedIds } from "./ids";
 
 type QueryCall = readonly [string, readonly unknown[] | undefined];
 
@@ -809,6 +810,25 @@ describe("representative listing publication restart safety", () => {
         performedByUserId: "usr_repr_support_ops_user",
       });
     expect(results).toEqual([expect.objectContaining({ status: "created" })]);
+  });
+
+  it("photographs the front and the back of a Damaged card", async () => {
+    const harness = listingHarness(null);
+    const { dimensionId, optionIds } = catalogSeedIds.dimensions.condition;
+    const stock = { ...representativeStock(), selectedOptions: [{ dimensionId, optionId: optionIds.damaged }] };
+
+    await publishRepresentativeListings(harness.services as never, [stock]);
+
+    const uploads = (
+      harness.created[0] as Readonly<{
+        listingPhotoUploads: readonly Readonly<{ body: Uint8Array; slotId: string; viewKind: string }>[];
+      }>
+    ).listingPhotoUploads;
+    expect(uploads.map(({ slotId, viewKind }) => [slotId, viewKind])).toEqual([
+      ["front", "front"],
+      ["back", "back"],
+    ]);
+    expect(Buffer.from(uploads[0]!.body).equals(Buffer.from(uploads[1]!.body))).toBe(false);
   });
 
   it("publishes a retained draft from its own fee quote at its decided version without re-creating it", async () => {

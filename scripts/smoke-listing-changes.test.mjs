@@ -44,6 +44,7 @@ async function run({
     offer("cat_graded", { graded: {} }),
     offer("cat_dear", { price: "389.00" }),
     offer("cat_mint", { option: "chc_seed_condition_mint" }),
+    offer("cat_damaged", { option: "chc_seed_condition_damaged" }),
     offer("cat_1"),
   ],
   receipt = receiptOf("marketplace"),
@@ -331,6 +332,7 @@ describe("listing change probe", () => {
     const ids = readFileSync("contracts/catalog-seed/ids.ts", "utf8");
     expect(ids).toContain('mint: "chc_seed_condition_mint"');
     expect(ids).toContain('pristine: "chc_seed_condition_pristine"');
+    expect(ids).toContain('damaged: "chc_seed_condition_damaged"');
   });
 
   it("finds the stock whose first answer was lost", async () => {

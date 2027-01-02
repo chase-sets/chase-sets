@@ -9,6 +9,7 @@ import {
   recordToProductSelectionEntries,
   resolveProductSelection,
 } from "@chase-sets/product-selection";
+import { catalogSeedIds } from "./ids";
 
 const DEFAULT_CANDIDATE_LIMIT = 50;
 const MAX_REPRESENTATIVE_OFFER_SUBMISSIONS_PER_BUYER = 5;
@@ -147,6 +148,8 @@ export type RepresentativeListingPhotoUpload = Readonly<{
   contentType: string;
   originalFilename: string | null;
   altText?: string | null;
+  slotId?: string | null;
+  viewKind?: string | null;
 }>;
 
 /** The complete owner stream's decision state; a partial, foreign or promoted-only history throws instead. */
@@ -417,6 +420,14 @@ const representativeSellingAccounts: readonly RepresentativeSellingAccount[] = [
     },
   },
 ];
+
+/** Another picture than the front: one photo can't show both sides of a card. */
+const REPRESENTATIVE_LISTING_BACK_PHOTO_PNG = new Uint8Array(
+  Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR42mPQz59PEmIY1TCqYfhqAAAXez0Q3vf/8gAAAABJRU5ErkJggg==",
+    "base64",
+  ),
+);
 
 const REPRESENTATIVE_LISTING_PHOTO_PNG = new Uint8Array(
   Buffer.from(
@@ -935,6 +946,8 @@ export async function publishRepresentativeListings(
     }
 
     // A retained draft already carries its creation photo evidence and fee quote; it is published, not re-created.
+    // A Damaged draft left by a run from before front and back photos were needed is refused here on every run,
+    // until both photos are added to it on its listing page.
     const retainedDraft = current.kind === "present";
     if (current.kind === "absent") {
       await services.listings.createListing(
@@ -945,7 +958,7 @@ export async function publishRepresentativeListings(
           priceCurrencyCode: "USD",
           quantityCap: Math.max(1, Math.min(stock.totalQuantity, index % 2 === 0 ? 2 : 4)),
           listingIdOverride: listingId as ListingId,
-          listingPhotoUploads: buildRepresentativeListingPhotoUpload(listingId),
+          listingPhotoUploads: buildRepresentativeListingPhotoUploads(listingId, stock.selectedOptions),
           idempotencyKey: representativeListingAttemptKey("create", accountId, listingId, 0),
         },
         context,
@@ -1674,7 +1687,23 @@ function summarizeRepresentativeSelectedOptions(
   return summary || null;
 }
 
-function buildRepresentativeListingPhotoUpload(listingId: string): readonly RepresentativeListingPhotoUpload[] {
+/** The photos the launch evidence policy asks for: both sides of a Damaged card, otherwise one of its condition. */
+function buildRepresentativeListingPhotoUploads(
+  listingId: string,
+  selectedOptions: readonly RepresentativeSelectedOptionEntry[],
+): readonly RepresentativeListingPhotoUpload[] {
+  const { dimensionId, optionIds } = catalogSeedIds.dimensions.condition;
+  if (selectedOptions.some((option) => option.dimensionId === dimensionId && option.optionId === optionIds.damaged)) {
+    return (["front", "back"] as const).map((side) => ({
+      body: side === "front" ? REPRESENTATIVE_LISTING_PHOTO_PNG : REPRESENTATIVE_LISTING_BACK_PHOTO_PNG,
+      contentType: "image/png",
+      originalFilename: `${listingId}-representative-${side}.png`,
+      altText: `Representative staging listing photo of the ${side}`,
+      slotId: side,
+      viewKind: side,
+    }));
+  }
+
   return [
     {
       body: REPRESENTATIVE_LISTING_PHOTO_PNG,

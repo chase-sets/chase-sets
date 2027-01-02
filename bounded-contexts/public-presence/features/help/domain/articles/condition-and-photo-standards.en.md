@@ -1,15 +1,15 @@
 ---
 slug: condition-and-photo-standards
 title: "Condition and photo standards for sellers"
-description: Choose the right condition, meet the photo-evidence requirement for top grades and graded cards, enter graded-card certification details, and understand the added trust requirement for high-value listings.
+description: Choose the right condition, meet the photo requirements for top conditions, Damaged cards and graded cards, enter graded-card certification details, and understand the added trust requirement for high-value listings.
 audience: seller
 category: selling
-reviewedAt: "2026-12-25"
+reviewedAt: "2027-01-02"
 citedPolicies: ["marketplace.listing-evidence"]
 relatedFlows: ["listing-confirmation"]
 claimCategories: []
 promiseTable:
-  - claim: A listing at the top raw conditions requires a condition photo, and a graded listing requires photos of the front and back of the slab, before it can go live.
+  - claim: A listing at the top raw conditions requires a condition photo, a Damaged listing requires photos of the front and back of the card, and a graded listing requires photos of the front and back of the slab, before it can go live.
     issues: ["#4358"]
     tests:
       [
@@ -46,13 +46,15 @@ Every listing carries one condition. Raw, ungraded cards use a single scale, fro
 
 If your card is professionally graded, list it as a graded card instead of a raw condition. See [Graded cards](#graded-cards).
 
-## Photo evidence for top conditions
+## Photos by condition
 
-The top raw conditions carry a photo requirement because they are the hardest for a buyer to verify from a title alone. A listing at **Mint** or **Pristine** needs a clear condition photo of the actual card before it can go live. The [listing composer](/account/listings/new) shows the requirement inline and will not let you publish until it is satisfied.
+A card in one of the top raw conditions needs a photo of the actual card. A Damaged card needs a photo of its front and one of its back. The top raw conditions are **Mint** and **Pristine**. The [listing composer](/account/listings/new) shows the requirement inline and will not let you publish until it is satisfied.
+
+A Damaged card that is already on sale stays on sale without these photos. If it sells out, it goes back on sale only when you have stock again and both photos are there. You also need both photos to accept an offer with it.
 
 Shoot the real card you are selling, in focus, filling the frame, under even light. A stock or catalog image does not satisfy the requirement and is not a fair representation of the item.
 
-A condition below Mint does not by itself require a photo, but a higher-value listing needs at least one photo at any condition. See [Higher-value listings](#higher-value-listings). When a photo is optional, adding one still helps a buyer commit and reduces the chance of a not-as-described dispute later. An accurate condition and a clear photo are your best defense if a buyer questions the item.
+The conditions from Near Mint to Poor do not by themselves require a photo, but a higher-value listing needs at least one photo at any condition. See [Higher-value listings](#higher-value-listings). When a photo is optional, adding one still helps a buyer commit and reduces the chance of a not-as-described dispute later. An accurate condition and a clear photo are your best defense if a buyer questions the item.
 
 ## Graded cards
 
