@@ -794,7 +794,11 @@ it.skipIf(!config)(
               [key],
             )
           ).rows;
-        for (const next of ["incumbent", "native"]) {
+        // The card created behind the first rename is among the first page's at the second.
+        for (const [next, last] of [
+          ["incumbent", "itm_m1000"],
+          ["native", "itm_m0999"],
+        ] as const) {
           const name = "Grade before " + next;
           const at = await appendTo(dimension("dim_grade"), "catalog.dimension.revised", { name });
           const behind = "itm_behind_" + next;
@@ -826,9 +830,13 @@ it.skipIf(!config)(
           const many = (await mirror(native)).items.filter((i) => i.blueprint_id === "bp_many");
           const renamed = many.filter((i) => (i.product_schema as string).includes(name));
           expect(renamed).toHaveLength(1000);
-          expect(renamed.at(-1)!.catalog_item_id).toBe("itm_m1000");
+          expect(renamed.at(-1)!.catalog_item_id).toBe(last);
           expect(await sites()).toEqual([
-            { cascade_ordinal: 0, cursor_id: expect.stringMatching(/^[0-9a-f]{16}\.1\.itm_m1000$/u), completed: false },
+            {
+              cascade_ordinal: 0,
+              cursor_id: expect.stringMatching(new RegExp(`^[0-9a-f]{16}\\.1\\.${last}$`, "u")),
+              completed: false,
+            },
           ]);
           if (next === "native") note("h-native", await probe());
           else note("h-incumbent", String((await ts(native, control, "catalog-incumbent")).processed));
