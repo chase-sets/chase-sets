@@ -430,7 +430,7 @@ mod tests {
             "sku_id": "77", "listing": { "productName": "Weedle" }, "state": "needs-you", "reason": "choose-condition",
             "facts": { "printing": "Holofoil" }, "catalog_item_id": "cat_1", "dimension_id": "condition",
             "question_options": ["nm"], "ignored": false, "revision": "3",
-            "unread": false,
+            "seller_selection": [], "unread": false,
         });
         for (name, value) in change.as_object().unwrap() {
             link[name] = value.clone();
@@ -525,6 +525,54 @@ mod tests {
         let told = item(&link(json!({})), &cards).unwrap();
         assert_eq!(told["reason"], "not-in-catalog");
         assert_eq!(told["action"], json!({ "kind": "ignore" }));
+    }
+
+    #[test]
+    fn a_listing_says_what_its_seller_answered() {
+        let Value::Object(card) = json!({ "product_schema": selection::tests::card() }) else {
+            panic!()
+        };
+        let cards = HashMap::from([("cat_1".to_owned(), card)]);
+        let chosen =
+            |dimension: &str, option: &str| json!({ "dimensionId": dimension, "optionId": option });
+        let chose = json!([
+            chosen("form", "slab"),
+            chosen("gone", "x"),
+            chosen(PRINTING, "printing:x"),
+            chosen("form", "gone"),
+            chosen("grade", "ten"),
+        ]);
+        for (change, answers) in [
+            (json!({}), json!(["Graded", "Holofoil", "10"])),
+            (
+                json!({ "state": "matched" }),
+                json!(["Graded", "Holofoil", "10"]),
+            ),
+            (
+                json!({ "state": "excluded" }),
+                json!(["Graded", "Holofoil", "10"]),
+            ),
+            (json!({ "catalog_item_id": "cat_2" }), json!(["Holofoil"])),
+            (
+                json!({ "seller_selection": [chosen("gone", "x")] }),
+                json!([]),
+            ),
+            (json!({ "seller_selection": [] }), Value::Null),
+            (json!({ "ignored": true }), Value::Null),
+            (json!({ "state": "matching" }), Value::Null),
+            (json!({ "facts": null }), Value::Null),
+        ] {
+            let mut given = json!({ "seller_selection": chose });
+            for (name, value) in change.as_object().unwrap() {
+                given[name] = value.clone();
+            }
+            let told = item(&link(given), &cards).unwrap();
+            assert_eq!(told["answers"], answers, "{change}");
+            assert_eq!(told.get("answers").is_none(), answers.is_null(), "{change}");
+        }
+        let matched = item(&link(json!({ "state": "matched" })), &cards).unwrap();
+        assert_eq!(matched["reason"], "linked");
+        assert_eq!(matched["action"], json!({ "kind": "ignore" }));
     }
 
     #[test]

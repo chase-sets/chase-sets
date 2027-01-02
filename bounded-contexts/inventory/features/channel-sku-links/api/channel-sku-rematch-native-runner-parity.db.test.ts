@@ -1171,7 +1171,7 @@ it.skipIf(!config)(
             beside: "1st Edition",
           },
           {
-            name: "a printing that is in no Catalog",
+            name: "an unusual printing beside another",
             selection: [confirmed("Cold Foil")],
             printing: "Cold Foil",
             beside: "1st Edition",
@@ -1216,7 +1216,7 @@ it.skipIf(!config)(
         for (const [at, { name }] of answeredCases.entries()) note(`m-${name}`, await answersOf(85001 + at));
         // Nothing is left to take back once it was asked about again.
         await onBoth(
-          "UPDATE inventory_channel_sku_links SET state='matching', reason=NULL, dimension_id=NULL, question_options='[]', raw_candidate=NULL WHERE sku_id='85003'",
+          "UPDATE inventory_channel_sku_links SET state='matching', reason=NULL, dimension_id=NULL, question_options='[]', raw_candidate=NULL, next_attempt_at='2026-12-20' WHERE sku_id='85003'",
         );
         await both("m-once-more");
         note("m-once-more-kept", await answersOf(85003));
@@ -1236,12 +1236,12 @@ const RECEIPTS = [
   "a-again=not due",
   "b-random=32 batches 1600 claimed 1600 written",
   "b-failed=0 refused 0 unavailable",
-  "b-outcomes=excluded catalog-reference-conflict 437, excluded condition-not-in-catalog 465, excluded language-not-in-catalog 89, excluded not-in-catalog 132, excluded printing-not-in-catalog 336, matched 30, matching 50, needs-you choose-details 4, needs-you choose-form 5, needs-you choose-language 5, needs-you choose-printing 18, needs-you confirm-raw-listings 29",
-  "b-kept=10 raw 12 raw if said",
+  "b-outcomes=excluded catalog-reference-conflict 437, excluded condition-not-in-catalog 464, excluded language-not-in-catalog 89, excluded not-in-catalog 132, excluded printing-not-in-catalog 336, matched 33, matching 50, needs-you choose-details 5, needs-you choose-form 5, needs-you choose-language 5, needs-you choose-printing 16, needs-you confirm-raw-listings 28",
+  "b-kept=11 raw 11 raw if said",
   "bf-random=32 batches 1600 claimed 1600 written",
   "bf-failed=0 refused 0 unavailable",
-  "bf-outcomes=excluded catalog-reference-conflict 103, excluded condition-not-in-catalog 281, excluded language-not-in-catalog 4, excluded not-in-catalog 211, excluded printing-not-in-catalog 50, matched 651, matching 38, needs-you choose-details 53, needs-you choose-form 78, needs-you choose-printing 68, needs-you confirm-raw-listings 63",
-  "bf-kept=339 raw 42 raw if said",
+  "bf-outcomes=excluded catalog-reference-conflict 103, excluded condition-not-in-catalog 281, excluded language-not-in-catalog 4, excluded not-in-catalog 211, excluded printing-not-in-catalog 50, matched 665, matching 38, needs-you choose-details 60, needs-you choose-form 60, needs-you choose-printing 68, needs-you confirm-raw-listings 60",
+  "bf-kept=353 raw 40 raw if said",
   "c-none=ran 0 0 0 | processed 0",
   "d-locked=ran 2 2 2 | processed 2",
   "d-released=ran 1 1 1 | processed 1",
@@ -1296,4 +1296,22 @@ const RECEIPTS = [
   "l-waits-for-none=ran 1 1 0 | processed 1",
   "l-waits=ran 1 1 0 | processed 1",
   'l-waits-kept=needs-you choose-printing ["printing:1stedition"]',
+  "m-answered=ran 15 15 5 | processed 15",
+  "m-a printing=matched seller-confirmed-raw with printing:unlimited",
+  "m-a printing beside the same=matched seller-confirmed-raw with printing:unlimited",
+  "m-a printing beside another=needs-you choose-printing with nothing",
+  "m-another printing than it has=needs-you choose-printing with printing:limited",
+  "m-another printing beside one=needs-you choose-printing with nothing",
+  "m-a printing and its form beside another=needs-you choose-printing with dim_form-0-raw",
+  "m-its form=matched seller-answer with dim_form-0-raw",
+  "m-a printing of a marked one=needs-you choose-form with printing:unlimited",
+  "m-a printing of a marked one beside another=needs-you choose-form with nothing",
+  "m-a printing of a card kept graded=matched seller-confirmed-raw with printing:unlimited",
+  "m-a printing of such a card after the rest=needs-you choose-form with printing:unlimited",
+  "m-a printing before the form is said=needs-you confirm-raw-listings ready with printing:unlimited",
+  "m-a printing before the form is said beside another=needs-you confirm-raw-listings with nothing",
+  "m-an unusual printing beside another=needs-you choose-printing with nothing",
+  "m-nothing of a card kept graded=matched seller-confirmed-raw with nothing",
+  "m-once-more=ran 1 1 0 | processed 1",
+  "m-once-more-kept=needs-you choose-printing with nothing",
 ];

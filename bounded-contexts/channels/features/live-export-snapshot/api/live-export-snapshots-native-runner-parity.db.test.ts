@@ -2440,7 +2440,7 @@ it.skipIf(!config)(
 
         // A question whether a card is raw is taken back by the next export of a seller who said that all
         // their cards are. It was asked before they did, or for a graded copy they also have.
-        const said = [
+        const sellers = [
           ["raw", "all-raw"],
           ["raw-rest", "raw-except-marked"],
           ["raw-some", "some-graded"],
@@ -2472,7 +2472,7 @@ it.skipIf(!config)(
             ],
           );
         };
-        for (const [store, assertion] of said) {
+        for (const [store, assertion] of sellers) {
           await connected(store);
           await inStock(
             `INSERT INTO inventory_channel_sku_form_assertions (account_id,provider_key,assertion,asserted_at,asserted_by,updated_at)
@@ -2489,7 +2489,7 @@ it.skipIf(!config)(
         await asks("raw", "756", { reason: "choose-details" });
         await asks("raw", "757", { reason: "confirm-raw-listings" });
         await again("raw-said");
-        for (const [store] of said) note(`${store}-skus`, await skus(store));
+        for (const [store] of sellers) note(`${store}-skus`, await skus(store));
         await sent("raw", "more", live(ago(4), { sku: "751" }));
         await again("raw-once-more");
         note("raw-once-more-skus", await skus("raw"));
@@ -2511,7 +2511,7 @@ it.skipIf(!config)(
           await skus("raw"),
         );
         await parity();
-        await retired(...said.map(([store]) => store));
+        await retired(...sellers.map(([store]) => store));
         console.info("raw: questions that the seller answered for all");
       });
       expect(receipts).toEqual(RECEIPTS);
