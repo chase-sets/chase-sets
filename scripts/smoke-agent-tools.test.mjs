@@ -59,6 +59,7 @@ function api(refuse) {
       return [{ jsonrpc: "2.0", id: 1, ...(told ? { result: told } : {}) }, status];
     }
     const refused = refuse(`${method} ${pathname}`, asked.length, by);
+    if (refused?.isLost) state.token = "the agent";
     if (refused) return [{ error: { code: "internal_error", message: words } }, refused.status];
     if (pathname === "/api/marketplace/items") return [{ items: [{ slug: "a-card" }] }];
     if (pathname === "/api/marketplace/items/a-card") {
@@ -80,6 +81,14 @@ function api(refuse) {
       if (!isSame || body.code !== "secret_code") return [{ error: "invalid_grant" }, 400];
       state.token = "the agent";
       return [{ access_token: state.token }];
+    }
+    if (pathname === "/ucp/oauth/authorizations" && by === "Bearer the seller") {
+      const links = [{ id: "grant_0", status: "revoked" }];
+      return [{ authorizations: state.token ? [...links, { id: "grant_1", status: "active" }] : links }];
+    }
+    if (pathname === "/ucp/oauth/authorizations/grant_1/revoke" && by === "Bearer the seller") {
+      state.token = null;
+      return [{ revoked: true }];
     }
     if (pathname === "/ucp/oauth/revoke") {
       if (body.token === state.token) state.token = null;
@@ -214,14 +223,39 @@ describe("Agent tool probe", () => {
     expect(state.token).toBeNull();
   });
 
-  it("says so where the link still works after it was ended", async () => {
-    const { result } = await run({
+  it("ends the link as the account's owner where the agent can't", async () => {
+    const { result, state } = await run({
       refuse: (name) => (name === "POST /ucp/oauth/revoke" ? { status: 500 } : null),
     });
+    expect(result.error).toBe("Expected ending the link to return 200, got 500 internal_error.");
+    expect(state.token).toBeNull();
+  });
+
+  it("ends a link whose token never arrived", async () => {
+    const { result, state, tools } = await run({
+      refuse: (name) => (name === "POST /ucp/oauth/token" ? { status: 502, isLost: true } : null),
+    });
+    expect(result.error).toBe("Expected taking a token for the code to return 200, got 502 internal_error.");
+    expect(tools).toEqual(reads.slice(0, 2));
+    expect(state.token).toBeNull();
+  });
+
+  it("says so where the link still works after it was ended", async () => {
+    const { result } = await run({ refuse: (name) => (name.endsWith("/revoke") ? { status: 500 } : null) });
     expect(result.error).toBe(
       "Expected ending the link to return 200, got 500 internal_error. " +
+        "Expected ending what is left of the link to return 200, got 500 internal_error. " +
         "Expected a call after the link was ended to return 401, got 200 none.",
     );
+  });
+
+  it("takes a card out whose line it learned only from the repeated request", async () => {
+    const { result, state, tools } = await run({
+      refuse: (name, count) => (name === "checkout.add-cart-line" && count === 1 ? { status: 502 } : null),
+    });
+    expect(result.status).toBe("ok");
+    expect(tools.filter((tool) => tool === "checkout.add-cart-line")).toHaveLength(3);
+    expect(state.lines.size).toBe(0);
   });
 
   it.each([

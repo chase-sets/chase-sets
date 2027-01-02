@@ -15,7 +15,6 @@ const TRIES = 5;
 /** Without those that could request a payout, or manage listings, offers, labels or the account. */
 const SCOPES = [
   "account:read",
-  "catalog:read",
   "dev.ucp.shopping.checkout:manage",
   "dev.ucp.shopping.order:read",
   "fulfillment:read",
@@ -51,8 +50,9 @@ const OPERATORS_READS = [["the Blueprints", "catalog.list-blueprints", { limit: 
 
 /**
  * It runs on staging alone and only for an account that this run registered. Every read is tried. Whatever fails, the
- * card is taken out of the cart and the link is ended. With "warn" the failures are told and the release goes on; with
- * "true" they stop it. What is told names no account, card, link or key.
+ * card is taken out of the cart, and every link of the account is ended, also one whose token never arrived. With
+ * "warn" the failures are told and the release goes on; with "true" they stop it. What is told names no account, card,
+ * link or key.
  *
  * The agent's registration, a name and an address, stays, since there is no way to remove one.
  */
@@ -81,16 +81,18 @@ export async function runAgentToolProbe(baseUrl, { env, fetchImpl, headers, regi
   };
   await all(by(adminHeaders), OPERATORS_READS);
   if (product) await all(asSeller, sellersReads(accountId, product.catalogItemId));
+  const named = new Headers({ Authorization: `Bearer ${token}` });
+  const line = { id: null };
   if (token) {
-    const named = new Headers({ Authorization: `Bearer ${token}` });
     if (itemSlug) await all(by(named), agentsReads(accountId, itemSlug));
-    const line = { id: null };
-    if (product) await step(() => addToCart(by(named), accountId, product, line));
-    const ending = by(named, AbortSignal.timeout(ENDING_MS));
-    if (line.id) await step(() => again(retryMs, () => takeOut(ending, accountId, line)));
-    await step(() => again(retryMs, () => end(ending, token)));
-    await step(() => isEnded(ending, accountId));
+    if (product) await step(() => addToCart(by(named), accountId, product, line, retryMs));
   }
+  const ending = AbortSignal.timeout(ENDING_MS);
+  const agent = by(named, ending);
+  if (line.id) await step(() => again(retryMs, () => takeOut(agent, accountId, line)));
+  if (token) await step(() => again(retryMs, () => end(agent, token)));
+  await step(() => again(retryMs, () => endAll(by(headers, ending))));
+  if (token) await step(() => isEnded(agent, accountId));
   return outcome(mode, "Staging agent tools", { reads });
 }
 
@@ -194,14 +196,14 @@ async function change(who, label, tool, given) {
 }
 
 /** The same request twice, as an agent sends it that lost the answer. There is one line either way. */
-async function addToCart(who, accountId, product, line) {
+async function addToCart(who, accountId, product, line, retryMs) {
   const given = { accountId, ...product, quantity: 1, idempotencyKey: randomUUID() };
   const add = async (label) => {
     const { cartLineId } = await change(who, label, "checkout.add-cart-line", given);
     assert(typeof cartLineId === "string" && cartLineId, `Expected ${label} to name the line.`);
     return cartLineId;
   };
-  line.id = await add("putting a card in the cart");
+  line.id = await again(retryMs, () => add("putting a card in the cart"));
   assert((await add("repeating that request")) === line.id, "Expected repeating that request to name the same line.");
 }
 
@@ -218,12 +220,24 @@ async function end({ send }, token) {
   assertStatus(label, await send(label, `${OAUTH}/revoke`, { body: { token }, isSignedIn: false }), 200);
 }
 
+/** Ends as the account's owner what is left, which the agent's own request may not have reached. */
+async function endAll({ ask }) {
+  const { authorizations } = (await ask("the account's links", `${OAUTH}/authorizations`)) ?? {};
+  assert(Array.isArray(authorizations), "Expected the account's links to be a list.");
+  for (const { id, status } of authorizations) {
+    if (status === "revoked") continue;
+    const label = "ending what is left of the link";
+    const told = await ask(label, `${OAUTH}/authorizations/${encodeURIComponent(id)}/revoke`, { body: {} });
+    assert(told?.revoked === true, `Expected ${label} to end it.`);
+  }
+}
+
 async function isEnded(who, accountId) {
   const label = "a call after the link was ended";
   assertStatus(label, await call(who, label, "identity.get-account", { accountId }), 401);
 }
 
-/** What ends something is tried a few times, because nobody else does it. */
+/** What ends something is tried a few times, because nobody else does it, and so is what has to be known to end it. */
 async function again(retryMs, run) {
   for (let attempt = 1; ; attempt += 1) {
     try {
