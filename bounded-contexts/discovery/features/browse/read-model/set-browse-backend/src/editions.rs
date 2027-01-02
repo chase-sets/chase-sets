@@ -24,7 +24,12 @@ const EDITIONS: [(&str, &str, &[&str]); 4] = [
         "unlimited",
         "Unlimited",
         // Cards not imported since they are called Unlimited have the name of their finish.
-        &["Unlimited", "Unlimited Foil", "Standard Set", "Standard Set Foil"],
+        &[
+            "Unlimited",
+            "Unlimited Foil",
+            "Standard Set",
+            "Standard Set Foil",
+        ],
     ),
     ("1999-2000", "1999-2000 Print", &["1999-2000 Print"]),
 ];
