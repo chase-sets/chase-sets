@@ -796,7 +796,7 @@ fn the_typescript_is_the_one_this_follows() {
             BLUEPRINTS,
             "export const decideBlueprint:",
             "",
-            0xc658_fdfb_3bc4_679a,
+            0x21c5_aabc_7aa3_4bda,
         ),
         (
             BLUEPRINT_ROUTES,
@@ -857,7 +857,7 @@ fn the_typescript_is_the_one_this_follows() {
             ITEMS,
             "export const decideCatalogItem:",
             "",
-            0x4a45_c010_6920_6172,
+            0x93a6_3319_b792_7a87,
         ),
         (
             ITEM_ROUTES,
@@ -875,7 +875,7 @@ fn the_typescript_is_the_one_this_follows() {
             ITEM_RUNTIME,
             "export function createCatalogItemRuntime(",
             "\nasync function publishBulk(",
-            0xe43b_a6d1_7baf_eb1b,
+            0x016f_76bd_0ab4_9963,
         ),
         (
             ITEM_RUNTIME,
@@ -887,7 +887,7 @@ fn the_typescript_is_the_one_this_follows() {
             ITEM_RUNTIME,
             "async function resolveBulkEditItemIds(",
             "",
-            0xa032_9078_0b0f_1a48,
+            0x1045_8911_8226_a229,
         ),
         (
             ITEM_QUERIES,

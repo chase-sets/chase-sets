@@ -40,7 +40,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "catalog-merge-candidate-application.ts",
-            0x0591_bc2a_c81b_f537
+            0xc0a7_11e7_0a5c_11cd
         ),
         whole!("promotion/", "operator-picture.ts", 0xb408_1734_a3fb_dd5f),
         whole!(
@@ -136,7 +136,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "source-observation-target-exclusion.ts",
-            0x93e9_516a_5beb_8b33
+            0xde94_e106_f4a9_3603
         ),
         whole!(
             "",
