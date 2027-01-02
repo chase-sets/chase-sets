@@ -276,6 +276,145 @@ describeDb("a set's TCGplayer card request", () => {
     expect(await linked()).toEqual(links);
   });
 
+  it("asks for a set's sealed products and its cards in one sync, and ends only once both are answered", async () => {
+    const pool = db();
+    const units = {
+      sealed: "tcgplayer:pokemon:sealed-product:source-observation-import",
+      cards: "tcgplayer:pokemon:single-card:source-observation-import",
+    };
+    const { services, store } = await composeSealedProducts(pool);
+    await pool.query(
+      "UPDATE catalog_provider_integration_profile_versions SET active = false, lifecycle = 'deprecated' WHERE provider_key <> 'tcgplayer'",
+    );
+    const app = operatorSessionPublicRoutes(services.operatorSession);
+    const headers = { Authorization: `Bearer ${grantBearer}`, "Content-Type": "application/json" };
+    await pool.query(
+      `INSERT INTO catalog_scope_records (scope_record_id, product_domain, scope_kind, reference_type_key,
+        reference_record_id, reference_record_key, name, lifecycle_status)
+        VALUES ($1, 'pokemon', 'set', 'set', $1, $1, 'Dragon Frontiers', 'active')`,
+      [scopeId],
+    );
+    const handlers = buildProviderScopeMappingProjectionHandlers(pool);
+    for (const mappedUnitKey of [units.sealed, units.cards]) {
+      const { mappingId } = await proposeProviderScopeMapping(
+        services.providerScopeMappings,
+        {
+          scopeRecordId: scopeId,
+          providerKey: "tcgplayer",
+          unitKey: mappedUnitKey,
+          coordinates: { productLineId: "3", setName: "Dragon Frontiers" },
+          autoAccept: true,
+        },
+        testContext,
+      );
+      for (const event of await store.readStream({
+        streamId: `${CATALOG_PROVIDER_SCOPE_MAPPING_STREAM_PREFIX}${mappingId}`,
+      }))
+        await handlers[event.eventType]!(toTransportEvent(event));
+    }
+    const names = await app.request(origin + routePath, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(setNamePost(3, [setNameEntry(3, 1411, { name: "Dragon Frontiers" })])),
+    });
+    expect(names.status).toBe(200);
+
+    const start = (dispatchKey: string) =>
+      services.sourceObservations.enqueueCatalogSyncRun({
+        scope: {
+          scopeVersion: "catalog-sync-scope-v2",
+          productDomain: "pokemon",
+          languageCode: "en",
+          reference: { kind: "expansion", scopeRecordId: scopeId },
+          providerParticipation: {
+            requiredUnitKeys: [],
+            selectedUnitKeys: [units.sealed, units.cards],
+            excludedUnitKeys: [],
+          },
+        },
+        context: testContext,
+        dispatchKey,
+      });
+    const jobs = async () =>
+      (
+        await pool.query<{ job_id: string; unit_key: string }>(
+          `SELECT job_id, payload->'scope'->>'ingestionUnitKey' AS unit_key
+             FROM catalog_source_observation_integration_durable_jobs
+            WHERE job_kind = 'extension-sealed-products' ORDER BY unit_key`,
+        )
+      ).rows;
+    const run = await start("one");
+    const asked = await jobs();
+    expect(asked.map((job) => job.unit_key)).toEqual([units.sealed, units.cards]);
+    const ownJobs = asked.map((job) => ({ unitKey: job.unit_key, childJobId: job.job_id }));
+    expect(run.childJobs).toMatchObject(ownJobs);
+
+    // A start that stopped before its links were kept goes on with the requests it made.
+    const interrupt = () =>
+      pool.query(
+        "UPDATE catalog_source_observation_integration_durable_jobs SET status = 'queued', result = NULL, completed_at = NULL WHERE job_id = $1",
+        [run.syncRunId],
+      );
+    await interrupt();
+    expect(await start("one")).toMatchObject({ syncRunId: run.syncRunId, childJobs: ownJobs });
+    // So does one that a release before this one stopped after its first request.
+    await pool.query("DELETE FROM catalog_sealed_request_run_links WHERE child_job_id = $1", [asked[1]!.job_id]);
+    await interrupt();
+    expect(await start("one")).toMatchObject({ syncRunId: run.syncRunId, childJobs: ownJobs });
+    expect(await jobs()).toEqual(asked);
+
+    async function answerNext() {
+      await services.sourceObservations.processNextIntegrationJob({
+        claimOwnerId: "synthetic-card-worker",
+        claimTtlMs: 1_000,
+      });
+      const polled = await app.request(origin + "/observation-requests/current?version=2", { headers });
+      const { request } = await polled.json();
+      const answer = await app.request(origin + sealedRoutePath, {
+        method: "POST",
+        body: JSON.stringify({ kind: "complete", partDigests: [], productCount: 0, verifiedEmpty: true }),
+        headers: { ...headers, [setNameRequestHeader]: request.requestId },
+      });
+      expect(answer.status).toBe(200);
+      const current = await services.sourceObservations.getCatalogSyncRun({
+        syncRunId: run.syncRunId,
+        context: testContext,
+      });
+      return { kind: request.kind, status: current!.status, units: current!.childJobs.map((child) => child.status) };
+    }
+    expect(await answerNext()).toEqual({
+      kind: "sealed-products",
+      status: "running",
+      units: ["completed", "queued"],
+    });
+    expect(await answerNext()).toEqual({
+      kind: "card-products",
+      status: "completed",
+      units: ["completed", "completed"],
+    });
+
+    // A run kept before each unit had its own request names one job for both.
+    await pool.query(
+      `UPDATE catalog_source_observation_integration_durable_jobs
+          SET result = jsonb_set(result, '{childJobs,1,childJobId}', to_jsonb($2::text)) WHERE job_id = $1`,
+      [run.syncRunId, asked[0]!.job_id],
+    );
+    expect(
+      await services.sourceObservations.getCatalogSyncRun({ syncRunId: run.syncRunId, context: testContext }),
+    ).toMatchObject({
+      status: "partial",
+      childJobs: [
+        { unitKey: units.sealed, status: "completed" },
+        {
+          unitKey: units.cards,
+          status: "failed",
+          job: null,
+          errorMessage: "This unit was not asked for. Sync it again.",
+        },
+      ],
+    });
+  });
+
   it("gives every finish of a Pokemon card its key and leaves a card that has one as it is", async () => {
     const pool = db();
     const { services, store } = await composeSealedProducts(pool);
