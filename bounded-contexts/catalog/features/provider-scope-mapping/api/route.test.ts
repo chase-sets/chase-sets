@@ -180,6 +180,7 @@ describe("Provider Scope Mapping review route", () => {
             state: "settled",
             mapping: mapProviderScopeMappingCandidate(mappingRows[0]),
             acceptedMappings: [mappingRows[2], mappingRows[1], mappingRows[0]].map(mapProviderScopeMappingCandidate),
+            mappings: [mappingRows[2], mappingRows[1], mappingRows[0]].map(mapProviderScopeMappingCandidate),
             syncedObservations: 7,
             promotedObservations: 2,
           },

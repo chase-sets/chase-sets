@@ -3232,6 +3232,24 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
             ],
         }))
         .into_response(),
+        (Method::GET, "/provider-scope-mappings/coverage/scp_units") => {
+            let mapping = |id: &str, form: &str, status: &str| {
+                let unit = format!("tcgplayer:pokemon:{form}:source-observation-import");
+                json!({ "mappingId": id, "confidence": "exact", "unitKey": unit, "reviewStatus": status })
+            };
+            let sealed = mapping("map_sealed", "sealed-product", "accepted");
+            Json(json!({
+                "scopeRecordId": "scp_units",
+                "scopeName": "Delta Species",
+                "lifecycleStatus": "active",
+                "providers": [{
+                    "providerKey": "tcgplayer", "unitKey": sealed["unitKey"], "state": "synced", "mapping": sealed,
+                    "mappings": [mapping("map_cards", "single-card", "proposed"), sealed],
+                    "syncedObservations": 4, "promotedObservations": 0,
+                }],
+            }))
+            .into_response()
+        }
         (Method::GET, "/provider-scope-mappings/coverage/scp_gone") => {
             refusal(StatusCode::NOT_FOUND, "not_found", "Scope record not found.")
         }
@@ -7554,6 +7572,29 @@ async fn a_scope_can_propose_and_accept_a_no_equivalent_mapping_without_set_coor
     );
 }
 
+/// A set's sealed products and its cards are two units of one provider: each has a row with its name and
+/// its own decision, and Accept all takes every one that waits.
+#[tokio::test]
+async fn a_scopes_coverage_decides_each_unit_of_a_provider_apart() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/catalog/scope-coverage/scp_units", Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let html = main_of(&html);
+    let rows: Vec<&str> = html.split("<tr").filter(|row| row.contains("tcgplayer")).collect();
+    let [all, cards, sealed] = rows[..] else { panic!("the provider and its two units: {rows:?}") };
+    assert!(all.contains("synced") && all.contains(">4") && !all.contains("<form"), "{all}");
+    let has = |row: &str, unit: &str, intent: &str, mapping: &str| {
+        let decides = format!(r#"name="intent" value="{intent}"><input type="hidden" name="mapping_ids" value="{mapping}""#);
+        row.contains(unit) && row.contains(&decides)
+    };
+    assert!(has(cards, "tcgplayer:pokemon:single-card:source-observation-import", "accept", "map_cards"), "{cards}");
+    assert!(has(sealed, "tcgplayer:pokemon:sealed-product:source-observation-import", "revoke", "map_sealed"), "{sealed}");
+    assert!(!cards.contains("map_sealed") && !sealed.contains("map_cards"), "{cards} {sealed}");
+    assert!(
+        html.contains(r#"name="mapping_ids" value="map_cards"><input type="hidden" name="all" value="1">"#),
+        "Accept all reaches the unit beside an accepted one: {html}"
+    );
+}
 #[tokio::test]
 async fn a_coverage_row_offers_no_equivalent_without_typed_provider_values_or_without_manage() {
     let pilot = Pilot::new().await;

@@ -175,6 +175,8 @@ export type ScopeCoverageProviderRow = Readonly<{
   /** The mapping this row's state was computed from (latest, any status). */
   mapping: ProviderScopeMappingCandidateSummary | null;
   acceptedMappings: readonly ProviderScopeMappingCandidateSummary[];
+  /** The mapping of each of the provider's units, whatever was decided about it. A scope has one for a unit. */
+  mappings: readonly ProviderScopeMappingCandidateSummary[];
   syncedObservations: number;
   promotedObservations: number;
 }>;
@@ -253,12 +255,18 @@ export async function buildScopeCoverageMatrix(input: {
             state: "not-offered",
             mapping: null,
             acceptedMappings: [],
+            mappings: [],
             syncedObservations: 0,
             promotedObservations: 0,
           };
         }
         const representative = latestRelevantMapping(rows);
         const mapping = mapProviderScopeMappingCandidate(representative);
+        const mappings = rows
+          .map(mapProviderScopeMappingCandidate)
+          .sort(
+            (left, right) => left.unitKey.localeCompare(right.unitKey) || left.mappingId.localeCompare(right.mappingId),
+          );
         const isAccepted = mapping.reviewStatus === "accepted" || mapping.reviewStatus === "auto-accepted";
         const syncStatus = isAccepted
           ? await input.loadSyncStatus(representative)
@@ -273,13 +281,10 @@ export async function buildScopeCoverageMatrix(input: {
             promotedObservations: syncStatus.promotedObservations,
           }),
           mapping,
-          acceptedMappings: rows
-            .filter((row) => row.review_status === "accepted" || row.review_status === "auto-accepted")
-            .map(mapProviderScopeMappingCandidate)
-            .sort(
-              (left, right) =>
-                left.unitKey.localeCompare(right.unitKey) || left.mappingId.localeCompare(right.mappingId),
-            ),
+          acceptedMappings: mappings.filter(
+            (one) => one.reviewStatus === "accepted" || one.reviewStatus === "auto-accepted",
+          ),
+          mappings,
           syncedObservations: syncStatus.totalObservations,
           promotedObservations: syncStatus.promotedObservations,
         };
