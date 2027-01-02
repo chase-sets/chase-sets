@@ -1,4 +1,5 @@
 import { catalogFixtureTransports, catalogProductionTransport } from "../catalog-fixture-transports";
+import { mtgjsonCardsRefusal } from "../scryfall/championship-decks";
 import { magicCardFinishes, type MagicCardFinish } from "../magic-finishes";
 import { createHash } from "node:crypto";
 
@@ -167,6 +168,7 @@ function createMtgjsonAdapter(options: MtgjsonProviderAdapterOptions = {}): Prov
         };
       }
 
+      assertNoChampionship(setCode);
       const cardName = stringValue(scope.values.cardName ?? scope.values.name);
       const collectorNumber = stringValue(scope.values.collectorNumber ?? scope.values.number);
       const uuid = stringValue(scope.values.uuid);
@@ -227,6 +229,7 @@ function createMtgjsonAdapter(options: MtgjsonProviderAdapterOptions = {}): Prov
         return;
       }
 
+      assertNoChampionship(stringValue(set.code) ?? setCode);
       const selectedCard = plan.scope.scopeKey === "set" ? null : findMtgjsonCard(set.cards ?? [], plan.scope.values);
       if (plan.scope.scopeKey !== "set" && !selectedCard) {
         throw new Error(`MTGJSON set '${setCode}' did not include the requested card payload.`);
@@ -458,6 +461,11 @@ async function fetchJson<T>(url: string, options: MtgjsonProviderAdapterOptions)
   } finally {
     clearTimeout(timeout);
   }
+}
+
+function assertNoChampionship(setCode: string): void {
+  const refusal = mtgjsonCardsRefusal(setCode);
+  if (refusal) throw new Error(refusal);
 }
 
 function mtgjsonSetUrl(setCode: string, options: MtgjsonProviderAdapterOptions): string {

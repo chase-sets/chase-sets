@@ -1,6 +1,7 @@
 //! What MTGJSON is asked for, and the records its sets become. `providers/mtgjson/adapter.ts`.
 use crate::{json, scryfall::finishes};
 use chase_sets_catalog_bulk_review_jobs_runner::promotion::is_truthy;
+use chase_sets_catalog_sync_scope_planner::championship;
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json, value::RawValue};
 use std::collections::BTreeMap;
@@ -52,12 +53,18 @@ impl Plan {
         let code = code
             .map(|code| js::trim(code))
             .filter(|code| !code.is_empty());
-        Ok(Self {
-            code: code
-                .ok_or("MTGJSON import planning requires setCode.")?
-                .to_owned(),
+        let code = code.ok_or("MTGJSON import planning requires setCode.")?;
+        let plan = Self {
+            code: code.to_owned(),
             has_cards: unit == CARDS,
-        })
+        };
+        plan.refused(code).map_or(Ok(plan), Err)
+    }
+
+    /// `assertNoChampionship`: why the cards of this set are not imported.
+    fn refused(&self, code: &str) -> Option<String> {
+        let refused = || championship::mtgjson_cards_refused(code);
+        self.has_cards.then(refused).flatten()
     }
 
     pub fn url(&self) -> String {
@@ -94,6 +101,10 @@ impl<'a> File<'a> {
             if let Some(raw) = data.get(member) {
                 set.insert(member.to_owned(), parsed(raw)?);
             }
+        }
+        let code = set.get("code").and_then(Value::as_str).map(js::trim);
+        if let Some(words) = code.and_then(|code| plan.refused(code)) {
+            return Err(words);
         }
         let meta = sent.get("meta").map(|raw| parsed(raw)).transpose()?;
         Ok(Self {

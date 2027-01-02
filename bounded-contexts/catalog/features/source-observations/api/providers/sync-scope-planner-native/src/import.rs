@@ -1,4 +1,5 @@
 //! What an import of a set at a provider would ask for. Nothing is asked here.
+use crate::championship;
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
 
@@ -132,7 +133,12 @@ fn mtgjson(unit: &str, set: Option<&str>) -> Result<Import, String> {
         &["mtgjson:mtg:single-card:reference-data", SET],
         unit,
     )?;
-    set.ok_or("MTGJSON import planning requires setCode.")?;
+    let set = set.ok_or("MTGJSON import planning requires setCode.")?;
+    if unit != SET
+        && let Some(words) = championship::mtgjson_cards_refused(set)
+    {
+        return Err(words);
+    }
     Ok(if unit == SET {
         import(
             Some(1),
@@ -267,7 +273,10 @@ fn scryfall(unit: &str, set: Option<&str>) -> Result<Import, String> {
         ],
         unit,
     )?;
-    set.ok_or("Scryfall import planning requires setCode, cardId, or exactName.")?;
+    let set = set.ok_or("Scryfall import planning requires setCode, cardId, or exactName.")?;
+    if let Some(words) = championship::code_refused(set) {
+        return Err(words);
+    }
     Ok(import(
         None,
         vec![
