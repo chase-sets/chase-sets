@@ -1,5 +1,5 @@
 import { listingBulkTestCommand, listingTestCommand } from "../tests/listing-attempt-test-support";
-import { lostCommitAnswer } from "../tests/lost-commit-test-support";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import { recordedInventoryItem, type RecordedInventoryItem } from "../tests/recorded-inventory-item-test-support";
 import { describe, expect, it, vi } from "vitest";
 import { createId } from "@chase-sets/primitives/typed-ids";
@@ -3872,24 +3872,22 @@ function inventoryRecording(
   changes: Partial<NonNullable<InventoryCurrentItemAnswer>> = {},
 ) {
   return {
-    resolve: vi.fn(
-      async (): Promise<InventoryCurrentItemAnswer> => ({
-        catalogItemId: snapshot.catalogItemId,
-        productId: snapshot.productId,
-        storageLocation: {
-          storageLocationId: snapshot.storageLocationId,
-          name: snapshot.storageLocationName,
-          shipFromCode: snapshot.shipFromCode,
-          shipFromAddress: snapshot.shipFromAddress,
-          status: "active",
-        },
-        totalQuantity: snapshot.totalQuantity,
-        availableQuantity: snapshot.availableQuantity ?? snapshot.totalQuantity,
-        acquisitionCostAmount: snapshot.acquisitionCostAmount,
-        acquisitionCostCurrencyCode: null,
-        ...changes,
-      }),
-    ),
+    resolve: vi.fn(async (): Promise<InventoryCurrentItemAnswer> => ({
+      catalogItemId: snapshot.catalogItemId,
+      productId: snapshot.productId,
+      storageLocation: {
+        storageLocationId: snapshot.storageLocationId,
+        name: snapshot.storageLocationName,
+        shipFromCode: snapshot.shipFromCode,
+        shipFromAddress: snapshot.shipFromAddress,
+        status: "active",
+      },
+      totalQuantity: snapshot.totalQuantity,
+      availableQuantity: snapshot.availableQuantity ?? snapshot.totalQuantity,
+      acquisitionCostAmount: snapshot.acquisitionCostAmount,
+      acquisitionCostCurrencyCode: null,
+      ...changes,
+    })),
   };
 }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { MARKETPLACE_CHANNEL_INBOUND_CLAMP_MAX_LISTINGS } from "../domain/contracts";
-import { lostCommitAnswer } from "../../listings/tests/lost-commit-test-support";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import { channelInboundClampAttemptKey, createMarketplaceChannelInboundClampRuntime } from "./runtime";
 
 const context: EventStoreContext = {
