@@ -216,6 +216,8 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
 1. `POST /items/{id}/adjustments` adds stock, takes it away, or corrects what a lot of it cost. What
    there is and what is kept of it is read from the events of the item and of its holds (`stock.rs`),
    by the rules the native order reservations go by. A history that does not hold together is refused.
+   Once a graded card's details were corrected, the card is another item, and what it cost is changed
+   there. A lot of several can still be changed here, for the cards that stayed.
 2. Less than was asked for is taken away where orders need the rest (`reductions.rs`, `collisions.rs`).
    An owner, a manager or a platform administrator may let a sale outside Chase Sets win instead: the newest orders
    give way, each hold and its reservation in the same transaction, and each release has a receipt below

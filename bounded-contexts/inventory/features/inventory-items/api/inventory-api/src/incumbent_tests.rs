@@ -382,7 +382,7 @@ fn the_typescript_is_the_one_this_follows() {
             RECEIPTS,
             "export async function readReceiptHistory(",
             "\n}\n",
-            0xe2f2_51d3_9928_8ad2,
+            0xa2af_0850_d5fe_99f5,
         ),
         (
             INTAKE_ROUTES,
@@ -1283,7 +1283,7 @@ fn the_typescript_is_the_one_this_follows() {
             RECEIPTS,
             "export async function correctReceiptCost(",
             "\n}\n",
-            0x8842_f620_42b7_e62b,
+            0x8ba1_edf3_f7a1_3124,
         ),
         (
             COSTS,
@@ -1319,7 +1319,7 @@ fn the_typescript_is_the_one_this_follows() {
             COLLISIONS,
             "    reduceItem: async (params, context) => {",
             "\n    },\n",
-            0x3b5b_afba_c7a5_6af5,
+            0x4535_550b_671d_aa2c,
         ),
         (
             COLLISIONS,
@@ -2567,6 +2567,7 @@ fn a_caller_reads_the_same_words() {
         (RUNTIME, adjustments::NO_CORRECTION),
         (RUNTIME, adjustments::ONLY_RECEIPTS),
         (RECEIPTS, adjustments::NOT_CURRENT),
+        (RECEIPTS, adjustments::CARD_CORRECTED),
         (COSTS, adjustments::NO_LOT),
         (ITEMS, adjustments::NO_CHANGE),
         (COLLISIONS, reductions::TOO_FEW),

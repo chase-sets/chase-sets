@@ -45,8 +45,8 @@ while a table outside the group holds a foreign key to any of them.
 - Where the incumbent's handler throws (a money amount `moneyToCents` refuses
   or that is not a string, a missing or null sale result, an applied quantity
   `BigInt` refuses when a unit price is present, a null receipt, a null
-  `correctedFromReceipt` beside a receipt, or a correction without a receipt), the native runner quarantines the stream
-  without writing, as the incumbent's `strict-per-stream` policy does. The
+  `correctedFromReceipt` beside a receipt, or a correction without a receipt), the
+  native runner quarantines the stream without writing, as the incumbent's `strict-per-stream` policy does. The
   incumbent writes an item before reading a creation's receipt; both roll that
   write back with the event.
 - A payload that is not an object, an array or object member bound directly,

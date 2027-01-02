@@ -47,16 +47,32 @@ codes, and nothing of it is written but its evidence:
   not read as one.
 - `storage-location-mismatch`: the item is kept at another location.
 - `protected-orders-invalid`: the orders the holds protect cannot be named.
+- `corrected-too-often`: the card was corrected more than 20 times since the item that
+  was named. See below.
 
 A caller that keeps no code turns a `Stop` into the shared runner's `Error`, where a
 refusal is `Error::Handler`.
+
+## A corrected card
+
+When a seller corrects a graded card's details, its item is left empty and the card
+becomes another item. A channel can report a sale of it afterwards that still names the
+first item. Where that one is empty and its last change says which item the card became,
+the sale takes its stock there, over at most 20 corrections. A card that came back to the
+first item is that item's again.
+
+The location, the holds, the stock change or claim and the collision are then those of
+the item the card is now. The sale, its evidence, its fingerprint and its journal row keep
+the item that was named, so the same command is the same sale. The item's events are read
+once, for where the card is and for its stock, so a correction that commits in between is
+a conflict like any other change.
 
 ## A cancelled sale
 
 `cancel` takes the account and the sale's key. It writes one
 `inventory.external-channel-sale.cancelled` event to a stream of its own, because the
-sale's stream holds one event for every reader of it. The event names the sale, the item,
-the listing, and the stock change with its position. The stock itself is not changed.
+sale's stream holds one event for every reader of it. The event names the sale, the
+listing, the stock change with its position, and the item that change is of. The stock itself is not changed.
 
 Nothing is written, and the call succeeds, when Inventory never recorded the sale, when
 the sale took nothing out of stock, when its stock change names no listing, or when the

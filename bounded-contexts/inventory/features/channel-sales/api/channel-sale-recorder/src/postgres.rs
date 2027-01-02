@@ -1,5 +1,5 @@
 use crate::{Cancellation, Command, Decision, RECORDED};
-use chase_sets_inventory_order_reservation_runner::postgres::snapshot;
+use chase_sets_inventory_order_reservation_runner::postgres::{Followed, followed};
 use chase_sets_projection_runner::{
     js,
     postgres::{
@@ -58,9 +58,10 @@ pub(crate) const COUNT: &str = "WITH imported AS (
      FROM inventory_items item WHERE item.account_id=$1 AND item.item_id=$2)
      SELECT floor(extract(epoch FROM counted_at)*1000)::bigint, floor(extract(epoch FROM corrected_at)*1000)::bigint FROM counted";
 
-/// The stock change a sale made, and the listing it names.
+/// The stock change a sale made, the listing it names and the item it is of.
 pub(crate) const CHANGE: &str =
-    "SELECT global_position::text AS position,payload->'channelSale'->>'listingId' AS listing_id
+    "SELECT global_position::text AS position,payload->'channelSale'->>'listingId' AS listing_id,
+       payload->>'itemId' AS item_id
      FROM event_store_events WHERE event_id=$1";
 
 /// What became of a sale.
@@ -169,7 +170,7 @@ async fn withdraw(handler: &mut Handler<'_>, cancellation: &Cancellation) -> Res
         history => history?,
     };
     let taken = cancellation.taken(&history).map_err(|()| unreadable())?;
-    let Some((item, change)) = taken else {
+    let Some(change) = taken else {
         return Ok(());
     };
     let changed = rows(handler, CHANGE, &[&change]).await?;
@@ -180,11 +181,12 @@ async fn withdraw(handler: &mut Handler<'_>, cancellation: &Cancellation) -> Res
     let Some(listing) = listing.filter(|listing| !listing.is_empty()) else {
         return Ok(());
     };
+    let item: Option<&str> = column(row, 2)?;
     let stream = cancellation.stream();
     if !handler.stored_stream(&stream).await?.is_empty() {
         return Ok(());
     }
-    let event = decided(cancellation.event(&item, listing, (&change, position)));
+    let event = decided(cancellation.event(item, listing, (&change, position)));
     let context = acting(&cancellation.account);
     handler.append(&context, &stream, 0, &[event]).await?;
     Ok(())
@@ -302,9 +304,11 @@ async fn sell(
     command: &Command,
 ) -> Result<Value, Stop> {
     let at = now()?;
-    let stock = match snapshot(handler, TENANT, command.account(), command.item()).await {
+    let (id, stock) = match followed(handler, TENANT, command.account(), command.item()).await {
         Err(Error::Handler) => return Err(Stop::Refused("stock-history-unavailable")),
-        stock => stock?.ok_or(Stop::Refused("item-not-found"))?,
+        Ok(Followed::TooFar) => return Err(Stop::Refused("corrected-too-often")),
+        Ok(Followed::Here(id, stock)) => (id, stock.ok_or(Stop::Refused("item-not-found"))?),
+        Err(error) => return Err(error.into()),
     };
     if stock.item.location.as_deref() != Some(command.location()) {
         return Err(Stop::Refused("storage-location-mismatch"));
@@ -315,11 +319,11 @@ async fn sell(
         .ok_or(Stop::Refused("protected-orders-invalid"))?;
 
     let moved = [handler.mint("evt").await?];
-    let item = format!("inventory.item-{}", command.item());
+    let item = format!("inventory.item-{id}");
     let write = Append {
         stream: &item,
         loaded: stock.item.version,
-        events: &[decided(command.item_event(&taken))],
+        events: &[decided(command.item_event(&id, &taken))],
     };
     let named = Named {
         ids: &moved,
@@ -329,7 +333,7 @@ async fn sell(
         .append_named(context, &[(write, Some(named))])
         .await?;
     let collision = handler.mint("ihc").await?;
-    if let Some(collided) = command.collision(&collision, &now()?, &taken) {
+    if let Some(collided) = command.collision(&id, &collision, &now()?, &taken) {
         let stream = format!("inventory.hold-collision-{collision}");
         handler
             .append(context, &stream, 0, &[decided(collided)])

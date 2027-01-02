@@ -215,9 +215,9 @@ fn a_sale_takes_what_the_holds_leave_and_names_the_orders_they_protect() {
     ];
     let whole = sold.take(8, 5, &holds);
     assert_eq!((whole.applied, whole.refused), (3, 0));
-    assert!(whole.orders.is_empty() && sold.collision("ihc_1", AT, &whole).is_none());
+    assert!(whole.orders.is_empty() && sold.collision("itm_1", "ihc_1", AT, &whole).is_none());
     assert_eq!(
-        sold.item_event(&whole),
+        sold.item_event("itm_1", &whole),
         (
             ADJUSTED,
             json!({
@@ -237,7 +237,7 @@ fn a_sale_takes_what_the_holds_leave_and_names_the_orders_they_protect() {
         })
     };
     assert_eq!(
-        sold.collision("ihc_1", AT, &some).unwrap(),
+        sold.collision("itm_1", "ihc_1", AT, &some).unwrap(),
         (
             COLLIDED,
             json!({
@@ -257,7 +257,7 @@ fn a_sale_takes_what_the_holds_leave_and_names_the_orders_they_protect() {
     let none = sold.take(5, 5, &holds);
     assert_eq!((none.applied, none.refused), (0, 3));
     assert_eq!(
-        sold.item_event(&none),
+        sold.item_event("itm_1", &none),
         (
             CLAIMED,
             json!({
@@ -271,6 +271,33 @@ fn a_sale_takes_what_the_holds_leave_and_names_the_orders_they_protect() {
     let id = |at: usize| format!("ord_{at:05}");
     assert!(listed(&(0..ORDERS).map(id).collect::<Vec<_>>()));
     assert!(!listed(&(0..=ORDERS).map(id).collect::<Vec<_>>()));
+}
+
+/// The card of a sale can be another item by then. Its stock is that item's, and the
+/// sale stays the one that was named.
+#[test]
+fn a_corrected_cards_stock_is_told_of_the_item_it_is_now() {
+    let sold = command(json!({ "listingId": "lst_1" }));
+    let holds = [hold("a", 1, Some("ord_1"), 1)];
+    let some = sold.take(3, 1, &holds);
+    let (_, left) = sold.item_event("itm_2", &some);
+    assert_eq!(
+        (&left["itemId"], &left["quantityDelta"]),
+        (&json!("itm_2"), &json!(-2))
+    );
+    assert_eq!(left["channelSale"]["saleId"], sold.stream());
+    let (_, collided) = sold.collision("itm_2", "ihc_1", AT, &some).unwrap();
+    assert_eq!(collided["itemId"], "itm_2");
+    let (kind, claim) = sold.item_event("itm_2", &sold.take(1, 1, &holds));
+    assert_eq!((kind, &claim["itemId"]), (CLAIMED, &json!("itm_2")));
+    assert_eq!(claim["authorityRef"], "collision:itm_2");
+    let sale = sold.sale("evt_2", AT, 2, Some("evt_1"), &["ord_1".to_owned()]);
+    assert_eq!(sale["inventoryItemId"], "itm_1");
+
+    let cancelled = Cancellation::read("acc_1", sold.given["saleKey"].clone()).unwrap();
+    let named = |item| cancelled.event(item, "lst_1", ("evt_1", "1")).1["inventoryItemId"].clone();
+    assert_eq!(named(Some("itm_2")), "itm_2");
+    assert_eq!(named(None), Value::Null);
 }
 
 /// Every seller's stock is stored for one tenant, and the account is the seller's.
@@ -316,7 +343,8 @@ fn the_listing_sold_from_is_only_on_the_stock_change() {
     assert_eq!(listed.given, bare.given);
     assert_eq!(listed.stream(), bare.stream());
     assert_eq!(listed.fingerprint(), bare.fingerprint());
-    let named = |sold: &Command, applied: i64| sold.item_event(&sold.take(applied, 0, &[])).1;
+    let named =
+        |sold: &Command, applied: i64| sold.item_event("itm_1", &sold.take(applied, 0, &[])).1;
     let mut left = named(&bare, 2);
     assert_eq!(left["quantityDelta"], -2);
     assert_eq!(left.get("channelSale"), None);
@@ -450,7 +478,7 @@ fn a_cancellation_names_the_sale_its_stock_change_and_its_listing() {
         "inventory.external-channel-sale-cancellation-v1-HkTU-8NT0WxrngOrUlsxVZBBPm3_FxcSaQA7vgDa2Wo"
     );
     assert_eq!(
-        cancelled.event("itm_1", "lst_1", ("evt_1", "9007199254740993")),
+        cancelled.event(Some("itm_1"), "lst_1", ("evt_1", "9007199254740993")),
         (
             CANCELLED,
             json!({
@@ -483,7 +511,7 @@ fn a_cancellation_gives_back_only_what_its_own_accounts_sale_took() {
     };
     let of = |account: &str| Cancellation::read(account, key.clone()).unwrap();
     let whole = stored(&sold.sale("evt_2", AT, 3, Some("evt_1"), &[]));
-    let taken = Ok(Some(("itm_1".to_owned(), "evt_1".to_owned())));
+    let taken = Ok(Some("evt_1".to_owned()));
     assert_eq!(of("acc_1").taken(std::slice::from_ref(&whole)), taken);
     // As the incumbent, it reads the first event and no other.
     assert_eq!(of("acc_1").taken(&[whole.clone(), whole.clone()]), taken);
@@ -560,7 +588,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "cancellation.ts",
             CANCELLATION,
-            "90fe958220f3b4a35b9abf6907385e40e1108ea2e64dee2395414c8998660f83",
+            "5800748bef8031bff5f42e28f1d8b17168944bb1ef0f4a025c898517b7b182fa",
         ),
         (
             "validation.ts",
@@ -584,7 +612,16 @@ fn the_decisions_are_the_incumbents() {
                 "        for (let attempt = 1; attempt <= 3; attempt += 1) {",
                 "            const results = await appendToStreams(appends);",
             ),
-            "e07c66ad850ae163cdfbfe183dcfa75efb4de8a7948783b429db3fba19234826",
+            "b903203944e85764ec5dc311afb17d7d515c7638cffa4b0e1d4ff4a7b7624652",
+        ),
+        (
+            "loadReducedItem",
+            between(
+                collisions,
+                "      async function loadReducedItem(",
+                "\n      }\n",
+            ),
+            "e5a1d9d2cef8e05a6df5b5088c6f699f3b52fff310f496b4956b770177c3cf2d",
         ),
         (
             "loadActiveHolds",

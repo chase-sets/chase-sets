@@ -1735,6 +1735,95 @@ it.skipIf(!config)(
         await retired("w");
         console.info("w: cancelled orders");
 
+        // A card whose details were corrected is another item from then on, also for a sale that still names the
+        // first. The sale keeps the item it names, and everything about stock is of the one the card is.
+        await connected("x");
+        const corrected = (from: string, to: string) =>
+          stored("inventory.item-" + from, "inventory.item.adjusted", {
+            itemId: from,
+            quantityDelta: -1,
+            reason: "Card details corrected",
+            reasonCode: "correction",
+            note: null,
+            correctedToItemId: to,
+          });
+        /** One card that was each of these items in turn. */
+        const chained = async (sku: string, ...ids: readonly string[]) => {
+          for (const id of ids) await item(id, { total: 1 });
+          for (const [n, id] of ids.slice(1).entries()) await corrected(ids[n]!, id);
+          await linked("x", sku, ids[0]!);
+        };
+        await chained("101", "item-x1", "item-x2");
+        await chained("102", "item-x3", "item-x4", "item-x5");
+        await chained("103", "item-x6", "item-x7");
+        await held("x", "item-x7", 1);
+        // Another card came in as the first item since.
+        await chained("104", "item-x8", "item-x9");
+        await stored("inventory.item-item-x8", "inventory.item.adjusted", {
+          itemId: "item-x8",
+          quantityDelta: 1,
+          reason: "Counted",
+        });
+        // What stopped after Inventory's sale finds the same one again.
+        await admit("x", order("x-once"), order("x-twice", [line("102")]));
+        await halted(["channels", "channel_order_lines", "NEW.connection_id='x'"], () => again("x-stopped"));
+        await again("x-mended");
+        await admit("x", order("x-empty"), order("x-held", [line("103")]), order("x-back", [line("104")]));
+        await again("x-others");
+        note("x-reads", await said("x"), await issues("x"));
+        await admit("x", cancels("x-once"), cancels("x-twice", [line("102")]), cancels("x-empty"));
+        await again("x-cancelled");
+        // A correction while a sale waits is a conflict, and the next pass sells the later item.
+        await item("item-x10", { total: 1 });
+        await item("item-x11", { total: 1 });
+        await linked("x", "105", "item-x10");
+        await admit("x", order("x-raced", [line("105")]));
+        await comeDue();
+        const correcting = (side: Side) => (rival: PgQueryable) =>
+          createPostgresEventStore({ pool: side.stock }).appendToStreamInTransaction(rival, {
+            streamId: "inventory.item-item-x10",
+            expectedVersion: 1,
+            context: worker as EventStoreContext,
+            events: [
+              {
+                eventType: "inventory.item.adjusted",
+                payload: {
+                  itemId: "item-x10",
+                  quantityDelta: -1,
+                  reason: "Card details corrected",
+                  correctedToItemId: "item-x11",
+                },
+              },
+            ],
+          });
+        note(
+          "x-raced",
+          await against(native, correcting(native), () => probe(), nothing),
+          await against(inc, correcting(inc), () => ts(), nothing),
+          await moved(),
+        );
+        await again("x-raced-sold");
+        await parity();
+        // Twenty corrections are followed and no more.
+        const longest = Array.from({ length: 22 }, (_, n) => "item-y" + n);
+        await chained("106", ...longest.slice(1));
+        await admit("x", order("x-long", [line("106")]));
+        await again("x-long");
+        await item("item-y0", { total: 1 });
+        await corrected("item-y0", "item-y1");
+        await linked("x", "107", "item-y0");
+        await admit("x", order("x-longer", [line("107")]));
+        await again("x-longer");
+        note(
+          "x-longer-reads",
+          (await said("x"))
+            .split("; ")
+            .filter((read) => read.startsWith("x-long"))
+            .join("; "),
+        );
+        await retired("x");
+        console.info("x: corrected cards");
+
         // A host given its wake context names each commit. Inventory's are the incumbent's, which
         // notifies nobody of Channels' because the wake registry has not enabled it.
         const queued = (from: number, to: number) =>
