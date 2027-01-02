@@ -57,11 +57,12 @@ use crate::{
 
 /// The activity's filters in marketplace's strip order (`repricingActivityFilterOrder`): changed,
 /// each skip reason, then the three that are not an outcome.
-pub const FILTERS: [&str; 19] = [
+pub const FILTERS: [&str; 20] = [
     "changed",
     "within-tolerance",
     "anchor-chain-exhausted",
     "terminal-hold",
+    "no-wrapper-rule",
     "terminal-pause",
     "terminal-notify-only",
     "currency-input-incomplete-or-mismatched",

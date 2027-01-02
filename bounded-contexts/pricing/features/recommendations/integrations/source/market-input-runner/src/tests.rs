@@ -169,7 +169,7 @@ fn the_statements_are_the_incumbent_text() {
         ("    \"marketplace.offer.resumed\": projectBuyerOfferStatus(\"submitted\"),".to_owned(), 1),
         ("    \"marketplace.offer.withdrawn\": projectBuyerOfferStatus(\"withdrawn\"),".to_owned(), 1),
         (
-            "        [\n          data.listingId,\n          data.accountId,\n          data.inventoryItemId ?? null,\n          data.catalogItemId,\n          data.productId,\n          data.priceAmount,\n          data.priceCurrencyCode ?? null,\n          data.quantityCap,\n          data.gradedCard ? \"graded\" : \"raw\",\n          event.timing.recordedAt,\n          event.streamVersion,\n        ],".to_owned(),
+            "        [\n          data.listingId,\n          data.accountId,\n          data.inventoryItemId ?? null,\n          data.catalogItemId,\n          data.productId,\n          data.priceAmount,\n          data.priceCurrencyCode ?? null,\n          data.quantityCap,\n          productGrading(data.productId, data.gradedCard ? \"graded\" : \"raw\"),\n          event.timing.recordedAt,\n          event.streamVersion,\n        ],".to_owned(),
             1,
         ),
         (
@@ -260,6 +260,23 @@ fn a_listing_creation_binds_its_members_grading_time_and_version() {
             s("3"),
         ]
     );
+}
+
+#[test]
+fn grading_keeps_wrapped_products_apart_from_raw_cards() {
+    for (id, expected) in [
+        (
+            "cat_1::dim_seed_form:chc_seed_form_wrapped|dim_seed_condition:-",
+            "sealed-wrapper",
+        ),
+        ("cat_1::dim_seed_form:chc_seed_form_wrapped_other", "raw"),
+    ] {
+        let data = json!({ "listingId": "lst_1", "productId": id });
+        assert_eq!(
+            planned(LISTING_CREATED, LISTING, data).values[8],
+            s(expected)
+        );
+    }
 }
 
 #[test]

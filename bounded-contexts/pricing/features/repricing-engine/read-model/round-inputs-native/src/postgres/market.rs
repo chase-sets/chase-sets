@@ -158,6 +158,7 @@ pub(super) async fn curves(
             let currency = listing.price_currency_code.as_deref();
             // Evidence is in no currency of another form.
             if let Some(currency) = currency.filter(|own| is_code(own))
+                && listing.grading != Some(Grading::SealedWrapper)
                 && reads_demand_curve(&listing.rules)
             {
                 candidates.push((place, listing, currency));

@@ -13,7 +13,7 @@ use crate::{
     goals::Goal,
     guardrails::{Evidence, ShippingThresholdTrace, SnapOutcome, SnapReason},
     input::{Adjustment, Anchor, Directive, Floor, Listing, Rounding, Rule, Terminal},
-    matching::{Matched, Subject},
+    matching::{Matched, Selection, Subject},
     money::{self, basis_points_of, divide, percent_of},
     number,
     portfolio::{Assignment, Constraint, Member, sha256},
@@ -56,6 +56,7 @@ pub enum Action {
 pub enum SkipReason {
     WithinTolerance,
     TerminalHold,
+    NoWrapperRule,
     TerminalPause,
     TerminalNotifyOnly,
     CurrencyInputIncompleteOrMismatched,
@@ -132,7 +133,7 @@ impl Evaluation {
 /// needs it, so a round is refused for the same listing the TypeScript throws at.
 pub(crate) struct Entry<'a> {
     subject: Subject<'a>,
-    matched: OnceCell<Option<Matched<'a>>>,
+    matched: OnceCell<Selection<'a>>,
 }
 
 /// Where a listing's chain comes to a portfolio goal, every anchor before it
@@ -166,7 +167,7 @@ impl<'a> Entry<'a> {
         self.subject.listing
     }
 
-    fn matched(&self) -> Result<Option<&Matched<'a>>> {
+    fn matched(&self) -> Result<&Selection<'a>> {
         let matched = match self.matched.get() {
             Some(matched) => matched,
             None => {
@@ -174,7 +175,7 @@ impl<'a> Entry<'a> {
                 self.matched.get_or_init(|| matched)
             }
         };
-        Ok(matched.as_ref())
+        Ok(matched)
     }
 
     /// `reachPortfolioAnchor`.
@@ -184,16 +185,20 @@ impl<'a> Entry<'a> {
             return Ok(None);
         }
         match self.matched()? {
-            Some(matched) => matched.reach(),
-            None => Ok(None),
+            Selection::Rule(matched) => matched.reach(),
+            _ => Ok(None),
         }
     }
 
     /// `evaluateRepricingListing`.
     pub(crate) fn evaluate(&self, assignment: Option<Assignment>) -> Result<Evaluation> {
         let evaluation = match self.matched()? {
-            Some(matched) => matched.evaluate(assignment)?,
-            None => {
+            Selection::Rule(matched) => matched.evaluate(assignment)?,
+            Selection::NoWrapperRule => {
+                Evaluation::new(self.listing(), 0, Adjustment::Percent { percent: 0.0 })
+                    .stopped(Action::Hold, SkipReason::NoWrapperRule)
+            }
+            Selection::IncompatibleCurrency => {
                 let listing = self.listing();
                 let tolerance = match listing.rules.first() {
                     Some(rule) => rule.directive.tolerance.clone(),
@@ -353,7 +358,7 @@ impl<'a> Matched<'a> {
             Some(evidence) => evidence,
             None => {
                 let evidence = Evidence::new(&directive.guardrails, self.subject, &self.currency)?;
-                self.evidence.get_or_init(|| evidence)
+                self.evidence.get_or_init(|| Box::new(evidence))
             }
         }))
     }

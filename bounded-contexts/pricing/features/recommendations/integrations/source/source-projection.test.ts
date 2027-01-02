@@ -84,7 +84,11 @@ describe("pricing marketplace source projection", () => {
     expect(handlers["catalog.catalog-item.metadata-revised"]).toBeUndefined();
   });
 
-  it("projects listing targets needed for repricing recommendations", async () => {
+  it.each([
+    ["prod_1", "raw"],
+    ["cat_1::dim_seed_form:chc_seed_form_wrapped|dim_seed_condition:-", "sealed-wrapper"],
+    ["cat_1::dim_seed_form:chc_seed_form_wrapped_other", "raw"],
+  ])("projects listing %s as %s for repricing", async (productId, grading) => {
     const calls: Array<{ sql: string; params: readonly unknown[] }> = [];
     const handlers = buildPricingMarketplaceInputProjectionHandlers({
       query: async (sql: string, params?: readonly unknown[]) => {
@@ -102,7 +106,7 @@ describe("pricing marketplace source projection", () => {
         accountId: "acc_1",
         inventoryItemId: "inv_1",
         catalogItemId: "cat_1",
-        productId: "prod_1",
+        productId,
         priceAmount: "20.00",
         priceCurrencyCode: "USD",
         quantityCap: 2,
@@ -121,11 +125,11 @@ describe("pricing marketplace source projection", () => {
       "acc_1",
       "inv_1",
       "cat_1",
-      "prod_1",
+      productId,
       "20.00",
       "USD",
       2,
-      "raw",
+      grading,
       "2026-05-09T00:00:00.000Z",
       1,
     ]);

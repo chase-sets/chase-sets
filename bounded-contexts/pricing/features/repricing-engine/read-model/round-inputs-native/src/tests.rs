@@ -715,8 +715,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
                 "const productKeysCte = `",
                 "export async function listCandidateRepricingProducts(",
             ),
-            23388,
-            0xb904_3573_bdd7_cc4b,
+            23452,
+            0xd59b_caed_8b3a_5451,
         ),
         (
             "candidate",
@@ -757,8 +757,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
         (
             "opening prices",
             include_str!("../../../api/opening-prices.ts"),
-            10677,
-            0xc7b9_0f20_0bf5_3f78,
+            10801,
+            0x59ec_be20_0116_5b9b,
         ),
         (
             "errors",
@@ -800,8 +800,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
         (
             "market names",
             include_str!("../../seller-market-names.ts"),
-            4571,
-            0x691b_e644_ffb8_876c,
+            4713,
+            0xf9b6_3330_fdba_c8e8,
         ),
         (
             "matched names",
@@ -865,6 +865,17 @@ fn the_incumbent_sources_are_the_ones_ported() {
     ] {
         assert_eq!((text.len(), fnv(text)), (length, hash), "{name}");
     }
+}
+
+#[cfg(feature = "native-postgres")]
+#[test]
+fn a_wrapped_product_overrides_a_raw_grading_from_an_older_projector() {
+    let mut listing = json!({
+        "productId": "item::dim_seed_form:chc_seed_form_wrapped",
+        "grading": "raw"
+    });
+    crate::postgres::correct_grading(&mut listing);
+    assert_eq!(listing["grading"], "sealed-wrapper");
 }
 
 #[cfg(feature = "native-postgres")]

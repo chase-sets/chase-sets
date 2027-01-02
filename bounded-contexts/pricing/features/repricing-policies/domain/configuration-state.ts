@@ -1,4 +1,4 @@
-import { decideRepricingPolicy, initialRepricingPolicyState, type RepricingPolicyState } from "./domain";
+import { normalizeCreatedPolicy, type RepricingPolicyState } from "./domain";
 import type { RepricingHaltState } from "./halt";
 
 function timestamp(value: unknown): value is string | null {
@@ -43,15 +43,18 @@ export function parseRepricingPolicyState(value: unknown): RepricingPolicyState 
     state.updatedAt === null
   )
     throw new Error("Invalid installed Repricing Policy.");
-  decideRepricingPolicy(initialRepricingPolicyState, {
-    ...state,
-    type: "CreateRepricingPolicy",
-    policyId: state.policyId,
-    accountId: state.accountId,
-    name: state.name,
-    scope: state.scope,
-    maxChangesPerDay: state.maxChangesPerDay,
-    createdAt: state.createdAt,
-  });
+  normalizeCreatedPolicy(
+    {
+      ...state,
+      type: "CreateRepricingPolicy",
+      policyId: state.policyId,
+      accountId: state.accountId,
+      name: state.name,
+      scope: state.scope,
+      maxChangesPerDay: state.maxChangesPerDay,
+      createdAt: state.createdAt,
+    },
+    "stored",
+  );
   return state;
 }

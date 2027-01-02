@@ -16,8 +16,9 @@ incumbent `buildPricingMarketplaceInputProjectionHandlers`, sent as its
 template text:
 
 - A listing created upserts a draft listing input from the payload's listing,
-  with `data.gradedCard ? "graded" : "raw"` under JavaScript truthiness and
-  the fact's recorded time as its creation and update time.
+  with `sealed-wrapper` for the wrapped Form option in the product id, otherwise
+  `data.gradedCard ? "graded" : "raw"` under JavaScript truthiness. The fact's
+  recorded time is its creation and update time.
 - Price, quantity cap, published, paused, removed after reports, removed by an
   operator and withdrawn update the stream's listing. A pause binds
   `data.reason ?? "seller"`; publishing clears it. A removed listing is paused

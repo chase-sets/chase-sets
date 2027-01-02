@@ -297,6 +297,23 @@ cached. The `pricing.forecast-ledger` platform policy sets the horizons (14, 21 
 grace, and the Adoption Gate's Forecast Kind (`curve`) and horizon (21 days); the gate compares only grades
 taken under the rules in force. Grading never changes a Goal Lifecycle.
 
+### Cards sealed in their original wrapper
+
+Only a matching rule with the explicit `sealed-wrapper` item grading can price one of these
+copies. A raw-card rule, a general rule and the default rule all leave it alone. Activity
+records `no-wrapper-rule` if none matches. Existing graded, raw and unknown rows keep their
+previous meaning. The canonical wrapped Form option overrides an older caller's raw classification.
+
+Apply the grading migration and replace all Pricing readers, projectors and repricing workers
+before accepting the first wrapped rule or moving a card to the new Blueprint. During a rolling
+deploy, do not save a wrapped rule until the old workers have drained. Older native planners
+cannot read that enum value, and an older projector would call the listing raw. Once a wrapped
+listing or rule exists, do not roll back to an image older than this change.
+
+After publishing the wrapped-card Blueprint, set `OFFER_SEALED_WRAPPER_RULES` in the marketplace's
+`repricing_editor.rs` to `true`. Until then, the editor shows the choice only on a condition that
+already uses it. This hides the option in the editor, not in the API.
+
 ## Incoming Dependencies
 
 - Catalog for canonical item identity, product resolution, and selected-option facts

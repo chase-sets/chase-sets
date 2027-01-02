@@ -12,7 +12,7 @@ use crate::{
     input::{Anchor, Directive, Guardrail, Listing, Policy, Round, Rule},
     js,
     market::Market,
-    matching::Subject,
+    matching::{Selection, Subject},
     portfolio::{Assignment, Member, Plan},
 };
 
@@ -176,7 +176,7 @@ pub fn requires_goal_economics(
         curve: None,
     };
     let matched = subject.matched()?;
-    Ok(matched.is_some_and(|matched| needs_economics(matched.directive)))
+    Ok(matches!(matched, Selection::Rule(rule) if needs_economics(rule.directive)))
 }
 
 fn needs_economics(directive: &Directive) -> bool {

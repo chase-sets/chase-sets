@@ -7,6 +7,7 @@ import {
   type MoneyAmount,
 } from "@chase-sets/primitives/money";
 import type { EconomicsForPricingGoal } from "../../economics/domain/resolution";
+import { itemGradings, type ItemGrading } from "../../repricing-policies/domain/item-grading";
 import type { CurvePoint } from "../../market-estimates/domain/demand-curve/curve";
 import {
   resolvePricingGoal,
@@ -91,7 +92,7 @@ export type RepricingListingEvaluationInput = Readonly<{
   currentPriceSourceVersion?: number | null;
   quantityCap: number;
   categoryIds: readonly string[];
-  grading: "graded" | "raw" | null;
+  grading: ItemGrading | null;
   createdAt: string | null;
   costBasisAmount: string | null;
   costBasisCurrencyCode?: string | null;
@@ -154,6 +155,7 @@ export type RepricingListingEvaluation = Readonly<{
     | "within-tolerance"
     | "anchor-chain-exhausted"
     | "terminal-hold"
+    | "no-wrapper-rule"
     | "terminal-pause"
     | "terminal-notify-only"
     | "currency-input-incomplete-or-mismatched"
@@ -194,7 +196,10 @@ function evaluateMatchedListing(
   shadowAnchorIndex: number | undefined,
   portfolio: RepricingPortfolioAssignment | undefined,
 ): RepricingListingEvaluation {
-  const match = matchRepricingRule(listing, snapshot);
+  const match = selectRule(listing, snapshot);
+  if (match === "no-wrapper-rule") {
+    return { ...noReprice(listing, 0, undefined), action: "hold", skipReason: match };
+  }
   if (!match) {
     return noReprice(listing, 0, listing.rules[0]?.directive);
   }
@@ -222,19 +227,27 @@ function evaluateMatchedListing(
 }
 
 /**
- * The listing's first-match rule, or null when the listing's own currency
- * inputs make it a named no-reprice. Pure over the same captured inputs, so
+ * The first rule that can price the listing, or null if it must stay unchanged.
+ * Pure over the same captured inputs, so
  * the page loader reads the matched chain before the evaluation runs.
  */
-export function matchRepricingRule(
+export function matchRepricingRule(listing: RepricingListingEvaluationInput, snapshot: RepricingMarketInputSnapshot) {
+  const match = selectRule(listing, snapshot);
+  return match === "no-wrapper-rule" ? null : match;
+}
+
+function selectRule(
   listing: RepricingListingEvaluationInput,
   snapshot: RepricingMarketInputSnapshot,
-): Readonly<{
-  listing: RepricingListingEvaluationInput & Readonly<{ currentPriceCurrencyCode: string }>;
-  ruleIndex: number;
-  rule: RepricingRule;
-  competingHardAsks: readonly RepricingMarketInputSnapshot["competingAsks"][number][];
-}> | null {
+):
+  | Readonly<{
+      listing: RepricingListingEvaluationInput & Readonly<{ currentPriceCurrencyCode: string }>;
+      ruleIndex: number;
+      rule: RepricingRule;
+      competingHardAsks: readonly RepricingMarketInputSnapshot["competingAsks"][number][];
+    }>
+  | "no-wrapper-rule"
+  | null {
   const listingCurrencyCode = listing.currentPriceCurrencyCode?.trim().toUpperCase() ?? null;
   const costBasisCurrencyCode = listing.costBasisCurrencyCode?.trim().toUpperCase() ?? null;
   const ruleCurrencyCodes = listing.rules.map((rule) => rule.directive.currencyCode?.trim().toUpperCase() ?? null);
@@ -266,11 +279,16 @@ export function matchRepricingRule(
       : null,
     snapshot.hardAskOutlierPriceRatio,
   );
-  const ruleIndex = listing.rules.findIndex((rule) =>
-    rule.conditions.every((condition) =>
-      conditionMatches(condition, compatibleListing, competingHardAsks.length, snapshot),
-    ),
+  // Existing rules, including the required default, never opt a seller into pricing wrapped copies.
+  const wrapped = listing.grading === "sealed-wrapper";
+  const ruleIndex = listing.rules.findIndex(
+    (rule) =>
+      (!wrapped || rule.conditions.some((condition) => condition.type === "item-grading")) &&
+      rule.conditions.every((condition) =>
+        conditionMatches(condition, compatibleListing, competingHardAsks.length, snapshot),
+      ),
   );
+  if (wrapped && ruleIndex < 0) return "no-wrapper-rule";
   const matchedRuleIndex = ruleIndex >= 0 ? ruleIndex : listing.rules.length - 1;
   const rule = listing.rules[matchedRuleIndex];
   if (!rule) {
@@ -400,7 +418,7 @@ function conditionMatches(
     case "category":
       return listing.categoryIds.includes(condition.categoryId);
     case "item-grading":
-      return listing.grading === condition.grading;
+      return itemGradings.includes(condition.grading) && listing.grading === condition.grading;
     case "quantity-at-least":
       return listing.quantityCap >= condition.quantity;
     case "listing-age-at-least":

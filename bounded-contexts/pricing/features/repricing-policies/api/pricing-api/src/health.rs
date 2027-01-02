@@ -162,7 +162,7 @@ async fn run(
     policy: &str,
     body: &Value,
 ) -> Result<Option<Value>, Failed> {
-    let kept = authored::kept(body).map_err(|why| Failed(format!("a policy in force: {why:?}")))?;
+    let kept = authored::stored(body).map_err(|why| Failed(format!("a policy in force: {why:?}")))?;
     Ok(dry_runs::ask(session, maker, &kept, Some(policy)).await?)
 }
 

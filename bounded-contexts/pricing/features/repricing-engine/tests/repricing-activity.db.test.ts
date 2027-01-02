@@ -36,6 +36,7 @@ const skipReasons: RepricingEvaluationSkipReason[] = [
   "within-tolerance",
   "anchor-chain-exhausted",
   "terminal-hold",
+  "no-wrapper-rule",
   "terminal-pause",
   "terminal-notify-only",
   "currency-input-incomplete-or-mismatched",

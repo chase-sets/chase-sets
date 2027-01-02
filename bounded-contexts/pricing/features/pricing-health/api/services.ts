@@ -358,6 +358,7 @@ export function createPricingHealthServices({
       return repricingEngine.enqueueDryRun(
         { sellerAccountId: accountId, replacingPolicyId: target.policyId, body: target },
         context,
+        "stored",
       );
     },
     compare: async (

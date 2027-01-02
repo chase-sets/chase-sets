@@ -1,5 +1,6 @@
 // Issue: https://github.com/chase-sets/chase-sets/issues/13441
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import type { ItemGrading } from "../../repricing-policies/domain/item-grading";
 import type { RepricingProductKey } from "./queries";
 
 /** What TCGplayer calls a product, as its sales and asks name it. */
@@ -14,7 +15,7 @@ type Candidate = Readonly<{
   seller_account_id: string;
   catalog_catalog_item_id: string;
   product_id: string;
-  grading: "graded" | "raw" | null;
+  grading: ItemGrading | null;
 }>;
 
 const productKey = (catalogItemId: string, productId: string) => JSON.stringify([catalogItemId, productId]);
@@ -87,6 +88,7 @@ export async function readSellerMarketNames(
   }
   return (candidate) => {
     const key = productKey(candidate.catalog_catalog_item_id, candidate.product_id);
+    if (candidate.grading === "sealed-wrapper") return undefined;
     return (
       shared.get(key) ??
       (candidate.grading === "raw" ? (own.get(candidate.seller_account_id)?.get(key) ?? undefined) : undefined)

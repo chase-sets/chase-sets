@@ -4,6 +4,9 @@
 //! statement of the incumbent `buildPricingMarketplaceInputProjectionHandlers`,
 //! with the values node-postgres would bind. See the README for what it does
 //! not cover.
+#[path = "../../../../../repricing-engine/read-model/round-inputs-native/src/grading.rs"]
+mod grading;
+
 use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
 use serde_json::{Map, Value};
 use std::num::{NonZeroU32, NonZeroUsize};
@@ -301,9 +304,15 @@ pub fn plan(row: &Fact) -> Result<Option<Statement>, Stop> {
                 bind(data, "priceAmount")?,
                 bind(data, "priceCurrencyCode")?,
                 bind(data, "quantityCap")?,
-                // `data.gradedCard ? "graded" : "raw"`.
+                // Keep the product form even when there is no grading certificate.
                 Some(
-                    if truthy(data.get("gradedCard")) {
+                    if data
+                        .get("productId")
+                        .and_then(Value::as_str)
+                        .is_some_and(grading::wrapped)
+                    {
+                        "sealed-wrapper"
+                    } else if truthy(data.get("gradedCard")) {
                         "graded"
                     } else {
                         "raw"

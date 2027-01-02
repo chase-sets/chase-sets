@@ -13,6 +13,7 @@ import {
   type RepricingPolicyState,
   type RepricingRule,
 } from "./domain";
+import { parseRepricingPolicyState } from "./configuration-state";
 import { REPRICING_POLICY_RULE_CAP } from "./policy-bounds";
 import { hashRepricingDryRunBody, validateRepricingDryRunBody } from "../../repricing-engine/api/dry-run";
 import { dryRunBody } from "../../repricing-engine/tests/dry-run-fixture";
@@ -491,6 +492,25 @@ describe("RepricingPolicy validation matrix", () => {
 
   it("rejects a blank name", () => {
     expect(createWith({ name: "   " })).toThrow("must not be blank");
+  });
+
+  it("reads an unknown stored grading without accepting it on a new or revised policy", () => {
+    const state = fold(initialRepricingPolicyState, decideRepricingPolicy(initialRepricingPolicyState, createCommand));
+    const unknown: RepricingRule = { ...gradedRule, conditions: [{ type: "item-grading", grading: "other" as never }] };
+    const rules = [unknown, defaultRule];
+    expect(parseRepricingPolicyState({ ...state, rules }).rules).toEqual(rules);
+    const dryRun = { ...createCommand, rules };
+    expect(validateRepricingDryRunBody(dryRun, "acc_seller", "stored").rules).toEqual(rules);
+    expect(() => validateRepricingDryRunBody(dryRun, "acc_seller")).toThrow("Choose a valid item form.");
+    expect(createWith({ rules })).toThrow("Choose a valid item form.");
+    expect(() =>
+      decideRepricingPolicy(state, {
+        ...createCommand,
+        type: "ReviseRepricingPolicy",
+        rules,
+        revisedAt: createCommand.createdAt,
+      }),
+    ).toThrow("Choose a valid item form.");
   });
 
   it("rejects an empty rule pipeline", () => {

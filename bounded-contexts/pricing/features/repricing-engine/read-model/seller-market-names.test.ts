@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { readSellerMarketNames, type OwnMarketNamesReader } from "./seller-market-names";
 
 const window = { since: "2026-06-01T00:00:00.000Z", asOf: "2026-12-01T00:00:00.000Z" };
-const listing = (seller: string, productId: string, grading: "graded" | "raw" | null = "raw") => ({
+const listing = (seller: string, productId: string, grading: "graded" | "raw" | "sealed-wrapper" | null = "raw") => ({
   seller_account_id: seller,
   catalog_catalog_item_id: "cat_1",
   product_id: productId,
@@ -74,16 +74,19 @@ describe("seller market names", () => {
     expect(names(listing("acc_a", "prod_own", "graded"))).toBeUndefined();
   });
 
-  it("does not give a wrapped promo the same card's raw TCGplayer evidence", async () => {
-    const { db } = database();
-    const raw = listing("acc_a", "prod_shared");
-    const wrapped = listing("acc_a", "cat_1::dim_seed_form:chc_seed_form_wrapped|dim_seed_condition:-", null);
-    const ownNames = vi.fn(async () => [own(raw.product_id, "Near Mint")]);
-    const names = await readSellerMarketNames(db, [raw, wrapped], { ...window, ownNames });
-    expect(names(raw)?.condition).toBe("Near Mint");
-    expect(names(wrapped)).toBeUndefined();
-    expect(ownNames).not.toHaveBeenCalled();
-  });
+  it.each([null, "sealed-wrapper"] as const)(
+    "does not give a wrapped promo the same card's raw TCGplayer evidence (grading: %s)",
+    async (grading) => {
+      const { db } = database();
+      const raw = listing("acc_a", "prod_shared");
+      const wrapped = listing("acc_a", "cat_1::dim_seed_form:chc_seed_form_wrapped|dim_seed_condition:-", grading);
+      const ownNames = vi.fn(async () => [own(raw.product_id, "Near Mint")]);
+      const names = await readSellerMarketNames(db, [raw, wrapped], { ...window, ownNames });
+      expect(names(raw)?.condition).toBe("Near Mint");
+      expect(names(wrapped)).toBeUndefined();
+      expect(ownNames).not.toHaveBeenCalled();
+    },
+  );
 
   it("names nothing when a seller's SKUs disagree or none is matched, and never hides a failed read", async () => {
     const { db } = database();

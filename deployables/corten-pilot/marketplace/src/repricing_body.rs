@@ -488,8 +488,8 @@ fn condition(current: &mut Value, f: &ConditionFields) {
             }
         }
         "item-grading" => {
-            if let Some(grading) = &f.grading {
-                current["grading"] = json!(if grading == "graded" { "graded" } else { "raw" });
+            if let Some(grading @ ("raw" | "graded" | "sealed-wrapper")) = f.grading.as_deref() {
+                current["grading"] = json!(grading);
             }
         }
         "schedule-window" => {

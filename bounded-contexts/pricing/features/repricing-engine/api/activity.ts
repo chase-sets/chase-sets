@@ -5,6 +5,7 @@ const skipFilterSql = {
   "within-tolerance": "outcome.trace->>'skipReason' = 'within-tolerance'",
   "anchor-chain-exhausted": "outcome.trace->>'skipReason' = 'anchor-chain-exhausted'",
   "terminal-hold": "outcome.trace->>'skipReason' = 'terminal-hold'",
+  "no-wrapper-rule": "outcome.trace->>'skipReason' = 'no-wrapper-rule'",
   "terminal-pause": "outcome.trace->>'skipReason' = 'terminal-pause'",
   "terminal-notify-only": "outcome.trace->>'skipReason' = 'terminal-notify-only'",
   "currency-input-incomplete-or-mismatched": "outcome.trace->>'skipReason' = 'currency-input-incomplete-or-mismatched'",

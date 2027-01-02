@@ -40,6 +40,7 @@ import {
   readCompetitorCapture,
   type EvaluationBinding,
 } from "../domain/evaluation-authority";
+import { productGrading, type ItemGrading } from "../../repricing-policies/domain/item-grading";
 import { planRepricingRound } from "../domain/round";
 import { assertExactEvaluationEvidence } from "../domain/evaluation-evidence";
 import { repricingEnginePolicy } from "../domain/policy";
@@ -74,7 +75,7 @@ export type PricingEvaluationListing = Readonly<{
   basePriceRevision: number;
   quantityCap: number;
   createdAt: string;
-  grading: "graded" | "raw";
+  grading: ItemGrading;
   selectedOptions: readonly Readonly<{ dimensionId: string; optionId: string }>[];
 }>;
 
@@ -304,7 +305,7 @@ export function createPricingEvaluationAuthority(
         listingStatus: "active",
         pauseReason: null,
         categoryIds: category.categoryIds,
-        grading: listing.grading,
+        grading: productGrading(binding.productId, listing.grading),
         createdAt: exactUtc.parse(listing.createdAt),
         costBasisAmount: inventory.costBasisAmount,
         costBasisCurrencyCode: inventory.costBasisCurrencyCode,

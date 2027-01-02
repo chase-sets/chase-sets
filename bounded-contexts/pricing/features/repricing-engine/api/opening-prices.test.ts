@@ -174,6 +174,19 @@ describe("opening prices for unlisted stock", () => {
     expect(statements.find((sql) => sql.includes("FROM pricing_repricing_policies AS policy"))).not.toContain("halt");
   });
 
+  it("does not open a wrapped card at a raw or default price even if stock says raw", async () => {
+    const item = stock("promo", { productId: "promo::dim_seed_form:chc_seed_form_wrapped|dim_seed_condition:-" });
+    const setPrice = rule({ anchorChain: [], terminal: { kind: "fallback-price", amount: "12.00" } });
+    const opening = (grading: "raw" | "sealed-wrapper") =>
+      services({
+        policies: [
+          { id: "rpp_all", rules: [{ ...setPrice, conditions: [{ type: "item-grading", grading }] }, setPrice] },
+        ],
+      }).priceUnlistedStock({ sellerAccountId: "acc_1", items: [item] });
+    expect(await opening("raw")).toMatchObject([{ amount: null, reason: "rules-set-no-price" }]);
+    expect(await opening("sealed-wrapper")).toMatchObject([{ amount: "12.00", basis: "rules" }]);
+  });
+
   it("says why there is no price instead of guessing one", async () => {
     const holding = services({ policies: [{ id: "rpp_all", rules: [rule()] }] });
     expect(await holding.priceUnlistedStock({ sellerAccountId: "acc_1", items: [stock("unknown")] })).toEqual([

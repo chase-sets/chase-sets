@@ -316,6 +316,7 @@ export async function computed(bench: Bench) {
     ["in force", 202, 20],
     ["with every rule", 202, 21],
     ["that was changed since", 202, 27],
+    ["with a stored unknown grading", 202, 28],
     ["that is paused", 404, 22],
     ["that is deleted", 404, 23],
     ["of a stranger", 404, 24],

@@ -13,6 +13,7 @@ const skipReasons = {
   "within-tolerance": true,
   "anchor-chain-exhausted": true,
   "terminal-hold": true,
+  "no-wrapper-rule": true,
   "terminal-pause": true,
   "terminal-notify-only": true,
   "currency-input-incomplete-or-mismatched": true,

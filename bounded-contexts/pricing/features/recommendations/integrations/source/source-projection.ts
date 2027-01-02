@@ -3,6 +3,7 @@ import type { ChaseSetsEventPayloads } from "@chase-sets/event-core/public-event
 import { defineProjectorHandlers, type ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { coerceLocalizedTextMap, resolveLocalizedTextMap, type LocalizedTextMap } from "@chase-sets/localization";
+import { productGrading } from "../../../repricing-policies/domain/item-grading";
 import { createPricingCatalogItemSlug } from "./slugs";
 
 type CatalogItemDisplayIdentityResolvedEventData = Readonly<{
@@ -640,7 +641,7 @@ export function buildPricingMarketplaceInputProjectionHandlers(db: PgQueryable):
           data.priceAmount,
           data.priceCurrencyCode ?? null,
           data.quantityCap,
-          data.gradedCard ? "graded" : "raw",
+          productGrading(data.productId, data.gradedCard ? "graded" : "raw"),
           event.timing.recordedAt,
           event.streamVersion,
         ],

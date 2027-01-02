@@ -89,6 +89,7 @@ pub struct Listing {
 pub enum Grading {
     Graded,
     Raw,
+    SealedWrapper,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -172,6 +173,17 @@ pub struct Policy {
     pub hard_ask_outlier_price_ratio: f64,
 }
 
+/// Old policies did not validate this field. An unknown value matches no listing;
+/// the other rules and the original JSON for the policy hash must stay intact.
+fn rule_grading<'de, D: Deserializer<'de>>(input: D) -> Result<Option<Grading>, D::Error> {
+    let value = Value::deserialize(input)?;
+    if value.is_string() {
+        Ok(Grading::deserialize(&value).ok())
+    } else {
+        Ok(None)
+    }
+}
+
 /// `RepricingRule`. The first rule whose conditions all hold prices a listing.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Rule {
@@ -190,7 +202,8 @@ pub enum Condition {
         category_id: String,
     },
     ItemGrading {
-        grading: Grading,
+        #[serde(default, deserialize_with = "rule_grading")]
+        grading: Option<Grading>,
     },
     QuantityAtLeast {
         quantity: f64,

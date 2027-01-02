@@ -170,6 +170,7 @@ describe("Pricing Health current revision authority", () => {
         body: expect.objectContaining(currentBody),
       }),
       {},
+      "stored",
     );
   });
 
