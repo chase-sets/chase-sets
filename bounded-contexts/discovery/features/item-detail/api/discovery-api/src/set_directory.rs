@@ -132,7 +132,10 @@ struct Set {
 
 impl From<Row> for Set {
     fn from(row: Row) -> Self {
-        let (game, logo) = (row.game_id.zip(row.game_key).zip(row.game_name), row.game_logo);
+        let (game, logo) = (
+            row.game_id.zip(row.game_key).zip(row.game_name),
+            row.game_logo,
+        );
         Self {
             code: set_code(&row.attributes).map(str::to_owned),
             release_date: release_date(&row.attributes).map(str::to_owned),
@@ -140,7 +143,12 @@ impl From<Row> for Set {
             type_key: row.type_key,
             slug: row.slug,
             name: row.name,
-            game: game.map(|((id, key), name)| Game { id, key, name, logo }),
+            game: game.map(|((id, key), name)| Game {
+                id,
+                key,
+                name,
+                logo,
+            }),
             series: row.series,
             item_count: row.items,
             for_sale_count: row.listed,
@@ -154,11 +162,7 @@ impl From<Row> for Set {
 /// Counting reads every item, so everybody shares one count. After a minute the next reader starts a new one and is
 /// still told the old one, which is never more than ten minutes old. It waits its turn with the counts of searches,
 /// which leave a connection to everything else.
-pub async fn sets(
-    db: &Pool,
-    counts: &Counts<Value>,
-    turns: Statements,
-) -> Result<Answer, Failed> {
+pub async fn sets(db: &Pool, counts: &Counts<Value>, turns: Statements) -> Result<Answer, Failed> {
     let db = db.clone();
     let sets = counts.read("sets", || async move { turns.next(counted(&db)).await });
     let mut answer = told(200, sets.await?)?;

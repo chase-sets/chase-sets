@@ -1299,25 +1299,6 @@
     ]
   },
   {
-    "context": "discovery",
-    "name": "platform-policy-document-projection",
-    "kind": "projection",
-    "revision": 1,
-    "isTruncated": false,
-    "isRequired": false,
-    "sources": ["discovery"],
-    "tables": ["platform_policy_documents", "platform_policy_document_history"],
-    "subscriptions": [
-      {
-        "key": "platform-policy-document-projection:discovery:v1",
-        "name": "discovery.platform-policy-document-projection",
-        "kind": "projection",
-        "source": "discovery",
-        "version": 1
-      }
-    ]
-  },
-  {
     "context": "identity",
     "name": "identity-api-key-projection",
     "kind": "projection",
@@ -1508,6 +1489,25 @@
     ]
   },
   {
+    "context": "discovery",
+    "name": "platform-policy-document-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["discovery"],
+    "tables": ["platform_policy_documents", "platform_policy_document_history"],
+    "subscriptions": [
+      {
+        "key": "platform-policy-document-projection:discovery:v1",
+        "name": "discovery.platform-policy-document-projection",
+        "kind": "projection",
+        "source": "discovery",
+        "version": 1
+      }
+    ]
+  },
+  {
     "context": "identity",
     "name": "identity-consent-projection",
     "kind": "projection",
@@ -1691,6 +1691,25 @@
       {
         "key": "catalog-category-projection:catalog:v1",
         "name": "catalog.catalog-category-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "discovery",
+    "name": "discovery-reference-artwork-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": ["discovery_reference_artwork"],
+    "subscriptions": [
+      {
+        "key": "discovery-reference-artwork-projection:catalog:v1",
+        "name": "discovery.catalog-reference-artwork",
         "kind": "projection",
         "source": "catalog",
         "version": 1

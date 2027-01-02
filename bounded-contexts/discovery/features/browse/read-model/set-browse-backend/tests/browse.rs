@@ -1,6 +1,7 @@
 use chase_sets_discovery_set_browse::{
-    GridResult, Picture, PrintingCount, ReferenceBatch, ReferenceRecord, SectionRow, SetBrowseError,
-    SetBrowseReads, SetGrid, SetLookup, SetPrintings, SetRecord, SetSections, browse_set,
+    GridResult, Picture, PrintingCount, ReferenceBatch, ReferenceRecord, SectionRow,
+    SetBrowseError, SetBrowseReads, SetGrid, SetLookup, SetPrintings, SetRecord, SetSections,
+    browse_set,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
