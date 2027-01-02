@@ -294,7 +294,8 @@ What the test has to do for it:
 
 - Give its source store `fixedEventIdentity()`, so that ids and times are the same on every run.
 - Use `recorded.pool` as TypeScript's database, and put each thing TypeScript does there into `recorded.ran(label, ..)`.
-  What that returns is kept, so return what the test looks at and nothing that differs between runs.
+  What that returns is kept, so return what the test looks at and nothing that differs between runs. The same goes for
+  the rows it reads there, for example the lease's owner after two workers ran at once.
 - Skip, when `recorded.alone`, what hands the native side's database to TypeScript, and start that database with a native
   recovery.
 - End with `recorded.finish(eventTypes)`, which refuses a test without an event of each type.

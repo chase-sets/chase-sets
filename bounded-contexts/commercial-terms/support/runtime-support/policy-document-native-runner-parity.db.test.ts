@@ -240,12 +240,16 @@ const checkpoint = async (db: PgQueryable) =>
   (
     await all(
       db,
-      `SELECT c.last_global_position AS pos,r.last_global_position AS marker,c.lease_owner_id AS owner
+      `SELECT c.last_global_position AS pos,r.last_global_position AS marker
         FROM event_subscription_checkpoints c LEFT JOIN event_projection_recovery_markers r ON r.projection_key=c.checkpoint_key AND r.projection_kind='subscription'
         WHERE c.checkpoint_key=$1 AND projection_name=$2 AND source_context_name='commercial-terms' AND subscription_version=1`,
       [key, projectionName],
     )
   )[0]!;
+const owner = async (db: PgQueryable) =>
+  (
+    await all(db, "SELECT lease_owner_id AS owner FROM event_subscription_checkpoints WHERE checkpoint_key=$1", [key])
+  )[0]!.owner;
 // Timestamps as the server renders them and values as stored jsonb text.
 const documents = (db: PgQueryable) =>
   all(
@@ -467,11 +471,7 @@ it.skipIf(!config)(
         expect(await ledger(native)).toEqual(await ledger(inc));
         expect(await quarantine(native)).toEqual(await quarantine(inc));
         expect(await counts(native)).toEqual(await counts(inc));
-        const reached = async (db: PgQueryable) => {
-          const { owner: _, ...row } = await checkpoint(db);
-          return row;
-        };
-        expect(await reached(native)).toEqual(await reached(inc));
+        expect(await checkpoint(native)).toEqual(await checkpoint(inc));
         expect(await generations(native)).toEqual(await generations(inc));
       }
       const receipts: string[] = [];
@@ -613,7 +613,7 @@ it.skipIf(!config)(
         if (recorded.alone) await probe();
         else {
           note("b-incumbent", String(await pass(native, control)));
-          expect(await checkpoint(native)).toMatchObject({ owner: "terms-policy-incumbent" });
+          expect(await owner(native)).toBe("terms-policy-incumbent");
         }
         await ts("b-incumbent");
         expect(await token(control)).toBeGreaterThan(before);
@@ -622,7 +622,7 @@ it.skipIf(!config)(
         const handedBack = await token(control);
         await both("b");
         expect(await token(control)).toBeGreaterThan(handedBack);
-        expect(await checkpoint(native)).toMatchObject({ owner: "terms-policy-native" });
+        expect(await owner(native)).toBe("terms-policy-native");
         console.info("b: handback to the incumbent and back on one fenced target with increasing tokens");
 
         // Another worker's lease keeps a pass away, and of two workers at once one applies.
