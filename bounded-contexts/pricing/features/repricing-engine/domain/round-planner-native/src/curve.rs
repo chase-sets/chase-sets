@@ -26,6 +26,9 @@ pub(crate) struct Point {
     pub buyer_arrival_interval_days: Option<f64>,
     pub store_win_share: Option<f64>,
     pub median_sell_days: Option<f64>,
+    /// The wait if no competing seller is left unread, where some are. The true
+    /// one is no shorter.
+    pub median_sell_days_at_least: Option<f64>,
     pub supply_status: Option<SupplyStatus>,
     pub qualifying_sale_count: Option<f64>,
     pub history_capped: bool,
@@ -109,10 +112,15 @@ impl Views {
             let share = positive(point.store_win_share);
             by_percentile.push(Point {
                 percentile: point.percentile,
-                price,
+                price: point.exact_price.unwrap_or(price),
                 buyer_arrival_interval_days: interval,
                 store_win_share: share,
                 median_sell_days: median_sell_days(interval, share, point.median_sell_days),
+                median_sell_days_at_least: median_sell_days(
+                    interval,
+                    point.store_win_share_at_most,
+                    None,
+                ),
                 supply_status: Some(point.supply_status),
                 qualifying_sale_count: Some(point.qualifying_sale_count),
                 history_capped: point.history_capped,
@@ -181,6 +189,47 @@ impl Views {
         )
     }
 
+    /// Whether a price is at or past the last one with observed supply while the
+    /// curve goes on above it. The best price may then be one whose competitors
+    /// were not read.
+    pub(crate) fn reaches_unread_supply(&self, price: f64) -> bool {
+        let timed = self.by_sell_time.iter().map(|timed| timed.point.price);
+        let last = timed.fold(0.0, number::max);
+        to_cent(price) >= to_cent(last)
+            && self.by_price.iter().any(|point| {
+                point.supply_status == Some(SupplyStatus::Truncated) && point.price > last
+            })
+    }
+
+    /// The parts of the curve by price that touch a price whose competitors were
+    /// not all read, each at the highest win share possible there.
+    pub(crate) fn unread_stretches(&self) -> Vec<Stretch> {
+        let ends: Vec<_> = self
+            .by_price
+            .iter()
+            .filter_map(|point| {
+                let observed = point.supply_status == Some(SupplyStatus::Observed);
+                let unread = point.median_sell_days_at_least;
+                let days = unread.or(point.median_sell_days.filter(|_| observed));
+                let (days, interval) =
+                    positive(days).zip(positive(point.buyer_arrival_interval_days))?;
+                let end = Point {
+                    store_win_share: Some(LN_2 * interval / days),
+                    median_sell_days: Some(days),
+                    ..*point
+                };
+                Some((unread.is_some(), end))
+            })
+            .collect();
+        let stretches = ends.windows(2).filter(|ends| ends[0].0 || ends[1].0);
+        stretches
+            .map(|ends| Stretch {
+                lower: ends[0].1,
+                upper: ends[1].1,
+            })
+            .collect()
+    }
+
     /// The percentile and forecast of a price, read back as a decision reads them.
     pub(crate) fn read_back(&self, price: f64) -> ReadBack {
         let point = self.at_price(price);
@@ -199,6 +248,19 @@ impl Views {
                 },
             },
         }
+    }
+}
+
+/// Two neighbours by price, at least one of them with competitors left unread.
+pub(crate) struct Stretch {
+    lower: Point,
+    upper: Point,
+}
+
+impl Stretch {
+    /// The point at a position, which is 0 at the lower price and 1 at the higher.
+    pub(crate) fn at(&self, position: f64) -> Point {
+        between(&self.lower, &self.upper, position)
     }
 }
 
@@ -300,6 +362,7 @@ fn between(lower: &Point, upper: &Point, ratio: f64) -> Point {
             share,
             mix(lower.median_sell_days, upper.median_sell_days, ratio),
         ),
+        median_sell_days_at_least: None,
         supply_status: lower
             .supply_status
             .filter(|status| upper.supply_status == Some(*status)),

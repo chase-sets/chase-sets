@@ -117,7 +117,7 @@ impl Policy {
     }
 
     /// A condition's place in the order.
-    pub(crate) fn rank(&self, condition: &str) -> Option<usize> {
+    pub fn rank(&self, condition: &str) -> Option<usize> {
         self.conditions.iter().position(|known| known == condition)
     }
 }
@@ -139,7 +139,7 @@ fn whole(value: Option<&Value>, minimum: f64, maximum: f64) -> Option<f64> {
     number(value, minimum, maximum).filter(|number| number.fract() == 0.0)
 }
 
-/// The dials of a pass, from its four policies.
+/// What a curve is built by, from four policies.
 #[derive(Debug, Clone)]
 pub struct Dials {
     pub curve: Policy,
@@ -150,9 +150,37 @@ pub struct Dials {
     pub free_shipping: f64,
 }
 
+impl Dials {
+    /// Of the values of the curve's policy, the estimate's and the provider's
+    /// observations', each the launch value where there is none. The stat
+    /// hygiene is the launch value. None: one of them throws.
+    pub fn decode(
+        curve: Option<&Value>,
+        estimate: Option<&Value>,
+        observation: Option<&Value>,
+    ) -> Option<Self> {
+        Some(Self {
+            curve: curve.map_or_else(|| Some(Policy::launch()), Policy::decode)?,
+            estimate: estimate.map_or(Some(estimate::Policy::LAUNCH), estimate::Policy::decode)?,
+            minimum_sample: 3,
+            trim_percentile: 5.0,
+            free_shipping: observation.map_or(Some(5.0), free_shipping)?,
+        })
+    }
+}
+
+/// The one member the curve takes of `decodeProviderObservationPolicyValue`.
+pub(crate) fn free_shipping(value: &Value) -> Option<f64> {
+    let text = value.get("freeShippingThreshold")?.as_str()?;
+    let (whole, cents) = text.split_once('.')?;
+    let digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
+    (!whole.is_empty() && digits(whole) && cents.len() == 2 && digits(cents))
+        .then(|| text.parse().ok())?
+}
+
 /// `CurveSale`.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Sale {
+pub struct Sale {
     pub price: f64,
     pub currency: String,
     /// As the incumbent's evidence renders it: PostgreSQL's text for a
@@ -166,36 +194,51 @@ pub(crate) struct Sale {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Source {
+pub enum Source {
     Trade { verified: bool, buyer: String },
     External,
 }
 
 /// `CurveSupply`.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Supply {
+pub struct Supply {
     pub status: &'static str,
     pub asks: Vec<Ask>,
     pub own_seller_excluded: Option<bool>,
+    /// Of truncated supply that was read cheapest first, the amount of the last
+    /// ask read: every ask below it was read.
+    pub read_through: Option<f64>,
 }
-pub(crate) const OBSERVED: &str = "observed";
-pub(crate) const TRUNCATED: &str = "truncated";
+pub const OBSERVED: &str = "observed";
+pub const TRUNCATED: &str = "truncated";
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Ask {
+pub struct Ask {
     pub condition: String,
     pub amount: f64,
     pub seller: i32,
 }
 
+/// A span of time in which every sale is known, in milliseconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    pub from: i64,
+    pub to: i64,
+}
+
 /// `CurvePoint`.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Point {
+pub struct Point {
     pub percentile: f64,
     pub price: String,
+    /// The price before it is rounded to the cent.
+    pub exact_price: f64,
+    pub supply: &'static str,
     pub interval_days: Option<f64>,
     pub sellers: Option<usize>,
     pub win_share: Option<f64>,
+    /// Where supply was read only in part: the share if no seller is left unread.
+    pub win_share_at_most: Option<f64>,
     pub sell_days: Option<f64>,
     pub qualifying: usize,
     pub capped: bool,
@@ -203,7 +246,7 @@ pub(crate) struct Point {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Curve {
+pub struct Curve {
     pub points: Vec<Point>,
     pub method: &'static str,
     pub anchor: Option<String>,
@@ -226,10 +269,13 @@ pub(crate) fn known<'a>(sales: &'a [Sale], policy: &Policy, now: i64) -> Vec<&'a
 }
 
 /// The curve in the terms of the condition at `target`, or None below one of
-/// its gates. The caller has checked the target's place in the order.
-pub(crate) fn calculate(
+/// its gates. The caller has checked the target's place in the order. Sales read
+/// in parts come with the windows of those reads: the time between two of them
+/// counts neither for nor against the card. Otherwise they cover the history.
+pub fn calculate(
     dials: &Dials,
     sales: &[Sale],
+    windows: Option<&[Window]>,
     siblings: &HashMap<String, f64>,
     target: usize,
     supply: &Supply,
@@ -260,6 +306,11 @@ pub(crate) fn calculate(
     let start = oldest
         .filter(|_| capped)
         .unwrap_or(now - policy.history_days * DAY_MS);
+    let windows = windows.map(|windows| join(windows, start, now));
+    let partly_read = match &windows {
+        Some(windows) => windows.first()?.from > start,
+        None => false,
+    };
 
     let mut sales: Vec<Scaled> = latest
         .into_iter()
@@ -313,38 +364,73 @@ pub(crate) fn calculate(
     let days = |ms: i64| ms as f64 / DAY_MS as f64;
     let hour: f64 = 1.0 / 24.0;
     let decay = LN_2 / policy.half_life_days;
-    let observed = hour.max(days(now - start));
-    let exposure = hour.max((1.0 - exp(-decay * observed)) / decay);
+    let decayed = |at: i64| exp(-decay * days(now - at)) / decay;
+    let exposure = hour.max(match &windows {
+        None => (1.0 - exp(-decay * hour.max(days(now - start)))) / decay,
+        Some(windows) => windows.iter().fold(0.0, |sum, window| {
+            sum + decayed(window.to) - decayed(window.from)
+        }),
+    });
+    let in_exposure = |at: i64| match &windows {
+        None => at >= start,
+        Some(windows) => {
+            let mut windows = windows.iter();
+            windows.any(|window| (window.from..=window.to).contains(&at))
+        }
+    };
+    // An ask in a worse condition counts at more than it asks, one in a better
+    // condition at less.
+    let read_through = supply
+        .read_through
+        .filter(|_| supply.status == TRUNCATED)
+        .map(|amount| {
+            amount
+                * ladder
+                    .multipliers
+                    .iter()
+                    .copied()
+                    .fold(f64::INFINITY, f64::min)
+        });
     let points = policy.percentiles.iter().map(|&percentile| {
         let price = price_at(&blend, (percentile / 100.0) * total);
         let qualifying: Vec<_> = sales
             .iter()
-            .filter(|scaled| scaled.sale.at >= start && scaled.price >= price)
+            .filter(|scaled| in_exposure(scaled.sale.at) && scaled.price >= price)
             .collect();
         let arrivals = qualifying.iter().fold(0.0, |sum, scaled| {
             sum + exp((-decay * (now - scaled.sale.at) as f64) / DAY_MS as f64)
         });
         let interval_days = (arrivals > 0.0).then(|| exposure / arrivals);
-        let sellers = (supply.status == OBSERVED).then(|| {
+        let status = match read_through {
+            Some(amount) if price < amount => OBSERVED,
+            _ => supply.status,
+        };
+        let sellers_read = || {
             let cheaper = supply.asks.iter().filter(|ask| {
                 let rank = policy.rank(&ask.condition);
                 rank.is_some_and(|rank| ask.amount * ladder.multipliers[rank] <= price)
             });
             cheaper.map(|ask| ask.seller).collect::<HashSet<_>>().len()
-        });
-        let win_share = sellers.map(|sellers| 1.0 / (sellers as f64 + 1.0));
+        };
+        let share = |sellers: usize| 1.0 / (sellers as f64 + 1.0);
+        let sellers = (status == OBSERVED).then(sellers_read);
+        let win_share = sellers.map(share);
         let sell_days = interval_days
             .zip(win_share)
             .map(|(interval, share)| (LN_2 * interval) / share);
         Point {
             percentile,
             price: money(price),
+            exact_price: price,
+            supply: status,
             interval_days,
             sellers,
             win_share,
+            win_share_at_most: (read_through.is_some() && win_share.is_none())
+                .then(|| share(sellers_read())),
             sell_days,
             qualifying: qualifying.len(),
-            capped,
+            capped: capped || partly_read,
             hopeless: sell_days.is_some_and(|days| days > policy.hopeless_days),
         }
     });
@@ -352,13 +438,35 @@ pub(crate) fn calculate(
         points: points.collect(),
         method: ladder.method,
         anchor: ladder.anchor,
-        exposure_start: if capped {
+        exposure_start: if capped || partly_read {
             "sales-cap"
         } else {
             "history-window"
         },
         complete: sales.iter().all(|scaled| scaled.sale.complete),
     })
+}
+
+/// The parts of the windows from `earliest` to `latest`, the earliest first, those
+/// that touch as one.
+fn join(windows: &[Window], earliest: i64, latest: i64) -> Vec<Window> {
+    let mut windows: Vec<_> = windows
+        .iter()
+        .map(|window| Window {
+            from: window.from.max(earliest),
+            to: window.to.min(latest),
+        })
+        .filter(|window| window.from <= window.to)
+        .collect();
+    windows.sort_by_key(|window| window.from);
+    windows.dedup_by(|next, last| {
+        let touches = next.from <= last.to;
+        if touches {
+            last.to = last.to.max(next.to);
+        }
+        touches
+    });
+    windows
 }
 
 /// A known sale, its condition's place and its price in the terms at hand.

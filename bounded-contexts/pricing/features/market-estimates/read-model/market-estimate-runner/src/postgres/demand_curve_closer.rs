@@ -3,7 +3,7 @@
 //! longer supports it.
 use super::curve::{Ask, Curve, Dials, OBSERVED, Policy, Sale, Source, Supply, TRUNCATED};
 use super::curve::{calculate, known};
-use super::estimate::{self, DAY_MS, HOUR_MS};
+use super::estimate::{DAY_MS, HOUR_MS};
 use super::estimates_closer::{execute, get, millis, rows};
 use crate::js::{number_to_string, to_number};
 use chase_sets_projection_runner::{
@@ -370,36 +370,25 @@ impl Documents {
 
     /// Their values, or the launch value of a policy without one.
     fn dials(&self) -> Result<Dials, Error> {
-        let curve = match &self.curve {
-            Some(document) => Policy::decode(&document.value).ok_or(Error::Handler)?,
-            None => Policy::launch(),
-        };
-        let estimate = match &self.estimate {
-            Some(document) => estimate::Policy::decode(&document.value).ok_or(Error::Handler)?,
-            None => estimate::Policy::LAUNCH,
-        };
-        let (minimum_sample, trim_percentile) = match &self.hygiene {
-            Some(document) => hygiene_dials(&document.value).ok_or(Error::Handler)?,
-            None => (3, 5.0),
-        };
-        let free_shipping = match &self.observation {
-            Some(document) => free_shipping(&document.value).ok_or(Error::Handler)?,
-            None => 5.0,
-        };
-        Ok(Dials {
-            curve,
-            estimate,
-            minimum_sample,
-            trim_percentile,
-            free_shipping,
-        })
+        let [curve, estimate, observation] = [&self.curve, &self.estimate, &self.observation]
+            .map(|document| document.as_ref().map(|document| &document.value));
+        let mut dials = Dials::decode(curve, estimate, observation).ok_or(Error::Handler)?;
+        if let Some(document) = &self.hygiene {
+            (dials.minimum_sample, dials.trim_percentile) =
+                hygiene_dials(&document.value).ok_or(Error::Handler)?;
+        }
+        Ok(dials)
     }
 }
 
 /// What the policies in effect at a time say of how a curve is built, for a caller
-/// that builds one itself.
+/// that builds one itself and brings its own stat hygiene, which is not read.
 pub async fn market_dials(handler: &Handler<'_>, at: &str) -> Result<Dials, Error> {
-    Documents::read(handler, at).await?.dials()
+    let value = async |key| handler.active_policy(key, at).await;
+    let curve = value(CURVE_POLICY).await?;
+    let estimate = value(super::estimates_closer::POLICY_KEY).await?;
+    let observation = value(OBSERVATION_POLICY).await?;
+    Dials::decode(curve.as_ref(), estimate.as_ref(), observation.as_ref()).ok_or(Error::Handler)
 }
 
 async fn pass(handler: &Handler<'_>) -> Result<Pass, Error> {
@@ -454,15 +443,6 @@ pub(crate) fn hygiene_dials(value: &Value) -> Option<(usize, f64)> {
     };
     let sample = whole("minimumTradeSample", 1.0, 50.0)?;
     Some((sample as usize, whole("outlierTrimPercentile", 0.0, 25.0)?))
-}
-
-/// The one member the curve takes of `decodeProviderObservationPolicyValue`.
-pub(crate) fn free_shipping(value: &Value) -> Option<f64> {
-    let text = value.get("freeShippingThreshold")?.as_str()?;
-    let (whole, cents) = text.split_once('.')?;
-    let digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
-    (!whole.is_empty() && digits(whole) && cents.len() == 2 && digits(cents))
-        .then(|| text.parse().ok())?
 }
 
 /// Moves the cursor from where the pass read it. A pass from the beginning that
@@ -572,7 +552,16 @@ async fn close(handler: &mut Handler<'_>, item: &Candidate) -> Result<bool, Erro
         }
         _ => return supersede(handler, item).await,
     };
-    let Some(curve) = calculate(&pass.dials, &sales, &siblings, target, &supply, pass.at) else {
+    let curve = calculate(
+        &pass.dials,
+        &sales,
+        None,
+        &siblings,
+        target,
+        &supply,
+        pass.at,
+    );
+    let Some(curve) = curve else {
         return supersede(handler, item).await;
     };
     let fingerprint = sha256(&object(
@@ -738,6 +727,7 @@ async fn supply(
         status: "unavailable",
         asks: Vec::new(),
         own_seller_excluded: None,
+        read_through: None,
     };
     let Some(row) = capture else {
         return Ok(supply);

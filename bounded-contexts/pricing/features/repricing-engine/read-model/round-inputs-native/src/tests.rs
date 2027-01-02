@@ -8,9 +8,11 @@ use crate::{
     Product,
     opening::{Opening, currency, market, ruled, unlimited},
     policy::Policy,
-    private_curve::{Evidence, Name, build},
     shipping::Order,
 };
+
+#[cfg(feature = "native-postgres")]
+mod private_curves;
 
 const QUERIES: &str = include_str!("../../queries.ts");
 
@@ -209,264 +211,8 @@ fn each_package_is_charged_its_own_label_once() {
     assert_eq!(net_cents(order, "seller", "USD"), None);
 }
 
-/// The capture of the private curves below.
+/// The time of the rounds below.
 const AT: &str = "2026-12-18T12:00:00.000Z";
-
-/// A time so many hours before the capture, in milliseconds.
-fn before(hours: i64) -> i64 {
-    1_797_595_200_000 - hours * 3_600_000
-}
-
-/// What a seller's connection read of a card's market two hours before the
-/// capture, and two sales of their own.
-fn evidence() -> Value {
-    let sales = [
-        ("Near Mint", "Foil", 480, 1, 900, 0, 1),
-        ("Near Mint", "Foil", 144, 1, 3000, 0, 1),
-        ("Damaged", "Foil", 120, 1, 400, 131, 1),
-        ("Near Mint", "Foil", 96, 2, 1100, 131, 1),
-        ("Near Mint", "Foil", 72, 1, 1000, 130, 2),
-        ("Near Mint", "Normal", 60, 1, 700, 0, 1),
-        ("Near Mint", "Foil", 48, 1, 499, 500, 1),
-        ("Near Mint", "Foil", 24, 1, 1200, 0, 1),
-        ("Near Mint", "Foil", 6, 0, 1250, 100, 1),
-    ];
-    let sales = sales.map(
-        |(condition, variant, hours, quantity, unit, shipping, occurrences)| {
-            json!({
-                "condition": condition,
-                "variant": variant,
-                "language": "English",
-                "quantity": quantity,
-                "unitCents": unit,
-                "shippingCents": shipping,
-                "soldAt": before(hours),
-                "occurrences": occurrences,
-            })
-        },
-    );
-    let asks = [
-        ("Near Mint", "Foil", 1, 1160),
-        ("Damaged", "Foil", 2, 410),
-        ("Lightly Played", "Foil", 1, 1190),
-        ("Unopened", "Foil", 3, 100),
-        ("Near Mint", "Normal", 4, 100),
-    ];
-    let asks = asks.map(|(condition, variant, seller, cents)| {
-        json!({
-            "condition": condition,
-            "variant": variant,
-            "language": "English",
-            "deliveredCents": cents,
-            "seller": seller,
-        })
-    });
-    json!({
-        "sales": sales,
-        "ownSales": [
-            { "quantity": 1, "unitCents": 1000, "soldAt": before(96) },
-            { "quantity": 1, "unitCents": 1200, "soldAt": before(49) },
-        ],
-        "supply": { "capturedAt": before(2), "complete": true, "asks": asks },
-    })
-}
-
-/// The private curve of the foil in a condition, and what it was built from.
-fn private_curve(evidence: &Value, condition: &str) -> Option<Value> {
-    let evidence: Evidence = serde_json::from_value(evidence.clone()).unwrap();
-    let policies = json!({
-        "demandCurve": {
-            "conditionOrder": ["Near Mint", "Lightly Played", "Damaged"],
-            "decayHalfLifeDays": 7,
-            "historyDays": 90,
-            "salesLimit": 6,
-            "hopelessHorizonDays": 3,
-            "freshForHours": 48,
-            "percentiles": [5, 50, 95],
-            "siblingRatioReachLimit": 25,
-        },
-        "marketEstimate": {
-            "sourceWeights": { "externalComp": 0.4 },
-            "minimumEffectiveSampleSize": 2,
-        },
-        "statHygiene": { "minimumTradeSample": 3, "outlierTrimPercentile": 20 },
-        "providerObservation": { "freeShippingThreshold": "5.00" },
-    });
-    let product = Product {
-        catalog_item_id: "cat_1".to_owned(),
-        product_id: "prd_1".to_owned(),
-    };
-    let name = Name {
-        condition: condition.to_owned(),
-        variant: "Foil".to_owned(),
-        language: "English".to_owned(),
-    };
-    let policies = serde_json::from_value(policies).unwrap();
-    let own = build(&evidence, &product, &name, "USD", AT, &policies)?;
-    Some(json!({ "curve": own.curve, "source": own.source }))
-}
-
-/// Every number is what `buildSellerMarketCurve` makes of the same evidence.
-#[test]
-fn a_private_curve_is_the_one_the_incumbent_builds() {
-    let points = [
-        (5, "11.30", 1.3720165097290318, 0, 0.9510093754003751, 4),
-        (50, "11.74", 2.404670307308615, 1, 3.3335808873743673, 2),
-        (95, "13.25", 4.637226130972813, 2, 9.642840654908127, 1),
-    ];
-    let points = points.map(|(percentile, price, interval, sellers, days, sales)| {
-        json!({
-            "percentile": percentile,
-            "priceAmount": price,
-            "buyerArrivalIntervalDays": interval,
-            "competingSellerCount": sellers,
-            "storeWinShare": 1.0 / (f64::from(sellers) + 1.0),
-            "medianSellDays": days,
-            "qualifyingSaleCount": sales,
-            "historyCapped": true,
-            "hopeless": days > 3.0,
-            "supplyStatus": "observed",
-            "salesCoverage": "complete",
-        })
-    });
-    let mut expected = json!({
-        "curve": {
-            "catalogItemId": "cat_1",
-            "productId": "prd_1",
-            "version": 0,
-            "providerCondition": "Near Mint",
-            "providerVariant": "Foil",
-            "providerLanguage": "English",
-            "fingerprint": "seller-market:2026-12-18T10:00:00.000Z:6",
-            "modelVersion": "seller-market-evidence-v1",
-            "policyRevisionId": "seller-market-evidence-launch-policy",
-            "ladderMethod": "sibling-market-ratio",
-            "anchorCondition": null,
-            "exposureStartReason": "sales-cap",
-            "salesCoverage": "complete",
-            "supplyStatus": "observed",
-            "ownSellerExclusionApplied": true,
-            "builtAt": AT,
-            "currencyCode": "USD",
-            "freshUntil": "2026-12-20T10:00:00.000Z",
-            "points": points,
-        },
-        "source": {
-            "kind": "seller-tcgplayer",
-            "capturedAt": "2026-12-18T10:00:00.000Z",
-            "saleCount": 6,
-            "ownSalesExcluded": 1,
-        },
-    });
-    let mut own = evidence();
-    let built = |own: &Value| js::identity(&private_curve(own, "Near Mint").unwrap());
-    assert_eq!(built(&own), js::identity(&expected));
-
-    // Asks are only counted, so their order changes nothing.
-    own["supply"]["asks"].as_array_mut().unwrap().reverse();
-    assert_eq!(built(&own), js::identity(&expected));
-
-    // A read that did not see every ask cannot say how many sellers compete.
-    own["supply"]["complete"] = false.into();
-    expected["curve"]["supplyStatus"] = "truncated".into();
-    for point in expected["curve"]["points"].as_array_mut().unwrap() {
-        for member in ["competingSellerCount", "storeWinShare", "medianSellDays"] {
-            point[member] = Value::Null;
-        }
-        point["hopeless"] = false.into();
-        point["supplyStatus"] = "truncated".into();
-    }
-    assert_eq!(built(&own), js::identity(&expected));
-}
-
-#[test]
-fn a_condition_that_sold_for_nothing_takes_the_price_of_the_nearest() {
-    let ladder = |own: &Value| {
-        let own = private_curve(own, "Near Mint").unwrap();
-        ["ladderMethod", "anchorCondition"].map(|member| own["curve"][member].clone())
-    };
-    let mut own = evidence();
-    for place in [0, 1, 3, 4] {
-        own["sales"][place]["unitCents"] = 0.into();
-    }
-    let damaged = [json!("sibling-market-ratio"), json!("Damaged")];
-    assert_eq!(ladder(&own), damaged);
-    own["sales"].as_array_mut().unwrap().remove(2);
-    let neutral = [json!("neutral-condition-fallback"), Value::Null];
-    assert_eq!(ladder(&own), neutral);
-}
-
-#[test]
-fn evidence_that_is_old_or_too_little_builds_no_curve() {
-    let own = evidence();
-    let read_at = |ms: i64| {
-        let mut own = own.clone();
-        own["supply"]["capturedAt"] = ms.into();
-        private_curve(&own, "Near Mint")
-    };
-    assert!(read_at(before(48)).is_some());
-    assert_eq!(read_at(before(48) - 1), None);
-    let mut unseen = own.clone();
-    unseen["supply"] = Value::Null;
-    assert_eq!(private_curve(&unseen, "Near Mint"), None);
-
-    let first = |sales: usize| {
-        let mut own = own.clone();
-        own["sales"].as_array_mut().unwrap().truncate(sales);
-        private_curve(&own, "Near Mint")
-    };
-    assert!(first(4).is_some());
-    assert_eq!(first(3), None);
-    assert_eq!(private_curve(&own, "Lightly Played"), None);
-
-    // Nor does a condition that its policy does not order.
-    let unordered = own.to_string().replace("Near Mint", "Unopened");
-    let unordered = serde_json::from_str(&unordered).unwrap();
-    assert_eq!(private_curve(&unordered, "Unopened"), None);
-}
-
-#[test]
-fn as_many_sales_are_taken_for_the_sellers_own_as_can_be() {
-    let excluded = |market: &[(i64, i64, i64)], own: &[(i64, i64, i64)]| {
-        let sold = |&(hours, quantity, cents): &(i64, i64, i64)| {
-            json!({
-                "condition": "Near Mint",
-                "variant": "Normal",
-                "language": "English",
-                "quantity": quantity,
-                "unitCents": cents,
-                "shippingCents": 0,
-                "soldAt": before(-hours),
-                "occurrences": 1,
-            })
-        };
-        let sales: Vec<_> = market.iter().map(sold).collect();
-        let own: Vec<_> = own.iter().map(sold).collect();
-        let rows = json!({ "sales": sales, "ownSales": own, "supply": null });
-        let evidence: Evidence = serde_json::from_value(rows).unwrap();
-        evidence.own_sales_excluded
-    };
-    // The hours of either.
-    let cases: [(&[i64], &[i64], usize); 9] = [
-        // The nearest first would leave the second of their own none within a day.
-        (&[-23, 1], &[0, 23], 2),
-        (&[0], &[0, 1], 1),
-        (&[0, 0], &[0], 1),
-        (&[-24, 24], &[0], 1),
-        (&[-25, 25], &[0], 0),
-        (&[-30, -20, -10, 0, 10, 20, 30], &[-5, 5, 15, 25, 35, 45], 6),
-        (&[-23, 1, 30], &[0, 23, 50], 3),
-        (&[-40, -10, 5, 47], &[-20, 0, 24, 30], 4),
-        (&[0, 1, 2], &[-24, 26], 2),
-    ];
-    for (market, own, expected) in cases {
-        let alike = |hours: &[i64]| -> Vec<_> { hours.iter().map(|own| (*own, 1, 425)).collect() };
-        assert_eq!(excluded(&alike(market), &alike(own)), expected, "{own:?}");
-    }
-    let market = [(0, 1, 425), (0, 2, 425), (0, 1, 426)];
-    assert_eq!(excluded(&market, &[(1, 2, 425)]), 1);
-    assert_eq!(excluded(&market, &[(1, 3, 425), (1, 1, 427)]), 0);
-}
 
 #[test]
 fn the_policy_is_read_within_its_bounds() {
@@ -794,8 +540,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
         (
             "private curve",
             include_str!("../../seller-market-curve.ts"),
-            7176,
-            0x291a_d517_4591_120a,
+            7746,
+            0x221f_ec68_5630_df87,
         ),
         (
             "market names",
@@ -818,8 +564,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
         (
             "market evidence",
             include_str!("../../../../price-signals/read-model/seller-market-evidence-queries.ts"),
-            9838,
-            0x469b_c207_8bf6_d699,
+            11890,
+            0x68bf_9a38_e259_f581,
         ),
         (
             "answer coverage",
@@ -840,8 +586,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
         (
             "demand curve",
             include_str!("../../../../market-estimates/domain/demand-curve/curve.ts"),
-            8266,
-            0x5835_f2c0_0489_9707,
+            10898,
+            0xc89e_56f3_1770_2d87,
         ),
         (
             "condition ladder",

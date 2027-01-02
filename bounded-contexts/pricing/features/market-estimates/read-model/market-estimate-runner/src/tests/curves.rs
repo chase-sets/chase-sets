@@ -56,7 +56,7 @@ fn the_pass_and_the_arithmetic_are_the_ones_ported() {
             (4905, 0x3f58_8b80_5151_bc26),
             (11347, 0x18e3_d1ac_c8b2_f639),
             (4560, 0x78dd_f92d_0c09_e030),
-            (8266, 0x5835_f2c0_0489_9707),
+            (10898, 0xc89e_56f3_1770_2d87),
             (1986, 0xf6ea_1c94_5c7c_b23c),
             (7863, 0xa36a_1f44_8cd3_91c1),
             (1755, 0x190a_b304_86e9_4d71),
@@ -298,8 +298,10 @@ impl Case {
             status: self.status,
             asks: asks.collect(),
             own_seller_excluded: Some(false),
+            read_through: None,
         };
-        let Some(curve) = calculate(&self.dials, sales, &siblings, target, &supply, NOW) else {
+        let curve = calculate(&self.dials, sales, None, &siblings, target, &supply, NOW);
+        let Some(curve) = curve else {
             return "-".into();
         };
         let double = |value: Option<f64>| value.map_or("-".into(), digits);
@@ -462,6 +464,116 @@ fn the_curve_is_the_incumbents() {
     }
 }
 
+/// What only a caller with evidence of its own gives. The numbers are
+/// `calculateDemandCurve`'s own.
+#[test]
+fn sales_and_asks_that_were_read_in_part_are_the_incumbents() {
+    let sales: Vec<_> = [(10.0, 24), (12.0, 48), (15.0, 72), (11.0, 100)]
+        .map(|(price, hours)| sale(('x', price, hours, 0, "")))
+        .to_vec();
+    let siblings = [(0, 20.0), (1, 16.0), (4, 10.0)].map(|(rank, price)| (condition(rank), price));
+    let siblings = HashMap::from(siblings);
+    let asks = [
+        (0, 11.0, 1),
+        (0, 11.5, 1),
+        (0, 12.0, 2),
+        (1, 9.0, 3),
+        (9, 1.0, 4),
+    ];
+    let asks = asks.map(|(rank, amount, seller)| Ask {
+        condition: condition(rank),
+        amount,
+        seller,
+    });
+    let case = Case::default();
+    let built = |windows: Option<&[Window]>, status, read_through| {
+        let supply = Supply {
+            status,
+            asks: asks.to_vec(),
+            own_seller_excluded: Some(true),
+            read_through,
+        };
+        calculate(&case.dials, &sales, windows, &siblings, 0, &supply, NOW)
+    };
+    let window = |(from, to): (i64, i64)| Window {
+        from: NOW - from * HOUR_MS,
+        to: NOW - to * HOUR_MS,
+    };
+    let point = |(percentile, price, exact_price, interval, sell_days, qualifying)| Point {
+        percentile,
+        price: String::from(price),
+        exact_price,
+        supply: OBSERVED,
+        interval_days: Some(interval),
+        sellers: Some(0),
+        win_share: Some(1.0),
+        win_share_at_most: None,
+        sell_days: Some(sell_days),
+        qualifying,
+        capped: false,
+        hopeless: false,
+    };
+    let (middle, dear) = (
+        (50.0, "11.00", 10.996732031064566),
+        (75.0, "11.95", 11.951543356908955),
+    );
+
+    // Out of order, over each other, before the history and after the present.
+    let windows = [(3000, 90), (80, 30), (95, 70), (20, -5), (10, 12)].map(window);
+    let curve = built(Some(&windows), OBSERVED, None).unwrap();
+    assert_eq!(curve.exposure_start, "history-window");
+    let (interval, sell_days) = (4.368753698739878, 3.028189308842379);
+    assert_eq!(
+        curve.points,
+        [
+            point((25.0, "10.00", 10.0, interval, sell_days, 3)),
+            point((middle.0, middle.1, middle.2, interval, sell_days, 3)),
+            Point {
+                sellers: Some(2),
+                win_share: Some(1.0 / 3.0),
+                ..point((
+                    dear.0,
+                    dear.1,
+                    dear.2,
+                    6.21854052804756,
+                    12.93109150264176,
+                    2
+                ))
+            },
+        ]
+    );
+    // None of them is in the history.
+    assert_eq!(built(Some(&windows[..0]), OBSERVED, None), None);
+    assert_eq!(built(Some(&[window((3000, 2999))]), OBSERVED, None), None);
+
+    let curve = built(None, TRUNCATED, Some(11.2)).unwrap();
+    assert_eq!(
+        curve.points,
+        [
+            point((25.0, "10.00", 10.0, 3.225018215479846, 2.235412283314321, 4)),
+            point((
+                middle.0,
+                middle.1,
+                middle.2,
+                4.5376581777900675,
+                3.145264972279964,
+                3
+            )),
+            Point {
+                supply: TRUNCATED,
+                sellers: None,
+                win_share: None,
+                win_share_at_most: Some(1.0 / 3.0),
+                sell_days: None,
+                ..point((dear.0, dear.1, dear.2, 6.458961348439729, 0.0, 2))
+            },
+        ]
+    );
+    // How far asks were read says nothing of supply that was seen whole.
+    let whole = built(None, OBSERVED, None);
+    assert_eq!(built(None, OBSERVED, Some(11.2)), whole);
+}
+
 /// 600 generated curves, 487 of them above the gates and of every ladder,
 /// against the hash of the incumbent's answers to the same ones, each number to
 /// its last bit.
@@ -547,6 +659,7 @@ fn the_evidence_is_the_incumbents_text() {
             seller: 2,
         }],
         own_seller_excluded,
+        read_through: None,
     };
     let asks = r#"[{"condition":"Near Mint","deliveredAmount":9.5,"sellerOrdinal":2}]"#;
     for (excluded, text) in [(None, "null"), (Some(true), "true")] {

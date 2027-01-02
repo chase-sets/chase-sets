@@ -16,7 +16,7 @@ pub(crate) struct Range {
     pub maximum_days: f64,
 }
 
-/// A horizon and its value, in cents.
+/// A horizon and its value.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Candidate {
     pub horizon_days: f64,
@@ -45,7 +45,7 @@ pub(crate) fn log_spaced(range: Range, count: usize) -> Vec<f64> {
 pub(crate) fn maximize(
     candidates: &[f64],
     score: impl Fn(f64) -> Result<f64>,
-) -> Result<Option<f64>> {
+) -> Result<Option<Candidate>> {
     let scores = candidates
         .iter()
         .map(|candidate| score(*candidate))
@@ -54,7 +54,10 @@ pub(crate) fn maximize(
     let Some(index) = scores.iter().position(|score| *score == highest) else {
         return Ok(None);
     };
-    let best = candidates[index];
+    let best = Candidate {
+        horizon_days: candidates[index],
+        value: highest,
+    };
     let mut low = candidates[index.saturating_sub(1)];
     let mut high = candidates[(index + 1).min(candidates.len() - 1)];
     if low == high {
@@ -80,8 +83,12 @@ pub(crate) fn maximize(
             lower_score = score(lower)?;
         }
     }
-    let refined = (low + high) / 2.0;
-    Ok(Some(if score(refined)? > highest {
+    let horizon_days = (low + high) / 2.0;
+    let refined = Candidate {
+        horizon_days,
+        value: score(horizon_days)?,
+    };
+    Ok(Some(if refined.value > best.value {
         refined
     } else {
         best

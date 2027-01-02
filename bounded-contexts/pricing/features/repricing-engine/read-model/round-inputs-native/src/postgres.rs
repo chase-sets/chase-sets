@@ -29,13 +29,7 @@ use tokio_postgres::{
     types::{FromSql, ToSql},
 };
 
-use crate::{
-    Product, curves, policy,
-    private_curve::{
-        DemandCurvePolicy, MarketEstimatePolicy, Policies, ProviderObservationPolicy,
-        SourceWeights, StatHygienePolicy,
-    },
-};
+use crate::{Product, curves, policy, private_curve::Policies};
 pub use candidate::{Candidate, candidate_products};
 pub use market::INVENTORY;
 pub use opening::opening_prices;
@@ -80,33 +74,7 @@ pub async fn in_force(handler: &Handler<'_>, at: &str) -> Result<InForce, Error>
         Some(value) => policy::Policy::decode(&value).ok_or(Error::Handler)?,
         None => policy::Policy::LAUNCH,
     };
-    let dials = market_dials(handler, at).await?;
-    let curve = dials.curve;
-    let private = Policies {
-        demand_curve: DemandCurvePolicy {
-            condition_order: curve.conditions,
-            decay_half_life_days: curve.half_life_days,
-            history_days: curve.history_days,
-            sales_limit: curve.sales_limit,
-            hopeless_horizon_days: curve.hopeless_days,
-            fresh_for_hours: curve.fresh_for_hours,
-            percentiles: curve.percentiles,
-            sibling_ratio_reach_limit: curve.sibling_reach,
-        },
-        market_estimate: MarketEstimatePolicy {
-            source_weights: SourceWeights {
-                external_comp: dials.estimate.external_weight,
-            },
-            minimum_effective_sample_size: dials.estimate.minimum_effective,
-        },
-        stat_hygiene: StatHygienePolicy {
-            minimum_trade_sample: dials.minimum_sample,
-            outlier_trim_percentile: dials.trim_percentile,
-        },
-        provider_observation: ProviderObservationPolicy {
-            free_shipping_threshold: dials.free_shipping,
-        },
-    };
+    let private = market_dials(handler, at).await?.into();
     Ok(InForce { engine, private })
 }
 
