@@ -1,5 +1,6 @@
 import type { ScheduledJobDeclaration } from "@chase-sets/bounded-context-module";
 import {
+  ebayCardOriginsWaitingSql,
   ebayListingChecksWaitingSql,
   ebayListingLabelsWaitingSql,
   ebayListingPhotosWaitingSql,
@@ -701,6 +702,17 @@ export const NATIVE_JOBS = Object.freeze({
   "channels.ebay-listing-comparison": Object.freeze({
     targetContextName: "channels",
     intervalMs: 60_000,
+    asksOutside: true,
+    usesEbay: true,
+  }),
+  // Channels: takes a card off sale here whose eBay listing sold or ended, and puts it back once the seller says it is
+  // still there. Once a day it reads eBay's search for the sellers whose listings nobody else looks at. It has nothing
+  // to do without an application.
+  "channels.ebay-card-origins": Object.freeze({
+    targetContextName: "channels",
+    furtherContextNames: Object.freeze(["marketplace"] as const),
+    intervalMs: 30_000,
+    pendingSql: ebayCardOriginsWaitingSql,
     asksOutside: true,
     usesEbay: true,
   }),
