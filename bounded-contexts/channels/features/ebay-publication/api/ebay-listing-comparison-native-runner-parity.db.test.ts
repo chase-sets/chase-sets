@@ -886,7 +886,9 @@ it.skipIf(!config)(
         };
         const cutting = async () => {
           await bothAsked();
-          await pools.admin.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename=$1", [roles[0]]);
+          await pools.admin.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename=$1", [
+            roles[0],
+          ]);
         };
         let released: Promise<unknown> = Promise.resolve();
         /** Keeps the looks from everybody for so long. */
