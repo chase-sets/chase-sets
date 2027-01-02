@@ -261,16 +261,47 @@ not clear it.
 The kill switch is the `channels.outbound-kill-switch` platform policy
 (`bounded-contexts/channels/features/reconciliation/domain/policy.ts`), a
 closed record of `heldProviderKeys` and `heldConnectionIds` (unique,
-ascending-sorted strings). Set it through the platform policy mechanism
-(`definePolicy`/policy store), not through a dedicated admin UI — none exists
-for this policy. To hold all TCGplayer outbound work, add the TCGplayer
-provider key to `heldProviderKeys`; to hold one connection, add its
-connection id to `heldConnectionIds`.
+ascending-sorted strings). Change it in the admin app under Policy Console,
+with `platform-policy.manage`. To hold all TCGplayer outbound work, add the
+TCGplayer provider key, `tcgplayer`, to `heldProviderKeys`; to hold one
+connection, add its connection id to `heldConnectionIds`. Keep the entries
+that already hold something else. To let go, save the lists without the entry.
+Use status Active and a start that is not in the future: a future start only
+schedules the change. Work the extension has already begun is not called back.
 
 `readChannelOutboundHold` fails closed: if the policy value cannot be
 decoded (`killSwitch === null`), outbound work for every connection is held,
 not released. A malformed policy write is safe; a missing or corrupt policy
 read is not silently permissive.
+
+### The Pace Of Automatic TCGplayer Uploads
+
+`channels.tcgplayer-staged-import-dispatch` is the least time between the
+starts of two requests of an automatic upload. The compiled default is never
+used for it: until a document is in force, the server answers
+`staged-import-policy-unavailable` and nothing is uploaded.
+
+Change it while no upload is running: a run stops when the pace changes under it.
+A change counts once the `policy-channels` projection group has applied it, so
+check first that this group is running and has nothing blocked.
+
+1. To allow uploads, open the policy in the admin app under Policy Console and
+   save `{ "minimumRequestStartIntervalSeconds": 60 }`, status Active, starting
+   now, with no end. 60 seconds is the product's own floor, not a limit
+   TCGplayer states, and a lower one needs a new decision. Values from 60 to
+   600 are accepted.
+2. To check it, open the policy again. Under Effective now it must show the
+   value with status Active.
+3. To stop every automatic upload, save it again with status Inactive, starting
+   now. The extension then starts no further request. One it has already sent is
+   not called back, so look at Staged on TCGplayer before you start again.
+
+This is for every seller at once. To stop one connection, use the kill switch.
+
+The Policy Console lists Channels' other policies too, and jobs already run by
+them. Drift reconciliation reads `channels.reconciliation` and the kill switch,
+and reading Live exports follows `channels.connector-transport`. Saving one of
+them changes running work, so open the right policy and check its key first.
 
 ### Changes That Wait For A Read Of TCGplayer Live
 

@@ -16,6 +16,7 @@ import type { EbayAccountDeletionServices } from "../../features/ebay-account-de
 import type { createEbayReceiptExpiryStore } from "../../features/ebay-account-deletion/read-model/expiry";
 import type { EbayAccountDeletionConsumer } from "../../features/ebay-account-deletion/api/consumer";
 import type { ProjectionHandlerSet } from "@chase-sets/event-core/projector";
+import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import type {
   ChannelConnectionServices,
   ChannelStorageLocationAuthorityResolver,
@@ -82,6 +83,8 @@ export type ChannelsServices = Readonly<{
     ConnectorTransportServices &
     ConnectorLivenessServices &
     Readonly<{ readStagedImportDispatchPolicy: ReturnType<typeof createStagedImportDispatchPolicyReader> }>;
+  /** The runtime the Policy Console writes Channels' policies through. */
+  policies: PolicyRuntime;
   projectors: readonly ProjectionHandlerSet[];
   db: PgTransactionalPool;
 }>;
@@ -135,6 +138,7 @@ export const channelsServicesMembers = defineChannelsServicesMembers([
   "fulfillmentObservations",
   "manualSync",
   "connectorFeed",
+  "policies",
   "projectors",
   "db",
 ] as const);
