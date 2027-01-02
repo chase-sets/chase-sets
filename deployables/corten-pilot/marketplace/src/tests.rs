@@ -1136,6 +1136,10 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if let Some(answer) = sku_review_api(session, &method, &uri, &body) {
         return answer;
     }
+    // Counting a whole game takes `count_slow` far too long; what is for sale of it does not.
+    if session == "count_slow" && uri.path() == "/api/marketplace/items" && uri.query().is_some_and(|q| q.contains("limit=1&")) {
+        tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+    }
     if session == "unlisted_slow" && uri.path() == UNLISTED_API {
         tokio::time::sleep(std::time::Duration::from_secs(8)).await;
     }
@@ -11979,6 +11983,20 @@ async fn a_game_opens_on_its_sets_and_what_is_for_sale() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(html.matches(r#"href="/sets/phantom""#).count(), 1, "{html}");
     assert!(!html.contains("game-for-sale") && !html.contains("Find a set") && !html.contains("Other sets"), "{html}");
+}
+
+#[tokio::test]
+async fn a_games_page_does_not_wait_for_a_slow_count() {
+    let (stand, config) = Pilot::fixture(Stand { illustrated_catalog: true, ..Stand::default() }).await;
+    let pilot = Pilot { router: app(config).router(), stand };
+    let begun = std::time::Instant::now();
+    let (status, _, html) = pilot.send(get("/games/pokemon", Some("count_slow"))).await;
+    assert!(begun.elapsed() < std::time::Duration::from_secs(5), "{:?}", begun.elapsed());
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let kinds = &html[html.find(r#"aria-label="Kinds of products""#).unwrap()..];
+    let kinds = &kinds[..kinds.find("</nav>").unwrap()];
+    assert!(text(kinds).contains("Everything") && !kinds.contains('('), "{kinds}");
+    assert!(html.contains("game-newest") && html.contains("game-for-sale"), "{html}");
 }
 
 #[tokio::test]

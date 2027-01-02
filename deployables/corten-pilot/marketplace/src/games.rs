@@ -2,7 +2,7 @@
 //! the ways into all of it. The sets come from Discovery's list of every set, which names each
 //! set's game; a game with no set there is a 404, and a failed read a 502. What is for sale and the
 //! kinds of products are left out when their reads fail.
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use corten::{
     http::{HeaderMap, StatusCode},
@@ -24,6 +24,9 @@ pub const SHELF: usize = 12;
 pub const WORTH_A_SHELF: usize = 3;
 /// The newest sets a page leads with.
 pub const NEWEST_SETS: usize = 6;
+/// How long a page waits for its game's count. Discovery counts on without it, for the next visit: after a quiet
+/// time a large game's takes it several seconds.
+const COUNT_WAIT: Duration = Duration::from_millis(750);
 /// Kinds of products a game's page names.
 const KINDS: usize = 4;
 /// Sets a list has before it offers to narrow them, or parts them by year.
@@ -189,9 +192,15 @@ pub(crate) async fn page(
     let filter = Filter { kind: Kind::Reference, id: GAME_FILTER.to_owned(), value: game.id.clone() };
     let whole = Terms { filters: vec![filter.clone()], ..Terms::default() }.api_query("", 1);
     let offered = for_sale(vec![filter.clone()]).api_query("", SHELF);
-    let (whole, offered, categories) =
-        tokio::join!(reads.search(&whole), reads.search(&offered), search::category_names(&config));
-    let whole = whole.inspect_err(|error| tracing::warn!("the game's count failed: {error}")).ok();
+    let (whole, offered, categories) = tokio::join!(
+        tokio::time::timeout(COUNT_WAIT, reads.search(&whole)),
+        reads.search(&offered),
+        search::category_names(&config)
+    );
+    let whole = match whole {
+        Ok(whole) => whole.inspect_err(|error| tracing::warn!("the game's count failed: {error}")).ok(),
+        Err(_) => None,
+    };
     let offered = offered.inspect_err(|error| tracing::warn!("the game's listings failed: {error}")).unwrap_or_default();
     let mut kinds: Vec<ProductKind> = whole
         .iter()
