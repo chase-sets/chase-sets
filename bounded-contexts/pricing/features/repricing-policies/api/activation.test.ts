@@ -85,7 +85,7 @@ async function exercise(options: { failure?: Failure; existing?: boolean; premat
     configuration: createRepricingConfigurationWriter({ pool: fixture.pool, eventStore, epochs: fixture.epochs }),
   });
   const app = new Hono();
-  attachWriteConsistencyMiddleware(app, [{ mountPath: "/activation" }], [], { enabled: false });
+  attachWriteConsistencyMiddleware(app, [{ mountPath: "/activation" }]);
   let baseline = getEventCommitMetadata();
   let metadata = baseline;
   let error: unknown;

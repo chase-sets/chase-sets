@@ -190,7 +190,7 @@ describe("Inventory receipt idle-tail timeout", () => {
       c.set("context", context);
       await next();
     });
-    attachWriteConsistencyMiddleware(app, mounts, projectionGroups, { enabled: false });
+    attachWriteConsistencyMiddleware(app, mounts);
     attachReadConsistencyMiddleware(app, mounts, projectionGroups, {
       recordReadConsistencyAudit: (audit) => audits.push(audit),
     });
@@ -295,7 +295,7 @@ describe("Inventory receipt idle-tail timeout", () => {
           proof: "inventory-receipt-repro",
           head,
           checkoutHead,
-          config: { timeoutMs: 2_500, pollIntervalMs: 75, exactDependencyMode: "enabled", inlineApplyEnabled: false },
+          config: { timeoutMs: 2_500, pollIntervalMs: 75, exactDependencyMode: "enabled" },
           scheduling:
             "set-up drained with idle tails unsaved; the write and the reads meet only the worker loop, polling every second; no sleeps or read retries",
           commitReceipt,

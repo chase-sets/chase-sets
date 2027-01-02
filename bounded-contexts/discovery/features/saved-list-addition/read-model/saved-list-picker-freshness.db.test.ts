@@ -146,7 +146,7 @@ function compose(
     c.set("context", requestContext?.context ?? null);
     await next();
   });
-  attachWriteConsistencyMiddleware(app, collectionsMounts, runtime.projectionGroups, { enabled: false });
+  attachWriteConsistencyMiddleware(app, collectionsMounts);
   attachReadConsistencyMiddleware(app, discoveryMounts, runtime.projectionGroups, {
     timeoutMs: 0,
     exactDependencyMode: "enabled",

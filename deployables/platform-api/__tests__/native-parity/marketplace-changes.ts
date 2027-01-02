@@ -404,9 +404,7 @@ export async function readAfterWrite(bench: Bench) {
 export async function relayed(bench: Bench) {
   const { compare, at } = bench;
   const relay = { relayed: true };
-  const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["what photos show", 401, at(`${single(listings.full)}/photos/views`, "nobody", post)],
     ["what waits at the desk", 401, at("/account/seller-attention-queue", "nobody")],
     ["a path with a slash at its end", 404, at(`${all}/`, "owner")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.
