@@ -120,6 +120,16 @@ const displayTemplateSeedDefinitions = [
     titleTemplate: "{item.title}",
     subtitleTemplate: "{reference.set.name} {field.sealed-product-form}",
   },
+  {
+    displayTemplateId: catalogSeedIds.displayTemplates.collectibleCardDefault,
+    key: "collectible-card-default",
+    name: "Collectible card",
+    target: { kind: "blueprint" as const, id: catalogSeedIds.blueprints.collectibleCard },
+    priority: 10,
+    titleTemplate: "{field.card-name}[ {field.card-number}]",
+    subtitleTemplate:
+      "[{field.release-year} ][{field.publisher} ]{field.set-name}[ {field.card-variant}], {field.product-kind}",
+  },
 ] as const;
 
 export async function seedDisplayTemplates(services: CatalogServices): Promise<void> {

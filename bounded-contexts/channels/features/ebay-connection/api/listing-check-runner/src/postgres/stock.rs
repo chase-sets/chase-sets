@@ -137,7 +137,7 @@ fn copy(row: &Row, connection: &str, buffer: Buffer) -> Result<Stock, Error> {
         unnamed_grader: graded
             .then(|| condition::unnamed_grader(&options))
             .flatten(),
-        condition: target.or_else(own),
+        condition: target.map(condition::mapped_key).or_else(own),
         publish_quantity: match offered.quantity() {
             Quantity::Units(units) => units,
             Quantity::Withheld | Quantity::Unavailable => 0,

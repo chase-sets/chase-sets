@@ -214,6 +214,61 @@ describe("a card eBay does not have yet", () => {
   });
 });
 
+describe("a card or sticker of no game", () => {
+  const sticker = (identity: Partial<Listing["identity"]> = {}, games?: NewListingFacts["ebayGameCategories"]) =>
+    facts(
+      {
+        categoryIds: [categories.collectibleCards],
+        itemTitle: text("Pikachu 25"),
+        itemSubtitle: text("1998 Merlin Pok\u00e9mon Stickers, Sticker"),
+        ...identity,
+      },
+      {},
+      { ebayGameCategories: games },
+    );
+  const slabOf = (company: string) => ({
+    selectedOptions: [slab[0]!, choose(gradingCompany.dimensionId, company), slab[2]!],
+    gradedCard: graded("12345678").listing.identity.gradedCard,
+  });
+
+  it("goes to eBay's category for such cards, and claims no game", () => {
+    expect(ready(sticker(slabOf(gradingCompany.optionIds.psa)))).toMatchObject({
+      title: "PSA 9 Pikachu 25 1998 Merlin Pok\u00e9mon Stickers, Sticker",
+      categoryId: "183050",
+      condition: {
+        condition: "LIKE_NEW",
+        descriptors: [
+          ["27501", "275010"],
+          ["27502", "275022"],
+        ],
+      },
+      certificate: "12345678",
+    });
+    // Its number is optional, so nothing is taken from its name for one.
+    for (const name of ["Apollo 11", "Queen of Hearts Q"])
+      expect(ready(sticker({ itemTitle: text(name) })).aspects).toEqual({ "Card Name": [name] });
+    expect(ready(sticker({}, [{ categoryId: categories.collectibleCards, gameName: null }])).categoryId).toBe("183050");
+  });
+
+  it("states a raw one on the scale that category has", () => {
+    expect(ready(sticker()).condition).toEqual({ condition: "USED_VERY_GOOD", descriptors: [["40001", "400011"]] });
+  });
+
+  it("is not listed when it is filed anywhere else as well, or its grader is not one that category has", () => {
+    for (const input of [
+      sticker({ categoryIds: [categories.collectibleCards, categories.singles] }),
+      // A game's category that does not name its game.
+      sticker({ categoryIds: [categories.collectibleCards, categories.trainerCards] }),
+      sticker({ categoryIds: [categories.trainerCards, categories.collectibleCards] }, [
+        { categoryId: categories.trainerCards, gameName: null },
+      ]),
+      sticker({}, [{ categoryId: categories.collectibleCards, gameName: "Pok\u00e9mon TCG" }]),
+      sticker(slabOf(gradingCompany.optionIds.ace)),
+    ])
+      expect(judgeNewEbayListing(scope, input)).toEqual(problem("game"));
+  });
+});
+
 describe("a card the seller has to look at first", () => {
   it.each<[string, NewListingFacts, Partial<NewListingScope>?]>([
     ["matches", facts(), { scan: { ...scope.scan, heldItems: ["itm_01-A"] } }],

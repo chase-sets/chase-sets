@@ -253,24 +253,83 @@ describe("seeded Pokemon card display identity", () => {
   });
 });
 
-async function seededPokemonSingleCardTemplate(): Promise<SyntheticDisplayTemplate> {
+describe("seeded collectible card display identity", () => {
+  it.each([
+    [
+      "a sticker",
+      {
+        "card-name": "Pikachu",
+        "card-number": "25",
+        publisher: "Merlin",
+        "set-name": "Pokémon Stickers",
+        "release-year": 1998,
+        "product-kind": "Sticker",
+      },
+      "Pikachu 25",
+      "1998 Merlin Pokémon Stickers, Sticker",
+    ],
+    [
+      "a playing card",
+      {
+        "card-name": "Queen of Hearts",
+        "card-variant": "Green back",
+        publisher: "Nintendo",
+        "set-name": "Pokémon Playing Cards",
+        "release-year": 1996,
+        "product-kind": "Playing card",
+      },
+      "Queen of Hearts",
+      "1996 Nintendo Pokémon Playing Cards Green back, Playing card",
+    ],
+    [
+      "an Old Maid card whose maker and year are not known",
+      { "card-name": "Steve Stunt", "set-name": "Old Maid", "product-kind": "Card game card" },
+      "Steve Stunt",
+      "Old Maid, Card game card",
+    ],
+  ])("names %s by what is known of it", async (_what, values, title, subtitle) => {
+    const template = await seededTemplate("collectible-card-default", catalogSeedIds.blueprints.collectibleCard);
+    const fields = Object.entries(values);
+
+    const identity = await resolveCatalogItemDisplayIdentity(
+      createSyntheticDisplayIdentityQueryable({
+        fields: fields.map(([key]) => ({ field_id: `fld_${key}`, key })),
+        templates: [template],
+        referenceRecords: [],
+      }),
+      {
+        catalog_item_id: "cat_collectible",
+        language_code: "en",
+        title: "As the operator typed it",
+        subtitle: null,
+        blueprint_id: catalogSeedIds.blueprints.collectibleCard,
+        category_ids: [catalogSeedIds.categories.collectibleCards],
+        field_values: fields.map(([key, value]) => ({ fieldId: `fld_${key}`, value })),
+      },
+    );
+
+    expect(identity).toMatchObject({ title, subtitle, resolutionStatus: "resolved", missingTokens: [] });
+  });
+});
+
+function seededPokemonSingleCardTemplate() {
+  return seededTemplate("pokemon-single-card-default", catalogSeedIds.blueprints.pokemonCardSingle);
+}
+
+async function seededTemplate(key: string, blueprintId: string): Promise<SyntheticDisplayTemplate> {
   const commandHandler = vi.fn(async (_input: { command: Record<string, unknown> }) => undefined);
-  const db = seedDb(
-    matchingSeedRows().filter(
-      (row) => row.display_template_id !== catalogSeedIds.displayTemplates.pokemonSingleCardDefault,
-    ),
-  );
+  const db = seedDb(matchingSeedRows().filter((row) => row.key !== key));
   await seedDisplayTemplates({ db, displayTemplates: { commandHandler } } as never);
   const created = commandHandler.mock.calls
     .map(([input]) => input.command)
-    .find((command) => command.type === "CreateDisplayTemplate" && command.key === "pokemon-single-card-default");
-  if (!created) throw new Error("The Pokemon single-card display template was not seeded.");
+    .find((command) => command.type === "CreateDisplayTemplate" && command.key === key);
+  if (!created) throw new Error(`The display template ${key} was not seeded.`);
   const titleTemplate = created.titleTemplate as string;
   const subtitleTemplate = created.subtitleTemplate as string;
   return {
-    key: "pokemon-single-card-default",
+    key,
     target_kind: "blueprint",
-    target_id: catalogSeedIds.blueprints.pokemonCardSingle,
+    target_id: blueprintId,
     priority: 10,
     title_template: titleTemplate,
     subtitle_template: subtitleTemplate,
@@ -452,6 +511,18 @@ function matchingSeedRows(overrides: Record<string, Partial<SeedRow>> = {}): See
       title_template: "{item.title}",
       subtitle_template: "{reference.set.name} {field.sealed-product-form}",
       required_field_keys: ["set", "sealed-product-form"],
+      status: "active",
+    },
+    {
+      display_template_id: catalogSeedIds.displayTemplates.collectibleCardDefault,
+      key: "collectible-card-default",
+      target_kind: "blueprint",
+      target_id: catalogSeedIds.blueprints.collectibleCard,
+      priority: 10,
+      title_template: "{field.card-name}[ {field.card-number}]",
+      subtitle_template:
+        "[{field.release-year} ][{field.publisher} ]{field.set-name}[ {field.card-variant}], {field.product-kind}",
+      required_field_keys: ["card-name", "product-kind", "set-name"],
       status: "active",
     },
   ];

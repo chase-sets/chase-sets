@@ -2,6 +2,7 @@ import { catalogSeedIds } from "@chase-sets/catalog-seed/ids";
 import {
   ebayCertificate,
   ebayCondition,
+  ebayOtherCardCondition,
   identifyingCertificate,
   type EbayCondition,
 } from "../../ebay-connection/domain/condition";
@@ -75,8 +76,10 @@ export type NewListingJudgement =
   /** Sold out, not for sale, or already on eBay: nothing to say about it here. */
   | Readonly<{ kind: "unavailable" }>;
 
-/** eBay's category for a single trading card, raw or graded. */
+/** eBay's category for a single card of a trading card game, raw or graded. */
 const singleCards = "183454";
+/** eBay's category for a single collectible card or sticker of no game and no sport, raw or graded. */
+const otherCards = "183050";
 /** eBay refuses a fixed price below this. */
 export const minimumPriceMinor = 99;
 const maximumTitle = 80;
@@ -142,10 +145,16 @@ export function judgeNewEbayListing(scope: NewListingScope, facts: NewListingFac
     return { ...problem("matches"), ...(listed ? { listed } : {}) };
 
   if (!graded && !identity.selectedOptions.length) return problem("sealed");
-  const game = resolveGame(identity.categoryIds, facts.ebayGameCategories);
-  if (!game) return problem("game");
-  const condition = ebayCondition(identity.selectedOptions, graded !== null);
-  if (!condition) return problem("condition");
+  const games = resolveGames(identity.categoryIds, facts.ebayGameCategories);
+  const ofNoGame = identity.categoryIds.includes(categories.collectibleCards);
+  // A card is of one game, or is filed as one of none and nowhere else: another category may be a game's own, as
+  // Trainer Cards is, without naming that game. Anything else has no place on eBay that is known here.
+  const elsewhere = identity.categoryIds.some((id) => id !== categories.collectibleCards);
+  if (ofNoGame ? elsewhere || games.length > 0 : games.length !== 1 || !games[0]) return problem("game");
+  const ofGame = ebayCondition(identity.selectedOptions, graded !== null);
+  if (!ofGame) return problem("condition");
+  const condition = ofNoGame ? ebayOtherCardCondition(ofGame) : ofGame;
+  if (!condition) return problem("game");
   if (price.amountMinor < minimumPriceMinor) return problem("price");
   const location = scope.setup.locationPairs.find((pair) => pair.storageLocationId === facts.storageLocationId);
   if (!location) return problem("location");
@@ -167,14 +176,17 @@ export function judgeNewEbayListing(scope: NewListingScope, facts: NewListingFac
         .filter(Boolean)
         .map((line) => `<p>${escapeHtml(line)}</p>`)
         .join(""),
-      aspects: {
-        Game: [game],
-        "Card Name": [shorten([cardName!], maximumAspect)],
-        ...(cardNumber ? { "Card Number": [shorten([cardNumber], maximumAspect)] } : {}),
-      },
+      // A card of no game may have no number, or a name that ends in one, as "Apollo 11": its title doesn't say which.
+      aspects: ofNoGame
+        ? { "Card Name": [shorten([name], maximumAspect)] }
+        : {
+            Game: games,
+            "Card Name": [shorten([cardName!], maximumAspect)],
+            ...(cardNumber ? { "Card Number": [shorten([cardNumber], maximumAspect)] } : {}),
+          },
       condition,
       certificate: certificate && certificate.length <= maximumCertificate ? certificate : null,
-      categoryId: singleCards,
+      categoryId: ofNoGame ? otherCards : singleCards,
       quantity,
       price,
       merchantLocationKey: location.merchantLocationKey,
@@ -183,10 +195,10 @@ export function judgeNewEbayListing(scope: NewListingScope, facts: NewListingFac
   };
 }
 
-function resolveGame(
+function resolveGames(
   categoryIds: readonly string[],
   categoryFacts: readonly Readonly<{ categoryId: string; gameName: string | null }>[] | undefined,
-): string | null {
+): readonly string[] {
   const names = new Set<string>();
   if (categoryFacts) {
     const byId = new Map(categoryFacts.map((fact) => [fact.categoryId, fact.gameName]));
@@ -202,7 +214,7 @@ function resolveGame(
     for (const [legacyIds, legacyName] of legacyGames)
       if (categoryIds.some((id) => legacyIds.includes(id))) names.add(legacyName);
   }
-  return names.size === 1 ? [...names][0]! : null;
+  return [...names];
 }
 
 /** The parts joined, without cutting a word in half unless one word alone is too long. */

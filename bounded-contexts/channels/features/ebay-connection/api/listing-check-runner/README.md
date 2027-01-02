@@ -62,6 +62,10 @@ as completed.
   here. Then the check stops, as only a whole list says that an offer is gone.
 - An item with a condition descriptor that has no single readable value is shown and never
   linked.
+- eBay names the lower steps of a raw card by other values in its category for cards of no game
+  (`183050`). They compare as the same steps, also where a seller's mapping names one.
+- A card that Catalog files under no game, and nowhere else, is listed in that category, without a
+  game or a number. One with a grader that eBay has for games only is not listed.
 - An offer without a quantity has the item's own. With both, the smaller one counts.
 - When both are left out, the quantity is the one the listing search of the same check shows for
   the same listing and SKU, only when that is exactly 1 and the listing is up. For a card with a

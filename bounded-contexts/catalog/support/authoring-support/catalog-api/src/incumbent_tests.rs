@@ -3462,7 +3462,7 @@ fn the_first_records_are_made_as_the_bootstrap_makes_them() {
             COMPONENT_SEED,
             "export async function seedComponents(",
             "\nexport async function seedMagicComponents(",
-            0x7950_4843_be31_f1e5,
+            0xcdaf_8e51_180e_3704,
         ),
         (
             COMPONENT_SEED,
@@ -3474,7 +3474,7 @@ fn the_first_records_are_made_as_the_bootstrap_makes_them() {
             BLUEPRINT_SEED,
             "export async function seedBlueprints(",
             "\nexport async function seedMagicBlueprints(",
-            0x114a_ac06_c258_7adc,
+            0xc6d2_abfb_aa61_8f25,
         ),
         (
             BLUEPRINT_SEED,

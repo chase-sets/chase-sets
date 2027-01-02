@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { catalogSeedIds } from "@chase-sets/catalog-seed/ids";
-import { ebayCertificate, ebayCondition, ebayConditionKey, identifyingCertificate } from "../domain/condition";
+import {
+  ebayCardConditionKey,
+  ebayCertificate,
+  ebayCondition,
+  ebayConditionKey,
+  ebayMappedConditionKey,
+  ebayOtherCardCondition,
+  identifyingCertificate,
+} from "../domain/condition";
 
 const { form, condition, gradingCompany, grade } = catalogSeedIds.dimensions;
 const raw = (optionId: string) => [
@@ -63,6 +71,46 @@ describe("the eBay condition a product is sold in", () => {
     const own = ebayCondition(slab(gradingCompany.optionIds.bgs, grade.optionIds.mint95), true)!;
     expect(ebayConditionKey({ ...own, descriptors: [...own.descriptors].reverse() })).toBe(ebayConditionKey(own));
     expect(ebayConditionKey({ condition: "NEW", descriptors: [] })).toBe("NEW");
+  });
+  it("states a card of no game on the scale its own eBay category has, and compares it equal", () => {
+    const values = (["nearMint", "excellent", "good", "poor"] as const).map((step) => {
+      const own = ebayCondition(raw(condition.optionIds[step]), false)!;
+      const other = ebayOtherCardCondition(own)!;
+      expect(other.condition).toBe(own.condition);
+      expect(ebayConditionKey(other)).toBe(ebayConditionKey(own));
+      expect(ebayCardConditionKey(other.descriptors)).toBe(ebayConditionKey(own));
+      return other.descriptors;
+    });
+    expect(values).toEqual([
+      [["40001", "400010"]],
+      [["40001", "400011"]],
+      [["40001", "400012"]],
+      [["40001", "400013"]],
+    ]);
+  });
+  it("compares a condition a seller's mapping names like any other, and leaves other text alone", () => {
+    const excellent = ebayConditionKey(ebayCondition(raw(condition.optionIds.excellent), false)!);
+    for (const step of ["400011", "400015"])
+      expect(ebayMappedConditionKey(JSON.stringify(["USED_VERY_GOOD", ["40001", step]]))).toBe(excellent);
+    for (const other of [
+      "NEW_OTHER",
+      "400011",
+      "[",
+      "[]",
+      "[1]",
+      '["NEW"]',
+      '["A",["40001"]]',
+      '["A",["40001",400011]]',
+    ])
+      expect(ebayMappedConditionKey(other)).toBe(other);
+  });
+  it("keeps the grader and grade of a card of no game, but for a grader eBay lists for games only", () => {
+    const { psa, bgs, cgc, sgc, tag, ace } = gradingCompany.optionIds;
+    for (const company of [psa, bgs, cgc, sgc, tag]) {
+      const own = ebayCondition(slab(company, grade.optionIds.mint9), true)!;
+      expect(ebayOtherCardCondition(own)).toEqual(own);
+    }
+    expect(ebayOtherCardCondition(ebayCondition(slab(ace, grade.optionIds.mint9), true)!)).toBeNull();
   });
   it("reads a certificate however it was typed, and never treats a placeholder as one", () => {
     expect(ebayCertificate(" #00 12-ab ")).toBe("0012-AB");

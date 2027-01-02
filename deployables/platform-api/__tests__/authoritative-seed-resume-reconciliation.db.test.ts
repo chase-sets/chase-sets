@@ -71,7 +71,7 @@ describe("authoritative seed resume", () => {
     expect(frozenSeedIdentityCorpus, "the pinned corpus literal must be in canonical sorted order").toEqual(
       [...frozenSeedIdentityCorpus].sort(),
     );
-    expect(frozenSeedIdentityCorpus, "the frozen corpus cardinality must remain exact").toHaveLength(298);
+    expect(frozenSeedIdentityCorpus, "the frozen corpus cardinality must remain exact").toHaveLength(301);
 
     const runtime = createHost();
     await exerciseRetainedBasePayoutFeeCompatibility(runtime);
@@ -344,7 +344,7 @@ describe("authoritative seed resume", () => {
       indeterminateReport.report.eventCount,
     );
     const defaultArmViolations = corpusViolations(defaultArmMutant);
-    expect(defaultArmViolations).toContain("corpus cardinality 299 does not equal the pinned 298");
+    expect(defaultArmViolations).toContain("corpus cardinality 302 does not equal the pinned 301");
     expect(mountBindingViolations(defaultArmMutant), "the default-arm mutant must stay green on mount binding").toEqual(
       [],
     );

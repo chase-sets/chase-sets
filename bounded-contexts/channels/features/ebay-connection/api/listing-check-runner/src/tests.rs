@@ -31,7 +31,7 @@ const RULES: [(&str, &str, &str); 11] = [
     (
         "condition.ts",
         include_str!("../../../domain/condition.ts"),
-        "3609d09f7293eb0af612b162258d440ad33cff716cedcc7488a44c9773a08679",
+        "d9ba7b81d223813dbb49799d1cc4a82235a3fe4c16f3d70f7e6cd54e86a70c4f",
     ),
     (
         "listing-matches.ts",
@@ -71,7 +71,7 @@ const RULES: [(&str, &str, &str); 11] = [
     (
         "new-listing.ts",
         include_str!("../../../../ebay-publication/domain/new-listing.ts"),
-        "b979ff3b63447f5d6e9a26b331f8089836c2b666b27b66cd3b02ad4406d9977d",
+        "ed427d38a851d4cd5b59e82c476c49ef98eda83c52c3fe7573c627915fabb477",
     ),
     (
         "new-listings.ts",

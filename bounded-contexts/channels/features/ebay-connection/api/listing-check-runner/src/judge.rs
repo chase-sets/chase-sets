@@ -10,8 +10,12 @@ use chase_sets_projection_runner::js;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-/// eBay's category for a single trading card, raw or graded.
-pub const SINGLE_CARDS: &str = "183454";
+/// eBay's category for a single card of a trading card game, raw or graded.
+const SINGLE_CARDS: &str = "183454";
+/// eBay's category for a single collectible card or sticker of no game and no sport.
+const OTHER_CARDS: &str = "183050";
+/// Catalog's category for such cards.
+const OF_NO_GAME: &str = "ctg_seed_collectible_cards";
 /// eBay refuses a fixed price below this many cents.
 pub const LEAST: i64 = 99;
 // In UTF-16 units, as eBay's limits are read there.
@@ -154,7 +158,8 @@ pub struct New {
     pub sku: String,
     pub title: String,
     pub description: String,
-    pub game: String,
+    /// None for a card of no game.
+    pub game: Option<String>,
     pub card: String,
     pub number: Option<String>,
     pub condition: condition::Condition,
@@ -165,6 +170,13 @@ pub struct New {
     pub location: String,
     /// The seller's fulfillment, payment and return policies.
     pub policies: [String; 3],
+}
+
+impl New {
+    /// The category it is listed in on eBay.
+    pub(crate) fn category(&self) -> &'static str {
+        self.game.as_ref().map_or(OTHER_CARDS, |_| SINGLE_CARDS)
+    }
 }
 
 /// Why a composed listing may be blocked when only the seller's own rules are in the way, and when
@@ -241,11 +253,26 @@ pub fn judge(scope: &Scope, facts: &Facts) -> Result<New, Stopped> {
     if graded.is_none() && options.is_empty() {
         return stop(Problem::Sealed);
     }
-    let Some(game) = game(&listing.categories, &facts.games) else {
-        return stop(Problem::Game);
+    // A card is of one game, or is filed as one of none and nowhere else: another category may be
+    // a game's own without naming that game.
+    let games = games(&listing.categories, &facts.games);
+    let game = match games.as_slice() {
+        [] if !listing.categories.is_empty()
+            && listing.categories.iter().all(|id| id == OF_NO_GAME) =>
+        {
+            None
+        }
+        [game] if !game.is_empty() && !listing.categories.iter().any(|id| id == OF_NO_GAME) => {
+            Some((*game).to_owned())
+        }
+        _ => return stop(Problem::Game),
     };
     let Some(condition) = condition::of(&options, graded.is_some()) else {
         return stop(Problem::Condition);
+    };
+    let condition = match game {
+        Some(_) => condition,
+        None => condition::of_no_game(&condition).ok_or(Stopped::Problem(Problem::Game))?,
     };
     if price < LEAST {
         return stop(Problem::Price);
@@ -269,7 +296,9 @@ pub fn judge(scope: &Scope, facts: &Facts) -> Result<New, Stopped> {
 
     let slab = said("gradingCompany").zip(said("grade"));
     let slab = slab.map(|(company, grade)| format!("{company} {grade}"));
-    let (card, number) = numbered(name).map_or((name, None), |(card, no)| (card, Some(no)));
+    // A card of no game may have no number, or a name that ends in one, as "Apollo 11".
+    let numbered = game.as_ref().and_then(|_| numbered(name));
+    let (card, number) = numbered.map_or((name, None), |(card, no)| (card, Some(no)));
     let mut lines = vec![name];
     for line in [subtitle, summary] {
         if !lines.contains(&line) {
@@ -285,7 +314,7 @@ pub fn judge(scope: &Scope, facts: &Facts) -> Result<New, Stopped> {
             TITLE,
         ),
         description: lines.collect(),
-        game: game.to_owned(),
+        game,
         card: shorten(&[card], ASPECT),
         number: number.map(|number| shorten(&[number], ASPECT)),
         condition,
@@ -303,9 +332,8 @@ pub fn judge(scope: &Scope, facts: &Facts) -> Result<New, Stopped> {
     })
 }
 
-/// The one game a card's categories name. A card of none or of several is not listed
-/// (`resolveGame`).
-fn game<'a>(categories: &[String], named: &'a [(String, Option<String>)]) -> Option<&'a str> {
+/// Every game a card's categories name (`resolveGames`).
+fn games<'a>(categories: &[String], named: &'a [(String, Option<String>)]) -> Vec<&'a str> {
     let mut games = HashSet::new();
     for id in categories {
         let given = named.iter().rfind(|(category, _)| category == id);
@@ -317,10 +345,7 @@ fn game<'a>(categories: &[String], named: &'a [(String, Option<String>)]) -> Opt
             games.extend(known.map(|(_, name)| *name));
         }
     }
-    let mut games = games.into_iter();
-    games
-        .next()
-        .filter(|name| !name.is_empty() && games.next().is_none())
+    games.into_iter().collect()
 }
 
 /// Catalog names a card by its name and then its number, as in "Dragonite 4/62":

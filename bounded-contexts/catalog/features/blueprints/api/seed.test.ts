@@ -229,6 +229,41 @@ describe("blueprint seed", () => {
     expect(sealed.at(-1)).toEqual({ type: "PublishBlueprint" });
   });
 
+  it("asks for nothing a sticker, playing card or Old Maid card does not have", async () => {
+    const { commands, services, dims, fields } = seedFixture();
+    const components = await seedComponents(services, dims, fields);
+    const blueprints = await seedBlueprints(services, components, dims, fields);
+
+    expect(blueprints["collectible-card"]).toBe(catalogSeedIds.blueprints.collectibleCard);
+    const sent = (stream: string) =>
+      commands.filter(({ streamId }) => streamId === stream).map(({ command }) => command);
+    const own = sent(`catalog.blueprint-${blueprints["collectible-card"]}`);
+    const fieldRules = [
+      { fieldId: "fld_card-name", required: true },
+      { fieldId: "fld_set-name", required: true },
+      { fieldId: "fld_product-kind", required: true },
+      { fieldId: "fld_card-number", required: false },
+      { fieldId: "fld_card-variant", required: false },
+      { fieldId: "fld_publisher", required: false },
+      { fieldId: "fld_release-year", required: false },
+    ];
+    expect(own).toContainEqual({ type: "SetBlueprintFields", fieldRules });
+    expect(
+      sent(`catalog.component-${components["collectible-card-identity"]}`).filter(
+        ({ type }) => type === "AddFieldRuleToComponent",
+      ),
+    ).toEqual(fieldRules.map((rule) => ({ type: "AddFieldRuleToComponent", ...rule })));
+    // Raw and graded copies are told apart as a game's cards are.
+    const resolution = (stream: string) =>
+      sent(stream).filter(
+        ({ type }) => type === "SetBlueprintDimensions" || type === "SetBlueprintProductResolutionRules",
+      );
+    expect(resolution(`catalog.blueprint-${blueprints["collectible-card"]}`)).toEqual(
+      resolution(`catalog.blueprint-${blueprints["pokemon-card-single"]}`),
+    );
+    expect(own.at(-1)).toEqual({ type: "PublishBlueprint" });
+  });
+
   it("only relaxes the pack count on sealed blueprints an environment already published, and only once", async () => {
     const { commands, services, dims, fields } = seedFixture();
     const components = await seedComponents(services, dims, fields);

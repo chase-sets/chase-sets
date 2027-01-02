@@ -423,6 +423,12 @@ function allCategoryDefs(): CategoryDef[] {
       parentKey: "yugioh",
       displayOrder: 2,
     },
+    {
+      key: "collectible-cards",
+      categoryId: catalogSeedIds.categories.collectibleCards as CategoryId,
+      name: "Collectible Cards & Stickers",
+      description: "Collectible cards, stickers and playing cards that are not part of a trading card game",
+    },
   );
 
   return defs;

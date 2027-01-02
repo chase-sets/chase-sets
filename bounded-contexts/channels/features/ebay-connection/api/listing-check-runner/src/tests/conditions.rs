@@ -1,6 +1,7 @@
 use super::IDS_TS;
 use crate::condition::{
-    Condition, certificate, identifying, key, of, title_names_grader, unnamed_grader,
+    Condition, card_key, certificate, identifying, key, mapped_key, of, of_no_game,
+    title_names_grader, unnamed_grader,
 };
 
 /// The options Catalog offers whose ids start with `prefix`.
@@ -173,6 +174,56 @@ fn the_order_of_descriptors_makes_no_difference() {
     descriptors.reverse();
     assert_eq!(key(&condition, &descriptors), own);
     assert_eq!(key("NEW", &[]), "NEW");
+}
+
+#[test]
+fn a_card_of_no_game_is_on_the_scale_of_its_own_category_and_compares_equal() {
+    for (step, other) in [
+        ("near_mint", "400010"),
+        ("excellent", "400011"),
+        ("good", "400012"),
+        ("poor", "400013"),
+    ] {
+        let own = of(&raw(&format!("chc_seed_condition_{step}")), false).unwrap();
+        let stated = of_no_game(&own).unwrap();
+        assert_eq!(stated.condition, own.condition);
+        assert_eq!(stated.descriptors, options(&[("40001", other)]));
+        let own = key(&own.condition, &own.descriptors);
+        assert_eq!(key(&stated.condition, &stated.descriptors), own);
+        assert_eq!(card_key(&stated.descriptors), Some(own));
+    }
+}
+
+#[test]
+fn a_card_of_no_game_keeps_its_grade_but_for_a_grader_of_games_only() {
+    for company in offered("chc_seed_grading_company_") {
+        let own = of(&slab(company, "chc_seed_grade_mint_9"), true).unwrap();
+        let kept = (company != "chc_seed_grading_company_ace").then(|| own.clone());
+        assert_eq!(of_no_game(&own), kept, "{company}");
+    }
+}
+
+#[test]
+fn a_mapping_names_a_condition_like_any_other_or_a_text_of_its_own() {
+    let excellent = of(&raw("chc_seed_condition_excellent"), false).unwrap();
+    let excellent = key(&excellent.condition, &excellent.descriptors);
+    for step in ["400011", "400015"] {
+        let named = format!(r#"[ "USED_VERY_GOOD", ["40001", "{step}"] ]"#);
+        assert_eq!(mapped_key(named), excellent);
+    }
+    for other in [
+        "NEW_OTHER",
+        "400011",
+        "[",
+        "[]",
+        "[1]",
+        r#"["NEW"]"#,
+        r#"["A",["40001"]]"#,
+        r#"["A",["40001",400011]]"#,
+        r#"["A",["40001","400011"],"B"]"#,
+    ] {
+        assert_eq!(mapped_key(other.into()), other);
+    }
 }
 
 #[test]

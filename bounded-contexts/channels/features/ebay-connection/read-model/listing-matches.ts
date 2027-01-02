@@ -12,6 +12,7 @@ import {
   ebayCertificate,
   ebayCondition,
   ebayConditionKey,
+  ebayMappedConditionKey,
   identifyingCertificate,
   unnamedGrader,
 } from "../domain/condition";
@@ -84,7 +85,7 @@ export async function matchingStock(
     return {
       ...row,
       ...(unnamed ? { unnamedGrader: unnamed } : {}),
-      condition: target ?? (standard && ebayConditionKey(standard)),
+      condition: target === null ? standard && ebayConditionKey(standard) : ebayMappedConditionKey(target),
       // What the listing would be published at here, so the review counts a raised price as a change.
       priceUsd:
         row.priceUsd === null || increase === null

@@ -43,7 +43,7 @@ describe("Catalog integration aggregate-state seed", () => {
     };
     await catalogModule.seed(pools.catalog, catalogServices(runtime), options);
     await expectAllRequiredAggregatesActive();
-    expect((await inspectCatalogIntegrationSeedState(pools.catalog)).length).toBe(139);
+    expect((await inspectCatalogIntegrationSeedState(pools.catalog)).length).toBe(142);
     const afterBootOne = await requiredEventCounts();
 
     await catalogModule.seed(pools.catalog, catalogServices(runtime), options);

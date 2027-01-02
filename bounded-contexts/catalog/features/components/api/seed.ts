@@ -33,6 +33,7 @@ const componentSeedIdentities = [
   [catalogSeedIds.components.yugiohCardPrintIdentity, "yugioh-card-print-identity"],
   [catalogSeedIds.components.yugiohCardProductResolution, "yugioh-card-product-resolution"],
   [catalogSeedIds.components.yugiohSealedProductIdentity, "yugioh-sealed-product-identity"],
+  [catalogSeedIds.components.collectibleCardIdentity, "collectible-card-identity"],
 ] as const;
 
 export const componentSeedRequirements = componentSeedIdentities.map(([id, key]) => ({
@@ -41,6 +42,20 @@ export const componentSeedRequirements = componentSeedIdentities.map(([id, key])
   key,
   streamId: `catalog.component-${id}`,
 })) as readonly Readonly<{ aggregateName: "Component"; id: ComponentId; key: string; streamId: string }>[];
+
+/**
+ * What a card or sticker outside a trading card game is known by. Only what every one of them has is required: many
+ * have no number, and the maker or year of an old one is not always known.
+ */
+export const collectibleCardFields = [
+  { fieldKey: "card-name", required: true },
+  { fieldKey: "set-name", required: true },
+  { fieldKey: "product-kind", required: true },
+  { fieldKey: "card-number", required: false },
+  { fieldKey: "card-variant", required: false },
+  { fieldKey: "publisher", required: false },
+  { fieldKey: "release-year", required: false },
+] as const;
 
 type ComponentSeedRuntime = Readonly<{
   services: CatalogServices;
@@ -154,6 +169,35 @@ export async function seedComponents(
   Object.assign(result, await seedOnePieceComponents(services, dimensions, fields, { reconcileExisting: false }));
   Object.assign(result, await seedLorcanaComponents(services, dimensions, fields, { reconcileExisting: false }));
   Object.assign(result, await seedYugiohComponents(services, dimensions, fields, { reconcileExisting: false }));
+
+  {
+    const componentId = catalogSeedIds.components.collectibleCardIdentity as ComponentId;
+    const streamId = `catalog.component-${componentId}`;
+
+    await sendSeedCommand(services.components.commandHandler, streamId, {
+      type: "CreateComponent",
+      componentId,
+      key: "collectible-card-identity",
+      name: localizedTextMapFromEnglish("Collectible Card Identity"),
+      description: localizedTextMapFromEnglish(
+        "Descriptive fields for a card or sticker that is not part of a trading card game",
+      ),
+    });
+
+    for (const { fieldKey, required } of collectibleCardFields) {
+      await sendSeedCommand(services.components.commandHandler, streamId, {
+        type: "AddFieldRuleToComponent",
+        fieldId: fields[fieldKey],
+        required,
+      });
+    }
+
+    await sendSeedCommand(services.components.commandHandler, streamId, {
+      type: "ActivateComponent",
+    });
+
+    result["collectible-card-identity"] = componentId;
+  }
 
   return result;
 }

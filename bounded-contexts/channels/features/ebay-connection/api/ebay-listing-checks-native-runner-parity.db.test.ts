@@ -720,6 +720,7 @@ const nearMint = [
   { dimensionId: form.dimensionId, optionId: form.optionIds.raw },
   { dimensionId: condition.dimensionId, optionId: condition.optionIds.nearMint },
 ];
+const excellent = [nearMint[0]!, { dimensionId: condition.dimensionId, optionId: condition.optionIds.excellent }];
 const gemMint = [
   { dimensionId: form.dimensionId, optionId: form.optionIds.graded },
   { dimensionId: gradingCompany.dimensionId, optionId: gradingCompany.optionIds.psa },
@@ -884,17 +885,19 @@ it.skipIf(!config)(
         /** The certificate of a PSA 10, or of this company's 9. */
         slab?: string;
         grader?: "rcg" | "ags" | "fcg";
+        /** An excellent card instead of a near mint one. */
+        worn?: true;
         /** The categories Catalog files it under. */
         filed?: readonly string[];
       }>;
       /** A card that the seller has for sale here. */
       const stocks = async (seller: string, card: string, given: Stocks = {}) => {
         const { accountId } = targetOf(seller);
-        const { epid, total = 1, price = "15.00", photo, of = card, slab, grader } = given;
+        const { epid, total = 1, price = "15.00", photo, of = card, slab, grader, worn } = given;
         const { filed = [catalogSeedIds.categories.singles] } = given;
         const { channels: db } = inc;
         const catalog = "cat_" + seller + "_" + of;
-        const options = grader ? nineOf(grader) : slab ? gemMint : nearMint;
+        const options = grader ? nineOf(grader) : slab ? gemMint : worn ? excellent : nearMint;
         const key = deriveChannelSelectedOptionKey(options);
         if (of === card) {
           await db.query(
@@ -2632,7 +2635,7 @@ it.skipIf(!config)(
         console.info("n: commit wakes");
 
         // A card goes by the one game its categories name on eBay, and by none when they name two.
-        const { yugioh, lorcana } = catalogSeedIds.categories;
+        const { yugioh, lorcana, collectibleCards } = catalogSeedIds.categories;
         const names = async (category: string, game: string | null) =>
           inc.channels.query(
             `INSERT INTO channels_catalog_category_facts (category_id,ebay_game_name,updated_at,category_stream_version)
@@ -2652,18 +2655,46 @@ it.skipIf(!config)(
           renamed: { filed: [yugioh] },
           two: { filed: ["ctg_blood"] },
           unnamed: { filed: ["ctg_gone"] },
+          // Of no game, and then one that is filed under a game as well.
+          sticker: { filed: [collectibleCards] },
+          worn: { worn: true, filed: [collectibleCards] },
+          mixed: { filed: [collectibleCards] },
         });
         await wants("o-games");
         await inc.channels.query(
           `INSERT INTO channels_catalog_item_category_facts
-            (catalog_item_id,category_id,assigned,updated_at,catalog_item_stream_version) VALUES ('cat_o-games_two','ctg_digimon',true,$1,2)`,
-          [ago(100)],
+            (catalog_item_id,category_id,assigned,updated_at,catalog_item_stream_version)
+            VALUES ('cat_o-games_two','ctg_digimon',true,$1,2),('cat_o-games_mixed',$2,true,$1,2)`,
+          [ago(100), yugioh],
         );
         await names("ctg_gone", null);
         await copy();
-        ebay.says(publishing("o-games", ["blood", "both", "known", "renamed"]));
+        ebay.says(publishing("o-games", ["blood", "both", "known", "renamed", "sticker", "worn"]));
         await pass("o-games", "o-games");
         ebay.says({});
+        // eBay names the lower steps of a raw card by other values in its category for cards of no game.
+        await connected("o-scale");
+        const step = (value: string) => ({ item: { conditionDescriptors: [{ name: "40001", values: [value] }] } });
+        await stocks("o-scale", "worn", { worn: true });
+        lists("o-scale", "worn", step("400011"));
+        // The seller calls a near mint card good, as that category has it.
+        await stocks("o-scale", "mapped");
+        lists("o-scale", "mapped", step("400016"));
+        await stocks("o-scale", "unmapped");
+        lists("o-scale", "unmapped", step("400010"));
+        await inc.channels.query(
+          `INSERT INTO channels_channel_mappings
+            (connection_id,dimension,source_key,target_key,confidence_tier,review_status,provenance,evidence,updated_at,last_stream_version)
+            SELECT current_connection_id,'condition',$2,$3,'manual','accepted','operator','{}',$4,1
+            FROM channels_ebay_seller_bindings WHERE account_id=$1`,
+          [
+            "acc_o-scale",
+            "selected-option:" + nearMint[1]!.dimensionId + ":" + nearMint[1]!.optionId,
+            JSON.stringify(["USED_VERY_GOOD", ["40001", "400012"]]),
+            ago(200),
+          ],
+        );
+        await scans("o-scale", "o-scale");
         console.info("o: the game of a card's categories");
 
         // What a check read says of each card whose listing at eBay it was added from.
@@ -3123,7 +3154,8 @@ const RECEIPTS: readonly string[] = [
   "n-wakes=channels channels.channel-listing.existing-managed | channels channels.ebay-listing-scan.completed",
   "n-incumbent-wakes=",
   "n-unneeded=a-without-an-application",
-  "o-games=ran 6 6 4 | interval completed | itmogamesblood offers+store+draft+publish, itmogamesboth offers+store+draft+publish, itmogamesknown offers+store+draft+publish, itmogamesrenamed offers+store+draft+publish, itmogamestwo offers, itmogamesunnamed offers | processed 6 | complete 0 of 0 | free | calls 1 of 1 | counts: listing-itmogamesblood sold 0, listing-itmogamesboth sold 0, listing-itmogamesknown sold 0, listing-itmogamesrenamed sold 0 | managed listing-itmogamesblood, managed listing-itmogamesboth, managed listing-itmogamesknown, managed listing-itmogamesrenamed, scan of 4 with 4 managed",
+  "o-games=ran 9 9 6 | interval completed | itmogamesblood offers+store+draft+publish, itmogamesboth offers+store+draft+publish, itmogamesknown offers+store+draft+publish, itmogamesmixed offers, itmogamesrenamed offers+store+draft+publish, itmogamessticker offers+store+draft+publish, itmogamestwo offers, itmogamesunnamed offers, itmogamesworn offers+store+draft+publish | processed 9 | complete 0 of 0 | free | calls 1 of 1 | counts: listing-itmogamesblood sold 0, listing-itmogamesboth sold 0, listing-itmogamesknown sold 0, listing-itmogamesrenamed sold 0, listing-itmogamessticker sold 0, listing-itmogamesworn sold 0 | managed listing-itmogamesblood, managed listing-itmogamesboth, managed listing-itmogamesknown, managed listing-itmogamesrenamed, managed listing-itmogamessticker, managed listing-itmogamesworn, scan of 6 with 6 managed",
+  "o-scale=ran 1 1 1 | interval completed | itmoscalemapped offers, itmoscaleunmapped offers, itmoscaleworn offers, o-scale items+search | processed 1 | complete 3 of 3 | mapped on eBay linked, unmapped on eBay unmatched, worn on eBay linked | held | calls 1 of 1 | scan of 2 with none managed",
   "p-origins=ran 1 1 1 | interval completed | P-IDLE offers, P-LIVE offers, P-OVER offers, P-SPENT offers, P-UNSAID offers, p items+search | processed 1 | complete 5 of 5 | idle on eBay unknown, live on eBay unknown, over on eBay unknown, spent on eBay unknown, unsaid on eBay unknown | 6 unknown held | searched unknown unmatched | calls 1 of 1 | counts: listing-P-GONE sold 0 ended | scan of with none managed",
   "p-origins-kept=gone missing | gone-before missing before | gone-confirmed missing confirmed before | gone-confirmed-since missing before confirmed since | gone-linked missing | idle | idle-missing missing before | live seen | live-since | noted seen | noted-gone missing | over missing | searched seen | sold-before seen | sold-lately missing before | spent missing | unsaid confirmed before",
   "p-unmanaged=ran 1 1 1 | interval completed | itmpmanagedcard offers, p-managed items+search | processed 1 | complete 1 of 1 | card on eBay linked | free | calls 1 of 1 | scan of 1 with none managed",
