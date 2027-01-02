@@ -2523,6 +2523,16 @@ export const helpArticles = [
           {
             type: "text",
             value:
+              "A Damaged card that is already on sale stays on sale without these photos. If it sells out, it goes back on sale only when you have stock again and both photos are there. You also need both photos to accept an offer with it.",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
               "Shoot the real card you are selling, in focus, filling the frame, under even light. A stock or catalog image does not satisfy the requirement and is not a fair representation of the item.",
           },
         ],
