@@ -258,6 +258,10 @@ export async function runStagingReadersGate(
   const waitedForCount = (last ?? []).filter((one) => one.isWaitedFor).length;
   const groupsBehind = new Set(behind.map((one) => `${one.targetContextName}/${one.projectionName}`)).size;
   const isLevel = !problem && last !== null && behind.length === 0;
+  // Nothing is stuck when every projection that holds the release moved and none has to be recovered or rebuilt.
+  // One that never started, or that is missing from the last status, did not move.
+  const isWorking =
+    !problem && behind.length > 0 && behind.every((one) => one.moved > 0n && !one.needsRecovery && !one.needsRebuild);
   const result = isLevel ? "level" : problem ? "refused" : last === null ? "unreadable" : "behind";
   const reason = isLevel
     ? null
@@ -319,8 +323,12 @@ export async function runStagingReadersGate(
         reason,
         ...named(behind),
         ...(lastProblem && last !== null ? [`The last status read failed: ${lastProblem}.`] : []),
-        "Production is not deployed by this run. Find out what holds the projections before another release: " +
-          `the same events reach production with it. How to go on: ${RUNBOOK}.`,
+        isWorking
+          ? "Production is not deployed by this run. The projections are still working through events: each of " +
+            "them moved during the wait. Do not rebuild or retry them. The next merge to main releases again, or " +
+            `dispatch Platform Deploy once they are level. How to tell: ${RUNBOOK}.`
+          : "Production is not deployed by this run. Find out what holds the projections before another release: " +
+            `the same events reach production with it. How to go on: ${RUNBOOK}.`,
       ];
   if (notWaitedFor.length > 0) {
     lines.push(`Behind, but not waited for because of the override (${notWaitedFor.length}):`, ...named(notWaitedFor));

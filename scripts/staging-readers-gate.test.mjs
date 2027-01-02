@@ -139,13 +139,44 @@ describe("staging readers gate", () => {
       "- discovery-search-item-projection (discovery) from catalog: 6 events behind position 100, moved 4 during the wait",
     );
     expect(run.err).not.toContain("checkout.session-projection");
-    expect(run.err).toContain("Production is not deployed by this run.");
+    expect(run.err).toContain("Production is not deployed by this run. Find out what holds the projections");
+    expect(run.err).not.toContain("still working through events");
     expect(run.record).toMatchObject({ result: "behind", promotionDecision: "abort", subscriptionsWaitedFor: 3 });
     expect(run.record.behind.map((one) => [one.projectionName, one.eventsBehind, one.movedDuringWait])).toEqual([
       ["checkout-catalog-item-projection", "38", "0"],
       ["discovery-search-item-projection", "6", "4"],
     ]);
     expect(run.summary).toContain("38 events behind position 100");
+  });
+
+  it("says that nothing is stuck, and not to rebuild or retry, when every projection that holds the release moved", async () => {
+    const working = "The projections are still working through events: each of them moved during the wait.";
+    const moving = [status(search(40, 100), session(7, 7)), status(search(70, 130), session(9, 9))];
+    const run = await gate(moving);
+
+    expect(run.exit).toBe(1);
+    expect(run.err).toContain("discovery-search-item-projection (discovery) from catalog: 30 events behind");
+    expect(run.err).toContain(
+      `Production is not deployed by this run. ${working} Do not rebuild or retry them. The next merge to ` +
+        "main releases again, or dispatch Platform Deploy once they are level.",
+    );
+    expect(run.err).not.toContain("Find out what holds the projections");
+    expect(run.summary).toContain(working);
+
+    // One that moved but still has to be rebuilt or recovered is not just slow, and one that is gone did not move.
+    const rebuilding = (at) =>
+      group("revised-projection", "discovery", [sub("catalog", at, 100)], { revisionStale: true });
+    const recovering = (at) => search(at, 100, { recoveryRequired: true });
+    for (const answers of [
+      [status(search(40, 100), rebuilding(40)), status(search(70, 100), rebuilding(70))],
+      [status(recovering(40)), status(recovering(70))],
+      [status(search(40, 100), session(3, 7)), status(search(70, 100))],
+    ]) {
+      const other = await gate(answers);
+      expect(other.exit).toBe(1);
+      expect(other.err).toContain("Find out what holds the projections before another release");
+      expect(other.err).not.toContain("still working through events");
+    }
   });
 
   it("files a stopped release as a refused staging verification", async () => {
