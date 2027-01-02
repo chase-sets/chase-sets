@@ -743,13 +743,34 @@ export type ChannelSkuCatalogEvidence = Readonly<{
   cardNumber: string | null;
 }>;
 
+/**
+ * Whether a link's printing is settled on the card it names: it is matched, or will be once the seller
+ * says their listings are raw, or the seller confirmed it. One that asks about its printing again
+ * confirmed it for another card. `selection` and `dimension` are the bound values of
+ * `printingConfirmationValues`.
+ */
+const settledPrintingSql = (link: string, selection: string, dimension: string) =>
+  `(${link}.state = 'matched' OR ${link}.raw_candidate IS NOT NULL
+      OR (${link}.seller_selection @> ${selection}::jsonb AND ${link}.dimension_id IS DISTINCT FROM ${dimension}))`;
+const printingConfirmationValues = [
+  JSON.stringify([{ dimensionId: channelSkuPrintingConfirmationDimensionId }]),
+  channelSkuPrintingConfirmationDimensionId,
+] as const;
+
+function isOtherPrinting(known: string | null, printing: string): boolean {
+  return (
+    known !== null && channelSkuPrintingConfirmationOptionId(known) !== channelSkuPrintingConfirmationOptionId(printing)
+  );
+}
+
 /** Why a card cannot take the printing of the SKU being confirmed. */
 export type ChannelSkuPrintingRefusal = "another-printing" | "still-matching" | "other-stock";
 
 /**
- * A card without a printing of its own can stand for one printing only, so the seller's first
- * confirmed SKU settles it for their other SKUs of the card: one of another printing is refused,
- * also once the first is set aside, since its stock can be on the card already. `alone` is asked of
+ * A card without a printing of its own can stand for one printing only, so the seller's first SKU
+ * that is settled on it, by them or by the card itself, settles it for their other SKUs of the card:
+ * one of another printing is refused, also once the first is set aside, since its stock can be on the
+ * card already. `alone` is asked of
  * an answer given for many SKUs at once. It also refuses a card with an open SKU of another printing
  * or one not read yet, and a card with stock that no matched SKU accounts for, whose printing nobody
  * knows. The caller holds the card's printing lock, so two printings are never confirmed together.
@@ -765,25 +786,18 @@ async function printingRefusal(
     alone: boolean;
   }>,
 ): Promise<ChannelSkuPrintingRefusal | null> {
-  const asked = channelSkuPrintingConfirmationOptionId(input.printing);
   const sku = [input.accountId, input.catalogItemId, input.skuId] as const;
-  // One that asks about its printing again confirmed it for another card.
-  const confirmed = "(state = 'matched' OR (seller_selection @> $4::jsonb AND dimension_id IS DISTINCT FROM $5))";
+  const confirmed = settledPrintingSql("link", "$4", "$5");
   const placed = await db.query<{ printing: string | null; confirmed: boolean }>(
-    `SELECT facts->>'printing' AS printing,
+    `SELECT link.facts->>'printing' AS printing,
        ${confirmed} AS confirmed
-     FROM inventory_channel_sku_links
-     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND catalog_item_id = $2 AND sku_id <> $3
-       AND state IN ('matched', 'needs-you')
-       AND (NOT ignored OR ${confirmed})`,
-    [
-      ...sku,
-      JSON.stringify([{ dimensionId: channelSkuPrintingConfirmationDimensionId }]),
-      channelSkuPrintingConfirmationDimensionId,
-    ],
+     FROM inventory_channel_sku_links AS link
+     WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.catalog_item_id = $2
+       AND link.sku_id <> $3 AND link.state IN ('matched', 'needs-you')
+       AND (NOT link.ignored OR ${confirmed})`,
+    [...sku, ...printingConfirmationValues],
   );
-  const differs = (row: Readonly<{ printing: string | null }>) =>
-    row.printing !== null && channelSkuPrintingConfirmationOptionId(row.printing) !== asked;
+  const differs = (row: Readonly<{ printing: string | null }>) => isOtherPrinting(row.printing, input.printing);
   if (placed.rows.some((row) => differs(row) && (row.confirmed || input.alone))) return "another-printing";
   if (!input.alone) return null;
   // The SKUs still being matched that may be this card: Catalog, their own facts or the product being
@@ -833,8 +847,8 @@ async function printingRefusal(
  * caller read it refuses the write too, and the caller resolves again with it. The Catalog Item's
  * card evidence is held the same way (statement first, then the item): Catalog changing it since
  * the caller read it refuses the write, and a change that commits after this write reopens the link.
- * A confirmed printing is checked against the card's other SKUs (`printingRefusal`) under the card's
- * printing lock, which is taken between the statement and the item.
+ * A confirmed printing, and one only its card settles, is checked against the card's other SKUs
+ * (`printingRefusal`) under the card's printing lock, which is taken between the statement and the item.
  */
 export async function writeChannelSkuResolutionUnderAssertion(
   pool: PgTransactionalPool,
@@ -842,7 +856,10 @@ export async function writeChannelSkuResolutionUnderAssertion(
     Readonly<{
       assertionRevision: number;
       catalogEvidence?: ChannelSkuCatalogEvidence | null;
-      /** The printing the seller confirms with this write or did before, and whether the card may have no other at all. */
+      /**
+       * The printing the seller confirms with this write or did before, or that the card settles, and
+       * whether the card may have no other at all.
+       */
       printingConfirmation?: Readonly<{ printing: string; alone: boolean }>;
     }>,
 ): Promise<
@@ -1206,7 +1223,8 @@ export async function reopenHeldOutChannelSkuPrintings(
 /**
  * Reopens the account's SKUs whose printing was asked about and whose card settles the question now
  * (`provesOnlyEdition`), to match from the facts already read. Only an open question is taken back:
- * an ignored SKU, or one the seller answered anything about, stays as it is.
+ * an ignored SKU, or one the seller answered anything about, stays as it is, and so does one whose card
+ * holds another printing of the seller's.
  */
 export async function reopenSettledChannelSkuPrintingQuestions(
   pool: PgTransactionalPool,
@@ -1219,25 +1237,31 @@ export async function reopenSettledChannelSkuPrintingQuestions(
     blueprint_id: string | null;
     language_code: string;
     card_number: string | null;
+    settled: readonly (string | null)[];
   }>(
     `SELECT link.sku_id, link.facts->>'printing' AS printing, link.listing->>'number' AS listing_number,
-       card.blueprint_id, card.language_code, card.card_number
+       card.blueprint_id, card.language_code, card.card_number,
+       ARRAY(SELECT DISTINCT other.facts->>'printing' FROM inventory_channel_sku_links AS other
+         WHERE other.account_id = link.account_id AND other.provider_key = link.provider_key
+           AND other.catalog_item_id = link.catalog_item_id AND other.sku_id <> link.sku_id
+           AND other.state IN ('matched', 'needs-you') AND ${settledPrintingSql("other", "$3", "$2")}) AS settled
      FROM inventory_channel_sku_links AS link
      JOIN inventory_catalog_items AS card
        ON card.catalog_item_id = link.catalog_item_id AND card.status = 'active'
      WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.state = 'needs-you'
        AND link.reason = 'choose-printing' AND link.dimension_id = $2 AND NOT link.ignored
        AND link.seller_selection = '[]'::jsonb AND link.facts IS NOT NULL`,
-    [input.accountId, channelSkuPrintingConfirmationDimensionId],
+    [input.accountId, channelSkuPrintingConfirmationDimensionId, printingConfirmationValues[0]],
   );
   const skuIds = sortedSkuIds(
     asked.rows
-      .filter((row) =>
-        provesOnlyEdition(
-          { blueprintId: row.blueprint_id, languageCode: row.language_code, cardNumber: row.card_number },
-          row.listing_number,
-          row.printing,
-        ),
+      .filter(
+        (row) =>
+          provesOnlyEdition(
+            { blueprintId: row.blueprint_id, languageCode: row.language_code, cardNumber: row.card_number },
+            row.listing_number,
+            row.printing,
+          ) && !row.settled.some((printing) => isOtherPrinting(printing, row.printing)),
       )
       .map((row) => row.sku_id),
   );

@@ -7,6 +7,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
+import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import { module as inventoryModule } from "../../..";
 import { createInventoryCatalogItemRuntime } from "../../inventory-items/integrations/catalog/runtime";
 import { createInventoryChannelSkuLinkRuntime } from "../api/runtime";
@@ -37,6 +38,23 @@ const schema = {
   ],
 };
 
+const withForm = {
+  canonicalDimensionOrder: [{ dimensionId: "dim_form", dimensionName: "Form" }, ...schema.canonicalDimensionOrder],
+  dimensions: [
+    {
+      dimensionId: "dim_form",
+      dimensionName: "Form",
+      required: true,
+      appliesWhen: [],
+      allowedOptions: [
+        { optionId: "opt_raw", code: "raw", label: "Raw" },
+        { optionId: "opt_graded", code: "graded", label: "Graded" },
+      ],
+    },
+    ...schema.dimensions,
+  ],
+};
+
 type Sku = Readonly<{ skuId: string; card: string; printing: string; condition?: string }>;
 
 describeDb("confirming which printing a card's TCGplayer SKUs are (#15377)", () => {
@@ -61,6 +79,7 @@ describeDb("confirming which printing a card's TCGplayer SKUs are (#15377)", () 
       ["cat_dragon", "TST-EN001", "610001"],
       ["cat_wizard", "TST-EN002", "610002"],
       ["cat_knight", "TST-EN003", "610003"],
+      ["cat_tin", "MP18-EN131", "610131"],
     ] as const) {
       await pools.inventory.query(
         `INSERT INTO inventory_catalog_items
@@ -76,6 +95,11 @@ describeDb("confirming which printing a card's TCGplayer SKUs are (#15377)", () 
     }
   });
 
+  const isYugiohCard = () =>
+    pools.inventory.query("UPDATE inventory_catalog_items SET blueprint_id = $1 WHERE catalog_item_id = 'cat_tin'", [
+      catalogSeedIds.blueprints.yugiohCardPrint,
+    ]);
+
   afterAll(async () => {
     await closeMultiContextTestPools(pools);
   });
@@ -84,6 +108,8 @@ describeDb("confirming which printing a card's TCGplayer SKUs are (#15377)", () 
     cat_dragon: ["TST-EN001", "610001"],
     cat_wizard: ["TST-EN002", "610002"],
     cat_knight: ["TST-EN003", "610003"],
+    // Printed in 1st Edition only, which settles that edition without a question.
+    cat_tin: ["MP18-EN131", "610131"],
   };
 
   function links() {
@@ -164,6 +190,21 @@ describeDb("confirming which printing a card's TCGplayer SKUs are (#15377)", () 
       "SELECT sku_id, state, revision FROM inventory_channel_sku_links ORDER BY account_id, sku_id",
     );
     return rows.rows.map((row) => [row.sku_id, row.state, Number(row.revision)]);
+  }
+
+  async function form(assertion: "all-raw" | null) {
+    const { revision } = (await links().readReview({ accountId })).form;
+    await links().setFormAssertion({ accountId, actorId: "usr_1", assertion, revision });
+  }
+
+  /** What a listing asks of the seller, with its revision. */
+  async function question(skuId: string) {
+    const rows = await pools.inventory.query<{ state: string; reason: string | null; revision: string }>(
+      "SELECT state, reason, revision FROM inventory_channel_sku_links WHERE account_id = $1 AND sku_id = $2",
+      [accountId, skuId],
+    );
+    const row = rows.rows[0]!;
+    return { state: row.state, reason: row.reason, revision: Number(row.revision) };
   }
 
   const stock = (card: string, productId: string, quantity = 1) =>
@@ -372,22 +413,6 @@ describeDb("confirming which printing a card's TCGplayer SKUs are (#15377)", () 
   });
 
   it("keeps a printing confirmed for another card off this one when Catalog moves the SKU", async () => {
-    const withForm = {
-      canonicalDimensionOrder: [{ dimensionId: "dim_form", dimensionName: "Form" }, ...schema.canonicalDimensionOrder],
-      dimensions: [
-        {
-          dimensionId: "dim_form",
-          dimensionName: "Form",
-          required: true,
-          appliesWhen: [],
-          allowedOptions: [
-            { optionId: "opt_raw", code: "raw", label: "Raw" },
-            { optionId: "opt_graded", code: "graded", label: "Graded" },
-          ],
-        },
-        ...schema.dimensions,
-      ],
-    };
     // TCGplayer lists both printings under the dragon's product; the wizard is the 1st Edition's own card.
     await pools.inventory.query(
       `UPDATE inventory_catalog_items SET product_schema = $1::jsonb, card_number = 'TST-EN001'
@@ -398,10 +423,6 @@ describeDb("confirming which printing a card's TCGplayer SKUs are (#15377)", () 
       `INSERT INTO inventory_catalog_external_catalog_item_references (provider_key, external_key, catalog_item_id)
        VALUES ('tcgplayer', 'product:610001:1st-edition', 'cat_wizard')`,
     );
-    const form = async (assertion: "all-raw" | null) => {
-      const { revision } = (await links().readReview({ accountId })).form;
-      await links().setFormAssertion({ accountId, actorId: "usr_1", assertion, revision });
-    };
     await form("all-raw");
     await ask([
       { skuId: "7001", card: "cat_dragon", printing: "1st Edition" },
@@ -454,5 +475,83 @@ describeDb("confirming which printing a card's TCGplayer SKUs are (#15377)", () 
     ]) {
       expect(await confirm(skus)).toEqual({ kind: "refused", reason: "invalid" });
     }
+  });
+
+  describe("a card whose only edition settles its printing without a question (#15425)", () => {
+    const first = { skuId: "7001", card: "cat_tin", printing: "1st Edition" };
+    const unlimited = { skuId: "7002", card: "cat_tin", printing: "Unlimited" };
+    const asksPrinting = { state: "needs-you", reason: "choose-printing" };
+    beforeEach(isYugiohCard);
+
+    it("asks about that edition once the seller has another printing on the card", async () => {
+      await ask([unlimited]);
+      expect(await answer("7002", "Unlimited")).toMatchObject({ kind: "answered", state: "matched" });
+      await ask([unlimited, first]);
+      const asked = await question("7001");
+      expect(asked).toMatchObject(asksPrinting);
+      expect(await answer("7001", "1st Edition")).toEqual({ kind: "refused", reason: "another-printing" });
+
+      // No later export takes the question back while the other printing is there.
+      await list([unlimited, first]);
+      expect(await links().rematchKnownFacts()).toBe(0);
+      expect(await question("7001")).toEqual(asked);
+
+      // Without it the card settles the question again.
+      await pools.inventory.query("DELETE FROM inventory_channel_sku_links WHERE sku_id = '7002'");
+      await list([first]);
+      expect(await links().rematchKnownFacts()).toBe(1);
+      expect(await question("7001")).toMatchObject({ state: "matched" });
+    });
+
+    it("refuses another printing once that edition is matched, and matches more of it", async () => {
+      await ask([first, unlimited, { ...first, skuId: "7003", condition: "Lightly Played" }]);
+      expect((await states()).map(([, state]) => state)).toEqual(["matched", "needs-you", "matched"]);
+      expect(await answer("7002", "Unlimited")).toEqual({ kind: "refused", reason: "another-printing" });
+    });
+
+    it("keeps one printing when a match and the seller's answer meet", async () => {
+      for (let round = 0; round < 5; round++) {
+        await pools.inventory.query("DELETE FROM inventory_channel_sku_links");
+        await ask([unlimited]);
+        await Promise.all([ask([unlimited, first]), answer("7002", "Unlimited")]);
+        expect((await states()).filter(([, state]) => state === "matched")).toHaveLength(1);
+      }
+    });
+
+    it("checks a listing that waited for the seller to say what is raw", async () => {
+      await pools.inventory.query("UPDATE inventory_catalog_items SET product_schema = $1::jsonb", [
+        JSON.stringify(withForm),
+      ]);
+      const more = { ...first, skuId: "7003", condition: "Lightly Played" };
+      await ask([first, unlimited, more]);
+      const raw = async (skuId: string) =>
+        links().answer({ accountId, skuId, revision: (await question(skuId)).revision, optionId: "opt_raw" });
+      await raw("7002");
+      expect(await answer("7002", "Unlimited")).toMatchObject({ kind: "answered", state: "matched" });
+      // By itself, and with all the others.
+      expect(await raw("7001")).toMatchObject({ kind: "answered", state: "needs-you" });
+      expect(await question("7001")).toMatchObject(asksPrinting);
+      await form("all-raw");
+      expect(await links().rematchKnownFacts()).toBe(1);
+      expect(await question("7003")).toMatchObject(asksPrinting);
+    });
+
+    it("counts a match the seller's answer about raw cards holds back", async () => {
+      await pools.inventory.query("UPDATE inventory_catalog_items SET product_schema = $1::jsonb", [
+        JSON.stringify(withForm),
+      ]);
+      await form("all-raw");
+      await ask([first, unlimited]);
+      expect(await question("7001")).toMatchObject({ state: "matched" });
+      await form(null);
+      // The first is matched again as it was once the seller says so.
+      expect(await question("7001")).toMatchObject({ state: "needs-you", reason: "confirm-raw-listings" });
+      const held = await question("7002");
+      if (held.reason !== "choose-printing")
+        await links().answer({ accountId, skuId: "7002", revision: held.revision, optionId: "opt_raw" });
+      expect(await answer("7002", "Unlimited")).toEqual({ kind: "refused", reason: "another-printing" });
+      await form("all-raw");
+      expect(await question("7001")).toMatchObject({ state: "matched" });
+    });
   });
 });
