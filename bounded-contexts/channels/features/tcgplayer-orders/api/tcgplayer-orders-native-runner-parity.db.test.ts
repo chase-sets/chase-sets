@@ -2163,7 +2163,7 @@ const RECEIPTS: readonly string[] = [
   "x-cancelled=ran 1 1 3 | processed 3 | item-x2 given back, item-x5 given back",
   "x-raced=ran 1 0 0, x-raced=record-unavailable | failed: Expected stream version does not match current version. | item-x10 -1",
   "x-raced-sold=ran 1 1 1 | processed 1 | item-x11 -1, x-raced sold 1 of 1 105",
-  "x-asked=ran 1 1 2 | processed 2 | item-x15 -1, x-after sold 1 of 1 109",
+  "x-asked=ran 1 1 2 | processed 2 | item-x12 -1, item-x14 -1, item-x15 -1, x-after sold 1 of 1 109",
   "x-asked-reads=x-after completed: 109 sale; x-before completed: order sale tcgplayer-order-in-snapshot-interval | x-before tcgplayer-order-in-snapshot-interval open",
   "x-answered=ran 1 1 1 | processed 1 | item-x13 -1, x-before sold 1 of 1 108",
   "x-answered-reads=x-after completed: 109 sale; x-before completed: 108 sale | x-before tcgplayer-order-in-snapshot-interval resolved record",
