@@ -201,10 +201,7 @@ a context taken out takes its exceptions with it.
 and `reason`. What this host answers itself is counted by `chase_sets_http_server_requests_total`, so the two together are
 all requests but those for its own health. The list `api-relays` of the
 [Prometheus Questions](../../../docs/runbooks/observability.md) workflow asks an environment for both. The log names a
-route once for each method and reason (`platform-api.native.relayed`). Neither holds the path that was asked for. A
-request without a rule is named by its template if `src/unported.rs` has it, which lists routes that only the TypeScript
-API answers. Otherwise it is named by how it begins, `/api/identity/*` for example, if a known route begins so, and by
-`none` if not.
+route once for each method and reason (`platform-api.native.relayed`). Neither holds the path that was asked for.
 
 | `reason`       | Why                                                                                      |
 | -------------- | ---------------------------------------------------------------------------------------- |
@@ -217,8 +214,9 @@ API answers. Otherwise it is named by how it begins, `/api/identity/*` for examp
 | `no-room`      | It needs more memory than one request may have here                                      |
 | `unclear-path` | Its path could be read in two ways                                                       |
 
-`route` is the template this build lists, with `:id` for each parameter, and never the path that was asked for. Where the
-build lists none it is `none`. The TypeScript API's own count then has the route.
+`route` is the template this build lists, with `:id` for each parameter. Some routes that only the TypeScript API answers
+are listed in `src/unported.rs`, to be named here. Any other request is named by how its path begins, `/api/identity/*`
+for example, if a listed route begins so, and by `none` if not. The TypeScript API's own count then has the route.
 
 The two counts differ from what callers saw in three ways:
 
