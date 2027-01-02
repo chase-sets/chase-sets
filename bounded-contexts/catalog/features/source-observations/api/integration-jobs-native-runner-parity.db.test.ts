@@ -473,6 +473,7 @@ it.skipIf(!config)(
           "unit-off": { CATALOG_INTEGRATION_IMPORT_UNITS_DISABLED: UNIT },
           "provider-off": { CATALOG_INTEGRATION_DISABLED_PROVIDER_ADAPTERS: "scryfall" },
           "emergency-stop": { CATALOG_INTEGRATION_PROVIDER_API_EMERGENCY_STOP: "all" },
+          "emergency-unit": { CATALOG_INTEGRATION_PROVIDER_API_EMERGENCY_STOP_UNITS: UNIT },
         })) {
           await both("d-" + what, await imported(), settings);
           await gone();
@@ -1387,6 +1388,8 @@ const RECEIPTS: readonly string[] = [
   "d-provider-off-says=failed attempt 1 failed 0/0 Provider adapter access is disabled for the configured provider scope. | ",
   "d-emergency-stop=ran 1 1 1 0 | processed 1 |  | asked 0",
   "d-emergency-stop-says=failed attempt 1 failed 0/0 Provider API emergency stop is active for the configured provider scope. | ",
+  "d-emergency-unit=ran 1 1 1 0 | processed 1 |  | asked 0",
+  "d-emergency-unit-says=failed attempt 1 failed 0/0 Provider API emergency stop is active for the configured ingestion-unit scope. | ",
   "d-worker-off=not due | processed 0 | queued attempt 0 queued 0/0",
   "d-unknown-setting=settings refused",
   "e-settled=ran 1 1 1 0 | processed 1 | recorded 3 | asked 1",

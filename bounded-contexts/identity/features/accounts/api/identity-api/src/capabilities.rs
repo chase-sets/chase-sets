@@ -6,8 +6,8 @@
 use crate::{attempts::digest_of, changes, owners::event};
 use chase_sets_api_mounts::{Acting, Answer, Body, coerce};
 use chase_sets_event_store::{
-    Append, Context, Expected, NewEvent, Pool, Session, StoreError, Stored, append, append_all,
-    create_id, read_recorded, read_stream,
+    Append, Context, DbError, Expected, NewEvent, Pool, Session, StoreError, Stored, append,
+    append_all, create_id, read_recorded, read_stream,
 };
 use chase_sets_projection_runner::{js, time};
 use http::StatusCode;
@@ -53,6 +53,50 @@ type Refused = &'static str;
 const UNAVAILABLE: Refused = "assignment_unavailable";
 const NO_AUTHORITY: Refused = "authority_unavailable";
 const OVERTAKEN: Refused = "assignment_concurrency_conflict";
+
+/// How a change ended that was not made, or not as far as anybody knows.
+#[derive(Debug, Eq, PartialEq)]
+enum Undone {
+    /// It may not be made, or nobody could look.
+    Refused(Refused),
+    /// Another one was first.
+    Overtaken,
+    /// It was not stored.
+    Failed,
+    /// It may be stored, and the event of its attempt with it.
+    Unknown,
+}
+
+impl Undone {
+    /// What a COMMIT means that did not succeed.
+    fn of_commit(error: DbError) -> Self {
+        match error {
+            DbError::Refused(_) => StoreError::from(error).into(),
+            _ => Self::Unknown,
+        }
+    }
+
+    /// What the event of the attempt says and what the caller is told. None where no event may say anything.
+    fn told(self) -> (Option<Refused>, Refused) {
+        match self {
+            Self::Refused(why) => (Some(why), why),
+            Self::Overtaken => (Some(OVERTAKEN), OVERTAKEN),
+            Self::Failed => (Some("assignment_refused"), UNAVAILABLE),
+            Self::Unknown => (None, UNAVAILABLE),
+        }
+    }
+}
+
+/// Before its COMMIT is sent, nothing of a change is stored.
+impl From<StoreError> for Undone {
+    fn from(error: StoreError) -> Self {
+        match error {
+            // A connection that ends before is told like another change, so that it is asked for again.
+            StoreError::Conflict | StoreError::Db(DbError::Lost) => Self::Overtaken,
+            _ => Self::Failed,
+        }
+    }
+}
 
 /// Why a host cannot say that the one it was told of is the one that is recorded.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -378,26 +422,26 @@ impl Administration<'_> {
     }
 
     async fn decide(&self, acting: &Acting, attempt: &Attempt, now: i64) -> Result<Value, Refused> {
-        let mut session = self.db.session().await.map_err(|_| UNAVAILABLE)?;
-        let checked = match self.checked(acting, attempt, now) {
-            Ok((input, authority)) => {
-                let accepted = self.accepted(&mut session, input, authority).await;
-                accepted.map(|receipt| (input, receipt))
-            }
-            Err(why) => Err(why),
+        let undone = match self.make(acting, attempt, now).await {
+            Ok(told) => return Ok(told),
+            Err(undone) => undone,
         };
-        let (why, told) = match checked {
-            Err(why) => (why, why),
-            Ok((input, receipt)) => {
-                match self.assign(&mut session, attempt, input, receipt).await {
-                    Ok(told) => return Ok(told),
-                    Err(Some(StoreError::Conflict)) => (OVERTAKEN, OVERTAKEN),
-                    Err(_) => ("assignment_refused", UNAVAILABLE),
-                }
-            }
-        };
-        self.leave(&mut session, attempt, why).await?;
+        let (why, told) = undone.told();
+        if let Some(why) = why {
+            self.leave(attempt, why).await?;
+        }
         Err(told)
+    }
+
+    /// Makes the change on a connection of its own, which is back before anything else is stored.
+    async fn make(&self, acting: &Acting, attempt: &Attempt, now: i64) -> Result<Value, Undone> {
+        let checked = self.checked(acting, attempt, now);
+        let (input, authority) = checked.map_err(Undone::Refused)?;
+        let session = self.db.session().await;
+        let mut session = session.map_err(|_| Undone::Refused(UNAVAILABLE))?;
+        let accepted = self.accepted(&mut session, input, authority).await;
+        let receipt = accepted.map_err(Undone::Refused)?;
+        self.assign(&mut session, attempt, input, receipt).await
     }
 
     /// What is looked at before the database is.
@@ -461,22 +505,22 @@ impl Administration<'_> {
         format!("identity.account-capability-{tenant}-{account}-{ANY_CASE}")
     }
 
-    /// Stores the change and the event of its attempt, while the authority is still the same. It fails with nothing
-    /// where the change cannot be made.
+    /// Stores the change and the event of its attempt, while the authority is still the same.
     async fn assign(
         &self,
         session: &mut Session,
         attempt: &Attempt,
         input: &Input,
         receipt: i64,
-    ) -> Result<Value, Option<StoreError>> {
+    ) -> Result<Value, Undone> {
         let (tenant, account) = (&self.context.tenant_id, &input.account);
         if !is_part(tenant) {
-            return Err(None);
+            return Err(Undone::Failed);
         }
-        let before = self.assignment(session, account).await?.ok_or(None)?;
+        let before = self.assignment(session, account).await?;
+        let before = before.ok_or(Undone::Failed)?;
         let after = before.changed(attempt.is_grant, input.expected);
-        let after = after.ok_or(None)?;
+        let after = after.ok_or(Undone::Failed)?;
         let is_new = after != before;
         let mut state = after.data(tenant, account);
         let kind = if attempt.is_grant { GRANTED } else { REVOKED };
@@ -503,25 +547,27 @@ impl Administration<'_> {
                 events: changed.as_slice(),
             },
         ];
-        append_all(session, &writes).await?;
+        session.begin().await.map_err(StoreError::from)?;
+        if let Err(error) = append_all(session, &writes).await {
+            // A connection that cannot roll back is closed, which does.
+            let _ = session.rollback().await;
+            return Err(error.into());
+        }
+        session.commit().await.map_err(Undone::of_commit)?;
         state["status"] = after.status().into();
         Ok(json!({ "state": state, "version": after.version, "appended": is_new }))
     }
 
     /// Stores that somebody tried in vain, and why.
-    async fn leave(
-        &self,
-        session: &mut Session,
-        attempt: &Attempt,
-        why: &str,
-    ) -> Result<(), Refused> {
+    async fn leave(&self, attempt: &Attempt, why: &str) -> Result<(), Refused> {
+        let mut session = self.db.session().await.map_err(|_| UNAVAILABLE)?;
         let write = Append {
             stream: &attempt.stream(),
             expected: Expected::Version(0),
             context: &self.untraced(),
             events: &[self.tried(attempt, why, None)],
         };
-        let left = append(session, write).await;
+        let left = append(&mut session, write).await;
         left.map(|_| ()).map_err(|_| UNAVAILABLE)
     }
 
@@ -727,6 +773,28 @@ mod tests {
 
     fn authority() -> Authority {
         read(&declared().to_string(), HERE, &release()).unwrap()
+    }
+
+    /// Only what is surely not stored is said to be refused.
+    #[test]
+    fn a_change_nobody_knows_the_end_of_is_not_recorded_as_refused() {
+        let commit = |error: DbError| Undone::of_commit(error).told();
+        let refused = |code: &str| DbError::Refused(code.into());
+        for unanswered in [DbError::Lost, DbError::Unavailable, DbError::Column] {
+            assert_eq!(commit(unanswered), (None, UNAVAILABLE));
+        }
+        let was_refused = (Some("assignment_refused"), UNAVAILABLE);
+        assert_eq!(commit(refused("P0001")), was_refused);
+        assert_eq!(commit(refused("40001")), (Some(OVERTAKEN), OVERTAKEN));
+        // Nothing is stored by what comes before the COMMIT.
+        let before = |error: StoreError| Undone::from(error).told();
+        assert_eq!(before(DbError::Column.into()), was_refused);
+        assert_eq!(before(StoreError::History), was_refused);
+        for first in [StoreError::Conflict, DbError::Lost.into()] {
+            assert_eq!(before(first), (Some(OVERTAKEN), OVERTAKEN));
+        }
+        let why = Undone::Refused(NO_AUTHORITY);
+        assert_eq!(why.told(), (Some(NO_AUTHORITY), NO_AUTHORITY));
     }
 
     /// The digest is what `parseCapabilityAdministrationAuthority` makes of the same.

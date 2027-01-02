@@ -1,5 +1,6 @@
 use crate::{Cancellation, Command, Decision, RECORDED};
-use chase_sets_inventory_order_reservation_runner::postgres::snapshot;
+use chase_sets_inventory_order_reservation_runner::postgres::{Followed, followed};
+use chase_sets_inventory_order_reservation_runner::stock::MOST_CORRECTED;
 use chase_sets_projection_runner::{
     js,
     postgres::{
@@ -41,26 +42,38 @@ const JOURNAL: &str = "INSERT INTO inventory_item_adjustment_idempotency
 const RECOVER: &str = "UPDATE inventory_item_adjustment_idempotency
      SET status = 'completed', result_item_id = $3, result_version = 1, result_collision = $4::text::jsonb, completed_at = now()
      WHERE idempotency_key = $1 AND status = 'in_progress' AND command_fingerprint = $2";
-/// `readInventoryStockCount`, to the millisecond JavaScript keeps.
-pub(crate) const COUNT: &str = "WITH imported AS (
-       SELECT batch.created_at,line.quantity_mode FROM inventory_import_batch_rows line
-       JOIN inventory_import_batches batch ON batch.batch_id=line.batch_id
-       WHERE line.committed_inventory_item_id=$2 AND batch.account_id=$1
+/// `readInventoryStockCount`, to the millisecond JavaScript keeps. The card is followed from its
+/// item's events as a sale follows it, and counts by hand are read from them too.
+pub(crate) const COUNT: &str = "WITH RECURSIVE card AS (
+       SELECT $2::text AS item_id,1 AS step
+       UNION ALL
+       SELECT latest.payload->>'correctedToItemId',card.step+1 FROM card
+       CROSS JOIN LATERAL (SELECT event.payload FROM event_store_events event
+         WHERE event.stream_id='inventory.item-'||card.item_id AND event.event_type='inventory.item.adjusted'
+         ORDER BY event.stream_version DESC LIMIT 1) latest
+       WHERE latest.payload ? 'correctedToItemId' AND card.step<=$3
+     ), imported AS (
+       SELECT line.committed_inventory_item_id AS item_id,batch.created_at,line.quantity_mode
+       FROM inventory_import_batch_rows line JOIN inventory_import_batches batch ON batch.batch_id=line.batch_id
+       WHERE line.committed_inventory_item_id IN (SELECT item_id FROM card) AND batch.account_id=$1
      ), counted AS (
      SELECT GREATEST(
-         LEAST(item.created_at,(SELECT min(created_at) FROM imported)),
+         LEAST(item.created_at,(SELECT min(created_at) FROM imported WHERE imported.item_id=item.item_id)),
          (SELECT max(created_at) FROM imported WHERE quantity_mode='replace')
        ) AS counted_at,
-       (SELECT max(entry.occurred_at) FROM inventory_item_ledger entry
-        WHERE entry.item_id=item.item_id AND entry.kind='adjusted'
-          AND COALESCE(entry.reason_code,'correction')='correction'
-          AND entry.reason<>ALL(ARRAY['Import quantity adjustment','Import exact quantity'])) AS corrected_at
+       (SELECT max(hand.counted_at) FROM card
+        CROSS JOIN LATERAL (SELECT max(event.occurred_at) AS counted_at FROM event_store_events event
+          WHERE event.stream_id='inventory.item-'||card.item_id AND event.event_type='inventory.item.adjusted'
+            AND NOT event.payload ? 'correctedToItemId'
+            AND COALESCE(event.payload->>'reasonCode','correction')='correction'
+            AND event.payload->>'reason'<>ALL(ARRAY['Import quantity adjustment','Import exact quantity'])) hand) AS corrected_at
      FROM inventory_items item WHERE item.account_id=$1 AND item.item_id=$2)
      SELECT floor(extract(epoch FROM counted_at)*1000)::bigint, floor(extract(epoch FROM corrected_at)*1000)::bigint FROM counted";
 
-/// The stock change a sale made, and the listing it names.
+/// The stock change a sale made, the listing it names and the item it is of.
 pub(crate) const CHANGE: &str =
-    "SELECT global_position::text AS position,payload->'channelSale'->>'listingId' AS listing_id
+    "SELECT global_position::text AS position,payload->'channelSale'->>'listingId' AS listing_id,
+       payload->>'itemId' AS item_id
      FROM event_store_events WHERE event_id=$1";
 
 /// What became of a sale.
@@ -169,7 +182,7 @@ async fn withdraw(handler: &mut Handler<'_>, cancellation: &Cancellation) -> Res
         history => history?,
     };
     let taken = cancellation.taken(&history).map_err(|()| unreadable())?;
-    let Some((item, change)) = taken else {
+    let Some(change) = taken else {
         return Ok(());
     };
     let changed = rows(handler, CHANGE, &[&change]).await?;
@@ -180,11 +193,12 @@ async fn withdraw(handler: &mut Handler<'_>, cancellation: &Cancellation) -> Res
     let Some(listing) = listing.filter(|listing| !listing.is_empty()) else {
         return Ok(());
     };
+    let item: Option<&str> = column(row, 2)?;
     let stream = cancellation.stream();
     if !handler.stored_stream(&stream).await?.is_empty() {
         return Ok(());
     }
-    let event = decided(cancellation.event(&item, listing, (&change, position)));
+    let event = decided(cancellation.event(item, listing, (&change, position)));
     let context = acting(&cancellation.account);
     handler.append(&context, &stream, 0, &[event]).await?;
     Ok(())
@@ -302,9 +316,11 @@ async fn sell(
     command: &Command,
 ) -> Result<Value, Stop> {
     let at = now()?;
-    let stock = match snapshot(handler, TENANT, command.account(), command.item()).await {
+    let (id, stock) = match followed(handler, TENANT, command.account(), command.item()).await {
         Err(Error::Handler) => return Err(Stop::Refused("stock-history-unavailable")),
-        stock => stock?.ok_or(Stop::Refused("item-not-found"))?,
+        Ok(Followed::TooFar) => return Err(Stop::Refused("corrected-too-often")),
+        Ok(Followed::Here(id, stock)) => (id, stock.ok_or(Stop::Refused("item-not-found"))?),
+        Err(error) => return Err(error.into()),
     };
     if stock.item.location.as_deref() != Some(command.location()) {
         return Err(Stop::Refused("storage-location-mismatch"));
@@ -315,11 +331,11 @@ async fn sell(
         .ok_or(Stop::Refused("protected-orders-invalid"))?;
 
     let moved = [handler.mint("evt").await?];
-    let item = format!("inventory.item-{}", command.item());
+    let item = format!("inventory.item-{id}");
     let write = Append {
         stream: &item,
         loaded: stock.item.version,
-        events: &[decided(command.item_event(&taken))],
+        events: &[decided(command.item_event(&id, &taken))],
     };
     let named = Named {
         ids: &moved,
@@ -329,7 +345,7 @@ async fn sell(
         .append_named(context, &[(write, Some(named))])
         .await?;
     let collision = handler.mint("ihc").await?;
-    if let Some(collided) = command.collision(&collision, &now()?, &taken) {
+    if let Some(collided) = command.collision(&id, &collision, &now()?, &taken) {
         let stream = format!("inventory.hold-collision-{collision}");
         handler
             .append(context, &stream, 0, &[decided(collided)])
@@ -371,7 +387,8 @@ pub async fn stock_count(
     account: &str,
     item: &str,
 ) -> Result<Option<Count>, Error> {
-    let found = rows(handler, COUNT, &[&account, &item]).await?;
+    let most = i32::try_from(MOST_CORRECTED).unwrap_or(i32::MAX);
+    let found = rows(handler, COUNT, &[&account, &item, &most]).await?;
     found
         .first()
         .map(|row| {
