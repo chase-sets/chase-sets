@@ -1002,12 +1002,14 @@ it.skipIf(!config)(
           await drainIncumbent();
           for (const db of [native, inc])
             await db.query(
-              `INSERT INTO discovery_item_detail_catalog_items(catalog_item_id,slug,title,blueprint_id,updated_at)
-                SELECT $1::text||'-'||lpad(n::text,4,'0'),$1::text||'-'||lpad(n::text,4,'0'),'Option',$1,'2025-01-01T00:00:00Z'
+              `INSERT INTO discovery_item_detail_catalog_items(catalog_item_id,slug,title,blueprint_id,category_ids,updated_at)
+                SELECT $1::text||'-'||lpad(n::text,4,'0'),$1::text||'-'||lpad(n::text,4,'0'),'Option',$1,
+                  jsonb_build_array('fill_'||$1::text),'2025-01-01T00:00:00Z'
                 FROM generate_series($2::int,1,-1) n`,
               [blueprint, count],
             );
-          await append("catalog.blueprint-" + blueprint, "blueprint.revised", { name: "Filled" });
+          // A Blueprint's own events write nothing of a page that is not there.
+          await append("catalog.category-fill_" + blueprint, "category.revised", { name: "Filled" });
         };
         const showing = async (label: string) =>
           (
@@ -1055,11 +1057,12 @@ it.skipIf(!config)(
         // Nothing new to show.
         await option("revised", "g1", "Second g1", clauses);
         expect(await written()).toEqual({ incumbents: 601, natives: 0 });
-        // A reorder between them takes no refresh over, and does its own.
+        // A reorder between them takes no refresh over, and does its own: one Blueprint's only
+        // option keeps its place.
         await option("revised", "g2", "Third g2");
         await append("catalog.dimension-dim_run", "dimension.options-reordered", { optionIds: ["g2", "g1"] });
         await option("revised", "g1", "Third g1");
-        expect(await written()).toEqual({ incumbents: 1803, natives: 1503 });
+        expect(await written()).toEqual({ incumbents: 1803, natives: 1203 });
         // The Blueprint stops to allow the later option before its event: it refreshes its own items.
         await option("revised", "g2", "Fourth g2");
         await allow("bp_a", "g2");
@@ -1137,6 +1140,76 @@ it.skipIf(!config)(
         expect(await showing("Many")).toBe(5100);
         await settle();
         console.info("o: open cursors of either runtime");
+
+        // A Blueprint's own events. The native runner writes what pages show of it alone, where
+        // that changes, and once where the next event of the Blueprint shows it all.
+        const rename = (blueprint: string, name: string) =>
+          append("catalog.blueprint-" + blueprint, "blueprint.revised", { name });
+        const named = async (name: string) =>
+          (
+            await native.query<{ n: number }>(
+              "SELECT count(*)::int AS n FROM discovery_item_detail_pages WHERE blueprint->>'name'=$1",
+              [name],
+            )
+          ).rows[0]!.n;
+        await allow("bp_a", "g1", "g2");
+        await allow("bp_b", "g1");
+        await settle();
+        // Rules and a name together, in either order, and what follows from neither.
+        await rename("bp_a", "Name 1");
+        await allow("bp_a", "g1");
+        expect(await written()).toEqual({ incumbents: 602, natives: 301 });
+        await allow("bp_a", "g2");
+        await rename("bp_a", "Name 2");
+        await append("catalog.blueprint-bp_a", "blueprint.product-resolution-rules-set", {
+          canonicalDimensionOrder: ["dim_run"],
+        });
+        await append("catalog.blueprint-bp_a", "blueprint.published");
+        expect(await written()).toEqual({ incumbents: 1204, natives: 301 });
+        expect([await named("Name 2"), await showing("Time 7 g2")]).toEqual([301, 301]);
+        await rename("bp_a", "Name 2");
+        await allow("bp_a", "g2");
+        expect(await written()).toEqual({ incumbents: 602, natives: 0 });
+        // Two Blueprints in turn.
+        await allow("bp_a", "g3");
+        await allow("bp_b", "g3");
+        await allow("bp_a", "g1");
+        await allow("bp_b", "g2");
+        expect(await written()).toEqual({ incumbents: 1202, natives: 601 });
+        expect([await showing("Time 7 g1"), await showing("Time 7 g2")]).toEqual([301, 300]);
+        // Items that leave and join the Blueprint between two of its events.
+        await allow("bp_a", "g3");
+        await item("bp_a-0001", "blueprint-assigned", { blueprintId: "bp_b" });
+        await item("bp_b-0001", "blueprint-assigned", { blueprintId: "bp_a" });
+        await allow("bp_a", "g1", "g2");
+        expect(await written()).toEqual({ incumbents: 604, natives: 303 });
+        expect([await showing("Time 7 g1"), await showing("Time 7 g2")]).toEqual([301, 601]);
+        // The page ends between the two.
+        for (const goOn of [() => drainIncumbent(native, control), drainNative]) {
+          for (let i = 0; i < 99; i++) await item("run_a", "tags-set", { tags: ["apart " + i] });
+          const left = await allow("bp_a", "g3");
+          await allow("bp_a", "g1");
+          await probe({});
+          expect((await checkpoint(native))!.pos).toBe(String(left.globalPosition));
+          const before = await showing("Time 7 g1");
+          expect(before).toBe(301);
+          await goOn();
+          expect([await showing("Time 7 g1"), await showing("Time 7 g2")]).toEqual([301, 300]);
+          await settle();
+        }
+        // Each runtime goes on from the other's cursor.
+        await allow("bp_c", "g1", "g3");
+        await probe({});
+        expect(await cursors(native)).toMatchObject([{ cursor_id: "bp_c-5000", completed: false }]);
+        await drainIncumbent(native, control);
+        expect(await showing("Time 7 g1")).toBe(5401);
+        await settle();
+        await allow("bp_c", "g3");
+        await ts(native, control);
+        expect(await cursors(native)).toMatchObject([{ cursor_id: "bp_c-0500", completed: false }]);
+        await settle();
+        expect(await showing("Time 7 g1")).toBe(301);
+        console.info("b: a Blueprint's events write what pages show of it, once for several");
       });
       console.info("receipts", JSON.stringify(receipts), head);
       expect(receipts).toEqual([

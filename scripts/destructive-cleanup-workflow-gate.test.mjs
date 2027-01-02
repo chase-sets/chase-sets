@@ -1273,8 +1273,7 @@ describe("cleanup workflow bounded footprint pins", () => {
   it("preserves registry selection, permissions, concurrency, and exact destructive argv", () => {
     const cleanup = requireJob(registryWorkflow, "cleanup");
     const destructive = requireNamedStep(cleanup, "Cleanup registry tags").run;
-    expect(registryWorkflow.on.schedule).toEqual([{ cron: "37 8 * * 1" }]);
-    expect(Object.keys(registryWorkflow.on).sort()).toEqual(["schedule", "workflow_dispatch"]);
+    expect(Object.keys(registryWorkflow.on)).toEqual(["workflow_dispatch"]);
     expect(registryWorkflow.concurrency).toEqual({
       group: "platform-registry-mutation",
       "cancel-in-progress": false,

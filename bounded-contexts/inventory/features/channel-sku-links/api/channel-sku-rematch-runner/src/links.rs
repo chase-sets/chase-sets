@@ -1,7 +1,7 @@
 //! What a SKU's link is worked out from and how it keeps the answer, for this job and for the API
 //! that a seller answers through.
 use crate::{
-    resolution::{Resolution, Target, candidate_json},
+    resolution::{PRINTING_CONFIRMATION, Resolution, Target, candidate_json},
     selection::{Schema, Unreadable, choices_json, read_choices},
 };
 use serde_json::{Value, json};
@@ -35,6 +35,36 @@ pub const GRADED: &str = "SELECT EXISTS (
   WHERE graded_item.account_id = $1 AND graded_item.catalog_catalog_item_id = $2
     AND graded_item.graded_card IS NOT NULL AND graded_item.total_quantity > 0) AS held";
 
+/// What `hashtextextended` makes the lock of a card's printing from. The TypeScript takes the same.
+pub fn printing_lock(account: &str, card: &str) -> String {
+    format!("inventory.channel-sku-printing:{account}:{card}")
+}
+/// `settledPrintingSql`: a link that is matched, or will be once its seller says that their listings are
+/// raw, or whose printing they confirmed. One that asks about it again confirmed it for another card.
+macro_rules! settled {
+    () => {
+        "(link.state = 'matched' OR link.raw_candidate IS NOT NULL
+      OR (link.seller_selection @> $4::text::jsonb AND link.dimension_id IS DISTINCT FROM $5))"
+    };
+}
+/// A seller's other links of a card, with their printings and whether those are settled.
+pub const PLACED: &str = concat!(
+    "SELECT link.facts->>'printing' AS printing,
+       ",
+    settled!(),
+    " AS confirmed
+     FROM inventory_channel_sku_links AS link
+     WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.catalog_item_id = $2
+       AND link.sku_id <> $3 AND link.state IN ('matched', 'needs-you')
+       AND (NOT link.ignored OR ",
+    settled!(),
+    ")"
+);
+/// The choice by which a seller confirmed a printing, as a link's `seller_selection` is searched for it.
+pub fn confirmed_printing() -> String {
+    json!([{ "dimensionId": PRINTING_CONFIRMATION }]).to_string()
+}
+
 /// A Catalog Item as it is stored.
 pub struct Card {
     pub id: String,
@@ -67,6 +97,7 @@ impl Card {
             variant: self.variant,
             number: self.number,
             blueprint: self.blueprint,
+            holds_other_printing: false,
         })
     }
 }
@@ -113,7 +144,9 @@ impl Written {
                 reason: Some(reason),
                 ..written
             },
-            Resolution::Matched { product, evidence } => Self {
+            Resolution::Matched {
+                product, evidence, ..
+            } => Self {
                 state: "matched",
                 selected: choices_json(&product.choices),
                 product: Some(product.id),

@@ -41,6 +41,7 @@ import {
   seesEveryHeldChannelSku,
   readChannelSkuLabels,
   readChannelSkuLink,
+  readChannelSkuLinks,
   readDecidedChannelSkuProducts,
   readMatchedChannelSkuLinks,
   readMatchedChannelSkuNames,
@@ -56,6 +57,7 @@ import {
   type ChannelSkuLinkRow,
   type ChannelSkuLinkWrite,
   type ChannelSkuListing,
+  type ChannelSkuPrintingRefusal,
 } from "../read-model/store";
 
 export type { ChannelSkuListing } from "../read-model/store";
@@ -135,6 +137,9 @@ export type ChannelSkuReviewPage = Readonly<{
   look?: string | null;
   lookComplete?: boolean;
 }>;
+
+/** What became of one SKU in an answer for many: confirmed, changed since the seller's page, or why it needs a look. */
+export type ChannelSkuPrintingOutcome = "confirmed" | "changed" | ChannelSkuPrintingRefusal;
 
 export type ChannelSkuReview = Readonly<{
   status: ChannelSkuReviewStatus;
@@ -266,19 +271,28 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
    * graded stock under the statement lock before it is written, so graded stock that arrives while
    * the SKU is being resolved is never matched as raw. Each attempt also reads the Catalog Item
    * afresh, and the write holds it unchanged, so printing evidence Catalog changes meanwhile is
-   * never written over.
+   * never written over. A SKU whose printing only its card settles is asked about instead when the
+   * seller has another printing of the card, which the write checks as it checks an answer.
    */
   async function resolveAndWrite(
     row: ChannelSkuLinkRow,
     facts: TcgplayerSkuFacts,
     fence: Readonly<
-      { sellerSelection: readonly InventorySelectedOptionEntry[]; markSlab: boolean } | { claimGeneration: number }
+      | {
+          sellerSelection: readonly InventorySelectedOptionEntry[];
+          markSlab: boolean;
+          printingConfirmation?: Readonly<{ printing: string; alone: boolean }>;
+        }
+      | { claimGeneration: number }
     >,
   ) {
     const sellerSelection = "sellerSelection" in fence ? fence.sellerSelection : [];
     const sellerMarkedSlab = row.sellerMarkedSlab || ("markSlab" in fence && fence.markSlab);
+    const answered = "printingConfirmation" in fence ? fence.printingConfirmation : undefined;
+    let holdsOtherPrinting = false;
     for (let attempt = 0; attempt < 3; attempt++) {
-      const target = await catalogTarget(facts);
+      const found = await catalogTarget(facts);
+      const target = found && { ...found, holdsOtherPrinting };
       const statement = await readChannelSkuFormAssertion(deps.db, row.accountId);
       const graded = target
         ? await holdsGradedChannelSkuUnit(deps.db, { accountId: row.accountId, catalogItemId: target.catalogItemId })
@@ -295,12 +309,15 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         },
         row.listing.number || null,
       );
+      const settled = resolution.kind === "matched" && resolution.printingSettledByCard;
+      const printingConfirmation = answered ?? (settled ? { printing: facts.printing, alone: false } : undefined);
       const written = await writeChannelSkuResolutionUnderAssertion(deps.db, {
         accountId: row.accountId,
         skuId: row.skuId,
         revision: row.revision,
         write: writeFor(facts, resolution, target?.catalogItemId ?? null),
         ...fence,
+        printingConfirmation,
         assertionRevision: statement.revision,
         catalogEvidence: target
           ? {
@@ -314,8 +331,56 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       });
       if (written === "written") return resolution;
       if (written === "stale") return null;
+      if (written === "another-printing" && !answered) {
+        holdsOtherPrinting = true;
+        continue;
+      }
+      if (written === "another-printing" || written === "still-matching" || written === "other-stock")
+        return { kind: "refused", reason: written } as const;
     }
     return null;
+  }
+
+  /**
+   * Answers the question a link asks. An answer for many SKUs at once (`alone`) confirms a printing
+   * only on a card that cannot have another; a single one only refuses to add a second to the card.
+   */
+  async function answerQuestion(
+    row: ChannelSkuLinkRow | null,
+    input: Readonly<{ revision: number; optionId: string }>,
+    alone: boolean,
+  ) {
+    if (!row || row.revision !== input.revision) return { kind: "refused", reason: "changed" } as const;
+    if (row.state !== "needs-you" || !row.dimensionId || !row.facts)
+      return { kind: "refused", reason: "not-asked" } as const;
+    if (!row.questionOptions.includes(input.optionId))
+      return { kind: "refused", reason: "option-not-allowed" } as const;
+    // The printing confirmation is no Catalog dimension; the resolver accepts it only for the
+    // SKU's current printing.
+    const confirmation = row.dimensionId === channelSkuPrintingConfirmationDimensionId;
+    const item = row.catalogItemId && !confirmation ? await deps.catalogItems.getCatalogItem(row.catalogItemId) : null;
+    const dimension = item?.product_schema?.dimensions.find((candidate) => candidate.dimensionId === row.dimensionId);
+    if (!confirmation && !dimension?.allowedOptions.some((option) => option.optionId === input.optionId))
+      return { kind: "refused", reason: "option-not-allowed" } as const;
+    const selection = [
+      ...row.sellerSelection.filter((entry) => entry.dimensionId !== row.dimensionId),
+      { dimensionId: row.dimensionId, optionId: input.optionId },
+    ];
+    // Answering a form question with anything but Raw marks the SKU as a slab for good, so changed
+    // listing evidence later asks again instead of defaulting it to raw.
+    const formQuestion = row.reason === "confirm-raw-listings" || row.reason === "choose-form";
+    const chosen = dimension?.allowedOptions.find((option) => option.optionId === input.optionId);
+    const markSlab = formQuestion && !confirmation && chosen?.code.trim().toLowerCase() !== "raw";
+    // A printing confirmed earlier counts as well: Catalog can have moved the SKU to another card since.
+    const confirms = selection.some((entry) => entry.dimensionId === channelSkuPrintingConfirmationDimensionId);
+    const resolution = await resolveAndWrite(row, row.facts, {
+      sellerSelection: selection,
+      markSlab,
+      ...(confirms ? { printingConfirmation: { printing: row.facts.printing, alone } } : {}),
+    });
+    if (!resolution) return { kind: "refused", reason: "changed" } as const;
+    if (resolution.kind === "refused") return resolution;
+    return { kind: "answered", state: resolution.kind, revision: row.revision + 1 } as const;
   }
 
   async function reviewItem(row: ChannelSkuLinkRow): Promise<ChannelSkuReviewItem> {
@@ -657,31 +722,47 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
     /** The seller's one recovery action for a question: pick the option for the dimension asked about. */
     async answer(input: Readonly<{ accountId: string; skuId: string; revision: number; optionId: string }>) {
       const row = await readChannelSkuLink(deps.db, { accountId: input.accountId, skuId: input.skuId });
-      if (!row || row.revision !== input.revision) return { kind: "refused", reason: "changed" } as const;
-      if (row.state !== "needs-you" || !row.dimensionId || !row.facts)
-        return { kind: "refused", reason: "not-asked" } as const;
-      if (!row.questionOptions.includes(input.optionId))
-        return { kind: "refused", reason: "option-not-allowed" } as const;
-      // The printing confirmation is no Catalog dimension; the resolver accepts it only for the
-      // SKU's current printing.
-      const confirmation = row.dimensionId === channelSkuPrintingConfirmationDimensionId;
-      const item =
-        row.catalogItemId && !confirmation ? await deps.catalogItems.getCatalogItem(row.catalogItemId) : null;
-      const dimension = item?.product_schema?.dimensions.find((candidate) => candidate.dimensionId === row.dimensionId);
-      if (!confirmation && !dimension?.allowedOptions.some((option) => option.optionId === input.optionId))
-        return { kind: "refused", reason: "option-not-allowed" } as const;
-      const selection = [
-        ...row.sellerSelection.filter((entry) => entry.dimensionId !== row.dimensionId),
-        { dimensionId: row.dimensionId, optionId: input.optionId },
-      ];
-      // Answering a form question with anything but Raw marks the SKU as a slab for good, so changed
-      // listing evidence later asks again instead of defaulting it to raw.
-      const formQuestion = row.reason === "confirm-raw-listings" || row.reason === "choose-form";
-      const chosen = dimension?.allowedOptions.find((option) => option.optionId === input.optionId);
-      const markSlab = formQuestion && !confirmation && chosen?.code.trim().toLowerCase() !== "raw";
-      const resolution = await resolveAndWrite(row, row.facts, { sellerSelection: selection, markSlab });
-      if (!resolution) return { kind: "refused", reason: "changed" } as const;
-      return { kind: "answered", state: resolution.kind, revision: row.revision + 1 } as const;
+      return answerQuestion(row, input, false);
+    },
+
+    /**
+     * The seller's one answer for the printing questions they were shown: each of these listings is
+     * the card it names. Each SKU is decided and written by itself, so what was confirmed stays when a
+     * later one fails, and sending the same SKUs again finds their revision moved on and changes
+     * nothing. A card that has or may have another printing keeps its question (`needsLook`).
+     */
+    async confirmPrintings(
+      input: Readonly<{ accountId: string; skus: readonly Readonly<{ skuId: string; revision: number }>[] }>,
+    ) {
+      const skuIds = input.skus.map(({ skuId }) => skuId);
+      if (
+        skuIds.length === 0 ||
+        skuIds.length > MAX_PAGE ||
+        new Set(skuIds).size !== skuIds.length ||
+        !input.skus.every(({ skuId, revision }) => SKU_ID.test(skuId) && Number.isSafeInteger(revision) && revision > 0)
+      )
+        return { kind: "refused", reason: "invalid" } as const;
+      const rows = new Map(
+        (await readChannelSkuLinks(deps.db, { accountId: input.accountId, skuIds })).map((row) => [row.skuId, row]),
+      );
+      const skus: Readonly<{ skuId: string; outcome: ChannelSkuPrintingOutcome }>[] = [];
+      for (const { skuId, revision } of input.skus) {
+        const row = rows.get(skuId);
+        const optionId = row?.questionOptions[0];
+        const asked = row?.dimensionId === channelSkuPrintingConfirmationDimensionId && !row.ignored && optionId;
+        const answer = asked ? await answerQuestion(row, { revision, optionId }, true) : null;
+        // One that Catalog can no longer place is held out now: its question is gone, not answered.
+        const outcome =
+          answer?.kind === "answered" && answer.state !== "excluded"
+            ? "confirmed"
+            : answer?.kind !== "refused" || answer.reason === "not-asked" || answer.reason === "option-not-allowed"
+              ? "changed"
+              : answer.reason;
+        skus.push({ skuId, outcome });
+      }
+      const confirmed = skus.filter(({ outcome }) => outcome === "confirmed").length;
+      const changed = skus.filter(({ outcome }) => outcome === "changed").length;
+      return { kind: "confirmed", confirmed, changed, needsLook: skus.length - confirmed - changed, skus } as const;
     },
 
     async setIgnored(input: Readonly<{ accountId: string; skuId: string; revision: number; ignored: boolean }>) {

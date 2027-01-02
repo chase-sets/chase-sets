@@ -14,7 +14,6 @@ const FULL_RELEASE_JOBS = new Set([
   "Reconcile Managed Postgres CA (production)",
   "Reconcile Production Marker Only",
   "Deploy Production",
-  "Dispatch Ephemeral Verification",
   "Notify Production Deploy Incident",
   "Notify Production Rollback Incident",
   "Close Resolved Production Deploy Incidents",

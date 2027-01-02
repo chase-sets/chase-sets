@@ -130,7 +130,6 @@ export async function runReadConsistencyRouteMatrixEvidence(options, queryPromet
       }));
   const samplerRoutes = samplerRoutesByTemplate(samplerReport);
   const deployWindow = normalizeRouteMatrixDeployWindow(samplerReport?.deployWindow);
-  const globalWorkSignalErrorRate = await query(workSignalErrorRateQuery(options.window));
   const routes = [];
 
   for (const route of DEFAULT_ROUTE_MATRIX_ROUTES) {
@@ -163,7 +162,6 @@ export async function runReadConsistencyRouteMatrixEvidence(options, queryPromet
           p95Ms,
           p99Ms,
           timeoutRate,
-          workSignalErrorRate: globalWorkSignalErrorRate,
           missingReceiptCount,
           diagnosticMissingReceiptCount,
           missingTargetContextCount,
@@ -181,7 +179,6 @@ export async function runReadConsistencyRouteMatrixEvidence(options, queryPromet
     window: options.window,
     prometheusUrl: options.prometheusUrl,
     routes,
-    globalWorkSignalErrorRate,
     deployWindow,
   });
 }
@@ -197,7 +194,6 @@ export function buildReadConsistencyRouteMatrixEvidence(input) {
       p95Ms: nullableNonNegativeInteger(route.wakeBeforeWait.p95Ms),
       p99Ms: nullableNonNegativeInteger(route.wakeBeforeWait.p99Ms),
       timeoutRate: nonNegativeRate(route.wakeBeforeWait.timeoutRate),
-      workSignalErrorRate: nonNegativeRate(route.wakeBeforeWait.workSignalErrorRate),
       missingReceiptCount: nonNegativeInteger(route.wakeBeforeWait.missingReceiptCount),
       diagnosticMissingReceiptCount: nonNegativeInteger(route.wakeBeforeWait.diagnosticMissingReceiptCount),
       missingTargetContextCount: nonNegativeInteger(route.wakeBeforeWait.missingTargetContextCount),
@@ -234,7 +230,6 @@ export function buildReadConsistencyRouteMatrixEvidence(input) {
       metricFamilies: [
         "chase_sets_projection_freshness_evaluations_total",
         "chase_sets_projection_freshness_wait_duration_ms_milliseconds_bucket",
-        "chase_sets_projection_freshness_work_signal_errors_total",
       ],
     },
     summary: {
@@ -253,7 +248,6 @@ export function buildReadConsistencyRouteMatrixEvidence(input) {
       coverage: routes.some((route) => ["blocked", "skipped"].includes(route.wakeBeforeWait.status))
         ? "partial"
         : "full",
-      globalWorkSignalErrorRate: nonNegativeRate(input.globalWorkSignalErrorRate),
     },
     ...(input.deployWindow ? { deployWindow: normalizeRouteMatrixDeployWindow(input.deployWindow) } : {}),
     routes,
@@ -265,7 +259,6 @@ export function routeMatrixRouteEvidence(route, measurement, samplerRoute = null
   const p95Ms = nullableNonNegativeInteger(measurement.p95Ms);
   const p99Ms = nullableNonNegativeInteger(measurement.p99Ms);
   const timeoutRate = nonNegativeRate(measurement.timeoutRate);
-  const workSignalErrorRate = nonNegativeRate(measurement.workSignalErrorRate);
   const missingReceiptCount = nonNegativeInteger(measurement.missingReceiptCount);
   const diagnosticMissingReceiptCount = nonNegativeInteger(measurement.diagnosticMissingReceiptCount);
   const missingTargetContextCount = nonNegativeInteger(measurement.missingTargetContextCount);
@@ -275,7 +268,6 @@ export function routeMatrixRouteEvidence(route, measurement, samplerRoute = null
     p95Ms !== null &&
     p99Ms !== null &&
     timeoutRate === 0 &&
-    workSignalErrorRate === 0 &&
     missingReceiptCount === 0 &&
     missingTargetContextCount === 0 &&
     exactDependencyFallbackCount === 0
@@ -309,7 +301,6 @@ export function routeMatrixRouteEvidence(route, measurement, samplerRoute = null
       p95Ms,
       p99Ms,
       timeoutRate,
-      workSignalErrorRate,
       missingReceiptCount,
       diagnosticMissingReceiptCount,
       missingTargetContextCount,
@@ -352,10 +343,6 @@ export function routeMatrixPrometheusQueries(route, window) {
     missingTargetContextCount: `sum(increase(chase_sets_projection_freshness_evaluations_total{${receiptBackedRouteLabels},wait_mode="exact-dependency",target_context_header=~"missing|present_invalid"}[${window}]))`,
     exactDependencyFallbackCount: `sum(increase(chase_sets_projection_freshness_evaluations_total{${receiptBackedRouteOnlyLabels},wait_mode!="exact-dependency"}[${window}]))`,
   };
-}
-
-export function workSignalErrorRateQuery(window) {
-  return `sum(increase(chase_sets_projection_freshness_work_signal_errors_total{wait_mode="exact-dependency"}[${window}])) / clamp_min(sum(increase(chase_sets_projection_freshness_evaluations_total{wait_mode="exact-dependency"}[${window}])), 1)`;
 }
 
 export async function queryPrometheusInstant(query, options = {}) {

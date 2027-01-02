@@ -154,6 +154,13 @@ The activation step runs `activate` twice at the same commit and digest:
 1. The first call freezes admission, captures every serving API and worker pod, and appends the activation once. Pods whose phase is `Failed` or `Succeeded`, such as evicted ones, never run again and are left out; a `Pending` or `Unknown` pod still refuses the activation.
 2. The second call is an in-run replay. It writes `{"replay": true}` and reinstalls the unfrozen floor, and it appends no event.
 
+Since the native host (`platform-api-native`) runs beside the TypeScript API in the same image, both are one member of the census, and both must be ready and of the release's image. The release script asks the TypeScript container as long as a pod has it, and the native host where no pod does:
+
+- `prepare` and `check-rollback` then read Identity's state from the native host (`chase-sets-platform-api activate-agent-grant-revocation --status`). If it refuses, as an image without that command does, so does the script.
+- `activate` stops with `revocation_activation_command_missing` before it fences anything, because only the TypeScript command turns revocations on.
+- The native host's log is plain text. Its lines count as unparsed, and its errors are not in the error counts.
+- A worker pod counts in the same way, with a native container named `platform-worker-native`. No environment has that container yet. What a worker pod supports is asked of the API's program in the worker's container, because every container of the image has it. For the receipt of sign-ins that end together it needs `CHASE_SETS_IMPLEMENTATION_SHA` and `CHASE_SETS_DEPLOYMENT_INSTANCE`, as the TypeScript container does. The answer says what the image supports, not what this worker runs: before an environment gets such a container, see that its jobs include `auth.agent-grant-revocation-recovery`. The status record counts recoveries from the TypeScript worker's log lines alone.
+
 A refusal prints one `revocation_*` code and fails the run. It never aborts or rolls back the healthy release. The incident is classified `agent-grant-revocation-activation-refused`. A real deploy failure before activation keeps the floor-checked abort and rollback.
 
 Each `prepare` and `activate` writes a post-command status record. The deploy job uploads the records as the `agent-grant-revocation-status-<environment>` artifact. When activation ran, the artifact also holds `activation.json` and `replay.json`. Each record contains:
@@ -681,7 +688,7 @@ If `recovery.json` reports `failure` rather than `refused`, the rollback was att
      --namespace chase-sets-platform --commit "$TARGET_COMMIT"
    ```
 
-   Stop if it refuses. It reads Identity's state through a running `platform-api` pod:
+   Stop if it refuses. It reads Identity's state through a running `platform-api` pod, from the container `platform-api` or, where no pod has that one, from `platform-api-native`:
 
    - With the policy but no such pod, it refuses with `revocation_status_api_pod_missing`. A new release refuses for the same reason, because `prepare` needs that pod too. There is no supported way around this. Do not delete the policy or skip the check. Find out why no pod runs, using read-only commands, and attach that and the saved policy to the incident. The incident owner decides what happens next, including any change that brings an API pod back, and takes operator-only actions to Todd.
    - With neither the policy nor a pod that answers, it succeeds without having checked anything. Treat that as unknown, not as approval, and take it to the incident owner in the same way.

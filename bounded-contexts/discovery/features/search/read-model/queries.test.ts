@@ -926,7 +926,7 @@ describe("searchDiscoveryItems cursor paging", () => {
     expect(listCall?.values).toEqual(["active", "pokemon", "pokemon", JSON.stringify(["cards"]), "pokemon", 25]);
     expect(calls.some((call) => call.sql.startsWith("SELECT COUNT(*) AS count"))).toBe(true);
     expect(calls.some((call) => call.sql.includes("AS summaries"))).toBe(true);
-    expect(calls.some((call) => call.sql.includes("AS slug, COUNT(DISTINCT item.catalog_item_id)"))).toBe(true);
+    expect(calls.some((call) => call.sql.includes("category_slug AS slug, COUNT(*)::integer AS count"))).toBe(true);
   });
 
   it.each([

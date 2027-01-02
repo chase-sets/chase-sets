@@ -1,6 +1,7 @@
 use super::*;
 use chase_sets_discovery_set_browse::{
-    GridResult, ReferenceBatch, ReferenceRecord, SetGrid, SetLookup, SetRecord,
+    GridResult, PrintingCount, ReferenceBatch, ReferenceRecord, SectionRow, SetGrid, SetLookup,
+    SetPrintings, SetRecord, SetSections,
 };
 use corten::http::{Body, Request, Response, header};
 use http_body_util::BodyExt;
@@ -62,6 +63,24 @@ impl SetBrowseReads for Fixture {
         Ok(vec![])
     }
 
+    async fn set_printings(
+        &mut self,
+        _: SetPrintings<'_>,
+    ) -> Result<Vec<PrintingCount>, Self::Error> {
+        self.record("set_printings");
+        let first = PrintingCount {
+            value: "first".into(),
+            label: "1st Edition".into(),
+            items: 3,
+        };
+        Ok(vec![first])
+    }
+
+    async fn set_sections(&mut self, _: SetSections<'_>) -> Result<Vec<SectionRow>, Self::Error> {
+        self.record("set_sections");
+        Ok(vec![])
+    }
+
     async fn search_grid(&mut self, read: SetGrid<'_>) -> Result<GridResult<Value>, Self::Error> {
         assert_eq!(read.reference_id, "ref_1");
         assert_eq!(read.status, "active");
@@ -109,7 +128,16 @@ async fn body(response: Response) -> Value {
 #[tokio::test]
 async fn an_alias_returns_the_canonical_page_without_a_redirect_or_count_coercion() {
     let (response, calls) = send(Outcome::Found, "GET", "/api/marketplace/sets/renamed-set").await;
-    assert_eq!(calls, ["renamed-set", "reference_batch", "search_grid"]);
+    assert_eq!(
+        calls,
+        [
+            "renamed-set",
+            "set_printings",
+            "reference_batch",
+            "set_sections",
+            "search_grid"
+        ]
+    );
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         body(response).await,
@@ -117,9 +145,42 @@ async fn an_alias_returns_the_canonical_page_without_a_redirect_or_count_coercio
             "reference_record_id": "ref_1", "type_key": "expansion", "key": "surging-sparks",
             "slug": "surging-sparks", "name": "Surging Sparks", "code": null, "game": null,
             "release_date": "2024-11-08", "status": "active", "item_count": 3,
-            "reference_card_count": null, "items": [], "updated_at": "2026-07-01T00:00:00.000Z"
+            "reference_card_count": null, "edition": null, "release": null, "sections": [], "items": [],
+            "editions": [{"key": "1st-edition", "name": "1st Edition", "item_count": 3,
+                "field_id": "fld_seed_card_variant", "field_values": ["first"]}], "updated_at": "2026-07-01T00:00:00.000Z"
         })
     );
+}
+
+#[tokio::test]
+async fn an_edition_is_asked_for_in_the_query() {
+    let path = "/api/marketplace/sets/surging-sparks?a=b&edition=";
+    for (edition, status) in [
+        ("1st%2Dedition", StatusCode::OK),
+        ("", StatusCode::OK),
+        ("&edition=unlimited", StatusCode::OK),
+        ("unlimited", StatusCode::NOT_FOUND),
+    ] {
+        let (response, _) = send(Outcome::Found, "GET", &format!("{path}{edition}")).await;
+        assert_eq!(response.status(), status, "{edition}");
+        if status == StatusCode::OK {
+            let told = body(response).await["edition"]["key"].clone();
+            let asked = edition.starts_with('1').then_some("1st-edition");
+            assert_eq!(told, json!(asked));
+        }
+    }
+}
+
+#[test]
+fn the_edition_is_the_first_one_named() {
+    for (query, told) in [
+        ("%65dition=shadowless&edition=unlimited", Some("shadowless")),
+        ("edition&edition=unlimited", None),
+        ("editions=unlimited", None),
+        ("", None),
+    ] {
+        assert_eq!(edition(query).as_deref(), told, "{query}");
+    }
 }
 
 #[tokio::test]
@@ -171,7 +232,16 @@ async fn head_is_bodyless_and_a_write_or_neighbor_does_not_reach_the_reader() {
     let path = "/api/marketplace/sets/example";
     let (response, calls) = send(Outcome::Found, "HEAD", path).await;
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(calls, ["example", "reference_batch", "search_grid"]);
+    assert_eq!(
+        calls,
+        [
+            "example",
+            "set_printings",
+            "reference_batch",
+            "set_sections",
+            "search_grid"
+        ]
+    );
     assert!(
         response
             .into_body()
