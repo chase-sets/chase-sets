@@ -85,6 +85,7 @@ pub fn whole_refused(code: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::import::{Asked, Planned, plan};
     use serde_json::Value;
 
     #[test]
@@ -123,5 +124,17 @@ mod tests {
             (whole_refused("wc99-ml"), whole_refused("tsp")),
             (None, None)
         );
+        let planned = |set_name| {
+            let asked = Asked {
+                set_id: None,
+                set_name: Some(set_name),
+            };
+            plan("scryfall", "scryfall:mtg:single-card:reference-data", asked)
+        };
+        assert_eq!(
+            planned("wc99"),
+            Planned::Refused(whole_refused("wc99").unwrap())
+        );
+        assert!(matches!(planned("wc99-ml"), Planned::Import(_)));
     }
 }

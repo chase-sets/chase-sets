@@ -60,10 +60,10 @@ repeated. TCGdex is [asked again](#when-tcgdex-cannot-answer) after a pause.
 A set that was interrupted is asked for again. Of its cards, those that an earlier pass of the job
 recorded, or an import of the same sync run, are counted and not recorded once more.
 
-A Magic World Championship deck is some of the cards of a Scryfall set and a set of its own here, as
-`../../../../docs/provider-integration-profiles.md` describes. The decks are in the
-`championship-decks.json` of `../providers/sync-scope-planner-native`, which the refresh of set options and the
-preview of an import use too.
+A Magic World Championship deck is some of the cards of a Scryfall set and a set of its own here. See
+[Provider Integration Profiles](../../../../docs/provider-integration-profiles.md#scryfall-world-championship-decks).
+The refresh of set options and the preview of an import go by the same list, which is in
+[sync-scope-planner-native](../providers/sync-scope-planner-native/src/championship.rs).
 
 A name printed in a language other than the eleven that `src/scryfall.rs` lists is kept apart, and the
 card goes by its English one. A card with two printed sides has its front's pictures as its own. The
