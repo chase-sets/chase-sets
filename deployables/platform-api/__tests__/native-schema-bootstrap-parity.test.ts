@@ -499,8 +499,13 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
     const [left, right] = [await empty(), await empty()];
     await typescript(left);
     await typescript(right);
+    // The last migration logs what these made unlogged, and PostgreSQL refuses to unlog a table that refers to a logged
+    // one. Each is in the ledger before that one runs, so no bootstrap applies it afterwards.
+    const unlogs = ({ statements }: { statements: readonly { sql: string }[] }) =>
+      statements.some(({ sql }) => /^ALTER TABLE .* SET UNLOGGED;?$/.test(sql));
+    expect(schema.contexts.flatMap(({ migrations }) => migrations.filter(unlogs)).length).toBeGreaterThan(0);
     for (const { name, migrations } of schema.contexts) {
-      const plain = migrations.filter(({ whenEmpty }) => !whenEmpty).map(({ id }) => id);
+      const plain = migrations.filter((one) => !one.whenEmpty && !unlogs(one)).map(({ id }) => id);
       for (const side of [left, right]) await forget(side, name, plain);
       succeeded(await native({ ...left, names: [CONTROL_DATABASE, name] }));
       await typescript({ ...right, pools: { [name]: right.pools[name]! } });
