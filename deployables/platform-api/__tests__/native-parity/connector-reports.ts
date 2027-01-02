@@ -11,6 +11,7 @@ import type { AskOf, Door } from "./compare";
 import { takesOther } from "./connector-claims";
 import * as held from "./connector-pairing";
 import { granted, oauth, paired, past, type Both } from "./connector-pairing";
+import { exported as shown, sku, uploaded } from "./connector-policy";
 import { sides, type Side } from "./databases";
 import { ago, hour, minute } from "./times";
 
@@ -334,6 +335,187 @@ export async function returned(bench: Bench) {
   });
   await says(bench, "a hold beside what was sent", 409, mismatch, reports(access, connection, mixed.body), "front");
   await alike(bench, "after everything that was handed back");
+}
+
+type Stands = "found" | "waits" | "gone";
+type Met = Readonly<{
+  /** How the newest export has it, or null where it does not. */
+  row?: Row | null;
+  /** What an upload for it was, and how long ago that wrote anything. */
+  wrote?: readonly [seen: "nothing" | "staged" | "moving" | "live", ago: number];
+  /** Its change was told of as another wish before, so its link takes nothing more from it. */
+  refused?: true;
+}> &
+  Omit<Listing, "outcome">;
+/** TCGplayer shows these as somebody wants them, each for its own price, but for what is told of the export. */
+async function exports(bench: Bench, connection: number, generation: number, rows: readonly Row[], of: Row = {}) {
+  const snapshot = {
+    snapshot_id: `place-${connection}-${String(of.surface ?? "live")}-${generation}`,
+    captured_at: ago(hour),
+    captured_at_source: "connector-captured",
+    surface: "live",
+    ...of,
+  };
+  const row = (n: number, at: number) => ({ ...shown(connection, generation, n, at), ...snapshot });
+  const { snapshot_generation, connection_id, provider_key, ingested_at } = row(0, 2);
+  const store = async (table: string, one: Row) => {
+    for (const side of sides) await insert(bench.databases.on(side, context), table, one);
+  };
+  await store("channel_inventory_snapshots", {
+    ...snapshot,
+    snapshot_generation,
+    connection_id,
+    provider_key,
+    ingested_at,
+    parsed_row_count: rows.length,
+    completeness: "unverified",
+  });
+  for (const [at, { n, ...own }] of rows.entries())
+    await store("channel_inventory_snapshot_rows", { ...row(Number(n), at + 2), ...own });
+}
+const asWanted = (n: number): Row => ({ n, total_quantity: 3, price_amount_minor: 1_000 + n });
+const ofKind = (n: number, over = false): Row => {
+  const price = { amountMinor: 1_000 + n, currency: "USD" };
+  const change = { channelListingId: onChannel(n), listingRevision: 1 };
+  return over
+    ? {
+        operation_kind: "delist",
+        payload: {
+          kind: "delist",
+          delist: { ...change, lastPublishedPrice: price, lastPublishedQuantity: 3, delistReasons: ["sold-out"] },
+        },
+      }
+    : { payload: { kind: "draft", draft: { ...change, title: "Card", price, quantity: 3 } } };
+};
+/** What a listing the extension found already as it is wanted became, on both sides. */
+async function became(bench: Bench, name: string, n: number, right: Stands) {
+  for (const side of sides) {
+    const { rows } = await bench.databases.on(side, context).query<{ stands: string }>(
+      `SELECT CASE WHEN status = 'succeeded' AND in_place_at IS NOT NULL THEN 'found'
+          WHEN status = 'pending' AND in_place_at IS NULL THEN 'waits' ELSE status END AS stands
+        FROM channel_outbound_operations WHERE operation_id = $1`,
+      [id("cop", n)],
+    );
+    const stands = rows[0]?.stands ?? "gone";
+    bench.compare.note(`${name}, ${side}`, stands === right ? null : `${stands}, not ${right}`);
+  }
+}
+const already = abandoned("staged-satisfied");
+
+/** A listing that is already as it is wanted is done once an export shows it so, and nothing was uploaded for it since. */
+export async function inPlace(bench: Bench) {
+  const elsewhere = 29_999;
+  const ahead = 5 * minute;
+  const cases: readonly (readonly [name: string, right: Stands, met: Met])[] = [
+    ["as it is wanted", "found", {}],
+    ["in another quantity", "waits", { row: { total_quantity: 4 } }],
+    ["for another price", "waits", { row: { price_amount_minor: 1 } }],
+    ["for no price", "waits", { row: { price_amount_minor: null, price_amount_text: "" } }],
+    ["with something that waits there", "waits", { row: { pending_quantity_delta: 1 } }],
+    ["that the export does not have", "waits", { row: null }],
+    ["in another condition", "waits", { linked: (n) => ({ external_listing_id: sku(n, "Damaged") }) }],
+    [
+      "without a condition",
+      "found",
+      { linked: (n) => ({ external_listing_id: sku(n, "") }), row: { condition_text: null } },
+    ],
+    ["linked to nothing", "waits", { linked: { external_listing_id: null } }],
+    ["linked to what is no listing", "waits", { linked: { external_listing_id: "product:5" } }],
+    ["linked to another", "waits", { linked: { external_listing_id: sku(elsewhere) } }],
+    ["sold out, and there too", "found", { change: (n) => ofKind(n, true), row: { total_quantity: 0 } }],
+    ["sold out, and not there", "waits", { change: (n) => ofKind(n, true) }],
+    ["uploaded since", "waits", { wrote: ["nothing", minute] }],
+    ["uploaded to Staged since", "waits", { wrote: ["staged", minute] }],
+    ["put on sale since", "waits", { wrote: ["live", minute] }],
+    ["on its way to be on sale", "waits", { wrote: ["moving", minute] }],
+    ["uploaded as its clock may say", "waits", { wrote: ["live", hour + ahead - minute] }],
+    ["uploaded before", "found", { wrote: ["live", hour + ahead + minute] }],
+    ["uploaded before and never seen", "found", { wrote: ["nothing", 4 * hour] }],
+    ["wanted otherwise since, by no change yet", "found", { next: "is known" }],
+    ["with another change that waits", "gone", { next: "waits" }],
+    ["whose link refuses it", "waits", { refused: true }],
+    [
+      "that went out with less",
+      "found",
+      { change: { sent_claim_generation: 1, sent_payload: { kind: "draft", draft: { quantity: 2 } } } },
+    ],
+    ["that was held for a sale", "found", { change: code("staged-raise-recheck", 3) }],
+    ["that was there before", "found", { change: code("staged-satisfied", 4) }],
+  ];
+  for (const [here, there] of [doors, ["back", "front"]] as const) {
+    const { connection, access } = await paired(bench, here);
+    const { numbers, body } = await takes(bench, connection, {
+      listings: cases.map(([, , { row: _row, wrote: _wrote, refused: _refused, change, linked, ...more }]) => ({
+        outcome: already,
+        ...more,
+        change: (n) => ({ ...ofKind(n), ...ofIt(change, n) }),
+        linked: (n) => ({ external_listing_id: sku(n), ...ofIt(linked, n) }),
+      })),
+    });
+    const rows = cases.flatMap(([, , { row = {} }], at) => (row ? [{ ...asWanted(numbers[at]!), ...row }] : []));
+    await exports(bench, connection, 1, rows);
+    for (const [at, [, , { wrote, refused }]] of cases.entries()) {
+      if (refused)
+        await everywhere(
+          bench,
+          `INSERT INTO channels_channel_publication_operations
+              (operation_id,channel_listing_id,desired_state_sequence,listing_revision,desired_state_hash,bound_at)
+            VALUES ($1,$2,1,1,$3,now())`,
+          [id("cop", numbers[at]!), onChannel(numbers[at]!), print("another wish")],
+        );
+      if (!wrote) continue;
+      const [seen, since] = wrote;
+      const n = numbers[at]!;
+      const [run, member] = uploaded(connection, n, n, [0, 3, 1_000 + n], seen, since);
+      const isMoved = seen === "moving" || seen === "live";
+      const own = { ...run, upload_attempted_at: ago(isMoved ? since + minute : since) };
+      for (const side of sides) {
+        await insert(bench.databases.on(side, context), "channel_sync_runs", own);
+        await insert(bench.databases.on(side, context), "channel_sync_run_rows", member);
+      }
+    }
+    const found = cases.filter(([, right]) => right === "found").length;
+    await settles(bench, "what was there already", reports(access, connection, body), here, found);
+    for (const [at, [name, right]] of cases.entries())
+      await became(bench, `a listing ${name}, ${here}`, numbers[at]!, right);
+    for (const door of [here, there])
+      await settles(bench, "what was there already, told again", reports(access, connection, body), door);
+    await alike(bench, `after what was there already, ${here}`);
+  }
+
+  const files: readonly (readonly [name: string, right: Stands, of: Row, more?: Row | "paused"])[] = [
+    ["that the seller uploaded", "found", { captured_at_source: "operator-declared" }],
+    ["whose time nobody said", "waits", { captured_at_source: "ingest" }],
+    ["that is almost too old", "found", { captured_at: ago(7 * hour - 10 * minute) }],
+    ["that is too old", "waits", { captured_at: ago(7 * hour + minute) }],
+    ["of a clock that is ahead", "found", { captured_at: ago(-2 * minute) }],
+    ["of a clock that is far ahead", "waits", { captured_at: ago(-hour) }],
+    ["of Staged alone", "waits", { surface: "staged" }],
+    ["before one that does not have it", "waits", {}, { surface: "live" }],
+    ["before one of Staged", "found", {}, { surface: "staged" }],
+    ["in a pause", "found", {}, "paused"],
+  ];
+  for (const door of doors) {
+    for (const [name, right, of, more] of files) {
+      const { connection, access } = await paired(bench, door);
+      const { numbers, body } = await takes(bench, connection, {
+        listings: [{ outcome: already, change: ofKind, linked: (n) => ({ external_listing_id: sku(n) }) }],
+      });
+      await exports(bench, connection, 1, [asWanted(numbers[0]!)], of);
+      if (more === "paused") await held.goesOn(bench, connection, "paused");
+      else if (more) await exports(bench, connection, 2, [asWanted(elsewhere)], more);
+      const events = right === "found" ? 1 : 0;
+      await settles(bench, `an export ${name}`, reports(access, connection, body), door, events);
+      await became(bench, `a listing in an export ${name}, ${door}`, numbers[0]!, right);
+    }
+    const { connection, access } = await paired(bench, door);
+    const { numbers, body } = await takes(bench, connection, {
+      listings: [{ outcome: already, change: ofKind, linked: (n) => ({ external_listing_id: sku(n) }) }],
+    });
+    await settles(bench, "what was there already, without an export", reports(access, connection, body), door);
+    await became(bench, `a listing without an export, ${door}`, numbers[0]!, "waits");
+  }
+  await alike(bench, "after every export of what was there already");
 }
 
 /** Exports and orders end beside listings. */

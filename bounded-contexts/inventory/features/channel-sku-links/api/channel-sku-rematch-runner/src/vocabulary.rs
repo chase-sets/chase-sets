@@ -63,6 +63,7 @@ pub const VARIANTS: &[Synonym] = &[
         "Shadowless - Red Cheeks",
         &["unlimited", "unlimited-holofoil"],
     ),
+    ("1999-2000 Print", &["unlimited", "unlimited-holofoil"]),
     ("1st Edition", &["first-edition", "first-edition-holofoil"]),
     ("Parallel Set - Reverse Foil", &["reverse-holofoil"]),
     ("Parallel Set", &["reverse-holofoil"]),

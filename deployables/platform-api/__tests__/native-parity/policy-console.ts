@@ -274,7 +274,7 @@ export async function unreadable(bench: Bench) {
   await compare.same("the policies again", 200, at(all, operator));
 }
 
-/** Many who ask at once, each of whom reads ten databases. */
+/** Many who ask at once, each of whom reads eleven databases. */
 export async function together(bench: Bench) {
   const asks = Array.from({ length: 32 }, () => bench.at(all, operator));
   await atOnce(bench, "the policies, asked by many", [200], asks);

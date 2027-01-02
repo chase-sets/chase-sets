@@ -3,6 +3,7 @@
 //! run is bound to goes back to its lane. One with a bound run ends with it: the
 //! run's members, the run and the reservation's receipt, in one transaction. `end` does
 //! the same for a run whose seller says what became of its file.
+use super::in_place;
 use super::settles::{Outcomes, terminalize};
 use super::writers::context_of;
 use super::{Bind, Operation, count, number, one, required, rows, text, time};
@@ -10,7 +11,7 @@ use crate::bound::{
     self, Claimant, Expiry, Fence, Held, Member, Outcome, RAISE_HELD, Run, expire, outcomes as told,
 };
 use crate::live_export::sha256;
-use crate::report::{self, Hold};
+use crate::report::{self, Hold, SATISFIED};
 use crate::settle::{Link, Terminal};
 use crate::sql;
 use chase_sets_channels_sync_run_runner::{
@@ -372,7 +373,7 @@ pub(super) async fn settle_member(
 ) -> Result<(), Error> {
     let (result, reason, rejection) = match end.said {
         report::End::Abandoned(said) => {
-            return abandon(handler, operation, said, end.held, at).await;
+            return abandon(handler, outcomes, operation, said, end.held, at).await;
         }
         report::End::Applied(result) => (result.clone(), None, None),
         report::End::Rejected(code) => {
@@ -411,7 +412,8 @@ async fn keep_raise(handler: &Handler<'_>, operation: &Operation, at: &str) -> R
 }
 
 async fn abandon(
-    handler: &Handler<'_>,
+    handler: &mut Handler<'_>,
+    outcomes: &mut impl Outcomes,
     operation: &Operation,
     said: &str,
     held: i64,
@@ -436,6 +438,9 @@ async fn abandon(
             Bind::text(reservation),
         ];
         has_recovered = !rows(handler, sql::SESSION_RECOVERED, &of).await?.is_empty();
+    }
+    if said == SATISFIED && in_place::settle(handler, outcomes, operation, at).await? {
+        return Ok(());
     }
     let hold = Hold::of(said, last, held, has_recovered);
     binds.extend([

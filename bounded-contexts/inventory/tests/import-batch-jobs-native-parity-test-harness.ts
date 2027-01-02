@@ -218,7 +218,6 @@ function incumbent(inventory: ReturnType<typeof servicesOf>, workerId: string) {
     config: {
       workerId,
       leaseTtlMs: 30_000,
-      inventoryImportBatchJobLaneCount: 1,
       inventoryImportBatchJobWorkflowMaxActiveClaims: 1,
       inventoryImportBatchJobMaxActiveClaimsPerJob: 1,
     },

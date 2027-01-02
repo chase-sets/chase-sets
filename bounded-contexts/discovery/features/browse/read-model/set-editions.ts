@@ -16,6 +16,7 @@ const EDITIONS = [
   { key: "1st-edition", name: "1st Edition", printings: ["1st Edition"] },
   { key: "shadowless", name: "Shadowless", printings: ["Shadowless", "Shadowless - Red Cheeks"] },
   { key: "unlimited", name: "Unlimited", printings: ["Standard Set", "Standard Set Foil"] },
+  { key: "1999-2000", name: "1999-2000 Print", printings: ["1999-2000 Print"] },
 ] as const;
 const ONLY_EDITION = "unlimited";
 

@@ -4,7 +4,6 @@ import { createInventoryCheckoutHoldExpiryRunners, createInventoryJobRunners } f
 const config = {
   workerId: "worker_inventory_test",
   leaseTtlMs: 10_000,
-  inventoryImportBatchJobLaneCount: 1,
   inventoryImportBatchJobWorkflowMaxActiveClaims: 1,
   inventoryImportBatchJobMaxActiveClaimsPerJob: 1,
 } as const;
