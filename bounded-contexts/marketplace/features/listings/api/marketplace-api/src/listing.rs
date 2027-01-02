@@ -5,7 +5,7 @@ use chase_sets_api_mounts::{Answer, Failed};
 use chase_sets_event_store::Pool;
 use chase_sets_marketplace_inventory_supply_runner::{
     Stop,
-    listing::{Listing, STREAM, Status},
+    listing::{Listing, STREAM},
 };
 use chase_sets_projection_runner::Fact;
 use http::StatusCode;
@@ -48,15 +48,6 @@ pub fn not_found() -> Answer {
     Answer::error(StatusCode::NOT_FOUND, "listing_not_found", NOT_FOUND)
 }
 
-pub fn status(listing: &Listing) -> &'static str {
-    match listing.status {
-        Status::Draft => "draft",
-        Status::Active => "active",
-        Status::Paused => "paused",
-        Status::Withdrawn => "withdrawn",
-    }
-}
-
 /// `publicationScope`: whether buyers here can have it, or only those of another marketplace.
 pub fn scope(listing: &Listing) -> &'static str {
     if listing.native {
@@ -69,6 +60,7 @@ pub fn scope(listing: &Listing) -> &'static str {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use chase_sets_marketplace_inventory_supply_runner::listing::Status;
     use serde_json::{Value, json};
 
     /// A listing's events of these kinds.
@@ -110,7 +102,7 @@ pub mod tests {
         assert_eq!(folded(&[], "lst_1"), Ok(None));
         let history = facts(&[("created", created()), ("published", json!({}))]);
         let listing = folded(&history, "lst_1").unwrap().unwrap();
-        assert_eq!(status(&listing), "active");
+        assert_eq!(listing.status, Status::Active);
         assert_eq!(scope(&listing), "native");
         assert_eq!(listing.account, "acc_1");
         let strange = facts(&[("created", created()), ("renamed", json!({}))]);
