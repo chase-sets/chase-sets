@@ -226,7 +226,7 @@ async fn references(
 ) -> Result<Vec<Reference>, Error> {
     let items: Vec<&str> = printings.iter().map(|one| one.item.as_str()).collect();
     let rows = handler.rows(REFERENCES, &[&items, &keys]).await?;
-    let reference = |row: &Row| {
+    let reference = |row: &Row| -> Result<Reference, Error> {
         Ok(Reference {
             key: get(row, 0)?,
             item: get(row, 1)?,

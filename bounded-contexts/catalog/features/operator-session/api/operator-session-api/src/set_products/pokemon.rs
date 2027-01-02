@@ -171,7 +171,7 @@ pub fn matched(
         }
         let has = |item: &str| {
             let own = held.iter().find(|(held, _)| *held == item);
-            own.map_or(&[][..], |(_, references)| references)
+            own.map_or(&[][..], |(_, references)| references.as_slice())
         };
         let id = |card: &Known| cards[card.place].id.to_string();
         let mut is_here = vec![false; group.len()];
