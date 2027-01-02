@@ -130,7 +130,7 @@ const toFix = `${connections}, ${unconfirmedListingsSql}, found AS (
     JOIN channels_listing_publication_facts AS fact ON fact.listing_id=link.listing_id AND fact.account_id=$1
     WHERE link.publish_state='failed'
       AND NOT (link.failure_reason='outcome-unknown' AND connection.provider_key='tcgplayer')
-      AND (${takesDown} OR link.failure_reason='outcome-unknown' OR ${wanted})
+      AND (${takesDown} OR link.failure_reason='outcome-unknown' OR (${wanted} AND ${meantFor("link.connection_id")}))
     UNION ALL
     SELECT unconfirmed.connection_id,connection.provider_key,unconfirmed.listing_id,
       CASE WHEN ${takesDown} THEN 'not-removed' ELSE 'result-unknown' END,unconfirmed.blocked_at
@@ -146,7 +146,7 @@ const toFix = `${connections}, ${unconfirmedListingsSql}, found AS (
     JOIN channels_listing_publication_facts AS fact ON fact.listing_id=operation.listing_id AND fact.account_id=$1
     -- Taking a listing down matters whatever its state here, and one that is already gone needs nothing.
     WHERE CASE WHEN operation.operation_kind='delist' THEN held.code IN ('staged-pending','staged-duplicate')
-      ELSE ${wanted} END
+      ELSE ${wanted} AND ${meantFor("operation.connection_id")} END
     UNION ALL
     SELECT NULL,NULL,fact.listing_id,'no-market-price',fact.updated_at
     FROM channels_listing_publication_facts AS fact
@@ -249,7 +249,8 @@ async function readStoppedConnections(db: PgQueryable, accountId: string): Promi
        (SELECT count(*)::int FROM channels_channel_listing_links AS link
         JOIN channels_listing_publication_facts AS fact ON fact.listing_id=link.listing_id
         WHERE link.connection_id=connection.connection_id AND link.publish_state='blocked'
-          AND link.blocking_reason_codes ? 'publication-settings-missing' AND ${wanted}) AS listings
+          AND link.blocking_reason_codes ? 'publication-settings-missing' AND ${wanted}
+          AND ${meantFor("link.connection_id")}) AS listings
      FROM connection
      WHERE NOT EXISTS (SELECT 1 FROM channels_connection_publication_settings AS settings
        WHERE settings.connection_id=connection.connection_id)

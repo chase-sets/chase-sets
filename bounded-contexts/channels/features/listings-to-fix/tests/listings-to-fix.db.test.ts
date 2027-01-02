@@ -305,6 +305,10 @@ describeDb("the listings a seller can fix", () => {
     // Saving the settings clears nothing about this one, so it has a row of its own too.
     await listing("c");
     await link("new", "c", { codes: ["publication-settings-missing", "provider-catalog-item-reference-unlinked"] });
+    // Starting to sync does nothing for a listing with no stock.
+    await listing("sold");
+    await link("new", "sold", { codes: ["publication-settings-missing"] });
+    await query("UPDATE channels_inventory_item_facts SET total_quantity=0 WHERE item_id='item_sold'");
     const found = await read();
     expect(found.connections).toEqual([
       { connectionId: "new", providerKey: "tcgplayer", problem: "sync-not-started", listings: 3 },
