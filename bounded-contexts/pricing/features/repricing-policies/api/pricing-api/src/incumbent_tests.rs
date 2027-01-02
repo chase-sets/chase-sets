@@ -617,13 +617,13 @@ fn the_typescript_is_the_one_this_follows() {
             DRY_RUNS,
             "export function validateRepricingDryRunBody(",
             "\n}\n",
-            0xc30c_a8b7_5fa2_f76a,
+            0x4799_7422_0e0e_edeb,
         ),
         (
             DRY_RUNS,
             "  const enqueueDryRun = async (",
             "\n  };\n",
-            0x26fd_ab3e_7881_79c1,
+            0xe7eb_d6aa_c25f_3d35,
         ),
         (
             DRY_RUNS,
@@ -833,7 +833,7 @@ fn the_typescript_is_the_one_this_follows() {
             HEALTH_SERVICES,
             "    compute: async (",
             "\n    applyGoal: async (",
-            0xe2ae_cb1b_745e_6a5d,
+            0xc32e_a22f_0373_75c0,
         ),
         (
             HEALTH_SERVICES,

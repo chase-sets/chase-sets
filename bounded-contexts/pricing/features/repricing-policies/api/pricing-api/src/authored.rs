@@ -3,9 +3,8 @@
 
 use crate::health::goals::parameters;
 use chase_sets_api_mounts::{coerce, money::cents};
-use chase_sets_pricing_repricing_round_planner::{Goal, Grading, goals};
+use chase_sets_pricing_repricing_round_planner::{Goal, goals};
 use chase_sets_projection_runner::js;
-use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 /// `REPRICING_POLICY_PERCENT_MAGNITUDE_CAP`
@@ -271,7 +270,10 @@ fn condition(given: &Value, source: Source) -> Result<Value> {
         }
         Some("item-grading") => holds(
             matches!(source, Source::Stored)
-                || (given["grading"].is_string() && Grading::deserialize(&given["grading"]).is_ok()),
+                || matches!(
+                    at("grading").and_then(Value::as_str),
+                    Some("raw" | "graded" | "sealed-wrapper")
+                ),
             "Choose a valid item form.",
         )?,
         Some("cost-basis-present" | "cost-basis-absent") => {}

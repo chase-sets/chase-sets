@@ -421,6 +421,17 @@ fn a_window_past_midnight_names_both_of_its_days() {
 /// The TypeScript answers from some of these forms. The port refuses them all
 /// rather than guess.
 #[test]
+fn an_unknown_stored_grading_is_never_a_listing_form() {
+    for value in [json!("other"), json!(null), json!({ "raw": null })] {
+        let condition = json!({ "type": "item-grading", "grading": value });
+        assert!(matches!(
+            Condition::deserialize(&condition),
+            Ok(Condition::ItemGrading { grading: None })
+        ));
+    }
+}
+
+#[test]
 fn a_form_the_port_does_not_know_is_refused() {
     let unread = |refusal| matches!(refusal, Err(Refusal::Unread(_)));
     assert!(unread(number::date("24 Dec 2026")));
@@ -502,8 +513,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
                 include_str!("../../evaluate.ts"),
                 "export type RepricingInputState",
             ),
-            39017,
-            0x16f2_a66e_88d7_1be1,
+            39061,
+            0xe9c5_5d49_5b4c_29ec,
         ),
         (
             "last sold",

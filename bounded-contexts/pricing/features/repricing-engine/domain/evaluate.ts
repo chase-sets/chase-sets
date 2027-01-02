@@ -7,7 +7,7 @@ import {
   type MoneyAmount,
 } from "@chase-sets/primitives/money";
 import type { EconomicsForPricingGoal } from "../../economics/domain/resolution";
-import type { ItemGrading } from "../../repricing-policies/domain/item-grading";
+import { itemGradings, type ItemGrading } from "../../repricing-policies/domain/item-grading";
 import type { CurvePoint } from "../../market-estimates/domain/demand-curve/curve";
 import {
   resolvePricingGoal,
@@ -418,7 +418,7 @@ function conditionMatches(
     case "category":
       return listing.categoryIds.includes(condition.categoryId);
     case "item-grading":
-      return listing.grading === condition.grading;
+      return itemGradings.includes(condition.grading) && listing.grading === condition.grading;
     case "quantity-at-least":
       return listing.quantityCap >= condition.quantity;
     case "listing-age-at-least":

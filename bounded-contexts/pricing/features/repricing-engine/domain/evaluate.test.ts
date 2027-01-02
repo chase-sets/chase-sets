@@ -115,6 +115,17 @@ describe("a card sealed in its original wrapper", () => {
     }
   });
 
+  it("never matches an unrecognized stored grading, even for a listing without one", () => {
+    for (const unknown of ["other", null, { raw: null }]) {
+      const rules = [rule(unknown as never), rule("raw"), fallback];
+      expect(evaluateRepricingListing(listing({ grading: "raw", rules }), snapshot()).ruleIndex).toBe(1);
+      expect(evaluateRepricingListing(listing({ grading: null, rules }), snapshot()).ruleIndex).toBe(2);
+      expect(evaluateRepricingListing(listing({ grading: "sealed-wrapper", rules }), snapshot()).skipReason).toBe(
+        "no-wrapper-rule",
+      );
+    }
+  });
+
   it("only uses the wrapper rule for a wrapped card", () => {
     const rules = [rule("sealed-wrapper"), rule("raw"), fallback];
     for (const [grading, ruleIndex] of [

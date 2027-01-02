@@ -9,7 +9,7 @@ import { createPostgresDurableJobStore } from "@chase-sets/platform-runtime/dura
 import { createId, parseTypedId } from "@chase-sets/primitives/typed-ids";
 import { moneyToCents, normalizeMoneyAmount } from "@chase-sets/primitives/money";
 import type { EconomicsServices } from "../../economics/api/services";
-import { decideRepricingPolicy, initialRepricingPolicyState } from "../../repricing-policies/domain/domain";
+import { normalizeCreatedPolicy } from "../../repricing-policies/domain/domain";
 import { planRepricingRound, readsDemandCurve, traceFromEvaluation } from "../domain/round";
 import type { RepricingEnginePolicyValue } from "../domain/policy";
 import type { RepricingPolicyListingTrace } from "../domain/fact";
@@ -105,18 +105,23 @@ export function hashRepricingDryRunBody(body: RepricingDryRunBody): string {
     .digest("hex");
 }
 
-export function validateRepricingDryRunBody(body: RepricingDryRunBody, accountId: string): RepricingDryRunBody {
-  const events = decideRepricingPolicy(initialRepricingPolicyState, {
-    ...body,
-    type: "CreateRepricingPolicy",
-    policyId: createId("rpp"),
-    accountId: parseTypedId(accountId, "acc"),
-    name: "Dry run",
-    createdAt: new Date().toISOString(),
-  });
-  const event = events[0];
-  if (event?.type !== "pricing.repricing-policy.created") throw new Error("Invalid policy body.");
-  const { scope, excludedListingIds, rules, maxChangesPerDay, authoringIntent } = event.data;
+export function validateRepricingDryRunBody(
+  body: RepricingDryRunBody,
+  accountId: string,
+  source: "submitted" | "stored" = "submitted",
+): RepricingDryRunBody {
+  const normalized: RepricingDryRunBody = normalizeCreatedPolicy(
+    {
+      ...body,
+      type: "CreateRepricingPolicy",
+      policyId: createId("rpp"),
+      accountId: parseTypedId(accountId, "acc"),
+      name: "Dry run",
+      createdAt: new Date().toISOString(),
+    },
+    source,
+  );
+  const { scope, excludedListingIds, rules, maxChangesPerDay, authoringIntent } = normalized;
   return { scope, excludedListingIds, rules, maxChangesPerDay, ...(authoringIntent ? { authoringIntent } : {}) };
 }
 
@@ -158,8 +163,9 @@ export function createRepricingDryRunServices(
   const enqueueDryRun = async (
     input: { sellerAccountId: string; body: RepricingDryRunBody; replacingPolicyId?: string },
     context: EventStoreContext,
+    source: "submitted" | "stored" = "submitted",
   ): Promise<RepricingDryRun | null> => {
-    const body = validateRepricingDryRunBody(input.body, input.sellerAccountId);
+    const body = validateRepricingDryRunBody(input.body, input.sellerAccountId, source);
     const dryRunId = `repricing-dry-run:${randomUUID()}`;
     return withPgTransaction(db, async (client) => {
       if (input.replacingPolicyId !== undefined) {

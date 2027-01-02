@@ -499,6 +499,9 @@ describe("RepricingPolicy validation matrix", () => {
     const unknown: RepricingRule = { ...gradedRule, conditions: [{ type: "item-grading", grading: "other" as never }] };
     const rules = [unknown, defaultRule];
     expect(parseRepricingPolicyState({ ...state, rules }).rules).toEqual(rules);
+    const dryRun = { ...createCommand, rules };
+    expect(validateRepricingDryRunBody(dryRun, "acc_seller", "stored").rules).toEqual(rules);
+    expect(() => validateRepricingDryRunBody(dryRun, "acc_seller")).toThrow("Choose a valid item form.");
     expect(createWith({ rules })).toThrow("Choose a valid item form.");
     expect(() =>
       decideRepricingPolicy(state, {

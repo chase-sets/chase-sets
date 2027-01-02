@@ -150,7 +150,7 @@ impl<'a> Subject<'a> {
         } = self;
         Ok(match condition {
             Condition::Category { category_id } => listing.category_ids.contains(category_id),
-            Condition::ItemGrading { grading } => listing.grading == Some(*grading),
+            Condition::ItemGrading { grading } => grading.is_some() && listing.grading == *grading,
             Condition::QuantityAtLeast { quantity } => listing.quantity_cap as f64 >= *quantity,
             Condition::ListingAgeAtLeast { days } => match &listing.created_at {
                 Some(created) => market.captured_at - number::date(created)? >= milliseconds(*days),
