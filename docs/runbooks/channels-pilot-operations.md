@@ -431,7 +431,8 @@ OAuth callbacks for that subject until expiry; it is not an Account deletion or
 an eBay erasure claim. Remote revocation remains `unconfirmed`.
 
 When a notice is refused with 412, read the API's
-`provider.webhook.ingestion` line for `channels-ebay-account-deletion`.
+`provider.webhook.ingestion` line for `channels-ebay-account-deletion`. In staging the
+pod's container `platform-api-native` takes the notices and writes it.
 `signature_refusal` says why: `header-missing`, `header-invalid`,
 `digest-unsupported`, `digest-mismatch` or `signature-mismatch`.
 `authority_grant` and `authority_lookup` say how far the call for eBay's public

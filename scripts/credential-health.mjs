@@ -322,6 +322,11 @@ function assistedExpiryReason(remainingDays) {
 
 function ageReasons(entry, ageDays, remainingDays) {
   const reasons = [];
+  if (entry.rotation === "on-demand") {
+    return remainingDays !== null && remainingDays <= 0
+      ? [["failure", "expired-on-demand-credential-still-set"]]
+      : reasons;
+  }
   const max = entry.maxAgeDays;
   if (entry.rotation === "automatic") {
     if (digitalOceanSwapTargets.has(entry.name) && ageDays >= max)

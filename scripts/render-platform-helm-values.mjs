@@ -647,8 +647,8 @@ export const doksWorkerNativeSchedulerEnv = [{ name: "WORKER_NATIVE_SCHEDULER", 
 // That schedule may pass a group with little to do beside a long pass over other databases. The two open no more
 // sessions than the widest group does alone, so the connection envelope stays.
 export const doksWorkerNativeTurnsEnv = [{ name: "WORKER_NATIVE_TURNS", value: "small" }];
-// The host also runs the jobs listed for it: it reads which are due and takes their leases and admissions. Staging only.
-export const doksStagingWorkerNativeJobScheduleEnv = [{ name: "WORKER_NATIVE_JOB_SCHEDULE", value: "native" }];
+// The host also runs the jobs listed for it: it reads which are due and takes their leases and admissions.
+export const doksWorkerNativeJobScheduleEnv = [{ name: "WORKER_NATIVE_JOB_SCHEDULE", value: "native" }];
 // The host sends its own log lines and metrics to the worker's collector. Staging only.
 export const doksStagingWorkerNativeTelemetryEnv = [{ name: "WORKER_NATIVE_TELEMETRY", value: "native" }];
 export const doksStagingWorkerNativeGroupsEnv = [
@@ -661,7 +661,7 @@ export const doksStagingWorkerNativeGroupsEnv = [
   ...doksWorkerNativeIdleCheckEnv,
   ...doksWorkerNativeSchedulerEnv,
   ...doksWorkerNativeTurnsEnv,
-  ...doksStagingWorkerNativeJobScheduleEnv,
+  ...doksWorkerNativeJobScheduleEnv,
   ...doksStagingWorkerNativeTelemetryEnv,
 ];
 
@@ -752,6 +752,9 @@ export const nativeApiContexts = {
   "commercial-terms": [],
   "customer-feedback": [],
   discovery: [],
+  // What eBay tells of a user who closed their account there, and what a seller sees of their connection to eBay.
+  "ebay-account-deletion": ["channels"],
+  "ebay-sellers": ["channels", "inventory", "marketplace"],
   fulfillment: ["catalog", "channels", "identity", "inventory", "ordering", "payments", "settlement"],
   identity: ["marketplace", "settlement"],
   inventory: ["marketplace", "pricing", "checkout", "channels", "commercial-terms", "identity"],
@@ -790,6 +793,8 @@ export const nativeApiMounts = {
   authenticity: [],
   "catalog-promotions": [],
   "channel-connector": [],
+  "ebay-account-deletion": [],
+  "ebay-sellers": [],
   "operator-session": [],
   "platform-control": ["control"],
   "policy-console": [],
@@ -814,11 +819,14 @@ export function nativeApiReads(contexts, except = []) {
   return new Set(["auth", "identity", "platform-operations", ...reads]);
 }
 
+// Nobody signs in at eBay in a preview, and eBay sends it no notices.
+const { "ebay-account-deletion": _deletions, "ebay-sellers": _sellers, ...nativeApiTriedContexts } = nativeApiContexts;
+
 // Those a preview's host answers: staging's, and what is to be tried there first.
 export const nativeApiPreviewContexts = {
   // What tells an open page that something it shows has changed.
   realtime: [],
-  ...nativeApiContexts,
+  ...nativeApiTriedContexts,
 };
 
 // The routes of these contexts that answer with a stream of events (`ROUTES` in
@@ -848,6 +856,16 @@ export const socialSignInRoutes = [
   "GET /api/auth/social/{provider}/start",
 ];
 
+// Signing in at eBay, and what a seller's shipping is set up with there. All but the first and the third ask eBay, and a
+// sign-in is one piece.
+export const ebaySignInRoutes = [
+  "POST /api/channels/ebay/start",
+  "POST /api/channels/ebay/callback",
+  "POST /api/channels/ebay/declined",
+  "GET /api/channels/ebay/connections/{id}/setup",
+  "POST /api/channels/ebay/connections/{id}/setup",
+];
+
 // What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
 // single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does
 // not have, and a native write that nobody decided on. Previews leave no write, so a context's writes are tried
@@ -859,6 +877,7 @@ export const nativeApiStagingExcept = [
   "GET /api/marketplace/account/listings/{id}/photos/{photoId}/jpeg",
   // What several photos of a listing show, said at once. Tried in previews first.
   "POST /api/marketplace/account/listings/{id}/photos/views",
+  ...ebaySignInRoutes,
   // Importing a set, by a sync or by itself. Tried in previews first.
   "POST /api/catalog/source-observations/catalog-sync-scope/runs",
   "POST /api/catalog/source-observations/integration-jobs",
@@ -911,6 +930,13 @@ export const nativeApiProductionExcept = [
 
 // The TypeScript API's settings that only one of these contexts reads (`settings` in its crate).
 const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
+// The deployment's application at eBay, in the sandbox everywhere but in production, and the keys that seal what eBay
+// gives us.
+const ebaySettings = [
+  "EBAY_APPLICATION_CLIENT_ID",
+  "EBAY_APPLICATION_CLIENT_SECRET",
+  "CHANNELS_CREDENTIAL_KEYRING_JSON",
+];
 const nativeApiContextSettings = {
   // How many calls run at once is counted with the TypeScript API, so both are told where.
   "agent-tools": ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_TRUST_FORWARDED_HEADERS", "REALTIME_STREAM_LIMITER"],
@@ -965,6 +991,12 @@ const nativeApiContextSettings = {
     "DISCOVERY_SEARCH_RESCUE",
     "VOYAGE_API_KEY",
   ],
+  "ebay-account-deletion": [
+    "EBAY_ACCOUNT_DELETION_ENDPOINT",
+    "EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN",
+    ...ebaySettings,
+  ],
+  "ebay-sellers": ["EBAY_LISTING_PHOTOS_ENABLED", "EBAY_OAUTH_RUNAME", ...ebaySettings, ...listingPhotoSettings],
   // Whether labels for channel orders cost money here.
   fulfillment: ["CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED"],
   identity: [
@@ -1344,6 +1376,7 @@ export function buildPlatformHelmValues(options = {}) {
             ...doksWorkerNativeIdleCheckEnv,
             ...doksWorkerNativeSchedulerEnv,
             ...doksWorkerNativeTurnsEnv,
+            ...doksWorkerNativeJobScheduleEnv,
           ]
         : []),
     ];
