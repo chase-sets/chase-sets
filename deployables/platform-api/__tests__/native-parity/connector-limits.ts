@@ -460,7 +460,10 @@ export async function troubled(bench: Bench) {
     await allows(false);
     try {
       hosts.cut();
-      await all(`while the database of ${name} takes no connection`);
+      // New tokens are stored in Auth before Channels is asked, in both. So without Channels' database a refresh is no
+      // success either, and the access it replaced is over.
+      const chosen = name === "auth" ? asks : asks.filter(([what]) => what !== "a refresh");
+      await all(`while the database of ${name} takes no connection`, chosen);
     } finally {
       await allows(true);
     }
@@ -474,11 +477,9 @@ export async function troubled(bench: Bench) {
     async (release) => {
       const first = compare.alone("the claim that has the connection", "native", of(claims(access, connection)));
       await until("the wait for the lock", async () => {
-        const { rows } = await databases
-          .on("native", "auth")
-          .query<{
-            waits: boolean;
-          }>("SELECT EXISTS (SELECT FROM pg_locks l JOIN pg_database d ON d.oid = l.database WHERE d.datname = current_database() AND NOT l.granted) AS waits");
+        const { rows } = await databases.on("native", "auth").query<{
+          waits: boolean;
+        }>("SELECT EXISTS (SELECT FROM pg_locks l JOIN pg_database d ON d.oid = l.database WHERE d.datname = current_database() AND NOT l.granted) AS waits");
         return rows[0]!.waits;
       });
       await all("while no connection is free");
