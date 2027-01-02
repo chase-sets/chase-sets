@@ -148,7 +148,32 @@ fn a_printing_is_known_by_every_name_for_it() {
     }
     assert!(proves(Some("Standard Set Foil"), "Unlimited Holofoil"));
     assert!(proves(Some("shadowless - red cheeks"), "Unlimited"));
+    assert!(proves(Some("1999-2000 Print"), "Unlimited Holofoil"));
     assert!(!proves(Some("Standard Set Foil"), "Unlimited"));
+    assert!(NAMES.contains(r#"catalogSpecialPrintCardVariantPrefix = "Special Print - ";"#));
+    let keys = NAMES
+        .split_once("const specialPrintPrintingKeys = [")
+        .unwrap();
+    let keys = keys.1.split_once(']').unwrap().0;
+    let keys: Vec<&str> = keys.split('"').skip(1).step_by(2).collect();
+    let known: std::collections::BTreeSet<String> = named(&keys);
+    let own = OF_SPECIAL_PRINTS.concat();
+    assert_eq!(
+        own.iter()
+            .map(|name| (*name).to_owned())
+            .collect::<std::collections::BTreeSet<_>>(),
+        known
+    );
+    for printing in ["Normal", "Holofoil", "Reverse Holofoil", "Unlimited"] {
+        assert!(
+            proves(Some("Special Print - Snowflake Stamp"), printing),
+            "{printing}"
+        );
+    }
+    assert!(!proves(
+        Some("Special Print - Snowflake Stamp"),
+        "1st Edition"
+    ));
     assert!(!proves(Some("Character"), "Holofoil"));
     assert!(!proves(None, "Normal"));
     assert!(!proves(Some("Standard Set"), ""));
@@ -159,9 +184,11 @@ fn a_printing_is_known_by_every_name_for_it() {
 #[test]
 fn the_statements_are_the_incumbents() {
     use crate::postgres::*;
+    use chase_sets_inventory_channel_sku_rematch_runner::links::{ASKED_FORM, REOPEN_FORMS};
     let plain = |sql: &str| {
         let words: Vec<&str> = sql.split_whitespace().collect();
-        words.join(" ").replace("::text::jsonb", "::jsonb")
+        let words = words.join(" ").replace("::text::jsonb", "::jsonb");
+        words.replace("::text::timestamptz", "::timestamptz")
     };
     let store = plain(STORE);
     // When a printing is settled is said once there, for each statement that asks.
@@ -176,13 +203,22 @@ fn the_statements_are_the_incumbents() {
         .replace("${selection}", "$3")
         .replace("${dimension}", "$2");
     let store = store.replace("${settledPrintingSql(\"other\", \"$3\", \"$2\")}", &settled);
+    // So is which questions of form a statement has answered.
+    let (_, asked) = store.split_once("const askedFormSql = \"").unwrap();
+    let (asked, _) = asked.split_once("\";").unwrap();
+    assert_eq!(asked, ASKED_FORM);
+    let store = store.replace("${askedFormSql}", ASKED_FORM);
     let tries = format!("export const channelSkuTriesBeforeHeld = {TRIES};");
     assert!(include_str!("../../../domain/seller-copy.ts").contains(&tries));
     for sql in [
-        MARK, FENCES, LOCK, OPEN, AHEAD, HELD, ADDED, REOPEN, ASKED, SETTLED, DECIDED,
+        MARK, FENCES, LOCK, OPEN, AHEAD, HELD, ADDED, REOPEN, ASKED, SETTLED, FORMS, DECIDED,
     ] {
         assert!(store.contains(&plain(sql)), "{sql}");
     }
+    // Its time is bound as a text, here and in the API.
+    let reopen = plain(REOPEN_FORMS);
+    let reopen = reopen.replace("next_attempt_at = $3::timestamptz", "next_attempt_at = $3");
+    assert!(store.contains(&reopen), "{reopen}");
 }
 
 /// The decisions this crate translates. A changed one is read again before its
@@ -211,7 +247,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "noteListedSkus",
             between(RUNTIME, "async noteListedSkus(", "/** Due matching work"),
-            "d730bb3211c7b40b52cf754c5ea296105d56f5b26a2b7379932a12b9dd4a647c",
+            "2c8abb285e095179c1e098a187d436aa4c51cb83c5f8fd62a0f5ac3802180623",
         ),
         (
             "openChannelSkuLinks",
@@ -240,6 +276,15 @@ fn the_decisions_are_the_incumbents() {
                 "\n}\n",
             ),
             "950137c5b292290a54c0122ff88fda7c1e529abe977f95225815d546cbb6fe08",
+        ),
+        (
+            "reopenRawChannelSkuForms",
+            between(
+                STORE,
+                "export async function reopenRawChannelSkuForms(",
+                "\n}\n",
+            ),
+            "ad5fd8e8b1b37fa9d4c27ffe48e8ad8979643bd2ecefa46937c44274ebe946f1",
         ),
         (
             "readDecidedChannelSkuProducts",

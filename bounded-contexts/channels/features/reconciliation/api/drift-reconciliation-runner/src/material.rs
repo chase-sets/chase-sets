@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 const SCHEME: &str = "channels.claimed-live-material/v1";
 /// How far an extension's clock may run ahead of the server's, which records when
 /// a change was proven.
-const CLOCK_SKEW_MS: i64 = 300_000;
+pub(crate) const CLOCK_SKEW_MS: i64 = 300_000;
 
 /// One row of a Live export.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +34,15 @@ pub struct Change {
     pub quantity: i64,
 }
 
+/// A listing an export showed just as Chase Sets wanted it, so nothing was sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InPlace {
+    /// What the export showed, and when.
+    pub shown: Change,
+    /// When something was last put on the channel for it before that.
+    pub written: Option<i64>,
+}
+
 /// What a run reads to compare its listings with. Times are milliseconds since
 /// the epoch.
 #[derive(Debug, Default)]
@@ -47,6 +56,9 @@ pub struct Evidence {
     pub applied: Vec<(String, String)>,
     /// Oldest first.
     pub changes: Vec<Change>,
+    /// The listings an export showed in place since their last change, if any. Finding
+    /// one changes nothing on the channel, so it explains no drop of a quantity.
+    pub in_place: Vec<Change>,
     /// The same rows of the export before that one, and when it was captured.
     pub previous: Option<(Vec<Row>, i64)>,
 }
@@ -135,6 +147,22 @@ impl Change {
     }
 }
 
+/// The changes with the values an export later showed in place under the same identity.
+/// When Chase Sets made them stays as it was.
+pub fn settled(mut changes: Vec<Change>, in_place: &[InPlace]) -> Vec<Change> {
+    let found = in_place.iter();
+    let found: HashMap<&str, &InPlace> = found.map(|f| (f.shown.listing.as_str(), f)).collect();
+    for change in &mut changes {
+        let found = found.get(change.listing.as_str());
+        if let Some(found) = found.filter(|found| found.shown.identity == change.identity) {
+            change.proven = change.proven.or(found.written);
+            change.price = found.shown.price;
+            change.quantity = found.shown.quantity;
+        }
+    }
+    changes
+}
+
 impl<'e> Material<'e> {
     /// `indexClaimedMaterial`. None is an export that names one listing twice.
     pub fn new(evidence: &'e Evidence) -> Option<Self> {
@@ -160,7 +188,8 @@ impl<'e> Material<'e> {
             }
         }
         let applied = evidence.applied.iter();
-        let sent = evidence.changes.iter();
+        // One that was found in place since counts for what was sent last.
+        let sent = evidence.changes.iter().chain(&evidence.in_place);
         Some(Self {
             listed: !evidence.rows.is_empty(),
             items,

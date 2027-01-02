@@ -1,6 +1,7 @@
 import type { Bench } from "./bench";
 import { accounts, insert } from "./callers";
 import { forgotten, inForce, withdrawn } from "./channels-closures";
+import { besides, repaired } from "./channels-endings";
 import { named, onChannel, print, toMillisecond, type Row } from "./channels-words";
 import { context, doors, everywhere } from "./channels-writes";
 import { trap } from "./collections-failures";
@@ -231,6 +232,17 @@ export async function given(bench: Bench) {
     await comes(bench, "the other kind", of, all, "publish 1@99");
     await comes(bench, "no more", of, all, "nothing");
 
+    // Of a listing that has two, the first one alone. At the same moment that is its own.
+    const twice = await ready(bench, door);
+    const mended = await wants(bench, twice, [{ is: [5, 105] }, { is: [6, 105] }, { is: [7, 105] }]);
+    for (const [at, [, after]] of besides.entries()) await repaired(bench, mended[at]!, 1, after);
+    await comes(bench, "one of two changes", twice, all, "update 1@105, update 6@105, update 7@105");
+    await comes(bench, "the other of two changes", twice, all, "nothing");
+    // The first one is tried later, and the second does not go before it.
+    const [first] = await wants(bench, twice, [{ change: { next_attempt_at: ago(-hour) } }]);
+    await repaired(bench, first!, 1, 100, { change: { next_attempt_at: ago(hour) } });
+    await comes(bench, "one behind a change that is tried later", twice, all, "nothing");
+
     const later = (code: string): Row => ({
       next_attempt_at: ago(-hour),
       last_rejection_code: code,
@@ -436,6 +448,9 @@ export async function behind(bench: Bench) {
     onChannel(last!),
     toMillisecond(0),
   ]);
+  // Statistics that the server took by itself while the rows above were still coming tell it of a few. It then compares
+  // every change with every lane, some seconds for each of the ten looks.
+  await everywhere(bench, `ANALYZE ${operations}, channel_outbound_lanes, channels_channel_listing_links`, []);
   await comes(bench, "a lower quantity behind many", of, { ...all, history: "granted" }, "update 1@99");
   await alike(bench, "after many that waited");
   for (const table of [operations, "channel_outbound_lanes", "channels_channel_listing_links"])
@@ -570,6 +585,24 @@ export async function stopped(bench: Bench) {
     await comes(bench, "a change after that", of, all, "update 5@105");
   }
   await alike(bench, "after every hold");
+}
+
+/** A pause keeps what waits and what is under way. Both go on when it is over. */
+export async function paused(bench: Bench) {
+  for (const door of doors) {
+    const of = await ready(bench, door);
+    await wants(bench, of, [{}, { is: [3, 250] }, { change: delist }]);
+    await comes(bench, "one change before a pause", of, { ...all, maxOperations: 1 }, "update 5@105");
+    await held.goesOn(bench, of.connection, "paused");
+    await comes(bench, "a claim in the pause", of, all, "is paused");
+    await comes(bench, "another claim in the pause", of, { capabilities: ["delist"] }, "is paused");
+    await alike(bench, `in a pause, ${door}`);
+    await held.goesOn(bench, of.connection, "resumed");
+    await comes(bench, "what is no longer for sale after the pause", of, { capabilities: ["delist"] }, "delist");
+    await comes(bench, "what waited in the pause", of, all, "update 3@250");
+    await comes(bench, "no more after the pause", of, all, "nothing");
+  }
+  await alike(bench, "after every pause");
 }
 
 /** What waited for the seller to sign in is tried again once they have. */
@@ -902,6 +935,30 @@ export async function unanswered(bench: Bench) {
     );
   }
   await alike(bench, "after every claim that came to nothing");
+}
+
+/** A connection may be let in before a worker has written its row. There is nothing for it until then. */
+export async function early(bench: Bench) {
+  for (const door of doors) {
+    const of = await ready(bench, door);
+    await wants(bench, of, [{}]);
+    const rows = await Promise.all(
+      sides.map(async (side) => {
+        const sql =
+          "DELETE FROM channel_connections WHERE connection_id = $1 RETURNING to_jsonb(channel_connections)::text AS row";
+        const { rows } = await bench.databases.on(side, context).query<{ row: string }>(sql, [named(of.connection)]);
+        return rows[0]!.row;
+      }),
+    );
+    await comes(bench, "a claim before its row", of, { ...all, ...orders, marketEvidence: "granted" }, "nothing");
+    for (const [n, side] of sides.entries()) {
+      const sql =
+        "INSERT INTO channel_connections SELECT * FROM jsonb_populate_record(NULL::channel_connections, $1::jsonb)";
+      await bench.databases.on(side, context).query(sql, [rows[n]]);
+    }
+    await comes(bench, "a claim once its row is there", of, all, "update 5@105");
+  }
+  await alike(bench, "after claims before a row");
 }
 
 /** Many claims at once are given each thing once. */

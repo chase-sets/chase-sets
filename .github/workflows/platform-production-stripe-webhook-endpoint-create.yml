@@ -58,7 +58,7 @@ jobs:
       - name: Create and verify production Stripe webhook endpoint
         env:
           CONFIRMATION: ${{ inputs.confirmation }}
-          GH_TOKEN: ${{ secrets.ENVIRONMENT_SECRETS_TOKEN }}
+          GH_TOKEN: ${{ (inputs.operation == 'create-canonical' || inputs.phase == 'prepare') && secrets.ENVIRONMENT_SECRETS_TOKEN || '' }}
           STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
           STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
           STRIPE_WEBHOOK_SECRET_PREVIOUS: ${{ secrets.STRIPE_WEBHOOK_SECRET_PREVIOUS }}
@@ -70,6 +70,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "$OPERATION" == create-canonical || "$PHASE" == prepare ]]; then
+            if [[ -z "${GH_TOKEN:-}" ]] || ! gh api --hostname github.com repos/chase-sets/chase-sets/environments/production/secrets/public-key >/dev/null 2>&1; then
+              echo 'Missing or unusable production ENVIRONMENT_SECRETS_TOKEN. Create a one-day fine-grained GitHub token for this repository with Environments write permission. Store it only in the production environment, then delete the secret and revoke the token after the run ends.' >&2
+              exit 1
+            fi
+          fi
           args=("$OPERATION" --environment production --confirm "$CONFIRMATION" --phase "$PHASE" --delivery-event "$DELIVERY_EVENT")
           if [[ "$USE_SIGNED_DELIVERY_CAPTURE" == true ]]; then
             if [[ "$OPERATION" != replace-version || "$PHASE" != complete ]]; then

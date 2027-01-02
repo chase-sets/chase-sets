@@ -249,6 +249,19 @@ export async function sets(bench: Bench) {
   const { compare, at } = bench;
   type Page = Readonly<{ reference_record_id: string; game: string | null; item_count: number; items: Lines }>;
   const game = "Pok\u00e9mon TCG";
+  type Summary = Readonly<{ slug: string; game: Readonly<{ name: string }> | null; item_count: number }>;
+  const every = await compare.same("every set", 200, at("/sets", "nobody"));
+  expected(
+    bench,
+    "every set",
+    every,
+    `scarlet-violet,${game},3;many-set,,${many}`,
+    (told: { sets: readonly Summary[] }) =>
+      ["scarlet-violet", "many-set"]
+        .map((slug) => told.sets.find((set) => set.slug === slug))
+        .map((set) => [set?.slug, set?.game?.name, set?.item_count].join())
+        .join(";"),
+  );
   for (const [slug, found, named, count] of [
     ["scarlet-violet", "ref-sv1", game, 3],
     ["ref-sv1", "ref-sv1", game, 3],
@@ -313,16 +326,18 @@ async function askedEditions(bench: Bench) {
   const { compare, at } = bench;
   type Edition = Readonly<{ key: string; item_count: number }>;
   type Page = Readonly<{ item_count: number; items: Lines; editions: readonly Edition[]; edition: Edition | null }>;
-  const all = "1st-edition=2,shadowless=2,unlimited=3";
+  const all = "1st-edition=2,shadowless=2,unlimited=3,1999-2000=1,special-prints=1";
   for (const [query, edition, count] of [
-    ["", undefined, 9],
-    ["?edition=", undefined, 9],
-    ["?edition&edition=unlimited", undefined, 9],
+    ["", undefined, 11],
+    ["?edition=", undefined, 11],
+    ["?edition&edition=unlimited", undefined, 11],
     ["?%65dition=shadowless", "shadowless", 2],
     ["?edition=1st-edition", "1st-edition", 2],
     ["?edition=1st%2Dedition&edition=unlimited", "1st-edition", 2],
     ["?edition=shadowless", "shadowless", 2],
     ["?other=1&edition=unlimited", "unlimited", 3],
+    ["?edition=1999-2000", "1999-2000", 1],
+    ["?edition=special-prints", "special-prints", 1],
   ] as const) {
     const name = `the editions of a set with "${query}"`;
     const answers = await compare.same(name, 200, at(`/sets/edition-set${query}`, "nobody"));
@@ -346,7 +361,7 @@ async function askedSections(bench: Bench) {
   type Page = Readonly<{ item_count: number; release: Readonly<{ slug: string }> | null; sections: readonly Part[] }>;
   const parts = "edition-gallery:Gallery=1,edition-vault:The vault=0";
   for (const [slug, count, release, sections] of [
-    ["edition-set", 9, undefined, parts],
+    ["edition-set", 11, undefined, parts],
     ["edition-gallery", 1, "edition-set", parts],
     ["edition-vault", 0, "edition-set", parts],
     ["edition-beside", 0, undefined, ""],

@@ -82,8 +82,8 @@
     "EBAY_SANDBOX_APP_ID": "application-runtime",
     "EBAY_SANDBOX_CERT_ID": "application-runtime",
     "EBAY_SANDBOX_RUNAME": "application-runtime",
-    "SPACES_ACCESS_ID": "terraform-infra",
-    "SPACES_SECRET_KEY": "terraform-infra"
+    "STAGING_RUNTIME_SPACES_ACCESS_ID": "terraform-infra",
+    "STAGING_RUNTIME_SPACES_SECRET_KEY": "terraform-infra"
   },
   "uses:./.github/actions/export-managed-postgres-authority": {
     "DIGITALOCEAN_ACCESS_TOKEN": "managed-postgres-boundary",
@@ -107,6 +107,10 @@
     "PLATFORM_ADMIN_PASSWORD": "terraform-infra",
     "SPACES_ACCESS_ID": "terraform-infra",
     "SPACES_SECRET_KEY": "terraform-infra"
+  },
+  "name:Check that staging's projections applied the release": {
+    "PLATFORM_ADMIN_EMAIL": "terraform-infra",
+    "PLATFORM_ADMIN_PASSWORD": "terraform-infra"
   },
   "name:Await staging projection convergence": {
     "DIGITALOCEAN_ACCESS_TOKEN": "terraform-infra",

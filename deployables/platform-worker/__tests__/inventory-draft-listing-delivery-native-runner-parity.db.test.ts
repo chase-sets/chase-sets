@@ -34,6 +34,7 @@ import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/cont
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 
 const name = "inventory_draft_listing_delivery_parity";
+/** The worker's lane, and a lease of its own for a second pass at the same time. */
 const lanes = ["job:inventory.import-batch-jobs.lane-1", "job:inventory.import-batch-jobs.lane-2"] as const;
 /** Every context a delivery reads or writes, and the worker's leases. */
 const contexts = ["inventory", "marketplace", "commercial-terms", "identity", "control"] as const;
@@ -197,24 +198,21 @@ function incumbentLane(side: Side, lane: number, around: (accept: Accept) => Acc
   const runners = createInventoryJobRunners({
     services: { inventory },
     config: {
-      inventoryImportBatchJobLaneCount: lanes.length,
-      workerId: "draft-delivery-incumbent",
+      workerId: `draft-delivery-incumbent-${lane}`,
       leaseTtlMs: 20_000,
       inventoryImportBatchJobWorkflowMaxActiveClaims: 2,
       inventoryImportBatchJobMaxActiveClaimsPerJob: 1,
     },
     logger: { warn: says("warn"), error: says("error") },
   });
-  expect(runners.map((runner) => [runner.name, runner.kind, runner.leaseName])).toEqual(
-    lanes.map((lane) => [lane, "job", undefined]),
-  );
-  return { runner: runners[lane - 1]!, said };
+  expect(runners.map((runner) => [runner.name, runner.kind, runner.leaseName])).toEqual([[lanes[0], "job", undefined]]);
+  return { runner: runners[0]!, said };
 }
 
 /** One pass of the worker's lane: what it counted and logged. */
 async function incumbent(side: Side, lane = 1, around: (accept: Accept) => Accept = (accept) => accept): Promise<Pass> {
   const { runner, said } = incumbentLane(side, lane, around);
-  const { processed } = await leased(side.control, "job:" + runner.name, "draft-delivery-incumbent", (context) =>
+  const { processed } = await leased(side.control, "job:" + lanes[lane - 1], "draft-delivery-incumbent", (context) =>
     runner.runOnce(context),
   );
   expect(said.length).toBeLessThan(2);
@@ -1162,7 +1160,7 @@ it.skipIf(!config)(
         await lapse("j-refused");
         await deliver("j-refused-again");
 
-        // Both lanes deliver at once, and never one message to two.
+        // Two passes deliver at once, and never one message to two.
         await deliver("j-idle");
         for (const row of ["j-one", "j-two"]) await committed(row);
         await comeDue();
@@ -1180,7 +1178,7 @@ it.skipIf(!config)(
           return { ...rest, events: events.map((event) => JSON.stringify(event)).sort() };
         };
         expect(await sorted(native)).toEqual(await sorted(inc));
-        // One whose claim ran out while Marketplace had it goes to the other lane too, which finds the receipt.
+        // One whose claim ran out while Marketplace had it goes to the other pass too, which finds the receipt.
         await committed("j-shared");
         const share = (side: Side, one: () => Promise<Pass>, two: () => Promise<Pass>) =>
           held(side, turn("j-shared"), async (release) => {

@@ -342,13 +342,6 @@ const written = {
     CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE: "record-1",
     CATALOG_INTEGRATION_PROMOTION_DISABLED: "true",
   },
-  "a second lane of each but the imports": Object.fromEntries(
-    Object.keys(settings.defaults)
-      .filter((name) => name.startsWith("lanes.") && !name.includes("SOURCE_OBSERVATION_INTEGRATION"))
-      .map((name) => [name.slice("lanes.".length), "2"]),
-  ),
-  "a second lane of imports": { SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT: "2" },
-  "a number of import lanes that is none": { SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT: "" },
   "one lane of promotions": { SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT: "1" },
   "a number of promotion lanes that is none": { SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT: "" },
   "promotions that claim more at once": {
@@ -358,6 +351,7 @@ const written = {
   "a key for Scrydex": { SCRYDEX_API_KEY: "a" },
   "an account at Scrydex in staging": scrydex,
   "an account at Scrydex in production": { ...production, ...scrydex },
+  "an account at Scrydex in a preview": { DEPLOYMENT_ENVIRONMENT: "preview", ...scrydex },
   "listings that are checked again": { CHANNEL_LISTING_RECHECK_ENABLED: "true" },
   "services at other addresses": {
     STRIPE_API_BASE_URL: "http://127.0.0.1:1",

@@ -15,6 +15,7 @@ import { listWorkspacePackages, normalizePath, repoRoot } from "./lib/repo.mjs";
 import { classifyIntegrationRisk } from "./lib/risk-policy-v1.mjs";
 import { dbTestsOfHelper, readTestImporters, unitTestsOfScript } from "./lib/db-test-helper-scope.mjs";
 import { touchesDiscoverySuggestionParity } from "./lib/discovery-suggestion-parity-scope.mjs";
+import { changedFileTexts } from "./lib/native-crate-test-scope.mjs";
 import {
   platformPrChangeDoesNotAffectDb,
   platformPrChangeDoesNotAffectPreview,
@@ -182,7 +183,7 @@ const cortenMarketplaceBrowserPatterns = [
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
   /^deployables\/corten-pilot\/e2e\/(?!admin\/|public\/|account-payment-stripe-embed\.uat\.spec\.ts$|support\/stripe-embed-uat-identity\.ts$)/,
-  /^scripts\/(?:dev-system|dev-system-config|dev-native-api|dev-provider-stand-ins|platform-compose-ingress)\.mjs$/,
+  /^scripts\/(?:dev-system|dev-system-config|dev-native-api|dev-native-worker|dev-provider-stand-ins|lib\/worker-without-node|platform-compose-ingress)\.mjs$/,
 ];
 // The Corten admin browser tests run the kept admin browser specs in deployables/corten-pilot/e2e/admin
 // against the Corten pilot's admin, which serves production. A change to the pilot's admin or platform
@@ -196,7 +197,7 @@ const cortenAdminBrowserPatterns = [
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
   /^deployables\/corten-pilot\/e2e\/admin\/(?!catalog-staging-provider-sync\.uat\.spec\.ts$|support\/(?:whole-game-rehearsal|whole-game-credential-probe-test-support|representative-catalog-evidence)\.ts$)/,
-  /^scripts\/(?:dev-system|dev-system-config|dev-native-api|dev-provider-stand-ins|platform-compose-ingress|browser-e2e-readiness)\.mjs$/,
+  /^scripts\/(?:dev-system|dev-system-config|dev-native-api|dev-native-worker|dev-provider-stand-ins|lib\/worker-without-node|platform-compose-ingress|browser-e2e-readiness)\.mjs$/,
 ];
 // The Corten public browser tests run the kept public browser specs in deployables/corten-pilot/e2e/public
 // against the Corten pilot's public app, which serves production. A change to the pilot's public or platform code, its build inputs, those
@@ -208,7 +209,7 @@ const cortenPublicBrowserPatterns = [
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
   /^deployables\/corten-pilot\/e2e\/public\//,
-  /^scripts\/(?:dev-system|dev-system-config|dev-native-api|dev-provider-stand-ins|platform-compose-ingress|browser-e2e-readiness)\.mjs$/,
+  /^scripts\/(?:dev-system|dev-system-config|dev-native-api|dev-native-worker|dev-provider-stand-ins|lib\/worker-without-node|platform-compose-ingress|browser-e2e-readiness)\.mjs$/,
 ];
 const boundedContextManifest = /^bounded-contexts\/[^/]+\/context\.json$/;
 // The served Corten images build with the pilot workspace lock, which resolves these local
@@ -552,6 +553,7 @@ export function classifyChanges({
   workspaces = listWorkspacePackages({ repoRoot: rootDir }),
   baseDir = rootDir,
   unrelatedPlatformPrChange = false,
+  texts,
 }) {
   const normalizedFiles = changedFiles.map(normalizeFilePath).filter(Boolean).sort();
   const directlyRuntimeAffectedWorkspaces = new Set();
@@ -583,7 +585,7 @@ export function classifyChanges({
   const parityFiles = unrelatedPlatformPrChange
     ? normalizedFiles.filter((file) => file !== platformPrWorkflow)
     : normalizedFiles;
-  const discoverySuggestionParityRequired = touchesDiscoverySuggestionParity(parityFiles);
+  const discoverySuggestionParityRequired = touchesDiscoverySuggestionParity(parityFiles, texts);
   const cortenReleaseCargoChanged = normalizedFiles.some((file) => matchesAny(file, cortenReleaseCargoPatterns));
   const selectedE2eSuiteIds = new Set();
   const exposurePostureCategories = new Set();
@@ -1069,7 +1071,12 @@ export function resolveChangeScope(base, head, options = {}) {
     };
   }
   const platformPrChange = readPlatformPrChange(comparisonBase, head, options, changedFiles);
-  const input = { changedFiles, workspaces, baseDir };
+  const input = {
+    changedFiles,
+    workspaces,
+    baseDir,
+    texts: changedFileTexts(comparisonBase, { root: options.cwd ?? repoRoot, head }),
+  };
   const scope = classifyChanges(input);
   // A workflow edit outside the preview's own setup leaves the choice of cluster, Compose or neither to the other files.
   let selectSmoke = (selected) => selected;

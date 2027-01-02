@@ -23,7 +23,6 @@ type Items = Readonly<{ items: readonly Row[]; total: number; count: number }>;
 
 export const all = "/account/listings";
 export const single = (n: number) => `${all}/${listing(n)}`;
-export const coverage = (n: number) => `${single(n)}/evidence-coverage`;
 export const fees = (n: number) => `${single(n)}/fee-history`;
 export const feeLocks = `${all}/fee-lock-report`;
 export const targets = `${all}/target-prices`;
@@ -178,35 +177,15 @@ export async function details(bench: Bench) {
   await compare.same("a listing: an odd one", 404, at(`${all}/%F0%9F%90%89`, "owner"));
 }
 
-export async function evidence(bench: Bench) {
+export async function prices(bench: Bench) {
   const { compare, at } = bench;
-  for (const n of [
-    listings.full,
-    listings.cheap,
-    listings.draft,
-    listings.withdrawn,
-    listings.graded,
-    listings.odd,
-    listings.eventsAlone,
-  ])
-    for (const now of [undefined, "", "2026-10-01T00:00:00.000Z", "2026-12-31T23:59:59+02:00"]) {
-      const query = now === undefined ? "" : `?now=${encodeURIComponent(now)}`;
-      await compare.same(`the evidence of ${n} at ${now}`, 200, at(`${coverage(n)}${query}`, "owner"));
-    }
   for (const [n, caller] of [
     [listings.ofStranger, "owner"],
     [listings.full, "stranger"],
     [listings.pageAlone, "owner"],
     [999, "owner"],
-  ] as const) {
-    await compare.same(`the evidence of ${n}, asked by ${caller}`, 404, at(coverage(n), caller));
+  ] as const)
     await compare.same(`the fees of ${n}, asked by ${caller}`, 404, at(fees(n), caller));
-  }
-}
-
-export async function prices(bench: Bench) {
-  const { compare, at } = bench;
-  await evidence(bench);
   for (const [n, versions] of [
     [listings.full, [10, 9, 8, 1]],
     [listings.unstocked, [1]],
@@ -469,7 +448,6 @@ export async function callers(bench: Bench) {
     ["GET", feeLocks, 200],
     ["GET", targets, 200],
     ["GET", single(999), 404],
-    ["GET", coverage(999), 404],
     ["GET", fees(999), 404],
     ["GET", `${all}/batch/short`, 400],
     ["GET", inventory, 200],

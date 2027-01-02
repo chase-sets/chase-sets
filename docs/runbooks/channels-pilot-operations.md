@@ -256,21 +256,60 @@ connection's Channel Outbound Hold source to `seller-pause`
 clears only through this seller command — Health does not write it and does
 not clear it.
 
+Pausing takes no listing down. Nothing is claimed while the connection is paused,
+and a listing that sold out meanwhile is sent once it is resumed. To take listings
+off the channel, withdraw them.
+
 ### Operator Kill Switch For Outbound Work
 
 The kill switch is the `channels.outbound-kill-switch` platform policy
 (`bounded-contexts/channels/features/reconciliation/domain/policy.ts`), a
 closed record of `heldProviderKeys` and `heldConnectionIds` (unique,
-ascending-sorted strings). Set it through the platform policy mechanism
-(`definePolicy`/policy store), not through a dedicated admin UI — none exists
-for this policy. To hold all TCGplayer outbound work, add the TCGplayer
-provider key to `heldProviderKeys`; to hold one connection, add its
-connection id to `heldConnectionIds`.
+ascending-sorted strings). Change it in the admin app under Policy Console,
+with `platform-policy.manage`. To hold all TCGplayer outbound work, add the
+TCGplayer provider key, `tcgplayer`, to `heldProviderKeys`; to hold one
+connection, add its connection id to `heldConnectionIds`. Keep the entries
+that already hold something else. To let go, save the lists without the entry.
+Use status Active and a start that is not in the future: a future start only
+schedules the change. Work the extension has already begun is not called back.
 
-`readChannelOutboundHold` fails closed: if the policy value cannot be
-decoded (`killSwitch === null`), outbound work for every connection is held,
-not released. A malformed policy write is safe; a missing or corrupt policy
-read is not silently permissive.
+With no document in force, or an inactive one, both lists are empty and nothing
+is held. If a process cannot read the policy, it goes on with what it last read;
+if it never read it, or the value cannot be decoded, outbound work for every
+connection is held. The page refuses a malformed value.
+
+### The Pace Of Automatic TCGplayer Uploads
+
+`channels.tcgplayer-staged-import-dispatch` is the least time between the
+starts of two requests of an automatic upload. The compiled default is never
+used for it: until a document is in force, the server answers
+`staged-import-policy-unavailable` and nothing is uploaded.
+
+Change it while no upload is running: a run stops when the pace changes under it.
+A change counts once the `policy-channels` projection group has applied it, so
+check first that this group is running and has nothing blocked.
+
+1. To allow uploads, open the policy in the admin app under Policy Console and
+   save `{ "minimumRequestStartIntervalSeconds": 60 }`, status Active, starting
+   now, with no end. 60 seconds is the product's own floor, not a limit
+   TCGplayer states, and a lower one needs a new decision. Values from 60 to
+   600 are accepted.
+2. To check it, open the policy again. Under Effective now it must show the
+   value with status Active.
+3. To stop every automatic upload, save it again with status Inactive, starting
+   now. Then check that Effective now shows Status as Not set and Source as the
+   fallback. It still shows 60 seconds there, but uploads don't use a fallback.
+   Nothing may be listed under Scheduled revisions: an active one would start
+   uploads again. The extension stops at its next read of the pace. A request that had
+   already been given the pace may still go out, and a sent one is not called
+   back, so look at Staged on TCGplayer before you start again.
+
+This is for every seller at once. To stop one connection, use the kill switch.
+
+The Policy Console lists Channels' other policies too, and jobs already run by
+them. Drift reconciliation reads `channels.reconciliation` and the kill switch,
+and reading Live exports follows `channels.connector-transport`. Saving one of
+them changes running work, so open the right policy and check its key first.
 
 ### Changes That Wait For A Read Of TCGplayer Live
 
@@ -392,7 +431,8 @@ OAuth callbacks for that subject until expiry; it is not an Account deletion or
 an eBay erasure claim. Remote revocation remains `unconfirmed`.
 
 When a notice is refused with 412, read the API's
-`provider.webhook.ingestion` line for `channels-ebay-account-deletion`.
+`provider.webhook.ingestion` line for `channels-ebay-account-deletion`. In staging the
+pod's container `platform-api-native` takes the notices and writes it.
 `signature_refusal` says why: `header-missing`, `header-invalid`,
 `digest-unsupported`, `digest-mismatch` or `signature-mismatch`.
 `authority_grant` and `authority_lookup` say how far the call for eBay's public
@@ -848,12 +888,12 @@ production. The API and the worker each have their own:
 Turn it on only once the release that brings it runs everywhere, on every API and worker. One release can turn on
 both: until the worker restarts, a request waits.
 
-The worker keeps these photos in its environment's Catalog bucket, under `marketplace/listings/`. Production's worker
-does so without a setting. Staging's is told to by `stagingWorkerListingPhotoEnv` in the same `runtime-values.json`:
-staging's own bucket, with the Catalog keys the worker has anyway. Staging's API has no such setting, keeps uploaded
-photos as files in its pod and shows no listing photos. Give it the same one before photos are tried in staging; the
-sample listings then need their photos in the bucket, or they show broken images. That also moves the evidence files of
-returns and support cases to the bucket, and files left in a pod are no longer found.
+The worker and the API keep listing photos in their environment's Catalog bucket, under `marketplace/listings/`.
+Production's do so without a setting. Staging's are told to by `stagingListingPhotoEnv` in the same
+`runtime-values.json`: staging's own bucket, with the Catalog keys both have anyway. The evidence files of returns and
+support cases are in the same bucket as private objects, which only the API hands out. Nothing deletes the files of
+support cases in staging, because its worker has no `SUPPORT_EVIDENCE_CLEANUP_BINDING_JSON`. The sample listings in
+staging show broken images, because their photos were never stored in the bucket.
 
 To turn it off, set the value to `"false"` in `infrastructure/helm/platform/runtime-values.json`, under
 `productionEbayEnv` for production and `stagingEbayEnv` for staging. Then run

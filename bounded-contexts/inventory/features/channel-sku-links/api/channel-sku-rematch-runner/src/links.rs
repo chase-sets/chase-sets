@@ -35,6 +35,26 @@ pub const GRADED: &str = "SELECT EXISTS (
   WHERE graded_item.account_id = $1 AND graded_item.catalog_catalog_item_id = $2
     AND graded_item.graded_card IS NOT NULL AND graded_item.total_quantity > 0) AS held";
 
+/// `askedFormSql`: a link that asks whether its SKU is raw or a slab, which its seller neither marked as a
+/// slab nor set aside. A statement that all their listings are raw has answered it.
+macro_rules! asked_form {
+    () => {
+        "state = 'needs-you' AND reason = 'choose-form' AND NOT seller_marked_slab AND NOT ignored"
+    };
+}
+pub const ASKED_FORM: &str = asked_form!();
+/// `reopenAskedForms`: those of them that such a statement has answered are matched again, from the facts
+/// already read and with what else the seller answered.
+pub const REOPEN_FORMS: &str = concat!(
+    "UPDATE inventory_channel_sku_links SET
+       state = 'matching', reason = NULL, catalog_item_id = NULL, dimension_id = NULL,
+       question_options = '[]'::jsonb, selected_options = '[]'::jsonb, form_evidence = NULL, raw_candidate = NULL,
+       attempts = 0, claim_generation = claim_generation + 1, next_attempt_at = $3::text::timestamptz,
+       revision = revision + 1, updated_at = GREATEST(updated_at, $3::text::timestamptz)
+     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[]) AND ",
+    asked_form!()
+);
+
 /// What `hashtextextended` makes the lock of a card's printing from. The TypeScript takes the same.
 pub fn printing_lock(account: &str, card: &str) -> String {
     format!("inventory.channel-sku-printing:{account}:{card}")

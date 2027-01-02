@@ -395,6 +395,7 @@ async function importChangeScopeVariant(source, e2eSpecifier) {
     "./lib/risk-policy-v1.mjs",
     "./lib/db-test-helper-scope.mjs",
     "./lib/discovery-suggestion-parity-scope.mjs",
+    "./lib/native-crate-test-scope.mjs",
     "./lib/platform-pr-db-scope.mjs",
   ]) {
     const quoted = JSON.stringify(specifier);
@@ -1462,7 +1463,9 @@ describe("change-scope", () => {
     "scripts/dev-system.mjs",
     "scripts/dev-system-config.mjs",
     "scripts/dev-native-api.mjs",
+    "scripts/dev-native-worker.mjs",
     "scripts/dev-provider-stand-ins.mjs",
+    "scripts/lib/worker-without-node.mjs",
   ])("selects hosted browser coverage for shared sandbox runtime %s", (file) => {
     const scope = classifyChanges({ changedFiles: [file], workspaces: [] });
     const output = toOutputMap(scope);

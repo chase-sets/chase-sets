@@ -71,12 +71,9 @@ pub struct Request {
 impl Request {
     /// Work on a Product, asked for by the fact or recovery run `cause` names.
     pub fn new(catalog_item: String, product: String, cause: &str) -> Self {
-        let identity = js::stringify(&json!([
-            { "catalogItemId": catalog_item, "productId": product },
-            cause,
-        ]));
+        let asked = json!([{ "catalogItemId": catalog_item, "productId": product }, cause]);
         Self {
-            work: hex(&Sha256::digest(identity.as_bytes())),
+            work: work(&asked),
             catalog_item,
             product,
         }
@@ -118,6 +115,11 @@ pub fn request(row: &Fact) -> Result<Option<Request>, Stop> {
     };
     let (catalog_item, product) = (text("catalogItemId")?, text("productId")?);
     Ok(Some(Request::new(catalog_item, product, &row.id)))
+}
+
+/// The hash that names work. The incumbent writes the Product's members in key order.
+fn work(asked: &Value) -> String {
+    hex(&Sha256::digest(js::identity(asked).as_bytes()))
 }
 
 fn hex(bytes: &[u8]) -> String {

@@ -9,6 +9,7 @@ import type {
   ConnectionHealthServices,
 } from "../../connection-health/domain/contracts";
 import type { DriftGenerationMember } from "./generation";
+import type { ListingInPlace } from "../../outbound-sync/api/listings-in-place";
 import type { ChannelInventorySnapshotRow, ExtensionLiveChange } from "../../tcgplayer-csv/domain/contracts";
 
 export type { ChannelHealthObservation as ChannelHealthObservationV1 } from "../../connection-health/domain/contracts";
@@ -73,7 +74,7 @@ export type ChannelDriftObservation = Omit<ChannelDriftObservationV1, "observed"
   Readonly<{
     expectedMaterialIdentity?: string | null;
     observed: ChannelObservedListing | ChannelObservedMaterial;
-    /** What the seller's extension last proved it put on the channel, when that is how the listing got there. */
+    /** What the seller's extension last proved it put on the channel, or an export last showed in place. */
     lastSent?: Readonly<{ priceAmountMinor: number; quantity: number }> | null;
   }>;
 
@@ -89,6 +90,8 @@ export type ClaimedChannelStateRead = Readonly<{
   appliedChannelListingIds: readonly string[];
   appliedMaterialIdentities?: readonly Readonly<{ channelListingId: string; materialIdentity: string }>[];
   extensionChanges?: Readonly<{ capturedAt: string; changes: readonly ExtensionLiveChange[] }>;
+  /** Listings that needed no upload, with what the Live export that showed them in place said. */
+  inPlace?: readonly ListingInPlace[];
   pair?: Readonly<{ previousRows: readonly ChannelInventorySnapshotRow[]; from: string; to: string }> | null;
 }>;
 

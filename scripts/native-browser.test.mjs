@@ -67,7 +67,8 @@ describe("browser suites with the API's native host in front", () => {
     const report = handoverReport("admin", { handovers, answers, minutes: 9.26, memory: 140 });
     expect(report).toContain("answered 5 of 10 requests itself (50.0 %), left 3 to the TypeScript API and refused 2.");
     expect(report).toContain("took 9.3 minutes. The host's memory was 140 MiB at most.");
-    expect(report.split("\n").slice(7, -1)).toEqual([
+    expect(report).toContain("The worker was the TypeScript one.");
+    expect(report.split("\n").slice(8, -1)).toEqual([
       "| 2 | refused | setting | POST | `/api/lists` |",
       "| 2 | relayed | not-enabled | GET | `/api/lists/:id` |",
       "| 1 | relayed | no-rule | GET | `/api/odd` |",
@@ -78,7 +79,10 @@ describe("browser suites with the API's native host in front", () => {
     const asked = [askedIn(line), askedIn(line)];
     const told = handoverReport("admin", { handovers: [], answers: [], minutes: 1, memory: 0, asked });
     expect(told).toContain("\n- stripe was asked POST /v1/customers: 2\n");
-    const nothing = handoverReport("admin", { handovers: [], answers: [], minutes: 1, memory: 0 });
+    expect(askedIn("[provider-stand-ins] social-sign-in was asked POST /x")).toBe("social-sign-in was asked POST /x");
+    const worker = { memory: 90 };
+    const nothing = handoverReport("admin", { handovers: [], answers: [], minutes: 1, memory: 0, worker });
+    expect(nothing).toContain("The worker ran without Node. Its memory was 90 MiB at most.");
     expect(nothing).toContain("answered 0 of 0 requests itself, left 0");
     expect(nothing).toContain("not measured");
     expect(nothing).not.toContain("| Requests |");
@@ -95,9 +99,13 @@ describe("browser suites with the API's native host in front", () => {
       ["suite", "all"],
       ["contexts", "preview"],
       ["relays", "counted"],
+      ["worker", "typescript"],
     ])
       expect(text.split(`inputs.${input}`).length, input).toBe(text.split(`inputs.${input} || '${otherwise}'`).length);
-    expect(jobs.host.if).toBe("needs.due.outputs.due == 'true'");
+    expect(jobs.host.if).toBe("needs.due.outputs.due == 'true' && (inputs.suite || 'all') != 'worker'");
+    expect(jobs.worker.if).toContain(`contains(fromJSON('["all","worker"]'), inputs.suite || 'all')`);
+    expect(on.workflow_dispatch.inputs.suite.options).toEqual(["all", ...suites, "worker"]);
     expect(jobs.report.if).toContain("github.event_name == 'schedule'");
+    expect(jobs.report.needs).toEqual(["due", "host", "browser", "worker"]);
   });
 });

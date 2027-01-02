@@ -514,7 +514,6 @@ async function incumbentChecks({ control, services }: Pick<Runtime, "control" | 
   const [runner, ...others] = createSettlementJobRunners({
     services: { settlement: services },
     config: {
-      settlementPayoutReconciliationJobLaneCount: 1,
       settlementPayoutReconciliationJobWorkflowMaxActiveClaims: 1,
       settlementPayoutReconciliationJobMaxActiveClaimsPerJob: 1,
       workerId: "payout-reconciliation-incumbent",

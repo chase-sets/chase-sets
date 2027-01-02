@@ -245,6 +245,7 @@ describe("platform ephemeral verification workflow", () => {
       "release_ref",
       "dispatch_source",
       "census_terminal_binding",
+      "native_api_alone",
     ]);
     expect(workflow.on.workflow_dispatch.inputs.dispatch_source).toMatchObject({
       default: "manual",
@@ -408,7 +409,8 @@ describe("platform ephemeral verification workflow", () => {
   it("holds every successful verification run for the bounded census window", () => {
     const hold = step(verification, "Hold for preview census");
     expect(hold).toContain("id: census_hold");
-    expect(hold).not.toContain("if:");
+    // Only a run without the Node API, which verifies no release, has nothing to hold for.
+    expect(hold.match(/^ *if: .*$/gmu)).toEqual(["        if: ${{ !inputs.native_api_alone }}"]);
     expect(hold).toContain("timeout-minutes: 70");
     expect(hold).toContain("hold_start");
     expect(hold).toContain("idle_end");
@@ -423,6 +425,45 @@ describe("platform ephemeral verification workflow", () => {
     expect(evidence.indexOf('["census-hold", process.env.CENSUS_HOLD_OUTCOME]')).toBeLessThan(
       evidence.indexOf('["namespace-teardown", process.env.NAMESPACE_TEARDOWN_OUTCOME]'),
     );
+  });
+
+  it("runs the API without Node only when asked, and then verifies no release and tells no provider of a webhook", () => {
+    const { on, jobs } = parse(verification);
+    expect(on.workflow_dispatch.inputs.native_api_alone).toMatchObject({ default: false, type: "boolean" });
+    const verify = jobs["verify-release"];
+    // The health reports know a verification by the job's name and by its record.
+    expect(verify.name).toBe(
+      "${{ inputs.native_api_alone && 'Native API Alone' || 'Verify Release in Ephemeral Namespace' }}",
+    );
+    const named = (name) => verify.steps.find((one) => one.name === name);
+    const names = verify.steps.map(({ name }) => name);
+    for (const name of [
+      "Register verification provider webhooks",
+      "Hold for preview census",
+      "Write ephemeral verification evidence",
+      "Upload ephemeral verification evidence",
+    ]) {
+      expect(named(name).if, name).toContain("!inputs.native_api_alone");
+    }
+    expect(named("Resolve release commit").run).toContain(
+      "native_api_alone and census_terminal_binding can't be used in one run.",
+    );
+
+    expect(named("Deploy verification Kubernetes release")).toMatchObject({
+      env: { NATIVE_API_ALONE: "${{ inputs.native_api_alone }}" },
+      run: expect.stringContaining('--native-api-alone "$NATIVE_API_ALONE"'),
+    });
+    const proof = named("Prove that the API ran without Node");
+    expect(proof.if).toBe("always() && inputs.native_api_alone && steps.deploy.outcome == 'success'");
+    expect(proof.run).toContain("native-api-alone-proof.mjs");
+    // The money smoke asks the host too, and signs its webhooks with the secrets that were made for this run.
+    expect(named("Stripe money smoke")).not.toHaveProperty("if");
+    expect(named("Apply verification Kubernetes runtime secrets").run).toContain(
+      'echo "::add-mask::$secret"\n    export "$name=$secret"\n    echo "$name=$secret" >> "$GITHUB_ENV"',
+    );
+    expect(names.indexOf(proof.name)).toBeGreaterThan(names.indexOf("Stripe money smoke"));
+    expect(names.indexOf(proof.name)).toBeLessThan(names.indexOf("Delete verification Kubernetes namespace"));
+    expect(named("Delete verification Kubernetes namespace").if).not.toContain("native_api_alone");
   });
 
   it("backstops verification namespaces and provider webhooks through independent authorities", () => {

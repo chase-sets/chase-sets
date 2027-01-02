@@ -2273,6 +2273,132 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     });
   });
 
+  describe("the picture of a Pokemon card whose record names one of its own print since", () => {
+    const shared = "https://assets.tcgdex.net/en/base/base1/4";
+    const own = "https://images.scrydex.com/pokemon/base1-4u/large";
+    const { connector } = catalogProviderIntegrationProfileVersions.find(
+      ({ providerKey }) => providerKey === "tcgdex",
+    )!.profile;
+    const charizard = (imageBaseUrl: string) => {
+      const card = member("tcgdex", "pokemon-card", "", { imageBaseUrl });
+      return { ...card, version: { ...card.version, profile: { ...card.version.profile, connector } } };
+    };
+    const scan = (background: string) => sharp({ create: { width: 63, height: 88, channels: 3, background } });
+    const ownPicture = async () =>
+      new Response(new Uint8Array(await scan("#0044cc").png().toBuffer()), {
+        headers: { "content-type": "image/png" },
+      });
+
+    /** The applied Item with its card's one picture, and a later record that names the print's own. */
+    async function arrangeShared() {
+      const fixture = await arrange([charizard(shared)]);
+      fixture.fetcher.mockResolvedValueOnce(
+        new Response(new Uint8Array(await scan("#f4c700").webp().toBuffer()), {
+          headers: { "content-type": "image/webp" },
+        }),
+      );
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      fixture.recordObservation({ ...charizard(own).observation, sourceRecordHash: "synthetic-own-print" });
+      fixture.fetcher.mockClear();
+      return fixture;
+    }
+
+    it("is replaced by it, once", async () => {
+      const fixture = await arrangeShared();
+      const before = fixture.item();
+      fixture.fetcher.mockResolvedValueOnce(await ownPicture());
+      await expect(fixture.apply("job_synthetic_print")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item()).toEqual({ ...before, productAssetSets: fixture.item().productAssetSets });
+      expect(fixture.item().productAssetSets).toMatchObject([
+        { sourcePolicy: { sourceProviderKey: "tcgdex", sourceUrlHost: "images.scrydex.com" } },
+      ]);
+      expect(fixture.fetcher).toHaveBeenCalledExactlyOnceWith(own, expect.anything());
+
+      await expect(fixture.apply("job_synthetic_again")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(fixture.fetcher).toHaveBeenCalledOnce();
+    });
+
+    it("stays while the card's records name different ones", async () => {
+      const second = { observationId: "obs_synthetic_second", externalKey: "synthetic-second" };
+      const other = "https://images.scrydex.com/pokemon/base1-4s/large";
+      const first = charizard(shared);
+      const fixture = await arrange([first, { ...first, observation: { ...first.observation, ...second } }]);
+      fixture.fetcher.mockResolvedValueOnce(
+        new Response(new Uint8Array(await scan("#f4c700").webp().toBuffer()), {
+          headers: { "content-type": "image/webp" },
+        }),
+      );
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      fixture.fetcher.mockClear();
+      const name = (pictures: readonly [string, string], sourceRecordHash: string) =>
+        pictures.forEach((url, index) =>
+          fixture.recordObservation({
+            ...charizard(url).observation,
+            ...(index === 1 ? second : {}),
+            sourceRecordHash,
+          }),
+        );
+      const expectToStay = async (job: string) => {
+        const before = fixture.item();
+        await expect(fixture.apply(job)).resolves.toMatchObject({ status: "skipped-not-eligible" });
+        expect(fixture.item()).toEqual(before);
+      };
+
+      name([own, other], "synthetic-differs");
+      await expectToStay("job_synthetic_differs");
+      expect(fixture.fetcher).not.toHaveBeenCalled();
+
+      name([own, own], "synthetic-agrees");
+      fixture.fetcher.mockResolvedValueOnce(await ownPicture());
+      await expect(fixture.apply("job_synthetic_agrees")).resolves.toMatchObject({ status: "promoted" });
+
+      // The Item has the picture one of them names, and the other one's does not take turns with it.
+      name([own, other], "synthetic-differs-again");
+      await expectToStay("job_synthetic_differs_again");
+      expect(fixture.fetcher).toHaveBeenCalledOnce();
+    });
+
+    it("gets its corners cut when the print's own cannot be had", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const fixture = await arrangeShared();
+      fixture.forgetCardShape();
+      fixture.fetcher.mockResolvedValueOnce(new Response(null, { status: 404 }));
+      await expect(fixture.apply("job_synthetic_corners")).resolves.toMatchObject({
+        status: "promoted",
+        diagnosticCode: "asset-processing-failed",
+      });
+      expect(fixture.item().productAssetSets).toMatchObject([{ sourcePolicy: { sourceUrlHost: "assets.tcgdex.net" } }]);
+      expect(JSON.stringify(fixture.item().productAssetSets)).not.toContain("-trim-alpha-v1-");
+    });
+
+    it("stays when the print's own cannot be had", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const fixture = await arrangeShared();
+      const before = fixture.item();
+      for (const status of [404, 503]) {
+        fixture.fetcher.mockResolvedValueOnce(new Response(null, { status }));
+        await expect(fixture.apply(`job_synthetic_${status}`)).resolves.toMatchObject({
+          status: "skipped-not-eligible",
+          diagnosticCode: "asset-processing-failed",
+        });
+        expect(fixture.item()).toEqual(before);
+      }
+    });
+
+    it.each([
+      ["gave the Item another", [["https://assets.example/operator.webp"]]],
+      ["took it away", [["https://assets.example/operator.webp"], []]],
+    ])("stays as an operator left it who %s", async (_what, addresses) => {
+      const fixture = await arrangeShared();
+      for (const imageUrls of addresses)
+        fixture.recordItem(decideCatalogItem(fixture.item(), { type: "SetCatalogItemImageUrls", imageUrls }));
+      const before = fixture.item();
+      await expect(fixture.apply("job_synthetic_operator")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(fixture.item()).toEqual(before);
+      expect(fixture.fetcher).not.toHaveBeenCalled();
+    });
+  });
+
   describe("a card picture made before Catalog cut a card's corners", () => {
     const tcgdex = catalogProviderIntegrationProfileVersions.find(({ providerKey }) => providerKey === "tcgdex")!;
     const cards = {
@@ -2872,6 +2998,65 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       await expect(fixture.apply("job_synthetic_standard")).resolves.toMatchObject({ status: "promoted" });
       expect(variantValues(fixture.item())).toEqual(["Standard Set"]);
       expect(linked()).toEqual(["product:9"]);
+    });
+
+    it("takes a better name for the finish it has, once, and keeps its products", async () => {
+      const product = (externalKey: string) => ({ providerKey: "tcgplayer", externalKey });
+      const products = (...keys: string[]) => ({ externalCatalogItemReferences: keys.map(product) });
+      const fixture = await arrange([card(products("product:1", "product:9"))], null, undefined, {
+        proposedCatalogItemFacts: facts,
+        proposedExternalCatalogItemReferences: [product("product:1"), product("product:9")] as never,
+      });
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      const renamed = { cardVariantLabel: "Special Print - Cosmos Foil", ...products("product:1") };
+      // Another finish in between that nobody promoted does not take them away either.
+      fixture.recordObservation(card({ ...foil, ...products("product:2", "product:9") }, "between").observation);
+      fixture.recordItem(
+        decideCatalogItem(fixture.item(), { type: "LinkExternalCatalogItemReference", ...product("product:2") }),
+      );
+      fixture.recordObservation(card(renamed, "2").observation);
+      await expect(fixture.apply("job_synthetic_name")).resolves.toMatchObject({ status: "promoted" });
+      expect(variantValues(fixture.item())).toEqual(["Special Print - Cosmos Foil"]);
+      // Nor the one that someone linked by hand, nor the one its record no longer names.
+      const linked = fixture.item().externalCatalogItemReferences.map(({ externalKey }) => externalKey);
+      expect(linked.sort()).toEqual(["product:1", "product:2", "product:9"]);
+
+      const before = fixture.itemEvents().length;
+      await expect(fixture.apply("job_synthetic_name_again")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(fixture.itemEvents()).toHaveLength(before);
+    });
+
+    it("takes another name for its finish only when its records agree on it", async () => {
+      const first = card();
+      const second = (normalized: JsonObject, revision: string) => {
+        const { observation } = card(normalized, revision);
+        return { ...first, observation: { ...observation, observationId: "obs_second", externalKey: "second" } };
+      };
+      const fixture = await arrange([first, second({}, "1")], null, undefined, { proposedCatalogItemFacts: facts });
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      const renamed = { cardVariantLabel: "Special Print - Cosmos Foil" };
+      fixture.recordObservation(card(renamed, "2").observation);
+      await expect(fixture.apply("job_synthetic_one")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(variantValues(fixture.item())).toEqual(["Standard Set"]);
+      fixture.recordObservation(second(renamed, "2").observation);
+      await expect(fixture.apply("job_synthetic_both")).resolves.toMatchObject({ status: "promoted" });
+      expect(variantValues(fixture.item())).toEqual(["Special Print - Cosmos Foil"]);
+    });
+
+    it("keeps an operator's name for the finish when the provider's changes", async () => {
+      const fixture = await arrangeApplied();
+      fixture.recordItem(
+        decideCatalogItem(fixture.item(), {
+          type: "SetCatalogItemFieldValue",
+          fieldId: "card-variant" as FieldId,
+          value: "My Own Foil",
+        }),
+      );
+      fixture.recordObservation(card({ cardVariantLabel: "Special Print - Cosmos Foil" }, "2").observation);
+      await expect(fixture.apply("job_synthetic_name")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(variantValues(fixture.item())).toEqual(["My Own Foil"]);
     });
 
     it("takes a corrected rarity when its finish stays", async () => {
