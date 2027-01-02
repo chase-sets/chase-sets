@@ -520,6 +520,10 @@ describe("bootstrap quiesce wrapper", () => {
       status: { phase: "Failed", reason: "Evicted", containerStatuses: [terminated] },
     };
     const withStatus = (status) => ({ ...evicted, status: { ...evicted.status, ...status } });
+    const withOther = (kind, status) => ({
+      ...withStatus({ [`${kind}Statuses`]: status }),
+      spec: { ...evicted.spec, [`${kind}s`]: [{ name: "other" }] },
+    });
     const noPodsLeft = (pods) =>
       createKubernetesClient({
         namespace: "synthetic",
@@ -535,7 +539,7 @@ describe("bootstrap quiesce wrapper", () => {
     it.each([
       ["an evicted pod", evicted],
       ["a pod that succeeded", withStatus({ phase: "Succeeded" })],
-      ["a pod whose init container ended too", withStatus({ initContainerStatuses: [terminated] })],
+      ["a pod whose init container ended too", withOther("initContainer", [terminated])],
     ])("does not wait for %s", async (_name, pod) => {
       await expect(noPodsLeft([pod])).resolves.toBe(true);
     });
@@ -544,8 +548,10 @@ describe("bootstrap quiesce wrapper", () => {
       ["a failed pod with a running container", withStatus({ containerStatuses: [running] })],
       ["a succeeded pod with a running container", withStatus({ phase: "Succeeded", containerStatuses: [running] })],
       ["a failed pod with a waiting container", withStatus({ containerStatuses: [{ state: { waiting: {} } }] })],
-      ["a failed pod with a running init container", withStatus({ initContainerStatuses: [running] })],
-      ["a failed pod with a running debug container", withStatus({ ephemeralContainerStatuses: [running] })],
+      ["a failed pod with a running init container", withOther("initContainer", [running])],
+      ["a failed pod that does not report its init container", withOther("initContainer", undefined)],
+      ["a failed pod with a running debug container", withOther("ephemeralContainer", [running])],
+      ["a failed pod that does not report its debug container", withOther("ephemeralContainer", [])],
       ["a failed pod whose container has no state", withStatus({ containerStatuses: [{}] })],
       ["a failed pod without container statuses", withStatus({ containerStatuses: undefined })],
       ["a failed pod with an empty list of container statuses", withStatus({ containerStatuses: [] })],

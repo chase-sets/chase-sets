@@ -325,16 +325,18 @@ export function createKubernetesClient(options = {}) {
 function isFinishedPod(pod) {
   const { metadata, spec, status } = pod ?? {};
   const isOver = status?.phase === "Failed" || status?.phase === "Succeeded";
-  if (!isOver || metadata?.deletionTimestamp || !Array.isArray(spec?.containers) || spec.containers.length === 0) {
+  if (!isOver || metadata?.deletionTimestamp || !(spec?.containers?.length > 0)) {
     return false;
   }
-  const containers = status.containerStatuses;
-  if (!Array.isArray(containers) || containers.length !== spec.containers.length) {
-    return false;
-  }
-  return [containers, status.initContainerStatuses ?? [], status.ephemeralContainerStatuses ?? []]
-    .flat()
-    .every((container) => Boolean(container?.state?.terminated));
+  return ["container", "initContainer", "ephemeralContainer"].every((kind) => {
+    const containers = spec[`${kind}s`] ?? [];
+    const statuses = status[`${kind}Statuses`] ?? [];
+    return (
+      Array.isArray(statuses) &&
+      statuses.length === containers.length &&
+      statuses.every((container) => Boolean(container?.state?.terminated))
+    );
+  });
 }
 
 export function spawnShellCommand(command, options = {}) {
