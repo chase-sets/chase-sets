@@ -244,8 +244,11 @@ What the extension relies on, and so what a change here must keep:
    has nothing to end: one nobody has, one that was replaced, and one whose grant has ended. Access that has expired
    still ends its pairing, and does nothing else. A database that does not answer, a lock that is not given up and
    a row that cannot be read are 503 `{"error":"unavailable"}`, and it asks again.
-2. It sends a refresh once. Without an answer in 30 seconds, or with any but new tokens, the seller has to pair again.
-   So an exchange is never handed on, and it is made in this order:
+2. Its pairing is over when a refresh answers `invalid-request`, `invalid-credential`, `authorization-refused` or
+   `connection-not-found`. So none of these four may be told at `/oauth/token` for a problem that can pass. After any
+   other answer, or none in 30 seconds, it asks again with the same token, after 30 seconds and then ever later, up to
+   every 5 minutes. Older builds ask once, and after anything but new tokens the seller has to pair again. So an
+   exchange is never handed on, and it is made in this order:
    1. Look the code or the refresh token up in Auth. Change nothing.
    2. In one transaction of Channels, lock the connection, check that the pairing lets this grant in and that the grant
       is still at the revision of step 1, and release the work that waited for it. So an exchange whose token another
