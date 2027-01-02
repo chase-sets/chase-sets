@@ -107,17 +107,19 @@ function expectedOf(lockDirectory, manifestAt) {
   );
 }
 
+function parseFile(read, file) {
+  try {
+    return parseCargoToml(read(file)).root;
+  } catch (error) {
+    if (error instanceof TomlError) throw new Unreadable(`${file}:${error.line}: ${error.message}`);
+    if (error.code === "ENOENT") throw new Unreadable(`${file} is not there`);
+    throw error;
+  }
+}
+
 export function staleCargoLocks({ files, read }) {
   const manifests = new Map();
-  const parse = (file) => {
-    try {
-      return parseCargoToml(read(file)).root;
-    } catch (error) {
-      if (error instanceof TomlError) throw new Unreadable(`${file}:${error.line}: ${error.message}`);
-      if (error.code === "ENOENT") throw new Unreadable(`${file} is not there`);
-      throw error;
-    }
-  };
+  const parse = (file) => parseFile(read, file);
   const manifestAt = (directory) => {
     if (!manifests.has(directory)) {
       manifests.set(directory, parse(path.posix.join(directory, "Cargo.toml")));
@@ -169,7 +171,18 @@ const ownLockFiles = [
 // Cargo.lock beside it. Names the lock files and the crates that are on their own instead.
 function unsharedCargoCrates({ files, read }) {
   if (!files.includes("Cargo.toml")) return [];
-  const members = new Set(parseCargoToml(read("Cargo.toml")).root.workspace?.members ?? []);
+  const found = [];
+  const manifestOf = (file) => {
+    try {
+      return parseFile(read, file);
+    } catch (error) {
+      if (!(error instanceof Unreadable)) throw error;
+      found.push(error.message);
+    }
+  };
+  const root = manifestOf("Cargo.toml");
+  if (root === undefined) return found;
+  const members = new Set(root.workspace?.members ?? []);
   const isShared = (file) => /^(?:bounded-contexts|infrastructure)\//.test(file);
   const repair =
     "then run `cargo metadata --format-version 1` in the root, discard what that prints and commit Cargo.lock";
@@ -177,7 +190,6 @@ function unsharedCargoCrates({ files, read }) {
     "only crates under bounded-contexts/ and infrastructure/ share the Cargo.lock in the root; move the crate there, or " +
     "give it a lock file and name that in `ownLockFiles` in scripts/check-structure/cargo-locks.mjs";
   const ownDirectories = ownLockFiles.map((file) => path.posix.dirname(file));
-  const found = [];
   for (const file of files) {
     const name = path.posix.basename(file);
     const crate = path.posix.dirname(file);
@@ -198,7 +210,7 @@ function unsharedCargoCrates({ files, read }) {
       found.push(`${file}: ${alone}`);
     } else {
       if (!members.has(crate)) found.push(`${file}: add "${crate}" to \`members\` in the root Cargo.toml, ${repair}`);
-      if (parseCargoToml(read(file)).root.profile) {
+      if (manifestOf(file)?.profile) {
         found.push(`${file}: cargo ignores [profile] in a member; move it to the root Cargo.toml`);
       }
     }
@@ -208,14 +220,7 @@ function unsharedCargoCrates({ files, read }) {
 
 // What the structure check and, in a merge group, a step of its own refuse.
 export function cargoLockViolations(cargoFiles) {
-  const stale = staleCargoLocks(cargoFiles);
-  try {
-    return [...stale, ...unsharedCargoCrates(cargoFiles)];
-  } catch (error) {
-    if (error instanceof TomlError)
-      return [...stale, `a Cargo.toml cannot be read at line ${error.line}: ${error.message}`];
-    throw error;
-  }
+  return [...staleCargoLocks(cargoFiles), ...unsharedCargoCrates(cargoFiles)];
 }
 
 export function trackedCargoFiles(root) {

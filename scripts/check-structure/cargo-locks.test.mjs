@@ -167,8 +167,20 @@ describe("Cargo.lock files and the manifests of the crates they hold", () => {
       expect.stringMatching(/^deployables\/new\/Cargo\.lock: only crates under .*`ownLockFiles`/),
     ]);
     expect(violations([reader], { "Cargo.toml": "<<<<<<< HEAD\n" })).toContainEqual(
-      expect.stringMatching(/^a Cargo\.toml cannot be read at line 1/),
+      expect.stringMatching(/^Cargo\.toml:1: /),
     );
+    // A crate that cannot be read does not hide what is wrong with the others.
+    const other = "infrastructure/other/Cargo.toml";
+    const unreadable = violations([], { [other]: "<<<<<<< HEAD\n" });
+    expect(unreadable).toContainEqual(expect.stringMatching(/^infrastructure\/other\/Cargo\.toml:1: /));
+    expect(unreadable).toContainEqual(expect.stringMatching(/reader\/Cargo\.toml: add /));
+    const gone = Object.assign(new Error("gone"), { code: "ENOENT" });
+    const contents = tree([reader]);
+    const read = (file) => {
+      if (file === other) throw gone;
+      return contents[file];
+    };
+    expect(cargoLockViolations({ files: [...Object.keys(contents), other], read })).toContain(other + " is not there");
   });
 
   it("fails as a command with the lock file and the repair, and passes once it is repaired", () => {
