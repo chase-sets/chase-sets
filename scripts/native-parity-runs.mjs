@@ -140,7 +140,8 @@ export function joinRecords(from, to) {
   for (const [path, texts] of records) {
     const written = texts.map((text) => /^(.*\nfrom .* on PostgreSQL )([\d ]+)(\n[\s\S]*)$/u.exec(text));
     const majors = new Set(written.flatMap((record) => record?.[2].split(" ") ?? []));
-    if (texts.length < 2 || !majors.has("16") || !majors.has("18")) throw new Error(`${path}: not written on PostgreSQL 16 and 18`);
+    if (texts.length < 2 || !majors.has("16") || !majors.has("18"))
+      throw new Error(`${path}: not written on PostgreSQL 16 and 18`);
     const [joined, ...others] = written.map((record) => (record ? `${record[1]}16 18${record[3]}` : undefined));
     if (!joined || others.some((other) => other !== joined))
       throw new Error(`${path}: PostgreSQL 16 and 18 did not write the same`);
