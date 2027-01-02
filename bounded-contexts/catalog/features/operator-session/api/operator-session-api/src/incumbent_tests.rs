@@ -26,9 +26,8 @@ const PERMISSIONS: &str =
 const APP: &str = include_str!("../../../../../../../deployables/platform-api/src/app.ts");
 
 /// What the extension sends with its grant, which the TypeScript API still answers.
-const LEFT: [&str; 1] = [
-    "POST /api/public/catalog/operator-session/catalog-observations/tcgplayer-sealed-products",
-];
+const LEFT: [&str; 1] =
+    ["POST /api/public/catalog/operator-session/catalog-observations/tcgplayer-sealed-products"];
 
 /// From the one place where a source says `from` to where it next says `to`.
 fn part(source: &str, from: &str, to: &str) -> String {
