@@ -4993,7 +4993,7 @@
           "content": [
             {
               "type": "text",
-              "value": "Allow the extension to read your TCGplayer orders and market prices, stay signed in to TCGplayer, and keep that browser open. If you change a price before the first read, the change waits. We send it once the read is done, which can take several minutes. You don't need to change the price again."
+              "value": "Allow the extension to read your TCGplayer orders and market prices, stay signed in to TCGplayer, and keep that browser open. If you change a price before the first read, the change waits. The extension tries again by itself, which can take several minutes. You don't need to change the price again."
             }
           ]
         },

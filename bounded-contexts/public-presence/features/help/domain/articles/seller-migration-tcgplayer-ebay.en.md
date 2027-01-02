@@ -83,7 +83,7 @@ An unedited TCGplayer inventory and pricing export, with columns such as `TCGpla
 
 If you also connect TCGplayer in [Channels](/account/channels) and start syncing, your first price or stock change goes to TCGplayer only after the extension has read your TCGplayer orders or market prices once. That read tells us which TCGplayer seller is signed in, so your changes go to the right store.
 
-Allow the extension to read your TCGplayer orders and market prices, stay signed in to TCGplayer, and keep that browser open. If you change a price before the first read, the change waits. We send it once the read is done, which can take several minutes. You don't need to change the price again.
+Allow the extension to read your TCGplayer orders and market prices, stay signed in to TCGplayer, and keep that browser open. If you change a price before the first read, the change waits. The extension tries again by itself, which can take several minutes. You don't need to change the price again.
 
 ## Move eBay inventory
 
