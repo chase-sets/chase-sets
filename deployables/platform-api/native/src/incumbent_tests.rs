@@ -70,15 +70,15 @@ fn the_typescript_is_the_one_this_follows() {
                 "export async function runQuiescedBootstrap(",
                 "\n}\n",
             ),
-            0x39b8_8312_da70_5096,
+            0x2789_3bfc_4390_1623,
         ),
         (
             part(QUIESCE, "export function createKubernetesClient(", "\n}\n"),
-            0x9938_9f5f_638b_b511,
+            0x74d0_573c_555d_6a55,
         ),
         (
             part(QUIESCE, "export function spawnShellCommand(", "\n}\n"),
-            0xdac5_df3c_aacb_28f7,
+            0x2276_68e8_1eb9_0255,
         ),
         // `agent_grant_revocation.rs`
         (

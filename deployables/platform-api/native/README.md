@@ -719,8 +719,7 @@ It differs from the script in these points:
 6. It starts the command itself and not through a shell, and waits 10 seconds at most for an answer of Kubernetes. Its lines
    hold no answer of it. A setting that is no whole number is refused.
 
-It needs no more rights than the script: of KEDA's objects it may only change one, so it reads none. The scenario seed on
-staging runs the script, in a mode that this refuses.
+It needs no more rights than the script: of KEDA's objects it may only change one, so it reads none.
 
 The Job gives its pod more time to end than the usual 30 seconds: the tries to let the worker come back can take longer where
 Kubernetes is slow to answer.
