@@ -629,7 +629,10 @@ describe("the platform API's native host in its pod", () => {
     const staging = nativeApiStagingHost.nativeHost;
     const values = (nativeHost) => {
       const all = buildPlatformHelmStagingValues();
-      const global = { ...all.global, envOverrides: { ...all.global?.envOverrides, STRIPE_API_BASE_URL: "https://synthetic.test" } };
+      const global = {
+        ...all.global,
+        envOverrides: { ...all.global?.envOverrides, STRIPE_API_BASE_URL: "https://synthetic.test" },
+      };
       return withApi({ ...all, global }, { nativeHost: { ...staging, ...nativeHost } });
     };
     const { containers } = workload(documents(render(values({ componentEnvAs: names })))).spec.template.spec;
