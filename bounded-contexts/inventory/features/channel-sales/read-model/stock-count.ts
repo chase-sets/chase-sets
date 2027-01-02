@@ -37,11 +37,12 @@ export async function readInventoryStockCount(
          LEAST(item.created_at,(SELECT min(created_at) FROM imported WHERE imported.item_id=item.item_id)),
          (SELECT max(created_at) FROM imported WHERE quantity_mode='replace')
        ) AS counted_at,
-       (SELECT max(event.occurred_at) FROM event_store_events event
-        WHERE event.stream_id IN (SELECT 'inventory.item-'||item_id FROM card)
-          AND event.event_type='inventory.item.adjusted' AND NOT event.payload ? 'correctedToItemId'
-          AND COALESCE(event.payload->>'reasonCode','correction')='correction'
-          AND event.payload->>'reason'<>ALL($3::text[])) AS corrected_at
+       (SELECT max(hand.counted_at) FROM card
+        CROSS JOIN LATERAL (SELECT max(event.occurred_at) AS counted_at FROM event_store_events event
+          WHERE event.stream_id='inventory.item-'||card.item_id AND event.event_type='inventory.item.adjusted'
+            AND NOT event.payload ? 'correctedToItemId'
+            AND COALESCE(event.payload->>'reasonCode','correction')='correction'
+            AND event.payload->>'reason'<>ALL($3::text[])) hand) AS corrected_at
      FROM inventory_items item WHERE item.account_id=$1 AND item.item_id=$2`,
     [input.accountId, input.inventoryItemId, Object.values(importAdjustmentReasons), maximumCorrectedItems],
   );
