@@ -5714,6 +5714,11 @@ async fn tcgplayer_listing_review_offers_printings_again_only_where_that_can_hel
     let (status, _, page) = pilot.send(post(SKU_REVIEW, "printing_reading", body, true)).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains("Not confirmed: 2.") && page.contains("Confirm these printings"), "{page}");
+    // Checking again forgets what an earlier answer could not settle.
+    let (_, _, page) = pilot.send(get(&format!("{SKU_REVIEW}?looked=7004003%3A3"), Some("printing_mixed"))).await;
+    assert!(page.contains(r#"name="looked""#) && !page.contains("Confirm these printings"), "{page}");
+    let (before, _) = page.split_once(">Check again<").expect("the way to forget it");
+    assert!(before.rsplit_once("<a").unwrap().1.contains(&format!(r#"href="{SKU_REVIEW}""#)), "{page}");
     // The full page, not only the summary's first listings, is confirmed together.
     let (_, _, page) = pilot.send(get(SKU_REVIEW, Some("printing_many"))).await;
     assert!(page.contains("Listings on this page to confirm: 60."), "{page}");

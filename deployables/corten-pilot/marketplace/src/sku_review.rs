@@ -33,7 +33,8 @@ use crate::{
 /// list turns its own pages: `needs` (Needs you), `slabs` (the listings to mark) and `held`. The
 /// seller's look through the listings to mark is the API's, found by who they are, so no address
 /// carries one. `looked` names the printing questions the seller's last answer for the whole page
-/// could not settle, as `ReviewInput::skus` does: asking them together again changes nothing.
+/// could not settle, as `ReviewInput::skus` does: asking them together again changes nothing, until
+/// another listing of the card does. Checking again or opening the page anew offers them again.
 #[derive(Clone, Debug, Default, Fields, Route)]
 #[route(query)]
 pub struct Place {

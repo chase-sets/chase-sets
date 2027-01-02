@@ -66,9 +66,9 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
                     <h1 class={PageTitle {}}>{t.sku_review_title()}</h1>
                     <p class={Muted}>
                         {status(t, &review.status)}
-                        if review.status == "matching" {
+                        if review.status == "matching" || place.looked.is_some() {
                             {" "}
-                            <a href={at(place.clone())}>{t.sku_review_refresh()}</a>
+                            <a href={at(Place { looked: None, ..place.clone() })}>{t.sku_review_refresh()}</a>
                         }
                     </p>
                 </div>
