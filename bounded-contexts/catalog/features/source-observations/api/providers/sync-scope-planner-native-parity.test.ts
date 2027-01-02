@@ -29,7 +29,12 @@ import { createYgoprodeckProviderAdapter } from "./ygoprodeck/adapter";
 const binary = process.env.CATALOG_SYNC_SCOPE_PLANNER_BINARY;
 
 type Version = CatalogProviderIntegrationProfileVersionRecord;
-type Asked = Readonly<{ scope: CatalogSyncScope; mappings: readonly CatalogSyncAcceptedScopeMapping[] }>;
+type Asked = Readonly<{
+  scope: CatalogSyncScope;
+  mappings: readonly CatalogSyncAcceptedScopeMapping[];
+  /** As a set's own page asks. */
+  offerExtensionCards?: boolean;
+}>;
 
 const record = "scope_one";
 const seeded = catalogProviderIntegrationProfileVersions;
@@ -79,6 +84,11 @@ const coordinates: readonly Partial<CatalogSyncAcceptedScopeMapping>[] = [
     productLineId: "1",
     sealedCoordinates: { productLineId: 1, setNameId: 2_147_483_647, searchName: 'Time Spiral: "Remastered"' },
   },
+  {
+    setName: "Romance Dawn",
+    languageCode: "ja",
+    sealedCoordinates: { productLineId: 68, setNameId: 3188, searchName: "Romance Dawn" },
+  },
 ];
 
 const mapped = (unitKey: string, place: number): CatalogSyncAcceptedScopeMapping => ({
@@ -124,18 +134,16 @@ function asked(): readonly Asked[] {
     for (const kind of kinds)
       for (const mappings of mappingSets())
         for (const providerParticipation of participations()) {
-          const place = all.length;
-          all.push({
-            scope: {
-              scopeVersion: "catalog-sync-scope-v2",
-              productDomain,
-              productForm: forms[place % forms.length]!,
-              languageCode: languages[place % languages.length]!,
-              reference: { kind, scopeRecordId: ` ${record} ` },
-              providerParticipation,
-            },
-            mappings,
-          });
+          const place = all.length / 2;
+          const scope = {
+            scopeVersion: "catalog-sync-scope-v2" as const,
+            productDomain,
+            productForm: forms[place % forms.length]!,
+            languageCode: languages[place % languages.length]!,
+            reference: { kind, scopeRecordId: ` ${record} ` },
+            providerParticipation,
+          };
+          all.push({ scope, mappings }, { scope, mappings, offerExtensionCards: true });
         }
   return [
     ...all,
@@ -169,7 +177,7 @@ const KINDS: Readonly<Record<string, string>> = {
  * The incumbent's plan, with the counts it read and those it found. Scrydex has no credentials here, so nobody asks
  * for the credits that are left. Native never does, and says that it does not know.
  */
-async function incumbent(versions: readonly Version[], { scope, mappings }: Asked) {
+async function incumbent(versions: readonly Version[], { scope, mappings, offerExtensionCards }: Asked) {
   const counts: Counted = {};
   const needs = new Map<string, readonly string[]>();
   const scrydex = createScrydexOnePieceProviderAdapter({
@@ -210,6 +218,7 @@ async function incumbent(versions: readonly Version[], { scope, mappings }: Aske
       acceptedScopeMappings: mappings,
       providerProfileVersions: versions,
       providerAdapterRegistry: registry,
+      offerExtensionCards,
     });
     const units = plan.units.map((unit) =>
       unit.providerKey === "scrydex" && unit.estimate.usageCheckState
@@ -269,6 +278,10 @@ describe.skipIf(!binary)("the native plan of a Catalog sync scope", () => {
         const kind = (native.plan?.status ?? Object.keys(native)[0]!) + paid;
         seen.set(kind, (seen.get(kind) ?? 0) + 1);
       }
+      // What only a page is offered is there to be compared.
+      const isOffered = ({ offerExtensionCards }: Asked, place: number) =>
+        offerExtensionCards === true && lines[place] !== lines[place - 1];
+      expect(wanted.filter(isOffered).length).toBeGreaterThan(0);
       console.info(`${name}: ${JSON.stringify(Object.fromEntries([...seen].sort()))}`);
     },
     600_000,

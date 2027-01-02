@@ -58,7 +58,7 @@ function buildApp(services: IdentityServices) {
   return app;
 }
 
-/** Isolated activatable publications; the compiled production corpus remains dormant. */
+/** Isolate the versions used in these tests from the published texts. */
 const BUNDLE: readonly RegistrationConsentRequirement[] = [
   { policyKey: "terms-of-service", version: "v1", href: "/terms" },
   { policyKey: "privacy-policy", version: "v3", href: "/privacy" },

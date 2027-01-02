@@ -116,6 +116,7 @@ describeDb("adding a slab a seller already sells elsewhere", () => {
 
   it("adds one item with its certificate and one draft listing at its price, however often it is asked", async () => {
     const added = await services.listedSlabs.addListedSlab(slab(), context);
+    expect(added).toMatchObject({ itemId: services.listedSlabs.listedSlabItemId(slab()) });
     expect(added).toMatchObject({ outcome: "added" });
     // The same listing again, even with another card, is the item it already became.
     expect(await services.listedSlabs.addListedSlab(slab(), context)).toEqual(added);

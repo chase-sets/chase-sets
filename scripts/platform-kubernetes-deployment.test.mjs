@@ -2288,36 +2288,48 @@ describe("platform Kubernetes deployment", () => {
       return lines;
     };
     const warning = "::warning title=Native schema look::";
+    const [seeded, unseeded] = ["[native-seed] done: nothing was missing.", "[native-seed] off."];
 
     expect(
-      await told({ stdout: `something else\n${done("before")}\nmore ${mark} before problem: x\n${done("after")}\n` }),
-    ).toEqual([done("before"), done("after")]);
+      await told({
+        stdout: `something else\n${done("before")}\nmore ${mark} before problem: x\n${seeded}\n${done("after")}\n`,
+      }),
+    ).toEqual([done("before"), seeded, done("after")]);
 
     const problem = `${mark} after problem: cards lacks 1: 100%.`;
-    expect(await told({ stdout: [done("before"), problem, done("after")].join("\n") })).toEqual([
+    expect(await told({ stdout: [done("before"), unseeded, problem, done("after")].join("\n") })).toEqual([
       done("before"),
+      unseeded,
       problem,
       done("after"),
       `${warning}1 problems. The first: ${problem.replaceAll("%", "%25")}`,
     ]);
 
     const missing = `${warning}the log of proof-chase-sets-platform-platform-bootstrap has no finished look`;
-    expect(await told({ stdout: done("before") })).toEqual([done("before"), `${missing} after the bootstrap.`]);
-    expect(await told({ code: 1, stderr: "not found" })).toEqual([`${missing} before and after the bootstrap.`]);
-    expect(await told({ stdout: `one\n${mark} off.\ntwo\n` })).toEqual([`${mark} off.`]);
+    const seedWarning =
+      "::warning title=Native seed::it missed something after the TypeScript seeds, or did not finish. ";
+    const cut = `${seedWarning}the log of proof-chase-sets-platform-platform-bootstrap has no line of it.`;
+    expect(await told({ stdout: done("before") })).toEqual([done("before"), cut, `${missing} after the bootstrap.`]);
+    expect(await told({ code: 1, stderr: "not found" })).toEqual([cut, `${missing} before and after the bootstrap.`]);
+    expect(await told({ stdout: `one\n${mark} off.\n${unseeded}\ntwo\n` })).toEqual([`${mark} off.`, unseeded]);
 
     const applied = "[native-schema-apply] done after 900 ms. New migrations: cards (a, b).";
-    expect(await told({ stdout: [done("before"), applied, "Schema bootstrap x", done("after")].join("\n") })).toEqual([
-      done("before"),
-      applied,
-      done("after"),
-    ]);
+    expect(
+      await told({ stdout: [done("before"), applied, "Schema bootstrap x", done("after"), unseeded].join("\n") }),
+    ).toEqual([done("before"), applied, done("after"), unseeded]);
     const stopped = "[native-schema-apply] problem: cards has no database address.";
-    expect(await told({ stdout: `${mark} off.\n${stopped}\n` })).toEqual([
+    expect(await told({ stdout: [`${mark} off.`, stopped, unseeded].join("\n") })).toEqual([
       `${mark} off.`,
       stopped,
+      unseeded,
       `${warning}1 problems. The first: ${stopped}`,
     ]);
+
+    const looks = [done("before"), done("after")];
+    for (const differs of ["done: 2 missing, there now.", "problem: no answer.", "1 first product measures made"]) {
+      const lines = [...looks, `[native-seed] ${differs}`];
+      expect(await told({ stdout: lines.join("\n") })).toEqual([...lines, `${seedWarning}[native-seed] ${differs}`]);
+    }
   });
 
   it("deploys with Helm and waits for every runtime deployment", async () => {
@@ -8269,6 +8281,40 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
           "--set",
           `components.platform-worker.terminationGracePeriodSeconds=${grace}`,
         ]),
+      ).toThrow();
+    }
+  });
+
+  it("keeps a page component answering until the ingress has heard that its pod is going", () => {
+    const pods = (environment) =>
+      documents(helmTemplate(templateArgs(deployArgs(environment, "chase-sets-platform")))).filter((item) =>
+        ["Deployment", "Rollout"].includes(item.kind),
+      );
+    for (const environment of ["staging", "production"]) {
+      const waiting = pods(environment).filter((item) =>
+        item.spec.template.spec.containers.some((container) => container.lifecycle?.preStop.sleep),
+      );
+      expect(waiting.map((item) => item.metadata.labels["app.kubernetes.io/component"]).sort(), environment).toEqual([
+        "admin-corten",
+        "marketplace-corten",
+        "public-corten",
+      ]);
+      for (const { spec } of waiting) {
+        const { containers, terminationGracePeriodSeconds } = spec.template.spec;
+        expect(containers.map(({ lifecycle }) => lifecycle)).toEqual([{ preStop: { sleep: { seconds: 5 } } }]);
+        // After the wait, a request that has begun may still take the 30 seconds that most of them are given.
+        expect(terminationGracePeriodSeconds).toBeGreaterThan(5 + 30);
+      }
+    }
+    for (const setting of ["preStopSleepSeconds=0", "preStopSleepSeconds=45", "terminationGracePeriodSeconds=null"]) {
+      expect(
+        () =>
+          helmTemplate([
+            ...templateArgs(deployArgs("staging", "chase-sets-platform")),
+            "--set",
+            `components.public-corten.${setting}`,
+          ]),
+        setting,
       ).toThrow();
     }
   });

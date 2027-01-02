@@ -13,6 +13,8 @@ use tokio::{
 };
 
 #[cfg(feature = "native-postgres")]
+mod card_origins;
+#[cfg(feature = "native-postgres")]
 mod disconnecting;
 mod feeding;
 mod sending;

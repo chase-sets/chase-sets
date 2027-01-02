@@ -8,8 +8,6 @@
 //! with the others, and the operation waits until the rows say that it is whole. A step that fails
 //! is tried again by the schedule and does not fail the operation, which ends with its time. Only a
 //! blocked stream that nothing but the operator can see to ends it at once.
-#![expect(dead_code, reason = "The binary without Node is not built yet.")]
-
 use crate::schedule::{Hosted, ask};
 use chase_sets_projection_schedule::{
     Cause, Failure,
@@ -45,7 +43,6 @@ pub struct Asked<'a> {
     pub hosted: &'a Hosted<'a>,
     /// As the schedule has it, so with how it resets.
     pub group: &'a Group,
-    pub verbs: Verbs,
     pub gate: &'a Gate,
 }
 
@@ -91,7 +88,7 @@ impl Target for Asked<'_> {
     }
 
     fn verbs(&self) -> Verbs {
-        self.verbs
+        self.hosted.on_request
     }
 
     async fn hold(&self) -> Option<MutexGuard<'_, ()>> {

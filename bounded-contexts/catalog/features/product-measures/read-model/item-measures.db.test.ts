@@ -25,7 +25,6 @@ import type { JsonObject } from "@chase-sets/primitives/json";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { module as catalogModule } from "../../../index";
 import { createProductMeasureRuntime } from "../api/runtime";
-import { compareItemProductMeasuresSql } from "./item-measures-compare.test-support";
 import { saveTestProfile } from "./profile-rows.test-support";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -108,45 +107,16 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
   /** One fact as the projection applies it: in a transaction of its own. */
   const write = (item: string, products: unknown) => withPgTransaction(pool, (db) => apply(db, item, products));
 
-  async function compared() {
-    return (
-      await pool.query<{ products: number; only_products: number; only_items: number; different: number }>(
-        compareItemProductMeasuresSql,
-      )
-    ).rows[0]!;
-  }
-  const level = (products: number) => ({ products, only_products: 0, only_items: 0, different: 0 });
-
-  /** Each item row, and whether it was written after the item's product rows, as a publication does. */
   async function itemRows() {
     const result = await pool.query<{
       catalog_item_id: string;
       measures: Product[];
       products: Record<string, [number, unknown]>;
-      time: "published" | "behind" | "no products";
-    }>(
-      `SELECT item.catalog_item_id, item.measures, item.products,
-         CASE WHEN newest.updated_at IS NULL THEN 'no products'
-              WHEN item.updated_at > newest.updated_at THEN 'published'
-              ELSE 'behind' END AS time
-       FROM catalog_item_product_measures AS item
-       LEFT JOIN LATERAL (
-         SELECT max(product.updated_at) AS updated_at FROM catalog_resolved_product_measures AS product
-         WHERE product.catalog_item_id = item.catalog_item_id
-       ) AS newest ON true
-       ORDER BY item.catalog_item_id`,
-    );
+    }>("SELECT catalog_item_id, measures, products FROM catalog_item_product_measures ORDER BY catalog_item_id");
     return result.rows;
   }
-  async function productIds(item: string) {
-    const result = await pool.query<{ product_id: string }>(
-      "SELECT product_id FROM catalog_resolved_product_measures WHERE catalog_item_id = $1 ORDER BY product_id",
-      [item],
-    );
-    return result.rows.map((row) => row.product_id);
-  }
 
-  it("writes the item row from the products it writes as rows", async () => {
+  it("writes the item row from the products of a publication", async () => {
     await addItems("ci_plain", "ci_forms");
     const plain = product("ci_plain", {});
     const raw = product("ci_forms", { form: "raw", grade: "-" });
@@ -162,7 +132,6 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
       catalog_item_id: "ci_plain",
       measures: [shared(plain)],
       products: { "ci_plain::": [0, []] },
-      time: "published",
     });
     // Two of the three products share a measure, which is kept once. A dimension that was left out is in the
     // product's id and not among its selected options.
@@ -181,8 +150,6 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
         ],
       ],
     });
-    expect(forms!.time).toBe("published");
-    expect(await compared()).toEqual(level(4));
 
     // A later publication replaces the row, and one without products leaves a row without products.
     await write("ci_forms", [sleeved]);
@@ -190,15 +157,8 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
       measures: [shared(sleeved)],
       products: { "ci_forms::form:sleeved|grade:-": [0, [{ dimensionId: "form", optionId: "sleeved" }]] },
     });
-    expect(await compared()).toEqual(level(2));
     await write("ci_forms", []);
-    expect((await itemRows())[0]).toEqual({
-      catalog_item_id: "ci_forms",
-      measures: [],
-      products: {},
-      time: "no products",
-    });
-    expect(await compared()).toEqual(level(1));
+    expect((await itemRows())[0]).toEqual({ catalog_item_id: "ci_forms", measures: [], products: {} });
 
     // A publication without products writes no row for an item that has none, in Catalog or not.
     await addItems("ci_bare");
@@ -262,30 +222,28 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
 
     await write("ci_twice", [first, other, last]);
 
-    expect(await productIds("ci_twice")).toEqual(["ci_twice::form:raw", "ci_twice::form:sleeved"]);
     const [row] = await itemRows();
+    expect(Object.keys(row!.products).sort()).toEqual(["ci_twice::form:raw", "ci_twice::form:sleeved"]);
     expect(row!.measures).toHaveLength(2);
     expect(row!.measures[row!.products["ci_twice::form:raw"]![0]]).toEqual(shared(last));
     expect(row!.measures[row!.products["ci_twice::form:sleeved"]![0]]).toEqual(shared(other));
-    expect(await compared()).toEqual(level(2));
   });
 
-  it("changes both tables in one transaction or neither", async () => {
+  it("keeps the item row when a publication or a resolution is refused", async () => {
     await addItems("ci_whole");
     const kept = product("ci_whole", { form: "raw" });
     await write("ci_whole", [kept]);
     const before = await itemRows();
 
-    // A product the product rows refuse: nothing of the publication is written.
+    // A product without an id, and one that does not say its selected options.
+    const graded = product("ci_whole", { form: "graded" });
+    const { productId: _productId, ...unnamed } = product("ci_whole", { form: "sleeved" });
     const { selectedOptions: _selectedOptions, ...unselected } = product("ci_whole", { form: "sleeved" });
-    await expect(write("ci_whole", [product("ci_whole", { form: "graded" }), unselected])).rejects.toThrow(
-      /selected_options/u,
-    );
-    expect(await productIds("ci_whole")).toEqual(["ci_whole::form:raw"]);
+    await expect(write("ci_whole", [graded, unnamed])).rejects.toThrow(/must not be null/u);
+    await expect(write("ci_whole", [graded, unselected])).rejects.toThrow(/has no selected options/u);
     expect(await itemRows()).toEqual(before);
 
-    // Catalog's own write outside a projection opens the transaction itself. When the item row is refused, the
-    // product rows it has already replaced go back too.
+    // Catalog's own write outside a projection.
     await pool.query(
       `INSERT INTO catalog_blueprints (blueprint_id, key, name, status, dimension_rules, canonical_dimension_order)
        VALUES ('bp_card', 'card', 'Card', 'active', $1, '["form"]')`,
@@ -310,15 +268,12 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
       "ALTER TABLE catalog_item_product_measures ADD CONSTRAINT refused CHECK (updated_at IS NULL) NOT VALID",
     );
     await expect(runtime().resolveCatalogItemMeasures("ci_whole")).rejects.toThrow(/refused/u);
-    expect(await productIds("ci_whole")).toEqual(["ci_whole::form:raw"]);
     expect(await itemRows()).toEqual(before);
 
     await pool.query("ALTER TABLE catalog_item_product_measures DROP CONSTRAINT refused");
     await runtime().resolveCatalogItemMeasures("ci_whole");
-    expect(await productIds("ci_whole")).toEqual(["ci_whole::form:raw", "ci_whole::form:sleeved"]);
-    expect((await itemRows()).map((row) => [Object.keys(row.products).sort(), row.measures.length, row.time])).toEqual([
-      [["ci_whole::form:raw", "ci_whole::form:sleeved"], 1, "published"],
+    expect((await itemRows()).map((row) => [Object.keys(row.products).sort(), row.measures.length])).toEqual([
+      [["ci_whole::form:raw", "ci_whole::form:sleeved"], 1],
     ]);
-    expect(await compared()).toEqual(level(2));
   });
 });

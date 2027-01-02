@@ -21,8 +21,11 @@ export const checkout: Subject = {
     "commercial-terms",
     "fulfillment",
     "pricing",
+    "channels",
   ],
   grants: {
+    // Whether offers can be made, which a confirmation asks Marketplace.
+    control: marketplace.grants.control!,
     checkout: [
       `SELECT ON checkout_sell_list_line_pages, checkout_sell_list_confirmation_pages,
         checkout_sell_payout_readiness_pages, checkout_ship_from_addresses`,
@@ -52,6 +55,8 @@ export const checkout: Subject = {
     ],
     settlement: ["SELECT ON settlement_account_risk_sources"],
     pricing: marketplace.grants.pricing!,
+    // Only a sale of a list asks there, as Marketplace does.
+    channels: [],
     marketplace: [
       ...inventory.grants.marketplace!,
       `SELECT ON marketplace_account_pages, marketplace_listing_pages, marketplace_offer_pages,

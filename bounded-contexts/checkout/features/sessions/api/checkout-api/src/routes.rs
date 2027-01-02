@@ -7,12 +7,14 @@ use crate::{
     cart,
     cart_attempt::Buyer,
     cart_commands::{self, Way},
-    cart_merge, found, list_change,
+    cart_merge,
+    confirm::{self, Confirming},
+    found, list_change,
     list_checkout::{self, Seller},
     list_confirm, list_confirmation, list_merge,
     list_review::{self, Reviewer},
     list_screen, offer_match,
-    others::Others,
+    others::{AskedRoutes, Others},
     payments,
     readiness::Decisions,
     sell_list, session_address, session_cancel,
@@ -25,11 +27,12 @@ use crate::{
     support,
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Body, Call, Caller, Commits, Context, Failed,
-    Hosted, Limit, Limiter, Limits, Mount, Projection, Refusals, Rule, Setting, Subscription,
-    TRUSTED, Waits, coerce,
+    Access, Acting, Answer, Answering, Answers, Asker, Body, Call, Caller, Commits, Context,
+    Failed, Hosted, Limit, Limiter, Limits, Mount, Projection, Refusals, Rule, Setting,
+    Subscription, TRUSTED, Waits, coerce,
     launch::{self, Checkout},
-    nearest_address,
+    nearest_address, receipt_of,
+    sites::{MARKETPLACE, TRUSTS_PROXY},
 };
 use chase_sets_easypost::{EasyPost, Mode};
 use chase_sets_event_store::{self as store, Pool, room::changes_only_databases};
@@ -88,6 +91,10 @@ const AUTHENTICITY: &str =
 const GOAL: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/optimization-goal";
 const PREVIEW: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/fulfillment-preview";
 pub(crate) const CANCEL: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/cancel";
+const CONFIRM_SESSION: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/confirm";
+/// The change that has Payments ask Stripe. The host answers it when it has an account there, and leaves it to the
+/// TypeScript API otherwise.
+pub const ASKING_STRIPE: &[(Method, &str)] = &[(Method::POST, CONFIRM_SESSION)];
 /// Where a session begins, and every change of one is below.
 const SESSIONS: &str = "/api/marketplace/account/checkout-sessions";
 const SUPPORT: &str = "/api/marketplace/support/checkout-references/{supportReference}";
@@ -272,6 +279,7 @@ pub static CONTEXT: Context = Context {
             asked(GOAL, Access::SignedIn, Some(SIGNED_OUT)),
             asked(PREVIEW, Access::SignedIn, Some(SIGNED_OUT)),
             asked(CANCEL, Access::SignedIn, Some(SIGNED_OUT)),
+            asked(CONFIRM_SESSION, Access::SignedIn, Some(SIGNED_OUT)),
             Rule {
                 method: Method::GET,
                 path: SUPPORT,
@@ -304,7 +312,9 @@ pub static CONTEXT: Context = Context {
     // Ordering's preview is made from the first two and Checkout's own, and a hold is let go in the next two.
     // What a sale comes to is Marketplace's to say, by Commercial Terms and who the seller is, and how a
     // seller ships is Fulfillment's. Whether anything is held against one is Settlement's. To accept an offer
-    // Marketplace asks Pricing too.
+    // Marketplace asks Pricing too, and for that or a listing that goes on sale, Channels what may sell elsewhere.
+    // The others are read by the routes a confirmation asks (`others::ASKED`), and Auth says whether a guest
+    // can be reached.
     reads: &[
         "ordering",
         "commercial-terms",
@@ -312,8 +322,13 @@ pub static CONTEXT: Context = Context {
         "marketplace",
         "identity",
         "fulfillment",
-        "settlement",
         "pricing",
+        "channels",
+        "settlement",
+        "payments",
+        "control",
+        "auth",
+        "catalog",
     ],
     settings: &[
         Setting {
@@ -330,22 +345,63 @@ pub static CONTEXT: Context = Context {
         EASYPOST_KEY,
         EASYPOST_MODE,
         EASYPOST_BASE,
-        // How many offers an account and an address accept, and which address that is.
-        optional(TRUSTED),
+        // The rest is what the routes are set with that a confirmation asks.
+        optional("MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL"),
+        optional("MARKETPLACE_LISTING_PHOTO_STORAGE_KIND"),
+        optional("DEPLOYMENT_ENVIRONMENT"),
+        optional("CATALOG_ASSET_PUBLIC_BASE_URL"),
+        optional("CHASE_SETS_RUNTIME_PROFILE"),
+        optional("NODE_ENV"),
+        optional("CHASE_SETS_OFFER_LIFECYCLE_OPEN"),
+        optional("SETTLEMENT_PREPAID_BALANCE_ENABLED"),
+        optional("PRODUCTION_WALLET_FUNDING_APPROVED"),
+        optional("PRODUCTION_WALLET_FUNDING_REFERENCE"),
+        optional("PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST"),
+        TRUSTS_PROXY,
+        MARKETPLACE,
         optional("CHASE_SETS_RATE_LIMITS_DISABLED"),
+        optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_SESSION_MAX"),
+        optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_SESSION_WINDOW_MS"),
+        optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_SESSION_DISABLED"),
+        optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_IP_MAX"),
+        optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_IP_WINDOW_MS"),
+        optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_IP_DISABLED"),
+        optional("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REVIEW_AUTHORING_MAX"),
+        optional("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REVIEW_AUTHORING_WINDOW_MS"),
+        optional("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REVIEW_AUTHORING_DISABLED"),
+        optional("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REPORT_LISTING_SUBMIT_MAX"),
+        optional("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REPORT_LISTING_SUBMIT_WINDOW_MS"),
+        optional("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REPORT_LISTING_SUBMIT_DISABLED"),
+        optional("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_ACCOUNT_MAX"),
+        optional("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_ACCOUNT_WINDOW_MS"),
+        optional("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_ACCOUNT_DISABLED"),
+        optional("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_IP_MAX"),
+        optional("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_IP_WINDOW_MS"),
+        optional("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_IP_DISABLED"),
         optional(sales::SETTINGS[0]),
         optional(sales::SETTINGS[1]),
         optional(sales::SETTINGS[2]),
         optional(sales::SETTINGS[3]),
         optional(sales::SETTINGS[4]),
         optional(sales::SETTINGS[5]),
+        optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_CARD_DECLINE_FINGERPRINT_MAX"),
+        optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_CARD_DECLINE_FINGERPRINT_WINDOW_MS"),
+        optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_CARD_DECLINE_FINGERPRINT_DISABLED"),
+        optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_ACCOUNT_MAX"),
+        optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_ACCOUNT_WINDOW_MS"),
+        optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_ACCOUNT_DISABLED"),
+        optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_IP_MAX"),
+        optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_IP_WINDOW_MS"),
+        optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_IP_DISABLED"),
     ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
-/// Of `reads`, the databases that no read and no wait asks. Only a confirmed Sell List accepts an offer.
+/// Of `reads`, the databases that no read and no wait asks. Only a confirmed Sell List accepts an offer or puts
+/// a listing on sale, and only a confirmed checkout makes an offer, for which the platform's own database says
+/// whether that is open.
 /// No test sees a read that does: whoever adds one takes its database out of this list.
-pub const READ_BY_CHANGES: &[&str] = &["pricing"];
+pub const READ_BY_CHANGES: &[&str] = &["channels", "pricing", "control"];
 
 /// The secret key of the account that addresses are checked with. Nothing says it, in an answer or a log.
 const EASYPOST_KEY: Setting = optional("EASYPOST_API_KEY");
@@ -369,6 +425,7 @@ pub(crate) fn account(hosted: &Hosted) -> Option<EasyPost> {
 struct Routes {
     db: Pool,
     others: Others,
+    asked: AskedRoutes,
     /// Who knows whether mail can be delivered to an address, where this host may ask.
     easypost: Option<EasyPost>,
     publishable_key: Option<String>,
@@ -386,6 +443,7 @@ impl Routes {
         Self {
             db: hosted.database(NAME),
             others: Others::new(hosted),
+            asked: AskedRoutes::new(hosted),
             easypost: account(hosted),
             publishable_key: hosted.setting(PUBLISHABLE_KEY).map(str::to_owned),
             checkout: Checkout::told(hosted.setting(launch::CLOSED)),
@@ -401,6 +459,11 @@ impl Routes {
 }
 
 impl Answers for Routes {
+    /// It waits for its orders to become payable, for up to half a minute.
+    fn is_slow(&self, rule: &Rule) -> bool {
+        rule.path == CONFIRM_SESSION
+    }
+
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
         self.answer_acting(rule, call, None)
     }
@@ -424,7 +487,10 @@ impl Routes {
     ) -> Result<Answer, Failed> {
         let db = &self.db;
         // Without room for its rows it is the TypeScript API's to answer. A cart that could not be read for
-        // that reason alone must not be told as closed.
+        // that reason alone must not be told as closed. A confirmation changes more than databases: it stores its
+        // preview before Ordering is asked for orders, and Payments records a payment before Stripe is asked to
+        // make it. Where neither came first, the one that asks says `changes_elsewhere`. What EasyPost says of an
+        // address changes nothing, so it may be asked again.
         if rule.method == Method::POST {
             changes_only_databases();
         }
@@ -442,6 +508,9 @@ impl Routes {
             return match self.closed(rule, &call, acting.as_ref())? {
                 Some(refused) => Ok(refused),
                 None if rule.path == SESSIONS => self.entered(call, acting).await,
+                None if rule.path == CONFIRM_SESSION => {
+                    Box::pin(self.confirmed(call, acting)).await
+                }
                 None => self.session_changed(rule, call).await,
             };
         }
@@ -682,6 +751,57 @@ impl Routes {
             }
             None => Err(unhandled()),
         }
+    }
+
+    /// A buyer confirms, and pays or offers.
+    async fn confirmed(&self, call: Call, acting: Option<Acting>) -> Result<Answer, Failed> {
+        let caller = call.signed_in()?.clone();
+        let Some(easypost) = &self.easypost else {
+            // Where nobody can be asked about an address, the TypeScript API takes the request.
+            let read = call.body.read().await;
+            return Ok(read.map_or_else(|refused| refused, |_| Answer::relayed()));
+        };
+        let actor = actor(acting.as_ref());
+        if actor == Actor::Guest {
+            // Before anything is read or stored.
+            let known = self.asked.contacts.is_known(&call, acting.as_ref()).await;
+            let is_known = known.unwrap_or_else(|failed| {
+                tracing::warn!(
+                    "nobody could tell whether a guest can be reached: {}",
+                    failed.0
+                );
+                false
+            });
+            if !is_known {
+                return Ok(confirm::unknown_guest());
+            }
+        }
+        let context = by(&caller, &call);
+        let asker = Asker::of(&call, acting.as_ref())?;
+        let receipt = receipt_of(&call.headers);
+        let body = match call.body.read().await {
+            Ok(body) => coerce::parse(&body).unwrap_or_else(|| json!({})),
+            Err(refused) => return Ok(refused),
+        };
+        let confirming = Confirming {
+            who: Chooser {
+                db: &self.db,
+                commits: &call.commits,
+                context: &context,
+                session: call.params.get("sessionId"),
+                buyer: &caller.account_id,
+            },
+            caller: &caller,
+            acting: acting.as_ref(),
+            actor,
+            asker,
+            others: &self.others,
+            asked: &self.asked,
+            easypost,
+            signals: &self.signals,
+            receipt,
+        };
+        confirming.confirm(&body).await
     }
 
     /// `guestWriter` and `accountWriter`, and then the change itself.
@@ -1062,6 +1182,33 @@ mod tests {
         rules.find(|rule| rule.path == path).unwrap()
     }
 
+    #[test]
+    fn whatever_the_asked_contexts_need_is_named() {
+        let reads = |name: &str| name == NAME || CONTEXT.reads.contains(&name);
+        for asked in crate::others::ASKED {
+            let name = asked.mount.name;
+            assert!(reads(name), "{name}");
+            for read in asked.reads {
+                assert!(reads(read), "{name} reads {read}");
+            }
+            // A confirmation opens no photo, so what only their store is set with is left to Marketplace.
+            let is_store = |name: &str| {
+                name.starts_with("MARKETPLACE_LISTING_PHOTO_S3_")
+                    || name.starts_with("NATIVE_LISTING_PICTURE_")
+            };
+            for setting in asked.settings.iter().filter(|one| !is_store(one.name)) {
+                let mut own = CONTEXT.settings.iter();
+                let own = own.find(|own| own.name == setting.name);
+                let is_enough = own.is_some_and(|own| own.is_needed || !setting.is_needed);
+                assert!(is_enough, "{name} is set with {}", setting.name);
+            }
+        }
+        for setting in chase_sets_auth_api::for_checkout::SETTINGS {
+            let mut own = CONTEXT.settings.iter();
+            assert!(own.any(|own| own.name == setting), "{setting}");
+        }
+    }
+
     #[tokio::test]
     async fn every_rule_has_a_handler_that_asks_the_database() {
         for rule in CONTEXT.mount.rules {
@@ -1138,7 +1285,7 @@ mod tests {
     }
 
     #[test]
-    fn a_session_begins_is_changed_in_six_ways_and_read_in_two() {
+    fn a_session_begins_is_changed_in_seven_ways_and_read_in_two() {
         let of_sessions = CONTEXT.mount.rules.iter();
         let of_sessions = of_sessions.filter(|rule| rule.path.starts_with(SESSIONS));
         let changes = of_sessions
@@ -1154,7 +1301,8 @@ mod tests {
                 AUTHENTICITY,
                 GOAL,
                 PREVIEW,
-                CANCEL
+                CANCEL,
+                CONFIRM_SESSION
             ]
         );
         assert_eq!(of_sessions.count(), changes.len() + 2);

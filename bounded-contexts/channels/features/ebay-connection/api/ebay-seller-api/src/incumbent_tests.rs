@@ -63,7 +63,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTE,
             "export function createEbayConnectionRoutes(",
             "  app.get(\"/connections/:id/listing-matches\"",
-            0x322e_2ce6_4941_3dfb,
+            0x1b11_86bc_4f9f_9b88,
         ),
         (
             ROUTE,
@@ -229,7 +229,7 @@ fn the_typescript_is_the_one_this_follows() {
             STOCK,
             "  async function listingStock(",
             "  /** Reads the list that waits longest.",
-            0x8ef8_22af_d415_e001,
+            0x0608_9974_e085_45ec,
         ),
         (
             STOCK_RULES,

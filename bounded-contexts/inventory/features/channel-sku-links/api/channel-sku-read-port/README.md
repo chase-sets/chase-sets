@@ -8,7 +8,10 @@ SKUs. It is a library: the job calls it in a pass of its own, on the shared runn
   lists that is new, or that the export says something else of, 5,000 at a time. Each
   part locks the SKUs' fences first, in SKU order, so it waits for a stock commit of
   the same SKUs and such a commit waits for it. An export older than one already
-  noted opens nothing. Then it opens the SKUs again that were held out for their
+  noted opens nothing. A SKU in stock is due a hundred years before a sold-out one, so
+  the claims, which take the one due first, read it first. One that waits unread from an
+  earlier export moves ahead too, unless it was tried eight times or its retry or claim
+  has not run out. Then it opens the SKUs again that were held out for their
   printing and that Catalog can place now: the product names another Item for them, or
   the Item's Card Variant proves the printing. The caller says how far into its pass
   another part may begin, and notes an export again that has more.

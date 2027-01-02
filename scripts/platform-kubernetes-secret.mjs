@@ -60,11 +60,15 @@ export function collectPlatformSecretKeys(values, options = {}) {
     for (const entry of component.env ?? []) {
       if (!entry.secret) continue;
       const key = entry.secretKey ?? entry.name;
-      // The production deploy owns the Payments overlap key only while rotating.
+      // The production deploy owns the Payments overlap key only while rotating, and the staging deploy always
+      // writes the digest of the connector drill's secret, empty where there is none.
       // Any other optional key is not the deploy's to write.
       if (
         !entry.optional ||
-        (key === "STRIPE_WEBHOOK_SECRET_PREVIOUS" && options.deploymentEnvironment === "production" && env[key]?.trim())
+        (key === "STRIPE_WEBHOOK_SECRET_PREVIOUS" &&
+          options.deploymentEnvironment === "production" &&
+          env[key]?.trim()) ||
+        (key === "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256" && options.deploymentEnvironment === "staging")
       ) {
         keys.add(key);
       }

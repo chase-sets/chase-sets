@@ -113,7 +113,7 @@ const UNSOUND: Stop = Stop::Refused("sale-command-refused");
 pub(super) struct Job {
     pub connection: String,
     pub account: String,
-    binding: String,
+    pub binding: String,
     lease: String,
     /// When it was claimed.
     pub now: i64,
@@ -333,6 +333,7 @@ async fn save(handler: &Handler<'_>, job: &Job, orders: &[Read]) -> Result<(), S
         }
     }
     added::name(handler, job, &mut lines).await?;
+    added::sold(handler, job, &lines).await?;
     let counted = added::counted(handler, job, &lines).await?;
     let managed = links(handler, &job.connection, &counted).await?;
     lines.retain(|line| managed.contains_key(&line.listing));

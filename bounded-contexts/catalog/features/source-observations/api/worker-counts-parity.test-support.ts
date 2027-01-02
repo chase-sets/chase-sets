@@ -38,14 +38,14 @@ export function counting() {
   return {
     /** For the incumbent's services. */
     telemetry,
-    /** Hears what a fixture says it counts, a name and its labels on each line of its stderr. */
+    /** Hears what a fixture says it counts for the Catalog, a name and its labels on each line of its stderr. */
     hear: ({ stderr }: ChildProcess) => {
       let rest = "";
       stderr?.setEncoding("utf8");
       stderr?.on("data", (chunk: string) => {
         const lines = (rest + chunk).split("\n");
         rest = lines.pop()!;
-        for (const said of lines.filter((text) => text.startsWith('["chase_sets_'))) {
+        for (const said of lines.filter((text) => text.startsWith('["chase_sets_catalog_'))) {
           const [name, labels] = JSON.parse(said) as [string, [string, string][]];
           ours.push(line(name, Object.fromEntries(labels)));
         }

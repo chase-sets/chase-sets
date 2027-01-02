@@ -21,6 +21,7 @@ import { Hono } from "hono";
 import {
   createChannelsWorkerExternalChannelSaleCanceller,
   createChannelsWorkerExternalChannelSaleRecorder,
+  createEbayCardOriginAuthority,
   isChannelsServices,
 } from "@chase-sets/channels/server";
 import { createBuyerOfferPricing, createOpeningPriceReader, createPricingHostPorts } from "@chase-sets/pricing/server";
@@ -455,6 +456,8 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       // serves N8. The variant is stated explicitly rather than omitted, so an
       // unsupplied nonoptional port can never masquerade as "mounted".
       inventoryCleanupAuthority: { kind: "not-mounted" },
+      // The job that lists unlisted stock publishes here, and answers to the same rule as the API.
+      ...(pools.channels ? { outsideListingAuthority: createEbayCardOriginAuthority(pools.channels) } : {}),
       marketplaceChannelInboundClamp,
       channelCredentialKeyring: config.channelCredentialKeyring,
       ebayOAuthConfiguration: config.ebayOAuthConfiguration,

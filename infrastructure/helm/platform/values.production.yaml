@@ -25,6 +25,8 @@ components:
     enabled: true
     kind: "service"
     replicas: 1
+    terminationGracePeriodSeconds: 45
+    preStopSleepSeconds: 5
     image: ""
     command: "exec /usr/local/bin/corten-pilot-admin"
     env:
@@ -70,6 +72,8 @@ components:
     enabled: true
     kind: "service"
     replicas: 1
+    terminationGracePeriodSeconds: 45
+    preStopSleepSeconds: 5
     image: ""
     command: "exec /usr/local/bin/corten-pilot-marketplace"
     env:
@@ -135,6 +139,8 @@ components:
     enabled: true
     kind: "service"
     replicas: 1
+    terminationGracePeriodSeconds: 45
+    preStopSleepSeconds: 5
     image: ""
     command: "exec /usr/local/bin/corten-pilot-public"
     env:
@@ -590,6 +596,8 @@ components:
         - "CHASE_SETS_CHECKOUT_CLOSED"
         - "CHASE_SETS_DEPLOYMENT_INSTANCE"
         - "CHASE_SETS_IMPLEMENTATION_SHA"
+        - "CHASE_SETS_MARKETPLACE_ORIGIN"
+        - "CHASE_SETS_OFFER_LIFECYCLE_OPEN"
         - "CHASE_SETS_RUNTIME_PROFILE"
         - "CHASE_SETS_TRUST_FORWARDED_HEADERS"
         - "PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST"

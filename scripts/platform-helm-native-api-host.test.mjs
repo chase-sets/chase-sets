@@ -9,6 +9,7 @@ import {
   buildPlatformHelmProductionValues,
   buildPlatformHelmStagingValues,
   nativeApiContexts,
+  nativeApiDrillSettings,
   nativeApiHostOf,
   nativeApiPreviewContexts,
   nativeApiPreviewHost,
@@ -254,11 +255,13 @@ describe("the platform API's native host in its pod", () => {
       "notifications",
       "operator-session",
       "ordering",
+      "payments",
       "platform-control",
       "platform-operations",
       "policy-console",
       "pricing",
       "public-presence",
+      "settlement",
     ];
     const others = Object.keys(nativeApiContexts).filter((context) => !changed.includes(context));
     const writes = others.sort().map((context) => `${context}:writes`);
@@ -270,11 +273,13 @@ describe("the platform API's native host in its pod", () => {
       "GET {id}/photos/{photoId}/jpeg",
       "POST {id}/photos/views",
     ].map((route) => route.replace(" ", " /api/marketplace/account/listings/"));
-    const stock = "POST /api/inventory/checkout-reservations";
+    const confirm = "POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm";
+    const stock = ["", "/batch"].map((path) => `POST /api/inventory/checkout-reservations${path}`);
+    const payouts = ["", "/preview"].map((path) => `POST /api/settlement/payouts${path}`);
     const imports = ["catalog-sync-scope/runs", "integration-jobs"].map(
       (what) => `POST /api/catalog/source-observations/${what}`,
     );
-    const apart = [...photos, ...manualSyncRoutes, ...imports, ...connections, stock];
+    const apart = [...photos, ...manualSyncRoutes, ...imports, ...connections, confirm, ...stock, ...payouts];
     const except = ["GET /api/marketplace/items", ...apart, ...writes];
     expect(nativeApiStagingExcept).toEqual(except);
     expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
@@ -375,17 +380,23 @@ describe("the platform API's native host in its pod", () => {
 
   it("is given what only the changes of a context read once one of them is made here", () => {
     const { checkout } = nativeApiContexts;
-    const byChanges = nativeApiReadByChanges.checkout.map((name) => `DATABASE_URL_${name.toUpperCase()}`);
+    // The platform's own database has a setting of its own.
+    const urlOf = (name) =>
+      name === "control" ? "PLATFORM_CONTROL_DATABASE_URL" : `DATABASE_URL_${name.toUpperCase()}`;
+    const byChanges = nativeApiReadByChanges.checkout.map(urlOf).sort();
     expect(byChanges).not.toEqual([]);
     const given = (except, contexts = { checkout }) =>
-      nativeApiHostOf(contexts, { except }).nativeHost.componentEnv.filter((name) => byChanges.includes(name));
+      nativeApiHostOf(contexts, { except })
+        .nativeHost.componentEnv.filter((name) => byChanges.includes(name))
+        .sort();
     expect(given(["checkout:writes"])).toEqual([]);
     // All of them, and all but one.
     expect(given([])).toEqual(byChanges);
     expect(given(["POST /api/marketplace/account/checkout-sessions"])).toEqual(byChanges);
-    // Another context reads the same whether or not it makes changes.
+    // Another context reads one of them whether or not it makes changes.
     const both = { checkout, collections: nativeApiContexts.collections };
-    expect(given(["checkout:writes", "collections:writes"], both)).toEqual(byChanges);
+    expect(both.collections).toContain("pricing");
+    expect(given(["checkout:writes", "collections:writes"], both)).toEqual([urlOf("pricing")]);
   });
 
   // Without the database of a source, a read that follows a change there waits for a checkpoint, and may be 503
@@ -424,6 +435,38 @@ describe("the platform API's native host in its pod", () => {
     const staging = Number(nativeApiStagingHost.nativeHost.env.DATABASE_POOL_MAX);
     expect(staging).toBeGreaterThan(0);
     expect(staging).toBeLessThanOrEqual(Number(env.DATABASE_POOL_MAX));
+  });
+
+  // The digest of the secret that the connector's drill signs in with, in staging alone. Without the key in its Secret
+  // a container starts all the same, and has no such sign-in.
+  const drill = "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256";
+  it("has the sign-in of the connector's drill only where staging makes the changes of Auth", () => {
+    const entry = (container) => container.env.filter(({ name }) => name === drill);
+    const secretKeyRef = { name: expect.any(String), key: drill, optional: true };
+    const contexts = { auth: nativeApiPreviewContexts.auth };
+    for (const [except, isGiven] of [
+      [[], true],
+      [["auth:writes"], false],
+    ]) {
+      const more = nativeApiDrillSettings(contexts, except);
+      const values = withApi(buildPlatformHelmStagingValues(), nativeApiHostOf(contexts, { except, more }));
+      const [api, native] = workload(documents(render(values))).spec.template.spec.containers;
+      expect(entry(api)).toEqual([{ name: drill, valueFrom: { secretKeyRef } }]);
+      expect(entry(native)).toEqual(isGiven ? entry(api) : []);
+    }
+    expect(nativeApiDrillSettings(nativeApiProductionContexts, nativeApiProductionExcept)).toEqual([]);
+  });
+
+  it.each([
+    ["production", buildPlatformHelmProductionValues],
+    ["preview", buildPlatformHelmPreviewValues],
+  ])("gives no container in %s the sign-in of the connector's drill", (_environment, build) => {
+    const all = documents(render(build()));
+    const pods = all.map((one) => one?.spec?.template?.spec ?? one?.spec?.jobTemplate?.spec?.template?.spec);
+    const containers = pods.flatMap((pod) => [...(pod?.initContainers ?? []), ...(pod?.containers ?? [])]);
+    const names = containers.map(({ name }) => name);
+    expect(names).toEqual(expect.arrayContaining(["platform-api", "platform-api-native", "platform-worker"]));
+    expect(JSON.stringify(all)).not.toContain(drill);
   });
 
   const ofOrders = ["CATALOG_ASSET_PUBLIC_BASE_URL", "STRIPE_PUBLISHABLE_KEY"];
@@ -476,7 +519,9 @@ describe("the platform API's native host in its pod", () => {
       expect(shared).toEqual(expect.arrayContaining(streams));
       // Some contexts tell a browser the publishable key whether or not Stripe is asked.
       const withheld = [...carrier, ...stripe.filter((name) => !some.includes(name))];
-      const apart = [...streams, ...withheld];
+      // The sign-in of the connector's drill is one of Auth's changes.
+      const ofDrill = nativeApiDrillSettings(answered, except);
+      const apart = [...streams, ...withheld, ...(ofDrill.length > 0 ? [] : [drill])];
       expect(native).toEqual(expect.arrayContaining(shared.filter((name) => !apart.includes(name))));
       expect(native.filter((name) => [...withheld, stripeKey].includes(name))).toEqual([]);
       // Streams stay with the TypeScript API, which counts them in that database.

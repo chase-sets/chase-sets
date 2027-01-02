@@ -22,7 +22,6 @@ import {
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { module as catalogModule } from "../../../index";
 import { createProductMeasureRuntime } from "../api/runtime";
-import { compareItemProductMeasuresSql } from "./item-measures-compare.test-support";
 import { readChannelPickProducts } from "./pick-products";
 import { listResolvedProductMeasuresByProductIds } from "./queries";
 
@@ -33,167 +32,40 @@ if (!databaseBaseUrl && process.env.CI) {
 const describeDb = databaseBaseUrl ? describe : describe.skip;
 const resolvedType = "catalog.catalog-item.product-measures-resolved";
 
-// Each read as it was while it read one row per Product, `catalog_resolved_product_measures`. Both tables are
-// still written, so the statement each read runs now must answer exactly as its earlier one does.
-const before = {
-  measuresByProduct: `SELECT product_id, measure_snapshot FROM catalog_resolved_product_measures
-     WHERE product_id = ANY($1::text[])`,
-  pickByProduct: `SELECT requested.*,item.image_urls->>0 AS "imageUrl",coalesce(choice.label,'') AS condition,
-       coalesce(btrim(variant.value),'') AS printing,item.language_code AS language,NULL::text AS "evidenceVersion"
-     FROM jsonb_to_recordset($1::jsonb) AS requested("providerKey" text, sku text, "catalogItemId" text, "productId" text)
-     JOIN catalog_resolved_product_measures product ON product.product_id=requested."productId"
-       AND product.catalog_item_id=requested."catalogItemId"
-     JOIN catalog_items item ON item.catalog_item_id=product.catalog_item_id
-     LEFT JOIN LATERAL (
-       SELECT string_agg(opt.label,' ' ORDER BY selection.position) AS label
-       FROM jsonb_array_elements(product.selected_options) WITH ORDINALITY AS selection(value,position)
-       JOIN catalog_dimensions dim ON dim.dimension_id=selection.value->>'dimensionId' AND dim.key<>'form'
-       JOIN catalog_dimension_options opt ON opt.dimension_id=dim.dimension_id
-         AND opt.option_id=selection.value->>'optionId'
-     ) choice ON true
-     LEFT JOIN LATERAL (
-       SELECT field->>'value' AS value FROM jsonb_array_elements(item.field_values) AS field
-       WHERE field->>'fieldId'=$2 LIMIT 1
-     ) variant ON true`,
-  pickBySku: `SELECT requested.*, item.image_urls->>0 AS "imageUrl", opt.label AS condition,
-       CASE WHEN evidence.matches=1 THEN evidence.version END AS "evidenceVersion",
-       CASE WHEN evidence.matches=1 THEN evidence.printing END AS printing,
-       CASE WHEN evidence.matches=1 THEN evidence.language END AS language
-     FROM jsonb_to_recordset($1::jsonb) AS requested("providerKey" text, sku text, "catalogItemId" text, "productId" text)
-     JOIN catalog_external_product_references ref ON ref.provider_key=requested."providerKey"
-       AND ref.external_key='sku:' || requested.sku AND ref.catalog_item_id=requested."catalogItemId"
-     JOIN catalog_resolved_product_measures product ON product.product_id=requested."productId"
-       AND product.catalog_item_id=ref.catalog_item_id
-       AND product.selected_options @> ref.selected_options AND ref.selected_options @> product.selected_options
-     JOIN catalog_items item ON item.catalog_item_id=product.catalog_item_id
-     CROSS JOIN LATERAL jsonb_array_elements(product.selected_options) AS selection
-     JOIN catalog_dimensions dim ON dim.dimension_id=selection->>'dimensionId'
-     JOIN catalog_dimension_options opt ON opt.dimension_id=dim.dimension_id AND opt.option_id=selection->>'optionId'
-     LEFT JOIN LATERAL (
-       SELECT count(*) AS matches,
-         max(jsonb_build_array(observation.observation_id, observation.source_record_hash,
-           observation.source_mapping_fingerprint)::text) AS version,
-         max(nullif(btrim(facts.sku->>'variant'),'')) FILTER (WHERE jsonb_typeof(facts.sku->'variant')='string') AS printing,
-         max(nullif(btrim(facts.sku->>'language'),'')) FILTER (WHERE jsonb_typeof(facts.sku->'language')='string') AS language
-       FROM catalog_external_catalog_item_references source
-       JOIN catalog_source_observations observation ON observation.provider_key=source.provider_key
-         AND observation.external_key=source.external_key AND observation.promoted_catalog_item_id=source.catalog_item_id
-       CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(observation.source_payload->'skus')='array'
-         THEN observation.source_payload->'skus' ELSE '[]'::jsonb END) AS facts(sku)
-       WHERE source.catalog_item_id=product.catalog_item_id AND source.provider_key=ref.provider_key
-         AND source.external_key='product:' || (observation.source_payload->>'productId')
-         AND observation.status='promoted' AND facts.sku->>'sku'=requested.sku
-         AND source.provider_key='tcgplayer'
-         AND ($2::jsonb->>lower(btrim(facts.sku->>'condition')))=opt.code
-     ) AS evidence ON true
-     WHERE dim.key='condition' AND btrim(opt.label)<>''`,
-  measuredItems: (where: string, order: string) => `SELECT
-       item.catalog_item_id,
-       item.language_code,
-       item.title,
-       item.subtitle,
-       item.blueprint_id,
-       item.status,
-       COALESCE(
-         jsonb_agg(measure.measure_snapshot ORDER BY measure.product_id)
-           FILTER (WHERE measure.measure_snapshot IS NOT NULL),
-         '[]'::jsonb
-       ) AS product_measure_snapshots,
-       item.updated_at
-     FROM catalog_items item
-     JOIN catalog_resolved_product_measures measure
-       ON measure.catalog_item_id = item.catalog_item_id
-      AND measure.measure_snapshot IS NOT NULL
-     WHERE item.status = 'active'${where}
-     GROUP BY
-       item.catalog_item_id,
-       item.language_code,
-       item.title,
-       item.subtitle,
-       item.blueprint_id,
-       item.status,
-       item.updated_at
-     ${order}`,
-  unmeasuredItems: `SELECT item.catalog_item_id
-     FROM catalog_items item
-     WHERE item.status = 'active'
-       AND NOT EXISTS (
-         SELECT 1
-         FROM catalog_resolved_product_measures measure
-         WHERE measure.catalog_item_id = item.catalog_item_id
-           AND measure.measure_snapshot IS NOT NULL
-       )
-     ORDER BY item.updated_at DESC, item.catalog_item_id ASC
-     LIMIT $1`,
-};
+type Read =
+  | "measures by product"
+  | "pick by product"
+  | "pick by SKU"
+  | "measured items"
+  | "measured items by id"
+  | "unmeasured items";
 
-type Read = "measures by product" | "pick by product" | "pick by SKU" | "measured items" | "measured items by id";
-type EveryRead = Read | "unmeasured items";
-
-/** Which read a statement on the item rows is, its earlier statement, and whether the order of its rows counts. */
-function earlier(sql: string): Readonly<{ read: EveryRead; sql: string; ordered: boolean }> | null {
+/** Which of the reads a statement on the item rows is. */
+function readOf(sql: string): Read | null {
   if (!sql.includes("catalog_item_product_measures")) return null;
-  if (sql.includes("split_part(requested.product_id"))
-    return { read: "measures by product", sql: before.measuresByProduct, ordered: false };
-  if (sql.includes("catalog_external_product_references"))
-    return { read: "pick by SKU", sql: before.pickBySku, ordered: false };
-  if (sql.includes('AS "evidenceVersion"'))
-    return { read: "pick by product", sql: before.pickByProduct, ordered: false };
-  if (sql.includes("NOT EXISTS")) return { read: "unmeasured items", sql: before.unmeasuredItems, ordered: true };
-  if (sql.includes("array_position($1::text[], item.catalog_item_id)"))
-    return {
-      read: "measured items by id",
-      sql: before.measuredItems(
-        "\n       AND item.catalog_item_id = ANY($1::text[])",
-        "ORDER BY array_position($1::text[], item.catalog_item_id)",
-      ),
-      ordered: true,
-    };
-  if (sql.includes("product_measure_snapshots"))
-    return {
-      read: "measured items",
-      sql: before.measuredItems("", "ORDER BY item.updated_at DESC, item.catalog_item_id ASC\n     LIMIT $1"),
-      ordered: true,
-    };
+  if (sql.includes("split_part(requested.product_id")) return "measures by product";
+  if (sql.includes("catalog_external_product_references")) return "pick by SKU";
+  if (sql.includes('AS "evidenceVersion"')) return "pick by product";
+  if (sql.includes("NOT EXISTS")) return "unmeasured items";
+  if (sql.includes("array_position($1::text[], item.catalog_item_id)")) return "measured items by id";
+  if (sql.includes("product_measure_snapshots")) return "measured items";
   throw new Error("A statement reads the item rows and is none of the reads this test knows.");
 }
 
-type Statement = Readonly<{ read: EveryRead; sql: string; values: readonly unknown[]; rows: number }>;
+type Statement = Readonly<{ read: Read; sql: string; values: readonly unknown[]; rows: number }>;
 
-/**
- * A connection that asks each read's earlier statement with the same values as well, and refuses an answer that is
- * not the same rows. With `onlyListed` it lists the statements and asks nothing more.
- */
-function compared(db: PgQueryable, onlyListed = false) {
+/** A connection that lists the statements on the item rows. */
+function listing(db: PgQueryable) {
   const statements: Statement[] = [];
-  const shadow = {
+  const listed = {
     query: async (sql: string, values?: readonly unknown[]) => {
-      const now = await db.query(sql, values as unknown[]);
-      const was = earlier(sql);
-      if (was && !onlyListed) {
-        const then = await db.query(was.sql, values as unknown[]);
-        const text = (rows: readonly unknown[]) => {
-          const lines = rows.map((row) => JSON.stringify(sortedKeys(row)));
-          return was.ordered ? lines : lines.sort();
-        };
-        expect(text(now.rows), was.read).toEqual(text(then.rows));
-      }
-      if (was) statements.push({ read: was.read, sql, values: values ?? [], rows: now.rows.length });
-      return now;
+      const result = await db.query(sql, values as unknown[]);
+      const read = readOf(sql);
+      if (read) statements.push({ read, sql, values: values ?? [], rows: result.rows.length });
+      return result;
     },
   };
-  return { db: shadow as unknown as PgQueryable, statements };
-}
-
-function sortedKeys(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortedKeys);
-  if (value instanceof Date) return value.toISOString();
-  if (value === null || typeof value !== "object") return value;
-  return Object.fromEntries(
-    Object.entries(value)
-      .sort(([left], [right]) => (left < right ? -1 : 1))
-      .map(([key, entry]) => [key, sortedKeys(entry)]),
-  );
+  return { db: listed as unknown as PgQueryable, statements };
 }
 
 type Product = Readonly<Record<string, unknown>>;
@@ -262,7 +134,7 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
 
   afterAll(async () => closeMultiContextTestPools({ catalog: pool }));
 
-  /** One fact as the projection applies it: both tables in one transaction. */
+  /** One fact as the projection applies it. */
   async function publish(item: string, products: readonly Product[]) {
     const runtime = createProductMeasureRuntime({
       db: pool,
@@ -323,19 +195,6 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
     await publish("ci_draft", draft);
     // Rows no release writes now: a measure that is missing, and one that is no object.
     await pool.query(
-      `INSERT INTO catalog_resolved_product_measures (product_id, catalog_item_id, selected_options, measure_snapshot)
-       VALUES ($1, 'ci_kept', $2::jsonb, $3::jsonb), ($4, 'ci_kept', $5::jsonb, NULL), ($6, 'ci_kept', $7::jsonb, '7'::jsonb)`,
-      [
-        idOf(kept[0]!),
-        JSON.stringify(kept[0]!.selectedOptions),
-        JSON.stringify(kept[0]),
-        idOf(kept[1]!),
-        JSON.stringify(kept[1]!.selectedOptions),
-        idOf(kept[2]!),
-        JSON.stringify(kept[2]!.selectedOptions),
-      ],
-    );
-    await pool.query(
       `INSERT INTO catalog_item_product_measures (catalog_item_id, measures, products)
        VALUES ('ci_kept', jsonb_build_array($1::jsonb - 'productId' - 'selectedOptions', NULL, 7), $2::jsonb)`,
       [
@@ -343,10 +202,6 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
         JSON.stringify(Object.fromEntries(kept.map((one, place) => [idOf(one), [place, one.selectedOptions]]))),
       ],
     );
-    expect((await pool.query(compareItemProductMeasuresSql)).rows).toEqual([
-      // The two kept measures that are no object are put together as an array by that comparison alone.
-      { products: 12, only_products: 0, only_items: 0, different: 2 },
-    ]);
     // A row that a publication emptied.
     await publish("ci_emptied", emptied);
     await publish("ci_emptied", []);
@@ -393,8 +248,8 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
 
   const everyProduct = [...card, ...plain, ...sealed, ...twice, ...draft, ...emptied, ...kept];
 
-  it("gives each Product's measure by its id as the product rows do", async () => {
-    const { db, statements } = compared(pool);
+  it("gives each Product's measure by its id", async () => {
+    const { db, statements } = listing(pool);
     const asked = [
       ...everyProduct.map(idOf),
       idOf(card[0]!),
@@ -420,8 +275,11 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
     expect(measures.get(idOf(kept[1]!))).toBeNull();
     expect(measures.get(idOf(kept[2]!))).toBe(7);
 
-    // One Product at a time, each as the product rows have it.
-    for (const id of asked) await listResolvedProductMeasuresByProductIds(db, [id]);
+    // One Product at a time has the same answer.
+    for (const id of asked)
+      expect(await listResolvedProductMeasuresByProductIds(db, [id])).toEqual(
+        measures.has(id) ? [{ product_id: id, measure_snapshot: measures.get(id) }] : [],
+      );
     expect(statements).toHaveLength(1 + asked.length);
     expect(await listResolvedProductMeasuresByProductIds(db, [])).toEqual([]);
   });
@@ -439,7 +297,7 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
       `INSERT INTO catalog_item_product_measures (catalog_item_id, measures, products)
        VALUES ('ci_none', '[{"measureVersion":"left"}]'::jsonb, '{}'::jsonb)`,
     );
-    const { db, statements } = compared(pool);
+    const { db, statements } = listing(pool);
 
     expect(await listResolvedProductMeasuresByProductIds(db, [idOf(emptied[0]!), "ci_none::"])).toEqual([]);
     const picks = await readChannelPickProducts(db, [
@@ -466,63 +324,36 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
     ]);
   });
 
-  it("reads an item whose measures are all JSON null as unmeasured, where the product rows called it measured", async () => {
-    // Nothing writes a JSON null: a Product's measure is an object, or the Product has none and the column is SQL
-    // null. Here alone the two forms part ways, so the comparison that gates the release refuses a database that
-    // holds a JSON null or a measure that is no object, in either table.
+  it("reads an item whose measures are all JSON null as unmeasured", async () => {
+    // Nothing writes a JSON null: a Product's measure is an object.
     const nulls = [
       product("ci_none", { [dimensions.condition]: "opt_nm" }),
       product("ci_none", { [dimensions.condition]: "opt_lp" }),
     ];
-    for (const one of nulls)
-      await pool.query(
-        `INSERT INTO catalog_resolved_product_measures (product_id, catalog_item_id, selected_options, measure_snapshot)
-         VALUES ($1, 'ci_none', $2::jsonb, 'null'::jsonb)`,
-        [idOf(one), JSON.stringify(one.selectedOptions)],
-      );
     await pool.query(
       `INSERT INTO catalog_item_product_measures (catalog_item_id, measures, products)
        VALUES ('ci_none', '[null]'::jsonb, $1::jsonb)`,
       [JSON.stringify(Object.fromEntries(nulls.map((one) => [idOf(one), [0, one.selectedOptions]])))],
     );
-    const { db } = compared(pool, true);
+    // By its id each Product is there without a measure.
     const ids = nulls.map(idOf).sort();
-    const unmeasuredNow = async () => {
-      const found: string[] = [];
-      await prepareRepresentativeCatalogUsageCandidates({
-        db,
-        productMeasures: { resolveCatalogItemMeasures: async (item) => void found.push(item) },
-      });
-      return found;
-    };
-
-    // By its id each Product is there without a measure, in both forms.
-    const none = ids.map((product_id) => ({ product_id, measure_snapshot: null }));
-    const byProduct = (rows: readonly { product_id: string }[]) =>
-      [...rows].sort((left, right) => (left.product_id < right.product_id ? -1 : 1));
-    expect(byProduct(await listResolvedProductMeasuresByProductIds(db, ids))).toEqual(none);
-    expect(byProduct((await pool.query<{ product_id: string }>(before.measuresByProduct, [ids])).rows)).toEqual(none);
-
-    // The item rows: no measure, so the item is unmeasured and the seed resolves its measures again.
-    expect(await loadRepresentativeCatalogUsageCandidatesByIds(db, ["ci_none"])).toEqual([]);
-    expect(await unmeasuredNow()).toEqual(["ci_emptied", "ci_none"]);
-
-    // The product rows: a measured item whose measures are two nulls.
-    const then = await pool.query(
-      before.measuredItems(
-        "\n       AND item.catalog_item_id = ANY($1::text[])",
-        "ORDER BY array_position($1::text[], item.catalog_item_id)",
-      ),
-      [["ci_none"]],
+    const rows = await listResolvedProductMeasuresByProductIds(pool, ids);
+    expect([...rows].sort((left, right) => (left.product_id < right.product_id ? -1 : 1))).toEqual(
+      ids.map((product_id) => ({ product_id, measure_snapshot: null })),
     );
-    expect(then.rows.map((row) => [row.catalog_item_id, row.product_measure_snapshots])).toEqual([
-      ["ci_none", [null, null]],
-    ]);
-    expect((await pool.query(before.unmeasuredItems, [50])).rows).toEqual([{ catalog_item_id: "ci_emptied" }]);
+
+    // The item has no measure, so the seed resolves its measures again.
+    expect(await loadRepresentativeCatalogUsageCandidatesByIds(pool, ["ci_none"])).toEqual([]);
+    const unmeasured: string[] = [];
+    await prepareRepresentativeCatalogUsageCandidates({
+      db: pool,
+      productMeasures: { resolveCatalogItemMeasures: async (item) => void unmeasured.push(item) },
+    });
+    expect(unmeasured).toEqual(["ci_emptied", "ci_none"]);
   });
 
-  it("picks a Product of an item, and a channel's SKU of it, as the product rows do", async () => {
-    const { db, statements } = compared(pool);
+  it("picks a Product of an item, and a channel's SKU of it", async () => {
+    const { db, statements } = listing(pool);
     const asked = everyProduct.flatMap((one, place) => [
       // Another channel sells the Product itself.
       { providerKey: "ebay", sku: `e${place}`, catalogItemId: String(one.catalogItemId), productId: idOf(one) },
@@ -566,6 +397,18 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
       ["pick by product", everyProduct.length - emptied.length + plain.length],
     ]);
 
+    // Each Product under its own item, with its options' labels except the form's; none for the emptied item.
+    expect(
+      everyProduct.map(
+        (one, place) => picks.find((pick) => pick.sku === `e${place}` && pick.productId === idOf(one))?.condition,
+      ),
+    ).toEqual([
+      ...["Near Mint Foil", "Lightly Played Foil", "Near Mint", " "],
+      ...["", ""],
+      ...["Near Mint", "Near Mint", "Lightly Played"],
+      ...["Near Mint", undefined],
+      ...["Near Mint", "Lightly Played", " "],
+    ]);
     const of = (sku: string) => picks.find((pick) => pick.sku === sku);
     expect(of("1001")).toMatchObject({ condition: "Near Mint", printing: "Holofoil", language: "English" });
     expect(JSON.parse(of("1001")?.evidenceVersion ?? "null")).toEqual(["obs_1", "hash-1", "reads"]);
@@ -575,7 +418,7 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
   });
 
   it("lists the measured items, with each Product's measure in the order of the Product ids", async () => {
-    const { db, statements } = compared(pool);
+    const { db, statements } = listing(pool);
     const listed = await loadRepresentativeCatalogUsageCandidates(db, { limit: 50 });
     // Fewer than there are: the newest measured items, and past a draft and an emptied row to the fifth.
     for (const limit of [1, 4, 5])
@@ -617,6 +460,7 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
     const snapshots = new Map(byId.map((item) => [item.catalogItemId, item.productMeasureSnapshots]));
     expect(snapshots.get("ci_card")?.map(({ productId }) => productId)).toEqual(card.map(idOf).sort());
     expect(snapshots.get("ci_twice")).toEqual([twice[2], twice[1]]);
+    expect(snapshots.get("ci_kept")).toEqual([kept[0]]);
   });
 
   it("finds an item's row by its key, whatever the number of items", async () => {
@@ -636,8 +480,7 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
     );
     await pool.query("ANALYZE catalog_item_product_measures, catalog_items, catalog_external_product_references");
 
-    // The many items have no product rows, so here the statements are only listed.
-    const { db, statements } = compared(pool, true);
+    const { db, statements } = listing(pool);
     const lines = Array.from({ length: 20 }, (_, place) => ({
       providerKey: place % 2 ? "tcgplayer" : "ebay",
       sku: "1001",

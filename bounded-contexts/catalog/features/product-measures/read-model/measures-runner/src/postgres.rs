@@ -1,6 +1,6 @@
 use crate::{
-    BATCH_SQL, CHECKPOINT, DELETE_SQL, ITEM_INSERT_SQL, ITEM_STATEMENTS, REPLAY, STREAM_PREFIXES,
-    Statement, Stop, UPSERT_SQL, batches, replacement, subscribed,
+    CHECKPOINT, ITEM_INSERT_SQL, REPLAY, Replacement, STREAM_PREFIXES, Stop, replacement,
+    subscribed,
 };
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
@@ -49,22 +49,8 @@ pub async fn retry_fenced(
 
 type DriverError = Box<dyn std::error::Error + Sync + Send>;
 
-/// The delete's placeholder type as PostgreSQL infers it from the table.
-const DELETE_PARAMS: [Type; 1] = [Type::TEXT];
-/// The upsert's.
-const UPSERT_PARAMS: [Type; 4] = [Type::TEXT, Type::TEXT, Type::JSONB, Type::JSONB];
-/// The item row's insert names its own: the item and the products it is built from.
+/// The placeholders `ITEM_INSERT_SQL` names: the item and the products.
 const ITEM_INSERT_PARAMS: [Type; 2] = [Type::TEXT, Type::JSONB];
-
-/// None for a statement this port does not run, which stalls the group.
-fn params(sql: &'static str) -> Option<&'static [Type]> {
-    match sql {
-        DELETE_SQL => Some(&DELETE_PARAMS),
-        UPSERT_SQL => Some(&UPSERT_PARAMS),
-        ITEM_INSERT_SQL => Some(&ITEM_INSERT_PARAMS),
-        _ => None,
-    }
-}
 
 /// One planned value sent in text format, as node-postgres sends every bind,
 /// so PostgreSQL parses it for the placeholder's inferred type exactly as it
@@ -101,43 +87,15 @@ fn stopped(stop: Stop) -> Error {
     }
 }
 
-/// Runs a planned statement, refusing an unknown statement or a placeholder
-/// of another type.
-async fn run(handler: &mut Handler<'_>, planned: &Statement) -> Result<(), Error> {
-    let expected = params(planned.sql).ok_or(Error::State)?;
-    let stmt = handler.prepare(planned.sql).await?;
-    if stmt.params() != expected || planned.values.len() != expected.len() {
+/// Writes the item's one row, refusing a placeholder of another type.
+async fn write(handler: &mut Handler<'_>, planned: &Replacement) -> Result<(), Error> {
+    let stmt = handler.prepare(ITEM_INSERT_SQL).await?;
+    if stmt.params() != ITEM_INSERT_PARAMS {
         return Err(Error::State);
     }
-    let binds: Vec<TextBind<'_>> = planned
-        .values
-        .iter()
-        .map(|v| TextBind(v.as_deref()))
-        .collect();
-    let refs: Vec<&(dyn ToSql + Sync)> = binds.iter().map(|b| b as &(dyn ToSql + Sync)).collect();
-    handler.write(&stmt, &refs).await
-}
-
-/// Writes the products of one run of `batches`: a single one with the incumbent's own
-/// statement, several with one statement that sends each column as a list.
-async fn write(handler: &mut Handler<'_>, upserts: &[Statement]) -> Result<(), Error> {
-    if let [only] = upserts {
-        return run(handler, only).await;
-    }
-    let mut columns: [Vec<Option<&str>>; UPSERT_PARAMS.len()] = Default::default();
-    for upsert in upserts {
-        if upsert.sql != UPSERT_SQL || upsert.values.len() != columns.len() {
-            return Err(Error::State);
-        }
-        for (column, value) in columns.iter_mut().zip(&upsert.values) {
-            column.push(value.as_deref());
-        }
-    }
-    let stmt = handler.prepare(BATCH_SQL).await?;
-    let [product, item, options, measure] = &columns;
-    handler
-        .write(&stmt, &[product, item, options, measure])
-        .await
+    let item = TextBind(planned.item.as_deref());
+    let products = TextBind(Some(&planned.products));
+    handler.write(&stmt, &[&item, &products]).await
 }
 
 struct Measures;
@@ -156,7 +114,7 @@ impl Projection for Measures {
         if !subscribed(row).map_err(stopped)? {
             return Ok(());
         }
-        let statements = match measures::apply(handler, CHECKPOINT, row).await? {
+        let planned = match measures::apply(handler, CHECKPOINT, row).await? {
             Some(Publication::Staged) => return Ok(()),
             // `{ ...event, data: { catalogItemId, products } }`.
             Some(Publication::Completed {
@@ -173,19 +131,7 @@ impl Projection for Measures {
             None => return Err(Error::State),
         }
         .map_err(stopped)?;
-        let (delete, rest) = statements.split_first().ok_or(Error::State)?;
-        let (upserts, item_row) = rest
-            .split_at_checked(rest.len().wrapping_sub(ITEM_STATEMENTS))
-            .ok_or(Error::State)?;
-        run(handler, delete).await?;
-        for several in batches(upserts) {
-            write(handler, several).await?;
-        }
-        // After the product rows, as the incumbent does: what they refuse is refused first.
-        for statement in item_row {
-            run(handler, statement).await?;
-        }
-        Ok(())
+        write(handler, &planned).await
     }
     fn leaves(&self, event: &Fact, next: &Fact) -> bool {
         measures::leaves(event, next)
@@ -211,15 +157,6 @@ mod tests {
             Ok(IsNull::Yes)
         ));
         assert!(!TextBind::accepts(&Type::INT4));
-    }
-
-    #[test]
-    fn each_statement_names_its_placeholders() {
-        let len = |sql| params(sql).map(<[Type]>::len);
-        assert_eq!(len(DELETE_SQL), Some(1));
-        assert_eq!(len(UPSERT_SQL), Some(4));
-        assert_eq!(len(ITEM_INSERT_SQL), Some(2));
-        assert_eq!(len("SELECT 1"), None);
     }
 
     /// The subscription's types are exactly the shared staging's three.
