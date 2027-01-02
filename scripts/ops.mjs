@@ -68,6 +68,14 @@ export const SUBCOMMANDS = {
     description:
       "Validate a new assisted credential value, write it to one value group, and dispatch its proof workflows.",
   },
+  "credential:do-authorize": {
+    script: "digitalocean-oauth-authorize.mjs",
+    description: "Seed DigitalOcean OAuth chains through one protected local consent session.",
+  },
+  "credential:do-refresh": {
+    script: "digitalocean-token-rotation.mjs",
+    description: "Maintain or activate DigitalOcean OAuth chains from the protected main workflow only.",
+  },
   "emergency-recovery:guide": {
     script: "emergency-recovery-guide.mjs",
     description: "Emergency recovery guide record for platform incidents.",

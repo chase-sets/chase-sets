@@ -738,6 +738,55 @@ describe("EasyPost postage adapter", () => {
   });
 
   it.each([
+    ["test", "production"],
+    ["production", "test"],
+  ] as const)("buys nothing with a key of the other mode where the mode is %s", async (mode, answered) => {
+    const paths: string[] = [];
+    const provider = createEasyPostPostageLabelProvider({
+      apiKey: "EZ_other",
+      mode,
+      fetch: (async (input: RequestInfo | URL) => {
+        paths.push(new URL(String(input)).pathname);
+        return Response.json({
+          id: "shp_provider_1",
+          mode: answered,
+          rates: [{ id: "rate_1", carrier: "USPS", service: "GroundAdvantage", rate: "4.99", currency: "USD" }],
+        });
+      }) as typeof globalThis.fetch,
+    });
+    await expect(provider.purchaseUspsLabel(sampleRequest)).rejects.toMatchObject({
+      name: "postage_provider_validation_failed",
+      message: "The shipment is not in this postage account's mode.",
+      nothingBought: true,
+    });
+    expect(paths).toEqual(["/v2/shipments"]);
+  });
+
+  it.each([undefined, null, "", "sandbox"])("buys a label where EasyPost names its mode as %s", async (answered) => {
+    const provider = createEasyPostPostageLabelProvider({
+      apiKey: "EZ_unnamed",
+      mode: "production",
+      fetch: (async (input: RequestInfo | URL) =>
+        Response.json({
+          id: "shp_provider_1",
+          ...(answered === undefined ? {} : { mode: answered }),
+          rates: [{ id: "rate_1", carrier: "USPS", service: "GroundAdvantage", rate: "4.99", currency: "USD" }],
+          ...(String(input).endsWith("/buy")
+            ? {
+                mode: "production",
+                tracking_code: "9400",
+                postage_label: { id: "pl_1", label_pdf_url: "https://labels.example.test/1.pdf" },
+              }
+            : {}),
+        })) as typeof globalThis.fetch,
+    });
+    await expect(provider.purchaseUspsLabel(sampleRequest)).resolves.toMatchObject({
+      providerMode: "production",
+      providerLabelId: "pl_1",
+    });
+  });
+
+  it.each([
     [402, "PAYMENT_REQUIRED", true],
     [401, "UNAUTHORIZED", true],
     [404, "NOT_FOUND", true],
