@@ -656,6 +656,16 @@ async function printings(page, js, theme) {
     await expect(like.getByText("Standard Set Foil", { exact: true })).toBeVisible();
     await show(like);
     if (js) await capture(page, "printing-similar-" + width, theme);
+    await visit(page, "/items/box");
+    const inside = page.getByRole("region", { name: "What's inside" });
+    await expect(inside.getByRole("listitem")).toHaveCount(2);
+    await expect(inside.getByText("Quantity: 2", { exact: true })).toBeVisible();
+    await show(inside);
+    if (js) await capture(page, "contents-inside-" + width, theme);
+    const products = page.getByRole("region", { name: "Comes in" });
+    await expect(products.getByRole("link", { name: /The case/ })).toBeVisible();
+    await show(products);
+    if (js) await capture(page, "contents-comes-in-" + width, theme);
 
     // Where money is spent: the bulk add, a listing, its seller's page, checkout start, the cart
     // and checkout. The last three read the printing by the item's id.
