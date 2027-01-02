@@ -201,9 +201,12 @@ function stopping(pool: PgTransactionalPool, words: string): PgTransactionalPool
   };
 }
 
-async function setup(raw: PgTransactionalPool, marker: string, major: number) {
+/** A pool for each of a worker's databases, as in production: a transaction on one may ask another. */
+type Pools = Readonly<Record<"admin" | "wallets" | "control", PgTransactionalPool>>;
+
+async function setup(pools: Pools, marker: string, major: number) {
   const passwords = roles.map(() => randomBytes(32).toString("hex"));
-  await withPgTransaction(raw, async (db) => {
+  await withPgTransaction(pools.admin, async (db) => {
     expect(
       (
         await db.query(
@@ -223,8 +226,9 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
       await db.query(`GRANT USAGE ON SCHEMA ${schemas[i]} TO ${role}`);
     }
   });
-  const [native, wallets, control, inc, otherWallets, otherControl] = schemas.map((schema) =>
-    schemaPool(raw, schema),
+  const databases = [pools.admin, pools.wallets, pools.control];
+  const [native, wallets, control, inc, otherWallets, otherControl] = schemas.map((schema, i) =>
+    schemaPool(databases[i % databases.length]!, schema),
   ) as [
     PgTransactionalPool,
     PgTransactionalPool,
@@ -704,11 +708,15 @@ it.skipIf(!config)(
   "reconciles payments natively with the incumbent's facts, requests to Stripe and handback",
   async () => {
     if (!config) throw new Error("missing payment reconciliation fixture");
-    const pools = createMultiContextTestPools({ admin: config.url.href });
+    const pools = createMultiContextTestPools({
+      admin: config.url.href,
+      wallets: config.url.href,
+      control: config.url.href,
+    });
     const stripe = await startStripe();
     try {
       const { native, wallets, control, inc, otherWallets, otherControl, passwords } = await setup(
-        pools.admin,
+        pools,
         config.marker,
         config.major,
       );
