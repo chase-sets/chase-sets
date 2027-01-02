@@ -465,7 +465,8 @@ const VISIBLE_QUANTITY: &str = "LEAST(
     )
   )";
 
-fn listing_visibility() -> String {
+/// `buyerVisibleListingPredicateSql` of a `listing` and its `account`.
+pub fn listing_visibility() -> String {
     format!(
         "listing.status = 'active'
          AND account.status = 'active'

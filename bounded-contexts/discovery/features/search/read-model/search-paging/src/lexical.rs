@@ -28,6 +28,7 @@ pub use facets::{
     FacetKind, FacetValue, FacetValueRead, FacetValueRow, compile_facet_summary,
     compile_facet_values,
 };
+pub use filters::listing_visibility;
 pub use page::{
     CategoryCount, LexicalRows, MarketSummary, MarketSummaryRow, RowError, SearchRow, VisibleRows,
 };
