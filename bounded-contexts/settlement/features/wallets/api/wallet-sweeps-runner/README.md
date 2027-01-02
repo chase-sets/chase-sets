@@ -1,7 +1,7 @@
 # Settlement wallet sweeps and account linkage
 
 The opt-in `native-postgres` feature runs one leased pass of any of three of
-Settlement's scheduled jobs, on the shared runner's `postgres::job`:
+Settlement's scheduled jobs, on the shared runner's `postgres::steps` and `postgres::job`:
 
 - `settlement.spend-hold-sweep` returns the credit a buyer's spend hold
   reserved, once the hold's expiry has passed. A hold whose payment still waits
@@ -26,6 +26,13 @@ with the fulfillment source runner's `wallet`, decides `ReleaseSpendHold` or
 `MarkLedgerEntryAvailable` again, and appends the result at the version it
 read, with the worker's system identity. A row the stream has moved past
 changes nothing.
+
+A hold or an entry that a wallet sweep cannot release does not keep the others from
+theirs. Nothing of it is written: no part of a wallet is decided from a stream that
+could not be read whole. It stays due, the pass names it as a failed item, and the pass
+is not recorded as completed. `record-refused` is one whose wallet refuses it or has an
+event this port does not read, and `record-unavailable` one whose wallet moved
+meanwhile or could not be read or written.
 
 Whether a payment still waits is read from `settlement_payment_sources`, which
 the payment source group writes. A hold with no payment there ends at its expiry,
@@ -82,11 +89,12 @@ that does not decode leaves the launch policy.
   incumbent and not for this sweep.
 - The incumbent counts an entry that is already available as released. A pass
   here counts only the wallets it changed.
-- A wallet that moves between the read and the append ends the pass, and the
-  hold or entry is still due at the next interval. The incumbent decides a hold
-  again up to five times at once, and fails on an entry as this one does. The
-  linkage closer ends its pass in the same way, where the incumbent decides up
-  to four times. The worker logs such a pass as failed, as it does any other.
+- A wallet that moves between the read and the append leaves its hold or entry due
+  at the next interval. The incumbent decides a hold again up to five times at once,
+  and ends its pass at an entry. The linkage closer ends its pass at a cluster that
+  moved, where the incumbent decides up to four times.
+- A wallet sweep goes on past a hold or an entry that fails. The incumbent's first
+  failure ends its pass, so one that always fails keeps those behind it from theirs.
 - The linkage closer marks a cluster as flagged together with the fact it
   appends. The incumbent marks it first, so a cluster it then fails on stays
   marked, with no fact, until a later pass serves it.
@@ -102,11 +110,11 @@ that does not decode leaves the launch policy.
   be read.
 - A pass stops starting items once it has used half its 60 seconds. The rest
   are still due at the next interval.
-- A stored fact or time this port does not read as V8 does ends the pass
-  rather than being guessed.
+- A stored fact or time this port does not read as V8 does fails its item, or the linkage
+  closer's pass, rather than being guessed.
 
-On both sides the first failure ends the pass and leaves `last_completed_at`
-as it was. An item that always fails holds back those behind it.
+On both sides a pass with a failure leaves `last_completed_at` as it was. Each pass reads
+the 500 oldest due rows, so only as many that always fail would hold back the rest.
 
 ## Evidence and cutover
 
