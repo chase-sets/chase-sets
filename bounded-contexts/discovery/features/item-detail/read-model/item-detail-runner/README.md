@@ -36,6 +36,28 @@ adds a large value and the next clears another large value from before the run, 
 after the first alone would be too large: the incumbent quarantines that fact, and here
 both apply.
 
+An option-added or option-revised fact changes only the product schema of items whose
+Blueprint allows the option, so it does not refresh the pages as the other fan-outs do:
+
+- Where no Blueprint allows the option, nothing is refreshed and the fact completes, also
+  if either runtime has begun its cascade site. A Blueprint that allows the option later
+  refreshes its items with its own fact.
+- Otherwise the refresh is left to a later fact where the facts stored right after this one
+  in its stream are option facts that nothing can keep from being applied, and one of their
+  options is allowed by every Blueprint that allows this one. That fact refreshes all items
+  this one would, from mirrors that hold both. The source stream is read for it, so the two
+  may be in different pages and passes. Whoever goes on after this fact comes to the later
+  one: another pass, the incumbent, or a rebuild, which starts at the first fact. A Blueprint
+  that changes in between refreshes its items itself. Until the later fact is applied, the
+  pages show the option as it was.
+- What remains writes `product_schema` alone, 100 items a statement, and only where it
+  differs. Ten of them count as one item of the budget, so a pass takes up to 5,000, and it
+  begins no further statement after ten seconds. The cascade site, its cursor and the order
+  are those of the other fan-outs, so each runtime goes on from the other's cursor.
+
+The incumbent refreshes every item of the Dimension for each of these facts. The rows are
+the same once the facts are applied.
+
 The three subscribed category lifecycle facts have no incumbent handler. The
 incumbent reads past them without a claim, deferral or retry, and so does the
 shared runner for this group's `UNHANDLED` types.
@@ -72,7 +94,9 @@ parity. The opt-in
 [`item-detail-native-runner-parity.db.test.ts`](../item-detail-native-runner-parity.db.test.ts)
 runs the native runner against the real TypeScript subscription and compares
 every owned table, the redirects, the ledger, the cascade cursors and
-quarantine. It covers every handler with localized, tied and numeric
+quarantine. It covers option facts that no, some or all Blueprints allow, a refresh left
+to a later fact that the incumbent, a later pass or a rebuild then does, and cursors
+begun by either runtime. It also covers every handler with localized, tied and numeric
 options, a reference graph with odd edges, field values with absent, null,
 numeric and boolean ids, an empty blueprint id, resolved product contents
 and fan-out revisions; handback in both directions; lost-marker recovery
