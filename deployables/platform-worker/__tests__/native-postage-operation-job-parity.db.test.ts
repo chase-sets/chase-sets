@@ -213,6 +213,8 @@ const bought = (id: string, more: Readonly<Record<string, unknown>> = {}): Reply
     ...more,
   },
 });
+/** The same answer from an account of this mode. */
+const of = (mode: Mode, reply: Reply): Reply => ({ ...reply, body: Object.assign({}, reply.body, { mode }) });
 /** The carrier offers the service and sells the label. */
 const sells = (id: string, more?: Readonly<Record<string, unknown>>): Script => ({
   ["new " + id]: rated(id, rate(id)),
@@ -795,14 +797,16 @@ it.skipIf(!config)(
 
         // A purchase that ends before the label is asked for is closed, and its shipment says why. One that ends after,
         // without an answer that can be read, may have bought a label and is never asked for again. A label without the
-        // insurance asked for is given back, and its shipment says why.
-        for (const id of ["dear", "refused", "down", "hung", "uninsured", "untracked", "unlabelled"])
+        // insurance asked for is given back, and its shipment says why. So does one whose carrier answers in another
+        // mode than the account was named with, for which no label is asked.
+        for (const id of ["dear", "refused", "down", "hung", "uninsured", "untracked", "unlabelled", "crossed"])
           await buys(id, id === "uninsured" ? { request: { insuranceAmount: "250" } } : {});
         await buys("senderless", { request: { sender: null } });
         await buys("fine");
         easypost.says({
           "new dear": rated("dear"),
           "new refused": { status: 422, body: refusal },
+          "new crossed": of("production", rated("crossed", rate("crossed"))),
           ...sells("down"),
           "eps_down/buy": { status: 500, body: refusal },
           ...sells("hung"),
@@ -1195,7 +1199,10 @@ it.skipIf(!config)(
         // Real labels, with the account that pays for them.
         await buys("real", { provider_mode: "production" });
         await buys("mock");
-        easypost.says(sells("real", { mode: "production" }));
+        easypost.says({
+          ...sells("real", { mode: "production" }),
+          "new real": of("production", rated("real", rate("real"))),
+        });
         await again("h-real", "production");
         console.info("h: real labels");
 
@@ -1252,7 +1259,7 @@ const RECEIPTS: readonly string[] = [
   "a-shorter=not due",
   "b-not-yet=not due | not due |  | ",
   "b-bought=ran 11 11 10 | 11 0 0 4 | new plain, eps_plain/buy, new signed, eps_signed/buy, new moved, eps_moved/buy, new sent, eps_sent/buy, new swapped, eps_swapped/buy, new lapsed, eps_lapsed/buy | shp_lapsed+label-attached shp_moved+label-attached shp_plain+label-attached shp_sent+label-attached shp_signed+label-attached shp_swapped+label-attached account+failed-safe/postage-account-changed cancelled+failed-safe/shipment-refuses-postage-operation labelled+failed-safe/shipment-refuses-postage-operation lapsed+effect-applied moved+effect-applied plain+effect-applied provider+failed-safe/postage-account-changed sent+effect-applied signed+effect-applied swapped+effect-applied",
-  "c-unanswered=ran 10 5 4 shp_uninsured.uninsured:label-uninsured down:carrier-refused-500 hung:carrier-unreachable untracked:carrier-unreadable unlabelled:carrier-unreadable | 10 0 0 4 | new dear, new refused, new down, eps_down/buy, new hung, eps_hung/buy, new uninsured, eps_uninsured/buy, eps_uninsured, eps_uninsured/refund, new untracked, eps_untracked/buy, new unlabelled, eps_unlabelled/buy, new fine, eps_fine/buy | shp_dear+label-purchase-failed shp_fine+label-attached shp_refused+label-purchase-failed shp_senderless+label-purchase-failed shp_uninsured+label-purchase-failed dear+failed-safe/refused-before-buying down+ambiguous/invocation-outcome-unknown fine+effect-applied hung+ambiguous/invocation-outcome-unknown refused+failed-safe/refused-before-buying senderless+failed-safe/refused-before-buying uninsured+failed-safe/label-uninsured unlabelled+ambiguous/invocation-outcome-unknown untracked+ambiguous/invocation-outcome-unknown unused:uninsured+effect-applied",
+  "c-unanswered=ran 11 6 5 shp_uninsured.uninsured:label-uninsured down:carrier-refused-500 hung:carrier-unreachable untracked:carrier-unreadable unlabelled:carrier-unreadable | 11 0 0 5 | new dear, new refused, new down, eps_down/buy, new hung, eps_hung/buy, new uninsured, eps_uninsured/buy, eps_uninsured, eps_uninsured/refund, new untracked, eps_untracked/buy, new unlabelled, eps_unlabelled/buy, new crossed, new fine, eps_fine/buy | shp_crossed+label-purchase-failed shp_dear+label-purchase-failed shp_fine+label-attached shp_refused+label-purchase-failed shp_senderless+label-purchase-failed shp_uninsured+label-purchase-failed crossed+failed-safe/refused-before-buying dear+failed-safe/refused-before-buying down+ambiguous/invocation-outcome-unknown fine+effect-applied hung+ambiguous/invocation-outcome-unknown refused+failed-safe/refused-before-buying senderless+failed-safe/refused-before-buying uninsured+failed-safe/label-uninsured unlabelled+ambiguous/invocation-outcome-unknown untracked+ambiguous/invocation-outcome-unknown unused:uninsured+effect-applied",
   "c-none=ran 1 1 0 | 1 0 0 0 |  | ",
   "c-insured=ran 2 2 1 | 2 0 0 0 | new insured, eps_insured/buy | shp_uninsured+label-attached insured+effect-applied",
   "k-looked=ran 17 12 8 shp_dropped-underinsured.dropped-underinsured:label-uninsured shp_underinsured.underinsured:label-uninsured shp_unnumbered.unnumbered:label-uninsured silent:carrier-unreachable untracked:carrier-unreadable | 19 2 0 8 | ?page_size=100, ?page_size=100, ?page_size=100, ?page_size=100, ?page_size=100, eps_dropped-bought, eps_dropped-bought/refund, eps_dropped-underinsured, eps_dropped-underinsured, eps_dropped-underinsured/refund, eps_underinsured, eps_underinsured/refund, eps_unnumbered, key_claimed, key_contested, key_covered, key_down, key_dropped, key_dropped-bought, key_dropped-underinsured, key_hung, key_latest, key_overdue, key_silent, key_underinsured, key_unlabelled, key_unnumbered, key_untracked, key_young | shp_covered+label-attached shp_down+label-attached shp_hung+label-purchase-failed shp_latest+label-attached shp_overdue+label-purchase-failed shp_underinsured+label-purchase-failed shp_unlabelled+label-purchase-failed shp_unnumbered+label-purchase-failed covered+effect-applied/invocation-outcome-unknown down+effect-applied/invocation-outcome-unknown dropped+failed-safe/provider-not-purchased dropped-bought+failed-safe/label-voided dropped-underinsured+failed-safe/label-uninsured hung+failed-safe/provider-not-purchased latest+effect-applied/invocation-outcome-unknown overdue+failed-safe/provider-not-purchased underinsured+failed-safe/label-uninsured unlabelled+failed-safe/provider-not-purchased unnumbered+failed-safe/label-uninsured unused:dropped-bought+effect-applied unused:dropped-underinsured+failed-safe/provider-refund-rejected unused:underinsured+effect-applied unused:unnumbered+reserved",

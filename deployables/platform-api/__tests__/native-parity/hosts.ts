@@ -124,6 +124,16 @@ const signingKeys: UcpBusinessSigningKeySet = {
   ],
 };
 export const publicSigningKeys = publicUcpBusinessSigningKeys(signingKeys);
+let hasSigningKeys = true;
+/** Has the TypeScript API answer as one that was given no key, which it is asked for with every document. */
+export async function withoutSigningKeys(ask: () => Promise<void>) {
+  hasSigningKeys = false;
+  try {
+    await ask();
+  } finally {
+    hasSigningKeys = true;
+  }
+}
 
 /** The widgets that were built. One is empty, so neither host has it. */
 const widgets = [
@@ -329,7 +339,9 @@ export async function startTypeScriptApi(
     // Without one a stream does not wait between two of its reads.
     realtimeObserver: { wakeWaitEnded: () => undefined },
     ucp: {
-      businessSigningKeys: signingKeys,
+      get businessSigningKeys() {
+        return hasSigningKeys ? signingKeys : undefined;
+      },
       ...(profileResolver ? { profileResolver } : {}),
       ...(callsKept && profileResolver
         ? {

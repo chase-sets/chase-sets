@@ -11,7 +11,7 @@ use std::{
 use tokio_postgres::{
     Client, Error, Statement,
     error::{ErrorPosition, SqlState},
-    types::Type,
+    types::{ToSql, Type},
 };
 
 /// More than any handler repeats. A text beyond it is prepared again for each use.
@@ -48,6 +48,9 @@ impl Statements {
         self.0.borrow_mut().clear();
     }
 }
+
+/// A value and the type of the column it goes to or is compared with.
+pub(super) type Typed<'a> = (&'a (dyn ToSql + Sync), Type);
 
 /// A statement a handler is about to send.
 pub(super) enum Question {

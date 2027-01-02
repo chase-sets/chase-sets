@@ -3,6 +3,7 @@ import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import {
   censusDeferral,
+  censusDeferrals,
   checksKept,
   dayOf,
   type CensusDeferral,
@@ -36,7 +37,7 @@ export const listingCensusBudgetMigrations: readonly BcSchemaMigration[] = [
 
 const budgetLock = "channels-ebay-listing-census-budget";
 
-// When the limit that refused a check next leaves room for one: the last scan's cooldown ends,
+// When one limit that refused a check next leaves room for one: the last scan's cooldown ends,
 // or enough of the oldest checks and calls have left the rolling window.
 async function nextCensusAt(
   db: PgQueryable,
@@ -45,7 +46,7 @@ async function nextCensusAt(
   limits: CensusLimits,
   kept: number,
   callsToExpire: number,
-): Promise<string | undefined> {
+): Promise<Date | null> {
   const day = dayOf(limits, kept);
   const { rows } =
     deferred === "seller-cooldown"
@@ -71,7 +72,26 @@ async function nextCensusAt(
    ) oldest WHERE freed>=$2`,
             [limits.windowSeconds, callsToExpire],
           );
-  return rows[0]?.retry_at?.toISOString();
+  return rows[0]?.retry_at ?? null;
+}
+
+// When a check can start that all of these limits refused: once the last of them leaves room. Unknown while one is.
+async function censusStartsAt(
+  db: PgQueryable,
+  bindingId: string,
+  deferrals: readonly CensusDeferral[],
+  limits: CensusLimits,
+  kept: number,
+  usage: CensusUsage,
+): Promise<string | undefined> {
+  const callsToExpire = usage.appCalls + limits.callsPerCheck - limits.appCallsPerDay;
+  let last: Date | null = null;
+  for (const deferred of deferrals) {
+    const at = await nextCensusAt(db, bindingId, deferred, limits, kept, callsToExpire);
+    if (!at) return undefined;
+    if (!last || at > last) last = at;
+  }
+  return last?.toISOString();
 }
 
 // Every reservation in the last day counts, settled ones at what they used; the
@@ -112,10 +132,9 @@ export async function refusedCensus(
 ): Promise<{ reason: CensusDeferral; at?: string } | null> {
   const usage = await usageNow(db, bindingId, limits);
   const kept = checksKept(intent);
-  const reason = censusDeferral(usage, intent, limits, kept);
-  if (!reason) return null;
-  const callsToExpire = usage.appCalls + limits.callsPerCheck - limits.appCallsPerDay;
-  return { reason, at: await nextCensusAt(db, bindingId, reason, limits, kept, callsToExpire) };
+  const deferrals = censusDeferrals(usage, intent, limits, kept);
+  const [reason] = deferrals;
+  return reason ? { reason, at: await censusStartsAt(db, bindingId, deferrals, limits, kept, usage) } : null;
 }
 
 // Reserves one check's worst case, or says why the census must wait.
@@ -134,13 +153,14 @@ export async function reserveListingCensus(
 > {
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [budgetLock]);
   const usage = await usageNow(db, bindingId, limits);
-  const deferred = censusDeferral(usage, intent, limits, kept);
-  const waits = mayWait && deferred === "seller-cooldown";
-  if (deferred && !waits) {
-    const callsToExpire = usage.appCalls + limits.callsPerCheck - limits.appCallsPerDay;
+  const deferrals = censusDeferrals(usage, intent, limits, kept);
+  const refusing = mayWait ? deferrals.filter((deferral) => deferral !== "seller-cooldown") : deferrals;
+  const [deferred] = refusing;
+  const waits = !deferred && deferrals.length > 0;
+  if (deferred) {
     return {
       deferred,
-      deferredAt: await nextCensusAt(db, bindingId, deferred, limits, kept, callsToExpire),
+      deferredAt: await censusStartsAt(db, bindingId, refusing, limits, kept, usage),
       managementAvailable: censusDeferral(usage, "manage", limits) === null,
     };
   }

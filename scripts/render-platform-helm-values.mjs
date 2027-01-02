@@ -635,6 +635,11 @@ export const doksStagingNativeJobs = [
   "fulfillment.carrier-event-retry",
   "ordering.refunded-order-cancellation",
   "ordering.interrupted-order-release",
+  // These ask Stripe, with the worker's own key: whether its balance covers what accounts are owed, what became of
+  // payments and refunds nobody has finished, and whether an order that is due was paid after all.
+  "settlement.liability-reconciliation",
+  "payments.reconciliation",
+  "ordering.payment-deadline-sweep",
   // Google Shopping's lanes ask Google nothing while the sync is off, as it is there: what is due becomes a dry run.
   "job:discovery.google-shopping-full-sync-jobs.lane-1",
   "job:discovery.google-shopping-incremental-sync-jobs.lane-1",
@@ -647,8 +652,8 @@ export const doksWorkerNativeSchedulerEnv = [{ name: "WORKER_NATIVE_SCHEDULER", 
 // That schedule may pass a group with little to do beside a long pass over other databases. The two open no more
 // sessions than the widest group does alone, so the connection envelope stays.
 export const doksWorkerNativeTurnsEnv = [{ name: "WORKER_NATIVE_TURNS", value: "small" }];
-// The host also runs the jobs listed for it: it reads which are due and takes their leases and admissions. Staging only.
-export const doksStagingWorkerNativeJobScheduleEnv = [{ name: "WORKER_NATIVE_JOB_SCHEDULE", value: "native" }];
+// The host also runs the jobs listed for it: it reads which are due and takes their leases and admissions.
+export const doksWorkerNativeJobScheduleEnv = [{ name: "WORKER_NATIVE_JOB_SCHEDULE", value: "native" }];
 // The host sends its own log lines and metrics to the worker's collector. Staging only.
 export const doksStagingWorkerNativeTelemetryEnv = [{ name: "WORKER_NATIVE_TELEMETRY", value: "native" }];
 export const doksStagingWorkerNativeGroupsEnv = [
@@ -661,7 +666,7 @@ export const doksStagingWorkerNativeGroupsEnv = [
   ...doksWorkerNativeIdleCheckEnv,
   ...doksWorkerNativeSchedulerEnv,
   ...doksWorkerNativeTurnsEnv,
-  ...doksStagingWorkerNativeJobScheduleEnv,
+  ...doksWorkerNativeJobScheduleEnv,
   ...doksStagingWorkerNativeTelemetryEnv,
 ];
 
@@ -721,6 +726,8 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // it back to the TypeScript API; its `<context>:writes`, where the exceptions name it, has to go with it, or the
 // host does not start.
 export const nativeApiContexts = {
+  // What tells an agent where it can shop here and how it signs in.
+  "agent-documents": [],
   // What agents ask at `/mcp`. Each tool also needs the routes that it does the same as, so an exception for one of
   // those leaves the tool to the TypeScript API too.
   "agent-tools": [],
@@ -752,6 +759,9 @@ export const nativeApiContexts = {
   "commercial-terms": [],
   "customer-feedback": [],
   discovery: [],
+  // What eBay tells of a user who closed their account there, and what a seller sees of their connection to eBay.
+  "ebay-account-deletion": ["channels"],
+  "ebay-sellers": ["channels", "inventory", "marketplace"],
   fulfillment: ["catalog", "channels", "identity", "inventory", "ordering", "payments", "settlement"],
   identity: ["marketplace", "settlement"],
   inventory: ["marketplace", "pricing", "checkout"],
@@ -785,11 +795,14 @@ export const nativeApiContexts = {
 };
 // Of these, the mounts of the host that are no contexts, with the database they have besides those above.
 export const nativeApiMounts = {
+  "agent-documents": [],
   // How many calls run at once, what became of each, and the answers that are told again.
   "agent-tools": ["control"],
   authenticity: [],
   "catalog-promotions": [],
   "channel-connector": [],
+  "ebay-account-deletion": [],
+  "ebay-sellers": [],
   "operator-session": [],
   "platform-control": ["control"],
   "policy-console": [],
@@ -813,11 +826,14 @@ export function nativeApiReads(contexts, except = []) {
   return new Set(["auth", "identity", "platform-operations", ...reads]);
 }
 
+// Nobody signs in at eBay in a preview, and eBay sends it no notices.
+const { "ebay-account-deletion": _deletions, "ebay-sellers": _sellers, ...nativeApiTriedContexts } = nativeApiContexts;
+
 // Those a preview's host answers: staging's, and what is to be tried there first.
 export const nativeApiPreviewContexts = {
   // What tells an open page that something it shows has changed.
   realtime: [],
-  ...nativeApiContexts,
+  ...nativeApiTriedContexts,
 };
 
 // The routes of these contexts that answer with a stream of events (`ROUTES` in
@@ -847,6 +863,16 @@ export const socialSignInRoutes = [
   "GET /api/auth/social/{provider}/start",
 ];
 
+// Signing in at eBay, and what a seller's shipping is set up with there. All but the first and the third ask eBay, and a
+// sign-in is one piece.
+export const ebaySignInRoutes = [
+  "POST /api/channels/ebay/start",
+  "POST /api/channels/ebay/callback",
+  "POST /api/channels/ebay/declined",
+  "GET /api/channels/ebay/connections/{id}/setup",
+  "POST /api/channels/ebay/connections/{id}/setup",
+];
+
 // What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
 // single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does
 // not have, and a native write that nobody decided on. Previews leave no write, so a context's writes are tried
@@ -858,6 +884,7 @@ export const nativeApiStagingExcept = [
   "GET /api/marketplace/account/listings/{id}/photos/{photoId}/jpeg",
   // What several photos of a listing show, said at once. Tried in previews first.
   "POST /api/marketplace/account/listings/{id}/photos/views",
+  ...ebaySignInRoutes,
   // Importing a set, by a sync or by itself. Tried in previews first.
   "POST /api/catalog/source-observations/catalog-sync-scope/runs",
   "POST /api/catalog/source-observations/integration-jobs",
@@ -922,7 +949,16 @@ export const nativeApiProductionExcept = [
 
 // The TypeScript API's settings that only one of these contexts reads (`settings` in its crate).
 const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
+// The deployment's application at eBay, in the sandbox everywhere but in production, and the keys that seal what eBay
+// gives us.
+const ebaySettings = [
+  "EBAY_APPLICATION_CLIENT_ID",
+  "EBAY_APPLICATION_CLIENT_SECRET",
+  "CHANNELS_CREDENTIAL_KEYRING_JSON",
+];
 const nativeApiContextSettings = {
+  // A document names the host it was asked at. The keys in one are told to each environment by itself.
+  "agent-documents": ["CHASE_SETS_TRUST_FORWARDED_HEADERS"],
   // How many calls run at once is counted with the TypeScript API, so both are told where.
   "agent-tools": ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_TRUST_FORWARDED_HEADERS", "REALTIME_STREAM_LIMITER"],
   // The internal secret says that a guest's request comes from our own servers, and makes the key that signs what
@@ -976,6 +1012,12 @@ const nativeApiContextSettings = {
     "DISCOVERY_SEARCH_RESCUE",
     "VOYAGE_API_KEY",
   ],
+  "ebay-account-deletion": [
+    "EBAY_ACCOUNT_DELETION_ENDPOINT",
+    "EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN",
+    ...ebaySettings,
+  ],
+  "ebay-sellers": ["EBAY_LISTING_PHOTOS_ENABLED", "EBAY_OAUTH_RUNAME", ...ebaySettings, ...listingPhotoSettings],
   // Whether labels for channel orders cost money here.
   fulfillment: ["CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED"],
   identity: [
@@ -1018,10 +1060,10 @@ const nativeApiDatabase = (context) =>
     ? "PLATFORM_CONTROL_DATABASE_URL"
     : `DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`;
 
-// Whether accounts can add money, which Payments and Settlement read. The TypeScript API gets these from the same lists
-// of runtime-values.json, so the host can't be told less. Previews have none of them, and the chart refuses a host that
-// names a setting its component lacks.
-const nativeApiFundingSettings = (...lists) => {
+// Whether accounts can add money, which Payments and Settlement read, and where staging keeps photos and evidence files.
+// The TypeScript API gets these from the same lists of runtime-values.json, so the host can't be told less. Previews
+// have none of them, and the chart refuses a host that names a setting its component lacks.
+const nativeApiListedSettings = (...lists) => {
   const runtimeValues = readPlatformRuntimeValues(repoRoot);
   return lists.flatMap((list) => runtimeValues[list].map(({ name }) => name));
 };
@@ -1091,7 +1133,7 @@ function nativeApiResources(contexts) {
 const isCountedTogether = (contexts) => "agent-tools" in contexts || "realtime" in contexts;
 
 /** The same host where it answers contexts itself. */
-export function nativeApiHostOf(contexts, { except = [], more = [], connections } = {}) {
+export function nativeApiHostOf(contexts, { except = [], more = [], connections, env = {} } = {}) {
   const databases = nativeApiReads(contexts, except);
   return {
     ...nativeApiRelay,
@@ -1105,24 +1147,33 @@ export function nativeApiHostOf(contexts, { except = [], more = [], connections 
         // Streams stay with the TypeScript API where neither they nor the tools of agents are turned on. Where only the
         // tools are, the exceptions say so instead (`nativeApiStreamRoutes`).
         ...(databases.has("control") && !isCountedTogether(contexts) ? { REALTIME_STREAM_LIMITER: "memory" } : {}),
+        ...env,
       },
       componentEnv: nativeApiSettings(contexts, databases, more, connections),
     },
   };
 }
 
-export const nativeApiPreviewHost = nativeApiHostOf(nativeApiPreviewContexts, { except: nativeApiPreviewExcept });
+// The public keys the business signs with. A release works staging's out where it writes the Secret
+// (scripts/lib/ucp-public-signing-keys.mjs). A preview is given no private key, so it has none to tell of.
+const publicSigningKeys = "UCP_BUSINESS_SIGNING_PUBLIC_JWKS";
+
+export const nativeApiPreviewHost = nativeApiHostOf(nativeApiPreviewContexts, {
+  except: nativeApiPreviewExcept,
+  env: { [publicSigningKeys]: "[]" },
+});
 export const nativeApiStagingHost = nativeApiHostOf(nativeApiContexts, {
   except: nativeApiStagingExcept,
   more: [
-    ...nativeApiFundingSettings("stagingPrepaidBalanceEnv"),
+    ...nativeApiListedSettings("stagingPrepaidBalanceEnv", "stagingListingPhotoEnv"),
     ...nativeApiDrillSettings(nativeApiContexts, nativeApiStagingExcept),
+    publicSigningKeys,
   ],
   connections: nativeApiConnections,
 });
 export const nativeApiProductionHost = nativeApiHostOf(nativeApiProductionContexts, {
   except: nativeApiProductionExcept,
-  more: nativeApiFundingSettings("productionPrepaidBalanceEnv", "productionWalletFundingEnv"),
+  more: nativeApiListedSettings("productionPrepaidBalanceEnv", "productionWalletFundingEnv"),
   connections: nativeApiConnections,
 });
 
@@ -1322,7 +1373,7 @@ export function buildPlatformHelmValues(options = {}) {
     productionPrepaidBalanceEnv,
     productionWalletFundingEnv,
     stagingEbayEnv,
-    stagingWorkerListingPhotoEnv,
+    stagingListingPhotoEnv,
     stagingPrepaidBalanceEnv,
     stagingApiEnv,
     stagingComponents: _stagingComponents,
@@ -1353,6 +1404,7 @@ export function buildPlatformHelmValues(options = {}) {
             ...doksWorkerNativeIdleCheckEnv,
             ...doksWorkerNativeSchedulerEnv,
             ...doksWorkerNativeTurnsEnv,
+            ...doksWorkerNativeJobScheduleEnv,
           ]
         : []),
     ];
@@ -1381,8 +1433,9 @@ export function buildPlatformHelmValues(options = {}) {
     // The API connects eBay test accounts and the worker keeps their access current, so both
     // carry the same Sandbox application.
     // Both also hold money added by card as Prepaid Balance, from one list so they never differ.
-    // The worker keeps the photos it brings in from eBay in staging's Catalog bucket, as production's does by itself.
-    const apiEnv = [...stagingEbayEnv, ...stagingPrepaidBalanceEnv, ...stagingApiEnv];
+    // Both keep the photos of listings, and the evidence files of returns and support cases, in staging's Catalog
+    // bucket, as production's do by themselves.
+    const apiEnv = [...stagingEbayEnv, ...stagingListingPhotoEnv, ...stagingPrepaidBalanceEnv, ...stagingApiEnv];
     components["platform-api"] = {
       ...components["platform-api"],
       env: [
@@ -1399,7 +1452,7 @@ export function buildPlatformHelmValues(options = {}) {
           (entry) =>
             ![
               ...stagingEbayEnv,
-              ...stagingWorkerListingPhotoEnv,
+              ...stagingListingPhotoEnv,
               ...stagingPrepaidBalanceEnv,
               ...doksStagingWorkerAllocatorEnv,
               ...doksStagingWorkerScalerEnv,
@@ -1410,7 +1463,7 @@ export function buildPlatformHelmValues(options = {}) {
             ].some((stagingEntry) => stagingEntry.name === entry.name),
         ),
         ...stagingEbayEnv,
-        ...stagingWorkerListingPhotoEnv,
+        ...stagingListingPhotoEnv,
         ...stagingPrepaidBalanceEnv,
         ...doksStagingWorkerAllocatorEnv,
         ...doksStagingWorkerScalerEnv,
