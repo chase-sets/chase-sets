@@ -1,526 +1,476 @@
+#!/usr/bin/env node
+// Deletes old release images from DigitalOcean's registry by digest. DigitalOcean's automatic garbage collection
+// frees their layers later; nothing here makes the registry read-only, so a release can run at the same time.
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { appendFile } from "node:fs/promises";
 import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { writeJsonRecord } from "./lib/output-file.mjs";
-import { parseStartedGarbageCollection, waitForRegistryGarbageCollection } from "./digitalocean-registry-gc-gate.mjs";
 
-export const DIGITALOCEAN_REGISTRY_CLEANUP_VERSION = "digitalocean-registry-cleanup/v1";
-const DEFAULT_RETAIN_RECENT_SHA_TREE_TAGS = 25;
-// A matching started operation may be watched up to eight minutes past the 120-minute baseline, but never later
-// than 128 minutes after cleanup began, so the 135-minute job keeps time for setup, a slow read and evidence.
-const MATCHED_ACTIVE_GC_GRACE_MS = 8 * 60_000;
-const MATCHED_ACTIVE_GC_CEILING_MS = 128 * 60_000;
-const SHA_TAG_PATTERN = /^[0-9a-f]{40}$/i;
-const TREE_TAG_PATTERN = /^tree-[0-9a-f]{40}$/i;
-const PROVIDER_MANAGED_GC_REFUSAL =
-  "manual garbage collection is not available while automated garbage collection is enabled for this registry";
-const GODO_REQUEST_ID_PREFIX =
-  /^\(request "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"\) /i;
+export const DIGITALOCEAN_REGISTRY_CLEANUP_VERSION = "digitalocean-registry-cleanup/v2";
+const REGISTRY = "chase-sets";
+export const REPOSITORIES = [
+  "chase-sets-platform",
+  "chase-sets-corten-admin",
+  "chase-sets-corten-marketplace",
+  "chase-sets-corten-public",
+];
 
-function commandOutput(command, args) {
-  return new Promise((resolve, reject) => {
-    execFile(command, args, { maxBuffer: 50 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
-      if (error) {
-        reject(sanitizeCommandFailure(error, stdout, stderr));
-        return;
-      }
+// How many of the newest releases stay in every repository. At 50 releases a day, 250 is about five days.
+export const RELEASES_TO_KEEP = 250;
+// Production must run one of this many newest releases, or nothing is deleted. The rest is room to roll back by hand.
+export const PRODUCTION_WITHIN = RELEASES_TO_KEEP - 50;
+// Nothing younger is deleted. That covers what staging, production and recent previews run.
+export const MINIMUM_AGE_DAYS = 14;
+// The token allows 5,000 requests an hour, and listing the largest repository takes about 70.
+export const MAX_MANIFESTS_PER_RUN = 1500;
+// How many it deletes from one listing, and for how long it trusts that listing.
+export const CHUNK = 50;
+const CHUNK_MS = 120_000;
+// A push while the pages are read can spoil a listing. So can the registry's order, which is not stable for manifests
+// of the same second: one appears on two pages and another on none. Pages of another size then divide them elsewhere.
+const ATTEMPTS = 6;
+const pageSize = (attempt) => 207 - 7 * attempt;
+// How many manifests it reads from the registry at once.
+const READS_AT_ONCE = 20;
 
-      resolve(stdout);
-    });
-  });
-}
+const DAY = 86_400_000;
+const WORKFLOW = "chase-sets/chase-sets/.github/workflows/platform-registry-cleanup.yml@refs/heads/main";
+const COMMIT = /^[0-9a-f]{40}$/;
+const DIGEST = /^sha256:[0-9a-f]{64}$/;
+const DATE = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/;
+const INDEX_TYPES = [
+  "application/vnd.oci.image.index.v1+json",
+  "application/vnd.docker.distribution.manifest.list.v2+json",
+];
+const IMAGE_TYPES = [
+  "application/vnd.oci.image.manifest.v1+json",
+  "application/vnd.docker.distribution.manifest.v2+json",
+];
+// A manifest with any other tag stays.
+const KNOWN_TAG = /^(?:(?:tree-|pr-\d+-)?[0-9a-f]{40}|release-.+)$/;
 
-async function commandJson(command, args, options = {}) {
-  const output = await (options.commandOutput ?? commandOutput)(command, args);
-  return JSON.parse(output || "[]");
-}
-
-function parseDate(value) {
-  const timestamp = Date.parse(value ?? "");
-  return Number.isFinite(timestamp) ? timestamp : 0;
-}
-
-function normalizeTag(tag) {
-  return {
-    name: tag.tag ?? tag.name ?? tag.Tag ?? tag.Name ?? "",
-    digest: tag.digest ?? tag.manifest_digest ?? tag.ManifestDigest ?? "",
-    updatedAt: tag.updated_at ?? tag.updatedAt ?? tag.UpdatedAt ?? tag.created_at ?? tag.CreatedAt ?? "",
-  };
-}
-
-export function selectTagsForDeletion(tags, options = {}) {
-  return selectTagDeletionCandidates(tags, options).map((tag) => tag.name);
-}
-
-function selectTagDeletionCandidates(tags, options = {}) {
-  const protectedTags = new Set(options.protectedTags ?? []);
-  const protectedDigests = new Set(options.protectedDigests ?? []);
-  const protectedPrefixes = options.protectedPrefixes ?? ["release-"];
-  const retainedRecentTags = new Set(
-    selectRetainedRecentShaTreeTags(tags, options.retainRecentShaTreeTags ?? DEFAULT_RETAIN_RECENT_SHA_TREE_TAGS).map(
-      (tag) => tag.name,
-    ),
-  );
-
-  return tags
-    .map(normalizeTag)
-    .filter((tag) => tag.name)
-    .filter((tag) => !protectedTags.has(tag.name))
-    .filter((tag) => !tag.digest || !protectedDigests.has(tag.digest))
-    .filter((tag) => !protectedPrefixes.some((prefix) => tag.name.startsWith(prefix)))
-    .filter((tag) => !retainedRecentTags.has(tag.name));
-}
-
-function selectRetainedRecentShaTreeTags(tags, retainCount) {
-  if (!Number.isFinite(retainCount) || retainCount <= 0) {
-    return [];
-  }
-
-  return tags
-    .map(normalizeTag)
-    .filter((tag) => SHA_TAG_PATTERN.test(tag.name) || TREE_TAG_PATTERN.test(tag.name))
-    .sort(
-      (left, right) => parseDate(right.updatedAt) - parseDate(left.updatedAt) || right.name.localeCompare(left.name),
-    )
-    .slice(0, retainCount);
-}
-
-function resolveProtectedDigests(tags, protectedTags, protectedDigests) {
-  const protectedTagSet = new Set(protectedTags);
-  const digests = new Set(protectedDigests);
-
-  for (const tag of tags.map(normalizeTag)) {
-    if (protectedTagSet.has(tag.name) && tag.digest) {
-      digests.add(tag.digest);
-    }
-  }
-
-  return [...digests].sort();
-}
-
-function readRepeatedOption(argv, name) {
-  const prefix = `${name}=`;
-  const values = [];
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (arg.startsWith(prefix)) {
-      const value = arg.slice(prefix.length);
-      if (!value) throw new Error(`${name} requires a value.`);
-      values.push(value);
-      continue;
-    }
-    if (arg !== name) continue;
-    const value = argv[index + 1];
-    if (!value || value.startsWith("--")) throw new Error(`${name} requires a value.`);
-    values.push(value);
-    index += 1;
-  }
-  return values;
-}
-
-function readOption(argv, name, defaultValue) {
-  const values = readRepeatedOption(argv, name);
-  if (values.length > 1) throw new Error(`${name} may be provided only once.`);
-  return values[0] ?? defaultValue;
-}
-
-export function parseDigitalOceanRegistryCleanupArgs(argv, env = process.env) {
-  const dryRunInput = readOption(argv, "--dry-run", null);
-  const requestedDryRunInput = env.DIGITALOCEAN_REGISTRY_CLEANUP_REQUESTED_DRY_RUN;
-  return {
-    repository: readOption(argv, "--repository", env.PLATFORM_IMAGE_REPOSITORY ?? "chase-sets-platform"),
-    registry: readOption(argv, "--registry", env.DIGITALOCEAN_REGISTRY_NAME),
-    retentionDays: Number.parseInt(
-      readOption(argv, "--retention-days", env.DIGITALOCEAN_REGISTRY_CLEANUP_RETENTION_DAYS ?? "30"),
-      10,
-    ),
-    retainRecentShaTreeTags: Number.parseInt(
-      readOption(
-        argv,
-        "--retain-recent-sha-tree-tags",
-        env.DIGITALOCEAN_REGISTRY_CLEANUP_RETAIN_RECENT_SHA_TREE_TAGS ?? String(DEFAULT_RETAIN_RECENT_SHA_TREE_TAGS),
-      ),
-      10,
-    ),
-    dryRun: dryRunInput === null ? null : parseBoolean(dryRunInput, "--dry-run"),
-    requestedDryRun:
-      requestedDryRunInput === undefined
-        ? null
-        : parseBoolean(requestedDryRunInput, "DIGITALOCEAN_REGISTRY_CLEANUP_REQUESTED_DRY_RUN"),
-    protectedTags: readRepeatedOption(argv, "--protect-tag"),
-    outPath: readOption(argv, "--out", env.DIGITALOCEAN_REGISTRY_CLEANUP_OUT),
-    checkedAt: readOption(argv, "--checked-at", new Date().toISOString()),
-  };
-}
-
-export async function runDigitalOceanRegistryCleanup(options, dependencies = {}) {
-  const result = await cleanupDigitalOceanRegistry(options, dependencies);
-  if (options.outPath) {
-    await writeJsonRecord(options.outPath, result.record);
-  }
-  return result;
-}
-
-export async function cleanupDigitalOceanRegistry(options, dependencies = {}) {
-  const cleanupStartedAt = (dependencies.now ?? (() => Date.now()))();
-  options = {
-    ...options,
-    retentionDays: options.retentionDays ?? 30,
-    retainRecentShaTreeTags: options.retainRecentShaTreeTags ?? DEFAULT_RETAIN_RECENT_SHA_TREE_TAGS,
-  };
-  const output = dependencies.commandOutput ?? commandOutput;
-  const json = dependencies.commandJson ?? ((command, args) => commandJson(command, args, { commandOutput: output }));
-  const errors = validateCleanupOptions(options);
-  const baseRecord = {
-    schemaVersion: DIGITALOCEAN_REGISTRY_CLEANUP_VERSION,
-    checkedAt: options.checkedAt,
-    mode: options.dryRun === true ? "dry-run" : options.dryRun === false ? "apply" : "invalid",
-    requestedMode:
-      options.requestedDryRun === true ? "dry-run" : options.requestedDryRun === false ? "apply" : "unknown",
-    repository: options.repository,
-    registry: options.registry,
-    retentionDays: options.retentionDays,
-    retainRecentShaTreeTags: options.retainRecentShaTreeTags,
-    protectedTags: [],
-    protectedDigests: [],
-    retainedRecentShaTreeTags: [],
-    selectedDeletionTags: [],
-    deletedTags: [],
-    failedTags: [],
-    garbageCollection: {
-      status: "skipped",
-      reason: "not-evaluated",
-    },
-    result: "failure",
-    errors,
-  };
-
-  if (errors.length > 0) {
-    return { record: baseRecord, passesCleanupGate: false };
-  }
-
-  const protectedTags = options.protectedTags ?? [];
-  let tags;
+/** Runs a command. The log is public, so a failure names the command and the HTTP status, not what it printed. */
+export async function commandOutput(command, args) {
   try {
-    tags = await json("doctl", ["registry", "repository", "list-tags", options.repository, "--output", "json"]);
+    const options = { maxBuffer: 2 ** 28, timeout: 120_000, windowsHide: true };
+    return (await promisify(execFile)(command, args, options)).stdout;
   } catch (error) {
-    baseRecord.errors = ["DigitalOcean registry tags could not be listed.", ...describeCommandFailure(error)];
-    baseRecord.garbageCollection = {
-      status: "skipped",
-      reason: "registry-read-failed",
-    };
-    return { record: baseRecord, passesCleanupGate: false };
+    const status = /: (\d{3}) /.exec(error.stderr ?? "")?.[1] ?? error.code ?? error.signal;
+    throw new Error(`${[command, ...args.slice(0, 3)].join(" ")} failed (${status}).`);
   }
-  const protectedDigests = resolveProtectedDigests(tags, protectedTags, [...(options.protectedDigests ?? [])]);
-  const retainedRecentShaTreeTags = selectRetainedRecentShaTreeTags(tags, options.retainRecentShaTreeTags);
-  const selectedTags = selectTagDeletionCandidates(tags, {
-    retainRecentShaTreeTags: options.retainRecentShaTreeTags,
-    protectedTags,
-    protectedDigests,
+}
+
+async function request(name, url, headers) {
+  const response = await fetch(url, { headers, signal: AbortSignal.timeout(60_000) });
+  if (!response.ok) throw new Error(`${name} answered ${response.status}.`);
+  return response;
+}
+
+/** Reads the registry's API. `doctl` cannot set the page size. */
+export async function readRegistry(path) {
+  const authorization = `Bearer ${process.env.DIGITALOCEAN_ACCESS_TOKEN}`;
+  const response = await request("The registry's API", `https://api.digitalocean.com/v2/registry${path}`, {
+    authorization,
   });
-  const record = {
-    ...baseRecord,
-    protectedTags: [...new Set(protectedTags)].sort(),
-    protectedDigests,
-    retainedRecentShaTreeTags: retainedRecentShaTreeTags.map(toTagSummary),
-    selectedDeletionTags: selectedTags.map(toTagSummary),
-    result: "success",
-    errors: [],
+  return response.json();
+}
+
+/** Reads manifests as they were pushed, from the registry itself. This does not count towards the API's limit. */
+export async function readManifests(repository, digests) {
+  const token = process.env.DIGITALOCEAN_ACCESS_TOKEN;
+  const scope = `service=registry.digitalocean.com&scope=repository:${REGISTRY}/${repository}:pull`;
+  const login = await request("The registry's login", `https://api.digitalocean.com/v2/registry/auth?${scope}`, {
+    authorization: `Basic ${Buffer.from(`${token}:${token}`).toString("base64")}`,
+  });
+  const headers = {
+    authorization: `Bearer ${(await login.json()).token}`,
+    accept: [...INDEX_TYPES, ...IMAGE_TYPES].join(", "),
   };
+  const url = `https://registry.digitalocean.com/v2/${REGISTRY}/${repository}/manifests`;
+  return Promise.all(
+    digests.map(async (digest) => (await request("The registry", `${url}/${digest}`, headers)).text()),
+  );
+}
 
-  if (options.dryRun) {
-    record.garbageCollection = {
-      status: "skipped",
-      reason: "dry-run",
-    };
-    return { record, passesCleanupGate: true };
-  }
-
-  for (const tag of selectedTags) {
+/** Tries again after a pause that is long enough, over all attempts, for the limit of 250 requests a minute. */
+async function retry(sleep, action) {
+  for (let attempt = 1; ; attempt += 1) {
     try {
-      await output("doctl", ["registry", "repository", "delete-tag", options.repository, tag.name, "--force"]);
-      record.deletedTags.push(toTagSummary(tag));
+      return await action(attempt);
     } catch (error) {
-      record.failedTags.push({
-        ...toTagSummary(tag),
-        errors: describeCommandFailure(error),
+      if (attempt === ATTEMPTS) throw error;
+      await sleep(15_000);
+    }
+  }
+}
+
+const isText = (pattern, value) => typeof value === "string" && pattern.test(value);
+
+/** One repository's manifests with their parents and children. Throws unless the listing is whole. */
+async function readListing({ read, clock }, repository, size) {
+  const refuse = (problem) => {
+    throw new Error(`The listing of ${repository} ${problem}.`);
+  };
+  const rows = [];
+  let total;
+  for (let page = 1, last; !last; page += 1) {
+    const path = `/${REGISTRY}/repositories/${repository}/digests?per_page=${size}&page=${page}`;
+    const { manifests, meta } = await read(path);
+    if (!Number.isInteger(meta?.total)) refuse("has a page without the registry's count");
+    total ??= meta.total;
+    if (meta.total !== total) refuse("changed while it was read");
+    rows.push(...manifests);
+    last = manifests.length === 0 || rows.length >= total;
+  }
+  if (rows.length === 0) refuse("is empty");
+  const listing = new Map();
+  for (const { digest, tags, blobs, updated_at } of rows) {
+    const updatedAt = Date.parse(updated_at);
+    if (!isText(DIGEST, digest) || !Array.isArray(blobs)) refuse("has a manifest without its digest or blobs");
+    const isPast = isText(DATE, updated_at) && updatedAt > 0 && updatedAt <= clock();
+    // JavaScript reads February 31 as March 3.
+    if (!isPast || !updated_at.startsWith(new Date(updatedAt).toISOString().slice(0, 19)))
+      refuse("has a manifest without a real date");
+    if (listing.has(digest)) refuse("names a manifest twice");
+    // An untagged manifest has no tags in the listing, or an empty one just after its push.
+    const named = (tags ?? []).filter(Boolean).sort();
+    listing.set(digest, { repository, digest, tags: named, blobs, updatedAt, parents: [], children: [] });
+  }
+  if (listing.size !== total) refuse(`has ${listing.size} manifests where the registry counts ${total}`);
+  for (const manifest of listing.values()) {
+    const others = manifest.blobs.filter(({ digest }) => digest !== manifest.digest);
+    manifest.children = others.map(({ digest }) => listing.get(digest)).filter(Boolean);
+    for (const child of manifest.children) child.parents.push(manifest);
+  }
+  return listing;
+}
+
+const listManifests = (tools, repository) =>
+  retry(tools.sleep, (attempt) => readListing(tools, repository, pageSize(attempt)));
+
+/** Manifests that are connected, parents before their children. They stay or go together. */
+function groupsOf(listing) {
+  const seen = new Set();
+  return [...listing.values()].flatMap((manifest) => {
+    if (seen.has(manifest)) return [];
+    const group = new Set();
+    const visit = (member) => {
+      if (group.has(member)) return;
+      group.add(member);
+      [...member.parents, ...member.children].forEach(visit);
+    };
+    visit(manifest);
+    const ordered = [];
+    const place = (member) => {
+      if (seen.has(member)) return;
+      seen.add(member);
+      member.children.forEach(place);
+      ordered.unshift(member);
+    };
+    group.forEach(place);
+    return [ordered];
+  });
+}
+
+/** The images that a manifest names when it is an index. Throws unless the text is that manifest, and a known kind. */
+function imagesNamedIn(text, digest) {
+  const isPushed = `sha256:${createHash("sha256").update(text).digest("hex")}` === digest;
+  const { mediaType, config, manifests } = isPushed ? JSON.parse(text) : {};
+  const namesImages = manifests?.length > 0 && manifests.every((image) => IMAGE_TYPES.includes(image.mediaType));
+  const isIndex = INDEX_TYPES.includes(mediaType) && namesImages && !config;
+  const isImage = IMAGE_TYPES.includes(mediaType) && config && !manifests;
+  if (!isIndex && !isImage) throw new Error(`The registry's answer for ${digest} is no image and no index of images.`);
+  return (manifests ?? []).map((image) => image.digest);
+}
+
+/**
+ * Reads every manifest that stays from the registry itself and connects each index with the images it names, because
+ * the listing can leave one out. That can make another index stay, which is then read as well.
+ */
+async function connectKeptImages(listing, stays, { readManifests: read, sleep }) {
+  const done = new Set();
+  const indexes = new Set();
+  const nextToRead = () => {
+    const kept = groupsOf(listing).filter((group) => group.some(stays));
+    return kept.flat().filter((manifest) => !done.has(manifest));
+  };
+  for (let next = nextToRead(); next.length > 0; next = nextToRead()) {
+    for (let start = 0; start < next.length; start += READS_AT_ONCE) {
+      const batch = next.slice(start, start + READS_AT_ONCE);
+      const digests = batch.map(({ digest }) => digest);
+      const named = await retry(sleep, async () => {
+        const texts = await read(batch[0].repository, digests);
+        return digests.map((digest, index) => imagesNamedIn(texts[index], digest));
+      });
+      batch.forEach((parent, index) => {
+        done.add(parent);
+        for (const digest of named[index]) {
+          const child = listing.get(digest);
+          if (!child) throw new Error(`${parent.repository} does not list ${digest}, which an index that stays names.`);
+          indexes.add(parent);
+          parent.children.push(child);
+          child.parents.push(parent);
+        }
       });
     }
   }
+  // An index can call another one an image.
+  const inner = [...indexes].find(({ parents }) => parents.length > 0);
+  if (inner) throw new Error(`${inner.repository} has an index inside another one, ${inner.digest}.`);
+  return done.size;
+}
 
-  if (record.failedTags.length > 0) {
-    record.result = "failure";
-    record.errors = ["One or more selected registry tags could not be deleted."];
-    record.garbageCollection = {
-      status: "skipped",
-      reason: "delete-failed",
-    };
-    return { record, passesCleanupGate: false };
+/**
+ * Decides what stays and what this run deletes: first manifests with no tag, parent or child, then the oldest
+ * groups. Throws when it cannot be sure that what production runs stays.
+ */
+async function planCleanup({ listings, productionCommit }, { now, limit, tools }) {
+  const manifests = listings.flatMap((listing) => [...listing.values()]);
+  // The newest date counts, so a release made from an older image that was tagged again is not taken for an old one.
+  const taggedAt = new Map();
+  for (const { tags, updatedAt } of manifests) {
+    for (const tag of tags.filter((name) => COMMIT.test(name))) {
+      taggedAt.set(tag, Math.max(updatedAt, taggedAt.get(tag) ?? 0));
+    }
+  }
+  const releases = [...taggedAt.keys()].sort((a, b) => taggedAt.get(b) - taggedAt.get(a) || a.localeCompare(b));
+  const productionPlace = releases.indexOf(productionCommit) + 1;
+  if (productionPlace === 0 || productionPlace > PRODUCTION_WITHIN) {
+    throw new Error(
+      `Production's release is ${productionPlace ? `number ${productionPlace}` : "not"} among the images, newest first. ` +
+        `Nothing is deleted unless it is one of the newest ${PRODUCTION_WITHIN}.`,
+    );
+  }
+  const hasTag = (listing, tag) => [...listing.values()].some(({ tags }) => tags.includes(tag));
+  const without = REPOSITORIES.filter((_, index) => !hasTag(listings[index], productionCommit));
+  if (without.length > 0) throw new Error(`Production's release has no image in ${without.join(", ")}.`);
+
+  const keptReleases = releases.slice(0, RELEASES_TO_KEEP);
+  const keepsRelease = new Set(keptReleases);
+  const keepsTag = (tag) => keepsRelease.has(tag) || !KNOWN_TAG.test(tag);
+  const stays = ({ tags, updatedAt }) => updatedAt >= now - MINIMUM_AGE_DAYS * DAY || tags.some(keepsTag);
+
+  let read = 0;
+  for (const listing of listings) read += await connectKeptImages(listing, stays, tools);
+  tools.log(`Read ${read} manifests that stay from the registry.`);
+  const groups = listings.flatMap(groupsOf);
+  const kept = new Set(groups.filter((group) => group.some(stays)).flat());
+  const isAlone = (group) => group.length === 1 && group[0].tags.length === 0;
+  const deletable = groups
+    .filter(([first]) => !kept.has(first))
+    .map((group) => ({ group, alone: isAlone(group), age: Math.min(...group.map(({ updatedAt }) => updatedAt)) }))
+    .sort((a, b) => b.alone - a.alone || a.age - b.age);
+  const selected = [];
+  for (const { group } of deletable) {
+    if (selected.length + group.length > limit) break;
+    selected.push(...group);
   }
 
+  // A layer is freed when no remaining manifest in any repository uses it.
+  const goes = new Set(selected);
+  const used = new Set(
+    manifests.filter((manifest) => !goes.has(manifest)).flatMap(({ blobs }) => blobs.map(({ digest }) => digest)),
+  );
+  const repositories = REPOSITORIES.map((repository, index) => {
+    const isOwn = (manifest) => manifest.repository === repository;
+    const oldest = keptReleases.findLast((commit) => hasTag(listings[index], commit));
+    const mine = selected.filter(isOwn);
+    let estimatedBytes = 0;
+    for (const blob of mine.flatMap(({ blobs }) => blobs)) {
+      if (used.has(blob.digest)) continue;
+      used.add(blob.digest);
+      estimatedBytes += blob.compressed_size_bytes ?? 0;
+    }
+    return {
+      repository,
+      kept: [...kept].filter(isOwn).length,
+      deletable: deletable.flatMap(({ group }) => group).filter(isOwn).length,
+      selected: mine.length,
+      estimatedBytes,
+      oldestKeptRelease: oldest ? { commit: oldest, taggedAt: new Date(taggedAt.get(oldest)).toISOString() } : null,
+    };
+  });
+  return { releases: releases.length, productionPlace, repositories, kept: [...kept], selected };
+}
+
+const summaryOf = ({ repository, digest, tags, updatedAt }) => ({
+  repository,
+  digest,
+  tags,
+  updatedAt: new Date(updatedAt).toISOString(),
+});
+
+/** Deletes what the plan selected from one repository, in chunks, each from a listing made just before it. */
+async function deleteFrom(repository, { plan, tools, record, save }) {
+  const isOwn = (manifest) => manifest.repository === repository;
+  const remaining = plan.selected.filter(isOwn);
+  while (remaining.length > 0) {
+    const live = await listKept();
+    const until = tools.clock() + CHUNK_MS;
+    const gone = new Set();
+    while (remaining.length > 0 && gone.size < CHUNK && tools.clock() < until) {
+      const planned = remaining.shift();
+      const current = live.get(planned.digest);
+      const isUnchanged =
+        current?.updatedAt === planned.updatedAt &&
+        current.tags.join() === planned.tags.join() &&
+        current.parents.every((parent) => gone.has(parent));
+      if (!isUnchanged) {
+        record.skipped.push(summaryOf(planned));
+        continue;
+      }
+      // A failure ends the run, so an index that stays never loses its images.
+      const target = [repository, planned.digest, `--registry=${REGISTRY}`];
+      await tools.output("doctl", ["registry", "repository", "delete-manifest", ...target, "--force"]);
+      gone.add(current);
+      record.deleted.push(summaryOf(planned));
+    }
+    await save(record);
+    tools.log(`Deleted ${record.deleted.length} of ${record.selected.length}.`);
+    if (remaining.length === 0) await listKept();
+  }
+
+  async function listKept() {
+    const live = await listManifests(tools, repository);
+    const lost = plan.kept.filter((manifest) => isOwn(manifest) && !live.has(manifest.digest));
+    if (lost.length > 0) throw new Error(`${repository} no longer lists ${lost.length} manifest(s) that had to stay.`);
+    return live;
+  }
+}
+
+/** Plans, and in the mode "apply" deletes. `save` gets the record before the first deletion and as it goes. */
+export async function cleanRegistry({ mode, limit }, dependencies = {}) {
+  checkOptions({ mode, limit });
+  const { env = process.env, save = async () => {} } = dependencies;
+  const tools = {
+    output: commandOutput,
+    read: readRegistry,
+    readManifests,
+    clock: Date.now,
+    sleep: delay,
+    log: console.log,
+    ...dependencies,
+  };
+  const now = tools.clock();
+  const record = {
+    schemaVersion: DIGITALOCEAN_REGISTRY_CLEANUP_VERSION,
+    checkedAt: new Date(now).toISOString(),
+    mode,
+    limit,
+    result: "failure",
+    errors: ["The cleanup did not finish."],
+    repositories: [],
+    selected: [],
+    deleted: [],
+    skipped: [],
+  };
   try {
-    const startedOutput = await output("doctl", [
-      "registry",
-      "garbage-collection",
-      "start",
-      "--force",
-      "--output",
-      "json",
-    ]);
-    const garbageCollectionUuid = parseStartedGarbageCollection(startedOutput, options.registry);
-    record.garbageCollection = {
-      status: "started",
-      reason: selectedTags.length > 0 ? "cleanup-applied" : "no-deletions",
-      uuid: garbageCollectionUuid,
-    };
-    const wait = await waitForRegistryGarbageCollection(
-      {
-        registry: options.registry,
-        uuid: garbageCollectionUuid,
-        matchingActiveGraceMs: MATCHED_ACTIVE_GC_GRACE_MS,
-        deadlineAt: cleanupStartedAt + MATCHED_ACTIVE_GC_CEILING_MS,
-      },
-      dependencies,
-    );
-    if (wait.result !== "succeeded") {
-      record.result = "failure";
-      record.errors = [`Registry garbage collection did not reach terminal success (${wait.reason}).`];
-      record.garbageCollection = {
-        status: wait.reason === "cancelled" ? "cancelled" : wait.reason === "wait-timeout" ? "wait-timeout" : "failed",
-        reason: wait.reason,
-        uuid: garbageCollectionUuid,
-        errors: wait.detail ? [wait.detail] : [],
-      };
-      return { record, passesCleanupGate: false };
+    // This stops a mistake, such as a run from a checkout. It is no protection against someone who sets the variable.
+    if (mode === "apply" && env.GITHUB_WORKFLOW_REF !== WORKFLOW) {
+      throw new Error("Registry cleanup deletes only in its GitHub workflow on main. Use --dry-run=true here.");
     }
-    record.garbageCollection = {
-      status: "succeeded",
-      reason: wait.reason,
-      uuid: garbageCollectionUuid,
-    };
+    const marker = await tools.output("git", ["ls-remote", "origin", "refs/heads/production"]);
+    const listings = await Promise.all(REPOSITORIES.map((repository) => listManifests(tools, repository)));
+    const plan = await planCleanup({ listings, productionCommit: marker.split("\t")[0] }, { now, limit, tools });
+    const { releases, productionPlace, repositories, selected } = plan;
+    Object.assign(record, { releases, productionPlace, repositories, selected: selected.map(summaryOf) });
+    await save(record);
+    if (mode === "apply") {
+      for (const repository of REPOSITORIES) await deleteFrom(repository, { plan, tools, record, save });
+    }
+    Object.assign(record, { result: "success", errors: [] });
   } catch (error) {
-    if (isProviderManagedGarbageCollectionRefusal(error)) {
-      record.garbageCollection = {
-        status: "skipped",
-        reason: "provider-managed",
-      };
-      return { record, passesCleanupGate: true };
-    }
-
-    record.result = "failure";
-    record.errors = ["DigitalOcean registry garbage collection could not be started."];
-    record.garbageCollection = {
-      status: "failed",
-      reason: "doctl-failed",
-      errors: describeCommandFailure(error),
-    };
-    return { record, passesCleanupGate: false };
+    record.errors = [error.message];
   }
-
-  return { record, passesCleanupGate: true };
+  await save(record);
+  return record;
 }
 
-function validateCleanupOptions(options) {
-  const errors = [];
-  if (typeof options.dryRun !== "boolean") {
-    errors.push("--dry-run=true|false is required.");
-  }
-  if (typeof options.requestedDryRun !== "boolean") {
-    errors.push("DIGITALOCEAN_REGISTRY_CLEANUP_REQUESTED_DRY_RUN=true|false is required.");
-  } else if (typeof options.dryRun === "boolean" && options.dryRun !== options.requestedDryRun) {
-    errors.push(
-      `Resolved cleanup mode ${options.dryRun ? "dry-run" : "apply"} does not match requested mode ${options.requestedDryRun ? "dry-run" : "apply"}.`,
-    );
-  }
-  if (options.dryRun === false && (!options.registry || typeof options.registry !== "string")) {
-    errors.push("--registry=<name> is required for apply cleanup.");
-  }
-  if (!isNonEmptyString(options.repository)) {
-    errors.push("--repository is required.");
-  }
-  if (!Number.isFinite(options.retentionDays) || options.retentionDays < 0) {
-    errors.push("--retention-days must be zero or greater.");
-  }
-  if (!Number.isFinite(options.retainRecentShaTreeTags) || options.retainRecentShaTreeTags < 0) {
-    errors.push("--retain-recent-sha-tree-tags must be zero or greater.");
-  }
-  if (!Number.isFinite(Date.parse(options.checkedAt))) {
-    errors.push("--checked-at must be an ISO-8601 timestamp.");
-  }
-  return errors;
+export function summarize(record) {
+  const rows = record.repositories.map(
+    ({ repository, kept, deletable, selected, estimatedBytes, oldestKeptRelease: oldest }) =>
+      `| ${[repository, kept, deletable, selected, (estimatedBytes / 1e9).toFixed(2), oldest ? `${oldest.commit.slice(0, 10)}, ${oldest.taggedAt}` : "none"].join(" | ")} |`,
+  );
+  return [
+    "## DigitalOcean Registry Cleanup",
+    "",
+    `- Result: ${record.result}`,
+    `- Mode: ${record.mode}`,
+    `- Limit: ${record.limit} manifests`,
+    `- Selected: ${record.selected.length}`,
+    `- Deleted: ${record.deleted.length}`,
+    `- Left because they changed meanwhile: ${record.skipped.length}`,
+    ...(rows.length > 0
+      ? [
+          `- Production's release: number ${record.productionPlace} of ${record.releases}, newest first`,
+          "",
+          "| Repository | Kept | Can be deleted | Selected | Estimated GB freed | Oldest kept release |",
+          "| --- | --- | --- | --- | --- | --- |",
+          ...rows,
+        ]
+      : []),
+    ...(record.errors.length > 0 ? ["", "### Errors", ...record.errors.map((error) => `- ${error}`)] : []),
+    "",
+  ].join("\n");
 }
 
-function toTagSummary(tag) {
-  return {
-    name: tag.name,
-    digest: tag.digest || null,
-    updatedAt: tag.updatedAt || null,
-  };
-}
+const isMode = (value) => ["apply", "dry-run"].includes(value);
+const isLimit = (value) => Number.isInteger(value) && value > 0 && value <= MAX_MANIFESTS_PER_RUN;
 
-function describeCommandFailure(error) {
-  const failure = classifyCommandFailure(error);
-  const details = [`failure classification: ${failure.classification}`];
-  if (failure.providerStatus !== null) details.push(`provider status: ${failure.providerStatus}`);
-  return details;
-}
-
-function sanitizeCommandFailure(error, stdout, stderr) {
-  const safeError = new Error("DigitalOcean registry command failed.");
-  safeError.name = "DigitalOceanRegistryCommandError";
-  safeError.commandFailure = classifyCommandFailure(error, stdout, stderr);
-  return safeError;
-}
-
-export function classifyCommandFailure(error, stdout = "", stderr = "") {
-  if (typeof error === "object" && error !== null && "commandFailure" in error) {
-    return error.commandFailure;
-  }
-
-  const rawOutput = [stderr, stdout, typeof error?.stderr === "string" ? error.stderr : ""]
-    .filter(Boolean)
-    .join("\n")
-    .replace(/\s+/g, " ")
-    .trim();
-  const httpFailure = rawOutput.match(/(?:^|\s)(\d{3})\s+(.+)$/);
-  const providerStatus = httpFailure ? Number.parseInt(httpFailure[1], 10) : null;
-  const providerMessage = httpFailure?.[2]?.trim() ?? null;
-  const normalizedProviderMessage = providerMessage?.match(GODO_REQUEST_ID_PREFIX)
-    ? providerMessage.replace(GODO_REQUEST_ID_PREFIX, "")
-    : null;
-  const code = typeof error === "object" && error !== null && "code" in error ? error.code : null;
-  const classification =
-    providerStatus !== null
-      ? "provider-http"
-      : error instanceof SyntaxError
-        ? "invalid-response"
-        : typeof code === "string"
-          ? "transport"
-          : typeof code === "number"
-            ? "command-exit"
-            : "unexpected";
-
-  return {
-    classification,
-    providerStatus,
-    providerManagedGarbageCollection:
-      providerStatus === 412 && normalizedProviderMessage === PROVIDER_MANAGED_GC_REFUSAL,
-  };
-}
-
-function isProviderManagedGarbageCollectionRefusal(error) {
-  return classifyCommandFailure(error).providerManagedGarbageCollection === true;
+function checkOptions({ mode, limit }) {
+  if (!isMode(mode)) throw new Error("The mode must be apply or dry-run.");
+  if (!isLimit(limit)) throw new Error(`The limit must be a whole number from 1 to ${MAX_MANIFESTS_PER_RUN}.`);
 }
 
 export function validateDigitalOceanRegistryCleanupRecord(record) {
-  const errors = [];
-  if (!record || typeof record !== "object" || Array.isArray(record)) {
-    return ["cleanup record must be a JSON object"];
-  }
-  if (record.schemaVersion !== DIGITALOCEAN_REGISTRY_CLEANUP_VERSION) {
-    errors.push(`schemaVersion must be ${DIGITALOCEAN_REGISTRY_CLEANUP_VERSION}`);
-  }
-  if (!isNonEmptyString(record.checkedAt) || !Number.isFinite(Date.parse(record.checkedAt))) {
-    errors.push("checkedAt must be an ISO-8601 timestamp");
-  }
-  if (!["apply", "dry-run"].includes(record.mode)) errors.push("mode must be apply or dry-run");
-  if (!["apply", "dry-run"].includes(record.requestedMode)) errors.push("requestedMode must be apply or dry-run");
-  if (!["success", "failure", "deferred"].includes(record.result)) errors.push("result is invalid");
-  if (!isNonEmptyString(record.repository)) errors.push("repository is required");
-  for (const field of ["retentionDays", "retainRecentShaTreeTags"]) {
-    if (!Number.isInteger(record[field]) || record[field] < 0) errors.push(`${field} must be a non-negative integer`);
-  }
-  for (const field of ["protectedTags", "protectedDigests", "errors"]) {
-    if (!isStringArray(record[field])) errors.push(`${field} must be an array of strings`);
-  }
-  for (const field of ["retainedRecentShaTreeTags", "selectedDeletionTags", "deletedTags", "failedTags"]) {
-    if (!Array.isArray(record[field])) {
-      errors.push(`${field} must be an array`);
-      continue;
-    }
-    record[field].forEach((tag, index) => {
-      if (!isTagSummary(tag)) errors.push(`${field}[${index}] must be a cleanup tag summary`);
-      if (field === "failedTags" && !isStringArray(tag?.errors)) {
-        errors.push(`${field}[${index}].errors must be an array of strings`);
-      }
-    });
-  }
-  if (
-    !record.garbageCollection ||
-    typeof record.garbageCollection !== "object" ||
-    Array.isArray(record.garbageCollection)
-  ) {
-    errors.push("garbageCollection must be an object");
-  } else {
-    if (
-      !["failed", "skipped", "started", "succeeded", "cancelled", "wait-timeout"].includes(
-        record.garbageCollection.status,
-      )
-    ) {
-      errors.push("garbageCollection.status is invalid");
-    }
-    if (!isNonEmptyString(record.garbageCollection.reason)) errors.push("garbageCollection.reason is required");
-    if (record.garbageCollection.errors !== undefined && !isStringArray(record.garbageCollection.errors)) {
-      errors.push("garbageCollection.errors must be an array of strings");
-    }
-  }
-  return errors;
+  const isManifest = (entry) => REPOSITORIES.includes(entry?.repository) && DIGEST.test(entry.digest);
+  const areManifests = (value) => Array.isArray(value) && value.every(isManifest);
+  const checks = {
+    schemaVersion: (value) => value === DIGITALOCEAN_REGISTRY_CLEANUP_VERSION,
+    checkedAt: (value) => Number.isFinite(Date.parse(value)),
+    mode: isMode,
+    limit: isLimit,
+    result: (value) => ["success", "failure"].includes(value),
+    errors: (value) => Array.isArray(value) && (record.result === "success") === (value.length === 0),
+    repositories: (value) =>
+      Array.isArray(value) && (value.length === REPOSITORIES.length || record.errors?.length > 0),
+    selected: areManifests,
+    deleted: (value) => areManifests(value) && (record.mode === "apply" || value.length === 0),
+    skipped: areManifests,
+  };
+  return Object.entries(checks)
+    .filter(([field, isValid]) => !isValid(record?.[field]))
+    .map(([field]) => `${field} is missing or invalid`);
 }
 
-function isStringArray(value) {
-  return Array.isArray(value) && value.every((entry) => isNonEmptyString(entry));
-}
-
-function isTagSummary(value) {
-  return (
-    value !== null &&
-    typeof value === "object" &&
-    !Array.isArray(value) &&
-    isNonEmptyString(value.name) &&
-    (value.digest === null || isNonEmptyString(value.digest)) &&
-    (value.updatedAt === null || (isNonEmptyString(value.updatedAt) && Number.isFinite(Date.parse(value.updatedAt))))
-  );
-}
-
-function parseBoolean(value, name) {
-  const normalized = String(value ?? "")
-    .trim()
-    .toLowerCase();
-  if (normalized === "true") {
-    return true;
+export function parseArguments(argv) {
+  const options = {};
+  for (const argument of argv) {
+    const [, name, value] = /^--(dry-run|limit|out)=(.*)$/.exec(argument) ?? [];
+    if (!name || name in options) throw new Error(`Unknown or repeated argument: ${argument}`);
+    options[name] = value;
   }
-  if (normalized === "false") {
-    return false;
-  }
-  throw new Error(`${name} must be true or false.`);
-}
-
-function isNonEmptyString(value) {
-  return typeof value === "string" && value.trim().length > 0;
-}
-
-async function main(argv) {
-  const [command, ...args] = argv;
-  if (command === "cleanup") {
-    const result = await runDigitalOceanRegistryCleanup(parseDigitalOceanRegistryCleanupArgs(args));
-    console.log(
-      `Registry cleanup terminal status: result=${result.record.result}; mode=${result.record.mode}; selected=${result.record.selectedDeletionTags.length}; deleted=${result.record.deletedTags.length}; failed=${result.record.failedTags.length}; garbage-collection=${result.record.garbageCollection.status}/${result.record.garbageCollection.reason}.`,
-    );
-    return result.passesCleanupGate ? 0 : 1;
-  }
-
-  throw new Error(
-    "Usage: node ./scripts/digitalocean-registry-cleanup.mjs cleanup [--repository=<name>] [--registry=<name>] [--retain-recent-sha-tree-tags=<count>] [--protect-tag=<tag>] --dry-run=<true|false> [--out=<path>|--out <path>]",
-  );
+  const parsed = {
+    mode: { true: "dry-run", false: "apply" }[options["dry-run"]],
+    limit: options.limit ? Number(options.limit) : MAX_MANIFESTS_PER_RUN,
+  };
+  checkOptions(parsed);
+  return { ...parsed, out: options.out };
 }
 
 if (process.argv[1] && process.argv[1] === fileURLToPath(import.meta.url)) {
-  void main(process.argv.slice(2))
-    .then((exitCode) => {
-      process.exitCode = exitCode;
-    })
-    .catch(() => {
-      console.error("Registry cleanup command failed before reaching a terminal status.");
-      process.exitCode = 1;
-    });
+  const { out, ...options } = parseArguments(process.argv.slice(2));
+  const record = await cleanRegistry(options, {
+    save: async (current) => {
+      if (out) await writeJsonRecord(out, current);
+    },
+  });
+  const summary = summarize(record);
+  console.log(summary);
+  if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, summary);
+  process.exitCode = record.result === "success" ? 0 : 1;
 }

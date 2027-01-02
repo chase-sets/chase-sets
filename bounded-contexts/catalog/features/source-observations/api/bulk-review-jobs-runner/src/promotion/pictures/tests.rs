@@ -129,6 +129,7 @@ fn a_pokemon_picture_counts_only_at_its_known_host() {
     for own in [
         "https://assets.tcgdex.net/en/base/1",
         "https://images.pokemontcg.io/smp/SM170_hires.png",
+        "https://images.scrydex.com/pokemon/base1-4u/large",
     ] {
         let told = Some(json!({ "imageBaseUrl": own }));
         assert_eq!(evidence_of(&card(own)), told);
@@ -290,6 +291,41 @@ fn a_card_goes_without_a_picture_that_pokemon_tcg_data_does_not_send() {
         why: Why::default(),
     };
     assert_eq!(planned(&order, &Err(unmade)), Ok(Some(without())));
+}
+
+#[test]
+fn a_prints_own_picture_is_the_file_itself_and_may_be_missing() {
+    let address = of_print("base1-4u");
+    let facts = json!({ "kind": "pokemon-card", "imageBaseUrl": address });
+    let mut author = by("tcgdex", facts.clone());
+    let mut profile = (*author.version.profile).clone();
+    profile["connector"] = json!({ "kind": "tcgdex-json", "highQualityAssetVariant": "high.webp" });
+    author.version.profile = std::sync::Arc::new(profile);
+    // The record names the card's picture, and not this one.
+    author.revision.payload =
+        json!({ "localId": "4", "image": "https://assets.tcgdex.net/en/base/base1/4" });
+    assert!(is_worked_out(&author.revision));
+    let order = order(&author, "cat_1", &Item::default()).unwrap().unwrap();
+    let Order::Fetch {
+        way, address: at, ..
+    } = &order
+    else {
+        panic!("a picture is asked for")
+    };
+    assert_eq!((*way, at), (Way::Scrydex, &address));
+
+    let held = |provider: &str, address: &str| {
+        let policy =
+            json!({ "sourceProviderKey": provider, "sourceUrlHash": keys::sha256(address) });
+        json!({ "sourcePolicy": policy })
+    };
+    let shared = "https://assets.tcgdex.net/en/base/base1/4/high.webp";
+    assert!(is_of_another_print(&facts, &held("tcgdex", shared)));
+    assert!(!is_of_another_print(&facts, &held("tcgdex", &address)));
+    assert!(!is_of_another_print(&facts, &held("other", shared)));
+    let facts =
+        json!({ "kind": "pokemon-card", "imageBaseUrl": "https://assets.tcgdex.net/en/a/1" });
+    assert!(!is_of_another_print(&facts, &held("tcgdex", shared)));
 }
 
 #[test]

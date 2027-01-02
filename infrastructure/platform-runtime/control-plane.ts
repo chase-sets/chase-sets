@@ -1009,6 +1009,24 @@ export function createDueScheduledRunnersRead(
   };
 }
 
+/**
+ * Which of these runners should have begun a run already, and since how many seconds by the database clock, the
+ * latest first. Only those with an interval of a minute or more: the others may begin no run while they have no work.
+ * One that was never enrolled has no row and is not among them.
+ */
+export function createLateScheduledRunnersRead(db: PgQueryable, runnerNames: readonly string[]) {
+  return async (): Promise<readonly Readonly<{ name: string; seconds: number }>[]> => {
+    const result = await db.query<{ name: string; seconds: number }>(
+      `SELECT runner_name AS name, EXTRACT(EPOCH FROM now() - next_run_at)::double precision AS seconds
+       FROM platform_scheduled_runners
+       WHERE runner_name = ANY($1::text[]) AND interval_ms >= 60000 AND next_run_at <= now()
+       ORDER BY next_run_at, runner_name`,
+      [runnerNames],
+    );
+    return result.rows;
+  };
+}
+
 export function createPostgresPlatformControlPlane(
   db: PgTransactionalPool,
   options: Readonly<{

@@ -221,18 +221,29 @@ describe("credential:rotate registration", () => {
     expect(SUBCOMMANDS["credential:rotate"].script).toBe("credential-rotate.mjs");
   });
 
-  it("dry-runs DIGITALOCEAN_READONLY_TOKEN through the ops entry point against the checked-in inventory", () => {
+  it("dry-runs PROJECTS_TOKEN through the ops entry point against the checked-in inventory", () => {
+    const result = gh.actual.spawnSync(
+      process.execPath,
+      ["scripts/ops.mjs", "credential:rotate", "--secret", "PROJECTS_TOKEN", "--dry-run"],
+      { cwd: repositoryRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+    );
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("gh secret set PROJECTS_TOKEN");
+    expect(result.stdout).toContain("liveness github-token");
+    expect(result.stdout).toContain("gh workflow run platform-credential-health.yml --ref main");
+    expect(result.stdout).toContain("gh workflow run project-status-sync.yml --ref main");
+  });
+
+  it("refuses the automatic DIGITALOCEAN_READONLY_TOKEN through the assisted ops entry point", () => {
     const result = gh.actual.spawnSync(
       process.execPath,
       ["scripts/ops.mjs", "credential:rotate", "--secret", "DIGITALOCEAN_READONLY_TOKEN", "--dry-run"],
       { cwd: repositoryRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
     );
-    expect(result.stderr).toBe("");
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain("gh secret set DIGITALOCEAN_READONLY_TOKEN --env production");
-    expect(result.stdout).toContain("liveness digitalocean-account");
-    expect(result.stdout).toContain("gh workflow run platform-credential-health.yml --ref main");
-    expect(result.stdout).toContain("gh workflow run platform-digitalocean-drift-digest.yml --ref main");
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("rotation automatic");
   });
 });
 

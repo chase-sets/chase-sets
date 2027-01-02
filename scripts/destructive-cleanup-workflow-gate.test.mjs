@@ -1,22 +1,9 @@
 import { spawnSync } from "node:child_process";
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
-import {
-  cleanupDigitalOceanRegistry,
-  validateDigitalOceanRegistryCleanupRecord,
-} from "./digitalocean-registry-cleanup.mjs";
 
 const registryWorkflowPath = resolve(".github/workflows/platform-registry-cleanup.yml");
 const restoreWorkflowPath = resolve(".github/workflows/platform-production-restore-point-cleanup.yml");
@@ -27,8 +14,6 @@ const restoreWorkflow = parseYaml(restoreSource);
 const bashLauncher = process.platform === "win32" ? "C:\\Program Files\\Git\\usr\\bin\\bash.exe" : "bash";
 const registryConfirmation = "delete registry cleanup candidates";
 const restoreConfirmation = "delete production restore points";
-const registryRequestedName = "DIGITALOCEAN_REGISTRY_CLEANUP_REQUESTED_DRY_RUN";
-const registryResolvedName = "DIGITALOCEAN_REGISTRY_CLEANUP_RESOLVED_DRY_RUN";
 const restoreResolvedName = "PRODUCTION_DB_RESTORE_POINT_CLEANUP_RESOLVED_APPLY";
 const temporaryDirectories = [];
 const ambientPath = process.env.PATH ?? process.env.Path ?? "";
@@ -190,7 +175,6 @@ it("census enumerates every DOCR writer and kills the m4 sibling-writer mutant",
   const production = readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8");
   const pullRequest = readFileSync(resolve(".github/workflows/platform-pr.yml"), "utf8");
   const marker = readFileSync(resolve("scripts/production-release-marker.mjs"), "utf8");
-  expect(registrySource).toContain("timeout-minutes: 135");
   assertWriterSet(production, ["Build release image", "Push release image", "Build and push Corten pilot image"]);
   assertWriterSet(pullRequest, ["Build and push platform image"]);
   for (const source of [production, pullRequest]) {
@@ -585,272 +569,6 @@ function parseEnvironmentFile(path) {
     });
 }
 
-function runRegistryResolver(block, requested) {
-  const directory = temporaryDirectory("registry-resolver");
-  const githubEnvironment = join(directory, "github-env");
-  const result = executeBash(block, {
-    env: {
-      ...(requested === undefined ? {} : { [registryRequestedName]: requested }),
-      GITHUB_ENV: githubEnvironment,
-    },
-    omitted: requested === undefined ? [registryRequestedName] : [],
-    cwd: directory,
-  });
-  return { ...result, publications: parseEnvironmentFile(githubEnvironment) };
-}
-
-function registryRequestedValue(expression, eventName, dispatchValue) {
-  expect(expression).toBe("${{ github.event_name == 'schedule' && 'false' || github.event.inputs.dry_run }}");
-  return eventName === "schedule" ? "false" : dispatchValue;
-}
-
-function assertRegistryStepTopology(workflow) {
-  const cleanup = requireJob(workflow, "cleanup");
-  const names = cleanup.steps.map((step) => step.name ?? step.uses);
-  const indices = {
-    resolver: names.indexOf("Resolve cleanup mode"),
-    deployLane: names.indexOf("Check deploy lane"),
-    cleanup: names.indexOf("Cleanup registry tags"),
-  };
-  expect(indices).toEqual({ resolver: 0, deployLane: 6, cleanup: 7 });
-  expect(indices.resolver).toBeLessThan(indices.deployLane);
-  expect(indices.resolver).toBeLessThan(indices.cleanup);
-
-  const resolvedConsumers = cleanup.steps
-    .map((step, index) => ({ index, name: step.name, source: JSON.stringify(step) }))
-    .filter(({ index, source }) => index !== indices.resolver && source.includes(registryResolvedName));
-  expect(resolvedConsumers.map(({ index, name }) => ({ index, name }))).toEqual([
-    { index: 6, name: "Check deploy lane" },
-    { index: 7, name: "Cleanup registry tags" },
-    { index: 8, name: "Record cancelled registry cleanup" },
-    { index: 13, name: "Report registry cleanup recovery" },
-  ]);
-  for (const consumer of resolvedConsumers) expect(indices.resolver).toBeLessThan(consumer.index);
-  return indices;
-}
-
-function movedRegistryResolverMutant(workflow) {
-  const mutant = structuredClone(workflow);
-  const steps = requireJob(mutant, "cleanup").steps;
-  const resolverIndex = steps.findIndex((step) => step.name === "Resolve cleanup mode");
-  const [resolver] = steps.splice(resolverIndex, 1);
-  const deployLaneIndex = steps.findIndex((step) => step.name === "Check deploy lane");
-  steps.splice(deployLaneIndex + 1, 0, resolver);
-  return mutant;
-}
-
-const registryRecordPath = "artifacts/release-health/digitalocean-registry-cleanup.json";
-const registryWorkflowScript = "scripts/registry-cleanup-workflow.mjs";
-const registryWorkflowModules = [
-  registryWorkflowScript,
-  "scripts/digitalocean-registry-cleanup.mjs",
-  "scripts/digitalocean-registry-gc-gate.mjs",
-  "scripts/lib/output-file.mjs",
-];
-
-// The arguments the workflow step gives its script, with the one value it expands.
-function registryStepArguments(stepName, resolved) {
-  const { run } = requireNamedStep(requireJob(registryWorkflow, "cleanup"), stepName);
-  const [first, command, ...rest] = run.replaceAll("\\\n", " ").trim().split("\n");
-  expect(first).toBe("set -euo pipefail");
-  expect(rest).toEqual([]);
-  const prefix = `node ./${registryWorkflowScript} `;
-  expect(command.startsWith(prefix)).toBe(true);
-  return command
-    .slice(prefix.length)
-    .replace(' >> "$GITHUB_STEP_SUMMARY"', "")
-    .replace(`"\${${registryResolvedName}}"`, resolved)
-    .split(/\s+/);
-}
-
-function copyRegistryScripts(directory, mutate = (source) => source) {
-  mkdirSync(join(directory, "scripts", "lib"), { recursive: true });
-  for (const path of registryWorkflowModules) copyFileSync(resolve(path), join(directory, path));
-  const script = join(directory, registryWorkflowScript);
-  writeFileSync(script, mutate(readFileSync(script, "utf8")));
-  return script;
-}
-
-function runRegistryScript(stepName, { resolved = "false", requested = "false", record } = {}) {
-  const directory = temporaryDirectory("registry-workflow-script");
-  const recordPath = join(directory, registryRecordPath);
-  if (record !== undefined) {
-    mkdirSync(dirname(recordPath), { recursive: true });
-    writeFileSync(recordPath, record);
-  }
-  const { environment } = strictDeferredEnvironment(directory, requested, resolved);
-  const result = spawnSync(
-    process.execPath,
-    [copyRegistryScripts(directory), ...registryStepArguments(stepName, resolved)],
-    { cwd: directory, env: environment, encoding: "utf8", windowsHide: true },
-  );
-  expect(result.error).toBeUndefined();
-  return { ...result, record: existsSync(recordPath) ? readFileSync(recordPath, "utf8") : null };
-}
-
-function strictDeferredEnvironment(directory, requested, resolved) {
-  const emptyPath = join(directory, "empty-path");
-  const configRoot = join(directory, "github-config");
-  mkdirSync(emptyPath, { recursive: true });
-  mkdirSync(configRoot, { recursive: true });
-  const environment = {
-    PATH: emptyPath,
-    GITHUB_REPOSITORY: "chase-sets/chase-sets",
-    GITHUB_RUN_ID: "612700",
-    GITHUB_OUTPUT: join(directory, "github-output"),
-    PLATFORM_IMAGE_REPOSITORY: "chase-sets-platform",
-    [registryRequestedName]: requested,
-    [registryResolvedName]: resolved,
-    GH_CONFIG_DIR: configRoot,
-    XDG_CONFIG_HOME: configRoot,
-    HOME: configRoot,
-    USERPROFILE: configRoot,
-    TMP: directory,
-    TEMP: directory,
-    TEST_PRELOAD_IDENTITY: join(directory, "preload-identity.json"),
-    TEST_CHILD_SENTINEL: join(directory, "child-calls.jsonl"),
-    TEST_NATIVE_CHILD_SENTINEL: join(directory, "native-child-sentinel"),
-    TEST_BARRIER_RESULT: join(directory, "barrier-result.json"),
-  };
-  for (const name of ["SystemRoot", "WINDIR"]) {
-    if (process.env[name]) environment[name] = process.env[name];
-  }
-  expect(
-    Object.keys(environment).filter((name) => /(?:TOKEN|SECRET|PASSWORD|CREDENTIAL|DIGITALOCEAN_ACCESS)/i.test(name)),
-  ).toEqual([]);
-  return { environment, emptyPath };
-}
-
-const releaseWorkflowEvents = {
-  "platform-pr.yml": "merge_group",
-  "platform-release-candidate.yml": "push",
-  "platform-production.yml": "",
-  "platform-staging-reset.yml": "",
-};
-
-function releaseWorkflowQuery(workflow, status) {
-  const event = releaseWorkflowEvents[workflow];
-  return `repos/chase-sets/chase-sets/actions/workflows/${workflow}/runs?status=${status}&per_page=100${event ? `&event=${event}` : ""}`;
-}
-
-const defaultReleaseBlocker = { workflow: "platform-production.yml", status: "queued", event: "push" };
-
-function writeSpawnPreload(directory, blocker, answer) {
-  const preloadPath = join(directory, "spawn-preload.cjs");
-  const blockingPath = blocker ? releaseWorkflowQuery(blocker.workflow, blocker.status) : null;
-  writeFileSync(
-    preloadPath,
-    `const childProcess = require("node:child_process");
-const fs = require("node:fs");
-fs.writeFileSync(process.env.TEST_PRELOAD_IDENTITY, JSON.stringify({ filename: __filename, resolved: require.resolve(__filename) }));
-const allowedPaths = new Set(${JSON.stringify(expectedDeferredChildCalls().map(({ args }) => args[1]))});
-const blocker = ${JSON.stringify(blocker)};
-const answer = ${JSON.stringify(answer ?? null)};
-childProcess.spawnSync = (command, args) => {
-  if (command !== "gh" || args?.length !== 2 || args[0] !== "api" || !allowedPaths.has(args[1])) {
-    throw new Error(\`Unexpected child invocation: \${JSON.stringify({ command, args })}\`);
-  }
-  fs.appendFileSync(process.env.TEST_CHILD_SENTINEL, JSON.stringify({ command, args }) + "\\n");
-  if (answer) return answer;
-  const workflowRuns = args[1] === ${JSON.stringify(blockingPath)}
-    ? [{ id: 612701, status: blocker.status, event: blocker.event, head_sha: "synthetic-head", html_url: "https://example.invalid/synthetic-blocker" }]
-    : [];
-  return { status: 0, stdout: JSON.stringify({ workflow_runs: workflowRuns }), stderr: "" };
-};
-require("node:module").syncBuiltinESMExports();
-`,
-  );
-  return preloadPath;
-}
-
-function expectedDeferredChildCalls() {
-  const statuses = ["queued", "in_progress", "waiting", "requested", "pending"];
-  return Object.keys(releaseWorkflowEvents).flatMap((workflow) =>
-    statuses.map((status) => ({
-      command: "gh",
-      args: ["api", releaseWorkflowQuery(workflow, status)],
-    })),
-  );
-}
-
-function proveNativeChildBarrier(directory, environment) {
-  const barrierProgram = `
-const { spawnSync } = require("node:child_process");
-const fs = require("node:fs");
-const result = spawnSync("gh", ["api", "synthetic"], { encoding: "utf8" });
-fs.writeFileSync(process.env.TEST_BARRIER_RESULT, JSON.stringify({ status: result.status, errorCode: result.error?.code ?? null }));
-`;
-  const barrier = spawnSync(process.execPath, ["-e", barrierProgram], {
-    cwd: directory,
-    env: environment,
-    encoding: "utf8",
-    windowsHide: true,
-  });
-  expect(barrier.error).toBeUndefined();
-  expect(barrier.status, barrier.stderr).toBe(0);
-  expect(JSON.parse(readFileSync(environment.TEST_BARRIER_RESULT, "utf8"))).toEqual({
-    status: null,
-    errorCode: "ENOENT",
-  });
-  expect(existsSync(environment.TEST_NATIVE_CHILD_SENTINEL)).toBe(false);
-}
-
-function executeDeferredRecord(
-  mutate,
-  { requested, resolved, preload = true, restoreAmbientPath = false, blocker = defaultReleaseBlocker, answer } = {},
-) {
-  const directory = temporaryDirectory("registry-deferred-record");
-  const { environment, emptyPath } = strictDeferredEnvironment(directory, requested, resolved);
-  if (restoreAmbientPath) environment.PATH = ambientPath;
-  if (environment.PATH !== emptyPath) throw new Error("Deferred-record execution refused a non-isolated PATH.");
-
-  proveNativeChildBarrier(directory, environment);
-  const preloadPath = writeSpawnPreload(directory, blocker, answer);
-  const command = [copyRegistryScripts(directory, mutate), ...registryStepArguments("Check deploy lane", resolved)];
-  const result = spawnSync(process.execPath, preload ? ["-r", preloadPath, ...command] : command, {
-    cwd: directory,
-    env: environment,
-    encoding: "utf8",
-    windowsHide: true,
-  });
-  const recordPath = join(directory, registryRecordPath);
-  if (!preload || answer) return { result, recordPath, environment, preloadPath };
-
-  expect(result.error).toBeUndefined();
-  expect(result.status, result.stderr).toBe(0);
-  const identity = JSON.parse(readFileSync(environment.TEST_PRELOAD_IDENTITY, "utf8"));
-  expect(identity).toEqual({ filename: preloadPath, resolved: preloadPath });
-  const childCalls = readFileSync(environment.TEST_CHILD_SENTINEL, "utf8")
-    .trim()
-    .split(/\r?\n/)
-    .map((line) => JSON.parse(line));
-  expect(existsSync(environment.TEST_NATIVE_CHILD_SENTINEL)).toBe(false);
-  return {
-    result,
-    record: existsSync(recordPath) ? JSON.parse(readFileSync(recordPath, "utf8")) : null,
-    publications: parseEnvironmentFile(environment.GITHUB_OUTPUT),
-    childCalls,
-    preloadPath,
-    environment,
-  };
-}
-
-const recordModeSource = 'mode: options.dryRun ? "dry-run" : "apply"';
-const recordRequestedModeSource = 'requestedMode: options.requestedDryRun ? "dry-run" : "apply"';
-
-function swappedRecordSourceMutant(source) {
-  expect(source).toContain(recordRequestedModeSource);
-  return collapsedRecordSourceMutant(source).replace(
-    recordRequestedModeSource,
-    recordRequestedModeSource.replace("options.requestedDryRun", "options.dryRun"),
-  );
-}
-
-function collapsedRecordSourceMutant(source) {
-  expect(source).toContain(recordModeSource);
-  return source.replace(recordModeSource, recordModeSource.replace("options.dryRun", "options.requestedDryRun"));
-}
-
 function runRestoreResolver(block, eventName, mode) {
   const directory = temporaryDirectory("restore-resolver");
   const githubEnvironment = join(directory, "github-env");
@@ -967,221 +685,6 @@ describe("destructive cleanup workflow shell authority", () => {
   });
 });
 
-describe("registry cleanup requested and resolved authorities", () => {
-  it("publishes the exact event/request matrix from the first step and rejects malformed direct resolver inputs", () => {
-    const cleanup = requireJob(registryWorkflow, "cleanup");
-    const requestedExpression = cleanup.env[registryRequestedName];
-    const resolver = requireNamedStep(cleanup, "Resolve cleanup mode").run;
-    expect(registrySource.match(new RegExp(`${registryResolvedName}=`, "g"))).toHaveLength(1);
-    expect(environmentOwners(registryWorkflow, registryResolvedName)).toEqual([]);
-    assertRegistryStepTopology(registryWorkflow);
-    expect(() => assertRegistryStepTopology(movedRegistryResolverMutant(registryWorkflow))).toThrow();
-
-    const rows = [
-      { eventName: "schedule", dispatchValue: undefined, requested: "false", resolved: "false" },
-      { eventName: "workflow_dispatch", dispatchValue: "true", requested: "true", resolved: "true" },
-      { eventName: "workflow_dispatch", dispatchValue: "false", requested: "false", resolved: "false" },
-    ];
-    for (const row of rows) {
-      const requested = registryRequestedValue(requestedExpression, row.eventName, row.dispatchValue);
-      expect(requested).toBe(row.requested);
-      const result = runRegistryResolver(resolver, requested);
-      expect(result.status, JSON.stringify(row)).toBe(0);
-      expect(result.publications).toEqual([[registryResolvedName, row.resolved]]);
-      expect(requested).toBe(row.requested);
-    }
-
-    for (const requested of ["", undefined, "maybe", "TRUE"]) {
-      const result = runRegistryResolver(resolver, requested);
-      expect(result.status).not.toBe(0);
-      expect(result.publications).toEqual([]);
-    }
-  });
-
-  it("executes the real deploy lane check offline with distinct fields and discriminating mutants", () => {
-    const rows = [
-      { requested: "false", resolved: "false", mode: "apply", requestedMode: "apply" },
-      { requested: "true", resolved: "true", mode: "dry-run", requestedMode: "dry-run" },
-      { requested: "false", resolved: "false", mode: "apply", requestedMode: "apply" },
-      { requested: "true", resolved: "false", mode: "apply", requestedMode: "dry-run" },
-    ];
-    for (const row of rows) {
-      const execution = executeDeferredRecord(undefined, row);
-      expect(execution.childCalls).toEqual(expectedDeferredChildCalls());
-      expect(validateDigitalOceanRegistryCleanupRecord(execution.record)).toEqual([]);
-      expect(execution.record).toMatchObject({
-        result: "deferred",
-        repository: "chase-sets-platform",
-        garbageCollection: { status: "skipped", reason: "deploy-lane-active" },
-        mode: row.mode,
-        requestedMode: row.requestedMode,
-        deployLaneBlockers: [
-          {
-            id: 612701,
-            status: "queued",
-            headSha: "synthetic-head",
-          },
-        ],
-      });
-    }
-
-    const divergence = { requested: "true", resolved: "false" };
-    const swapped = executeDeferredRecord(swappedRecordSourceMutant, divergence).record;
-    expect(swapped).not.toMatchObject({ mode: "apply", requestedMode: "dry-run" });
-    const collapsed = executeDeferredRecord(collapsedRecordSourceMutant, divergence).record;
-    expect(collapsed).not.toMatchObject({ mode: "apply", requestedMode: "dry-run" });
-
-    const noPreload = executeDeferredRecord(undefined, { ...divergence, preload: false });
-    expect(noPreload.result.status).not.toBe(0);
-    expect(existsSync(noPreload.recordPath)).toBe(false);
-    expect(() => executeDeferredRecord(undefined, { ...divergence, restoreAmbientPath: true })).toThrow(
-      "Deferred-record execution refused a non-isolated PATH.",
-    );
-  });
-
-  it("defers before a deploy exists for merge groups and release-candidate dispatch, not ordinary PR runs", () => {
-    for (const blocker of [
-      { workflow: "platform-pr.yml", status: "in_progress", event: "merge_group" },
-      { workflow: "platform-release-candidate.yml", status: "requested", event: "push" },
-    ]) {
-      const execution = executeDeferredRecord(undefined, { requested: "false", resolved: "false", blocker });
-      expect(execution.publications).toEqual([["deferred", "true"]]);
-      expect(execution.record?.deployLaneBlockers).toEqual([
-        { ...blocker, id: 612701, headSha: "synthetic-head", url: "https://example.invalid/synthetic-blocker" },
-      ]);
-      expect(execution.childCalls).toEqual(expectedDeferredChildCalls());
-    }
-
-    const idle = executeDeferredRecord(undefined, { requested: "false", resolved: "false", blocker: null });
-    expect(idle.publications).toEqual([["deferred", "false"]]);
-    expect(idle.record).toBeNull();
-    expect(idle.childCalls).toEqual(expectedDeferredChildCalls());
-  });
-
-  it("never calls the deploy lane clear when GitHub does not list the runs", () => {
-    for (const answer of [
-      { status: 1, stdout: '{"workflow_runs":[]}', stderr: "synthetic HTTP 502" },
-      { status: 0, stdout: "", stderr: "" },
-      { status: 0, stdout: "{}", stderr: "" },
-      { status: 0, stdout: "null", stderr: "" },
-      { status: 0, stdout: '{"workflow_runs":null}', stderr: "" },
-    ]) {
-      const { result, recordPath, environment } = executeDeferredRecord(undefined, {
-        requested: "false",
-        resolved: "false",
-        answer,
-      });
-      expect(result.status, JSON.stringify(answer)).toBe(1);
-      expect(existsSync(environment.GITHUB_OUTPUT)).toBe(false);
-      expect(existsSync(recordPath)).toBe(false);
-    }
-  });
-
-  it("records a cancelled cleanup once and never replaces the record of one that finished", () => {
-    const step = "Record cancelled registry cleanup";
-    expect(requireNamedStep(requireJob(registryWorkflow, "cleanup"), step).if).toBe("${{ cancelled() }}");
-
-    const cancelled = runRegistryScript(step, { requested: "true", resolved: "false" });
-    expect(cancelled.status, cancelled.stderr).toBe(0);
-    const record = JSON.parse(cancelled.record);
-    expect(validateDigitalOceanRegistryCleanupRecord(record)).toEqual([]);
-    expect(record).toMatchObject({
-      result: "failure",
-      mode: "apply",
-      requestedMode: "dry-run",
-      garbageCollection: { status: "cancelled", reason: "workflow-cancelled" },
-      errors: ["Registry cleanup workflow was cancelled before terminal GC observation."],
-    });
-
-    const finished = runRegistryScript(step, { record: '{"result":"success"}' });
-    expect(finished.status, finished.stderr).toBe(0);
-    expect(finished.record).toBe('{"result":"success"}');
-  });
-
-  it("summarizes a record with its blockers and errors and refuses a missing one", () => {
-    const step = "Summarize registry cleanup";
-    expect(requireNamedStep(requireJob(registryWorkflow, "cleanup"), step).run).toContain('>> "$GITHUB_STEP_SUMMARY"');
-
-    const summary = runRegistryScript(step, {
-      record: JSON.stringify({
-        result: "deferred",
-        mode: "apply",
-        retainRecentShaTreeTags: 25,
-        retainedRecentShaTreeTags: [{}, {}],
-        deletedTags: [{}],
-        garbageCollection: { status: "skipped", reason: "deploy-lane-active" },
-        deployLaneBlockers: [
-          { workflow: "platform-pr.yml", id: 7, status: "queued", url: "https://example.invalid/7" },
-        ],
-        errors: ["synthetic error"],
-      }),
-    });
-    expect(summary.status, summary.stderr).toBe(0);
-    expect(summary.stdout.split("\n")).toEqual([
-      "## DigitalOcean Registry Cleanup",
-      "",
-      "- Result: deferred",
-      "- Mode: apply",
-      "- Retained SHA/tree tags: 2/25",
-      "- Explicitly protected tags: 0",
-      "- Explicitly protected digests: 0",
-      "- Cleanup candidates: 0",
-      "- Deleted tags: 1",
-      "- Failed deletes: 0",
-      "- Garbage collection: skipped/deploy-lane-active",
-      "",
-      "### Deploy lane blockers",
-      "- platform-pr.yml #7: queued (https://example.invalid/7)",
-      "",
-      "### Errors",
-      "- synthetic error",
-      "",
-    ]);
-
-    const missing = runRegistryScript(step);
-    expect(missing.status).toBe(1);
-    expect(missing.stdout).toBe("No registry cleanup record was written.\n");
-  });
-
-  it("reports recovery only for a cleanup that ran and applied", () => {
-    const recovery = requireJob(registryWorkflow, "cleanup").steps.at(-1);
-    expect(recovery.name).toBe("Report registry cleanup recovery");
-    expect(recovery.if).toBe(
-      `\${{ success() && steps.deploy_lane.outputs.deferred != 'true' && env.${registryResolvedName} == 'false' }}`,
-    );
-    expect(recovery.with["alert-status"]).toBe("success");
-  });
-
-  it("feeds split workflow publications through the exported cleanup gate before any provider call", async () => {
-    const cleanup = requireJob(registryWorkflow, "cleanup");
-    const resolver = requireNamedStep(cleanup, "Resolve cleanup mode").run;
-    const requested = registryRequestedValue(cleanup.env[registryRequestedName], "workflow_dispatch", "true");
-    const publishedResolved = runRegistryResolver(resolver, requested).publications[0][1];
-    expect(publishedResolved).toBe("true");
-    const changedResolved = "false";
-    let providerCalls = 0;
-    const result = await cleanupDigitalOceanRegistry(
-      {
-        repository: "chase-sets-platform",
-        retentionDays: 7,
-        retainRecentShaTreeTags: 25,
-        dryRun: changedResolved === "true",
-        requestedDryRun: requested === "true",
-        checkedAt: "2026-08-24T00:00:00.000Z",
-      },
-      {
-        commandOutput: async () => {
-          providerCalls += 1;
-          throw new Error("Provider sentinel must remain unreachable.");
-        },
-      },
-    );
-    expect(providerCalls).toBe(0);
-    expect(result.passesCleanupGate).toBe(false);
-    expect(result.record.errors).toContain("Resolved cleanup mode apply does not match requested mode dry-run.");
-  });
-});
-
 describe("restore cleanup resolved authority and closed argv", () => {
   it("executes the real resolver and destructive block across the complete event matrix", () => {
     const cleanup = requireJob(restoreWorkflow, "cleanup");
@@ -1228,15 +731,7 @@ describe("restore cleanup resolved authority and closed argv", () => {
     expect(environmentOwners(restoreWorkflow, restoreResolvedName)).toEqual([]);
     expect(restoreSource.match(new RegExp(`${restoreResolvedName}=`, "g"))).toHaveLength(1);
     expect(restoreSource).not.toContain("PRODUCTION_DB_RESTORE_POINT_CLEANUP_APPLY");
-    for (const registryOnlySurface of [
-      registryRequestedName,
-      registryResolvedName,
-      "requestedMode",
-      "--dry-run",
-      "validateCleanupOptions",
-    ]) {
-      expect(restoreSource).not.toContain(registryOnlySurface);
-    }
+    expect(restoreSource).not.toContain("--dry-run");
     expect(restoreWorkflow.on.schedule).toEqual([{ cron: "17 3,9,15,21 * * *" }]);
     expect(Object.keys(restoreWorkflow.on).sort()).toEqual(["schedule", "workflow_dispatch"]);
     expect(restoreWorkflow.on.workflow_dispatch.inputs.min_age_hours.default).toBe("6");
@@ -1269,25 +764,48 @@ describe("restore cleanup resolved authority and closed argv", () => {
   });
 });
 
-describe("cleanup workflow bounded footprint pins", () => {
-  it("preserves registry selection, permissions, concurrency, and exact destructive argv", () => {
-    const cleanup = requireJob(registryWorkflow, "cleanup");
-    const destructive = requireNamedStep(cleanup, "Cleanup registry tags").run;
+describe("registry cleanup workflow", () => {
+  const cleanup = requireJob(registryWorkflow, "cleanup");
+  const deletion = requireNamedStep(cleanup, "Delete old registry manifests");
+
+  it("runs by hand, beside releases, with the registry's own token on the deleting step alone", () => {
     expect(Object.keys(registryWorkflow.on)).toEqual(["workflow_dispatch"]);
-    expect(registryWorkflow.concurrency).toEqual({
-      group: "platform-registry-mutation",
-      "cancel-in-progress": false,
-    });
-    expect(cleanup.permissions).toEqual({ contents: "read", actions: "read", issues: "write" });
-    expect(cleanup.env).toEqual({
-      [registryRequestedName]: "${{ github.event_name == 'schedule' && 'false' || github.event.inputs.dry_run }}",
-      PLATFORM_IMAGE_REPOSITORY: "chase-sets-platform",
-    });
-    expect(destructive).toContain("--retain-recent-sha-tree-tags=25");
-    expect(destructive).toContain(`--dry-run="\${${registryResolvedName}}"`);
-    expect(destructive).toContain("--out artifacts/release-health/digitalocean-registry-cleanup.json");
-    expect(destructive).not.toContain("--retention-days");
-    // The registry's own token, never the account's.
+    expect(registryWorkflow.on.workflow_dispatch.inputs.dry_run.default).toBe("true");
+    expect(registryWorkflow.concurrency).toEqual({ group: "platform-registry-cleanup", "cancel-in-progress": false });
+    expect(cleanup.permissions).toEqual({ contents: "read", issues: "write" });
+    expect(environmentOwners(registryWorkflow, "DIGITALOCEAN_ACCESS_TOKEN")).toEqual([
+      `jobs.cleanup.steps.${cleanup.steps.indexOf(deletion)}.env`,
+    ]);
     expect(JSON.stringify(registryWorkflow)).not.toContain("secrets.DIGITALOCEAN_ACCESS_TOKEN");
+  });
+
+  it("hands the mode and the limit to the cleanup unchanged, which refuses any other mode", () => {
+    expect(cleanup.env).toEqual({
+      DRY_RUN: "${{ github.event_name == 'schedule' && 'false' || github.event.inputs.dry_run }}",
+    });
+    expect(deletion.env.LIMIT).toBe("${{ github.event.inputs.limit }}");
+    for (const [DRY_RUN, LIMIT] of [
+      ["true", ""],
+      ["false", "20"],
+      ["", "1 --dry-run=true"],
+    ]) {
+      const { status, stdout } = executeBash(`node() { printf '%s\\n' "$@"; }\n${deletion.run}`, {
+        env: { DRY_RUN, LIMIT },
+      });
+      expect(status).toBe(0);
+      expect(stdout.trim().split(/\r?\n/)).toEqual([
+        "./scripts/digitalocean-registry-cleanup.mjs",
+        `--dry-run=${DRY_RUN}`,
+        `--limit=${LIMIT}`,
+        "--out=artifacts/release-health/digitalocean-registry-cleanup.json",
+      ]);
+    }
+  });
+
+  it("closes an earlier alert only after a cleanup that deleted", () => {
+    const recovery = cleanup.steps.at(-1);
+    expect(recovery.name).toBe("Report registry cleanup recovery");
+    expect(recovery.if).toBe("${{ success() && env.DRY_RUN == 'false' }}");
+    expect(recovery.with["alert-status"]).toBe("success");
   });
 });
