@@ -119,15 +119,19 @@ describe("a rule that prices from the seller's TCGplayer sales", () => {
 
   it("names the curve a price came from, and none when there was none", () => {
     const demandCurve = goalSnapshot({}).demandCurve as never;
-    const source = (directive: Partial<RepricingRuleDirective>, own: boolean) =>
+    const source = (directive: Partial<RepricingRuleDirective>, own: boolean, grading: string | null = "raw") =>
       demandCurveSource(
         { demandCurve, ...(own ? { sellerMarketCurves: new Map([["lst_1", demandCurve]]) } : {}) },
-        { listingId: "lst_1", rules: [...rules(directive), ...rules({})] },
+        { listingId: "lst_1", grading: grading as "raw", rules: [...rules(directive), ...rules({})] },
         0,
       );
     expect(source(evidenceFloor, true)).toBe("seller-tcgplayer");
     expect(source(evidenceFloor, false)).toBeUndefined();
     expect(source({}, false)).toBe("chase-sets-baseline");
+    // The rule that matched reads no curve, although the default one does.
+    const estimate = { anchorChain: [{ source: "market-estimate" as const }] };
+    expect([source(estimate, true), source(estimate, false)]).toEqual([undefined, undefined]);
+    expect([source({}, false, null), source({}, true, "sealed-wrapper")]).toEqual(["chase-sets-baseline", undefined]);
   });
 });
 

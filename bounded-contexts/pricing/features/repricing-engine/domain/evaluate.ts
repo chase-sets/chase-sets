@@ -266,7 +266,8 @@ function evaluateMatchedListing(
 }
 
 /** A kind of copy Pricing doesn't know matches no rule, not even the default one: its rules weren't written for it. */
-const knownGrading = (grading: string | null): boolean => grading === null || grading === "raw" || grading === "graded";
+export const knownGrading = (grading: string | null): boolean =>
+  grading === null || grading === "raw" || grading === "graded";
 
 /**
  * The listing's first-match rule, or null when its kind of copy is unknown or its own currency
