@@ -1162,11 +1162,16 @@ async function loadSearchCategoryCounts(
     searchQueries,
   });
   const result = await db.query<{ slug: string; count: string | number }>(
-    `SELECT category_slug AS slug, COUNT(DISTINCT item.catalog_item_id)::integer AS count
+    // An item lists a category's slug once: the projection drops repeated category ids, and a slug
+    // that is not blank belongs to one category. So a listed slug is an item, and nothing has to be
+    // sorted to count it. Categories from before slugs existed all have the blank one, which an item
+    // can therefore list twice; it names no category to choose and is not counted.
+    `SELECT category_slug AS slug, COUNT(*)::integer AS count
      FROM ${filter.from}
      CROSS JOIN LATERAL jsonb_array_elements_text(item.category_slugs) AS category_slug
      ${filter.where}
      GROUP BY category_slug
+     HAVING category_slug <> ''
      ORDER BY category_slug ASC`,
     filter.values,
   );
@@ -1713,6 +1718,12 @@ const FACET_SUMMARIES = {
     value: "value",
     label: "valueLabel",
     elements: " WHERE COALESCE(element->>'valueType', '') <> 'reference'",
+    // An item holds a field that is not a reference once, so each element counted here is an item.
+    // The search projection is the only writer of the list and cannot write it otherwise: Catalog
+    // keeps one value per field, the projection's copy of the item replaces a field's entry when it
+    // is set, and an entry becomes at most one element. Marking first elements item by item took
+    // most of the time of counting a large catalog.
+    repeats: false,
     sortColumns: FIELD_FACET_SORT_COLUMNS,
     order: FIELD_FACET_ORDER,
   },
@@ -1724,6 +1735,8 @@ const FACET_SUMMARIES = {
     value: "referenceId",
     label: "referenceLabel",
     elements: "",
+    // An item may hold several records of one type.
+    repeats: true,
     sortColumns: FIELD_FACET_SORT_COLUMNS,
     order: FIELD_FACET_ORDER,
   },
@@ -1733,6 +1746,8 @@ const FACET_SUMMARIES = {
     value: "optionId",
     label: "optionLabel",
     elements: "",
+    // An item holds every option of its dimensions.
+    repeats: true,
     sortColumns: `
           MAX(facet.value->>'valueKind') AS value_kind,
           MIN(NULLIF(facet.value->>'displayOrder', '')::integer) AS display_order,
@@ -1761,11 +1776,18 @@ function itemsByDimensionList(filter: BuiltSearchFilter): string {
        INNER JOIN discovery_search_items AS sample ON sample.catalog_item_id = counted.catalog_item_id`;
 }
 
-// Every group of one kind with its first values, in one pass over the items. An item's first
-// element of a group, or of a value, stands for the item: COUNT(DISTINCT ...) would sort every
-// element of every item and spill to disk on a large catalog.
+// Every group of one kind with its first values, in one pass over the items. Where an item may
+// repeat a group, its first element of a group, or of a value, stands for the item:
+// COUNT(DISTINCT ...) would sort every element of every item and spill to disk on a large catalog.
 function facetSummarySql(kind: DiscoveryFacetKind, filter: BuiltSearchFilter): string {
-  const { items, group, value, label, elements, sortColumns, order } = FACET_SUMMARIES[kind];
+  const { items, group, value, label, elements, sortColumns, order, repeats } = FACET_SUMMARIES[kind];
+  const firstOfGroup = repeats ? " FILTER (WHERE facet.first_of_group)" : "";
+  const firstOfValue = repeats ? " FILTER (WHERE facet.first_of_value)" : "";
+  const firsts = repeats
+    ? `,
+              ROW_NUMBER() OVER (PARTITION BY element->>'${group}') = 1 AS first_of_group,
+              ROW_NUMBER() OVER (PARTITION BY element->>'${group}', element->>'${value}') = 1 AS first_of_value`
+    : "";
   return `SELECT
         '${kind}'::text AS kind,
         id,
@@ -1780,14 +1802,12 @@ function facetSummarySql(kind: DiscoveryFacetKind, filter: BuiltSearchFilter): s
           facet.value->>'${group}' AS id,
           facet.value->>'${value}' AS value,
           MAX(facet.value->>'label') AS group_label,
-          SUM(listed.items) FILTER (WHERE facet.first_of_group) AS group_items,
+          SUM(listed.items)${firstOfGroup} AS group_items,
           MAX(facet.value->>'${label}') AS label,
-          COALESCE(SUM(listed.items) FILTER (WHERE facet.first_of_value), 0)::integer AS count,${sortColumns}
+          COALESCE(SUM(listed.items)${firstOfValue}, 0)::integer AS count,${sortColumns}
           FROM (${items(filter)}) AS listed
           CROSS JOIN LATERAL (
-            SELECT element AS value,
-              ROW_NUMBER() OVER (PARTITION BY element->>'${group}') = 1 AS first_of_group,
-              ROW_NUMBER() OVER (PARTITION BY element->>'${group}', element->>'${value}') = 1 AS first_of_value
+            SELECT element AS value${firsts}
             FROM jsonb_array_elements(listed.elements) AS unpacked(element)${elements}
           ) AS facet
           GROUP BY facet.value->>'${group}', facet.value->>'${value}'
@@ -1878,6 +1898,8 @@ async function loadReferenceFacetValues(
   }));
 }
 
+// Only read for a field the summary offered, which is never a reference. An item holds such a
+// field once (see FACET_SUMMARIES.field), so every element of the field counts its item.
 async function loadFieldFacetValues(
   db: PgQueryable,
   params: DiscoverySearchParams,
@@ -1907,14 +1929,14 @@ async function loadFieldFacetValues(
        SELECT
          facet.value->>'value' AS value,
          MAX(facet.value->>'valueLabel') AS label,
-         COUNT(*) FILTER (WHERE facet.counts_item)::integer AS count,
+         COUNT(*)::integer AS count,
          MAX(facet.value->>'sortKind') AS sort_kind,
          MAX(facet.value->>'sortValue') AS sort_value,
          MAX(NULLIF(facet.value->>'sortValue', '')::numeric) FILTER (WHERE facet.value->>'sortKind' = 'number-desc') AS sort_number,
          BOOL_OR(facet.value->>'value' = ANY($${filter.nextParamIndex + 1}::text[])) AS selected
        FROM ${filter.from}
        CROSS JOIN LATERAL (
-         SELECT element AS value, ROW_NUMBER() OVER (PARTITION BY element->>'value') = 1 AS counts_item
+         SELECT element AS value
          FROM jsonb_array_elements(item.field_filter_values) AS elements(element)
          WHERE element->>'fieldId' = $${filter.nextParamIndex}
        ) AS facet

@@ -1249,17 +1249,23 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
   }
 
   // The filter groups a search offers, and how many items hold each value of a
-  // group, counted from the stored elements.
+  // group, counted from the stored elements. References and dimensions count an
+  // item once however often it repeats a group or a value. Fields count each
+  // element: the search projection lists a field once in an item (proved on its
+  // own rows in tests/projection-row-identity.db.test.ts), and search relies on
+  // that. The rows seeded here are not the projection's and do repeat fields, so
+  // this also shows what a repeat would do: the item counts once for each.
   async function facetsFromElementText(selection: FacetSelection) {
     const summaries: string[] = [];
     const valueCounts = new Map<string, string[]>();
     for (const kind of FACET_KINDS) {
+      const items = kind.name === "field" ? "COUNT(*)" : "COUNT(DISTINCT item.catalog_item_id)";
       const selected = facetGroups(selectedPairs(selection, kind), kind.lowerCase);
       const countValues = async (scope: ReturnType<typeof elementTextScope>) =>
         (
           await filterPool.query<{ id: string | null; value: string | null; count: number }>(
             `SELECT facet.value->>'${kind.idKey}' AS id, facet.value->>'${kind.valueKey}' AS value,
-                    COUNT(DISTINCT item.catalog_item_id)::integer AS count
+                    ${items}::integer AS count
              FROM discovery_search_items AS item
              CROSS JOIN LATERAL jsonb_array_elements(item.${kind.column}) AS facet(value)
              WHERE ${scope.where}
@@ -1297,7 +1303,7 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
         `SELECT id, label, coverage, distinct_count
          FROM (
            SELECT facet.value->>'${kind.idKey}' AS id, MAX(facet.value->>'label') AS label,
-                  COUNT(DISTINCT item.catalog_item_id)::integer AS coverage,
+                  ${items}::integer AS coverage,
                   COUNT(DISTINCT facet.value->>'${kind.valueKey}')::integer AS distinct_count
            FROM discovery_search_items AS item
            CROSS JOIN LATERAL jsonb_array_elements(item.${kind.column}) AS facet(value)
