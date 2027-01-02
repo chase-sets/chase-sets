@@ -642,7 +642,7 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, p: Pilot, screen: &'a SearchScreen) -> i
     // To what is for sale, or to the newest sets while little is.
     let releases = screen.shelf.as_ref().is_some_and(|shelf| shelf.for_sale.is_empty() && !shelf.releases.is_empty());
     let (to, action) = if releases {
-        (format!("#{}", ElementId::of(&NewReleasesId)), p.home_hero_releases())
+        (NewReleasesId.fragment().to_string(), p.home_hero_releases())
     } else {
         (url::Search { terms: for_sale(Vec::new()) }.href(), p.home_hero_for_sale())
     };

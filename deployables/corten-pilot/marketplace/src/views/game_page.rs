@@ -39,7 +39,7 @@ pub fn GamePage<'a>(t: SearchMsg, p: Pilot, screen: &'a GameScreen) -> impl Rend
     let everything = url::Search { terms: Terms { sort: NEWEST.to_owned(), ..screen.terms() } };
     let offered = url::Search { terms: for_sale(vec![screen.filter.clone()]) };
     let here = url::Game { key: &screen.key, find: Find::default() };
-    let narrow = format!("{}#{}", here.href(), corten::script::ElementId::of(&AllSetsId));
+    let narrow = format!("{}{}", here.href(), AllSetsId.fragment());
     let eras = screen.eras();
     let named = eras.len() > 1;
     let narrowed = !screen.find.is_empty();
