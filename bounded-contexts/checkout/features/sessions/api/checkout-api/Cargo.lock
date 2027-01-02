@@ -223,6 +223,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-channels-connection-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-channels-corrected-slabs"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-ebay",
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chase-sets-channels-connection-runner",
+ "chase-sets-projection-runner",
+ "ring",
+ "serde",
+ "serde_json",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
 name = "chase-sets-checkout-api"
 version = "0.1.0"
 dependencies = [
@@ -432,12 +464,14 @@ name = "chase-sets-inventory-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-channels-corrected-slabs",
  "chase-sets-event-store",
  "chase-sets-inventory-channel-sku-rematch-runner",
  "chase-sets-inventory-current-item",
  "chase-sets-inventory-draft-listing-message",
  "chase-sets-inventory-import-batch-jobs-runner",
  "chase-sets-inventory-order-reservation-runner",
+ "chase-sets-marketplace-api",
  "chase-sets-owner-writes",
  "chase-sets-platform-runtime",
  "chase-sets-product-selection",
@@ -3225,6 +3259,7 @@ version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 dependencies = [
+ "serde",
  "zeroize_derive",
 ]
 
