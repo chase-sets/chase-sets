@@ -68,6 +68,7 @@ describeParity(
     "when providers are read": async () => (await queues()).schedule,
     "decisions about other names": async () => (await decisions()).names,
     "decisions about what providers call a set": async () => (await decisions()).mappings,
+    "a mapping that is corrected": async () => (await decisions()).corrections,
     "two decisions at once": async () => (await decisions()).overtaken,
     "a proposed set that the Catalog has": async () => (await acceptance()).bound,
     "a proposed set that becomes a new one": async () => (await acceptance()).created,
