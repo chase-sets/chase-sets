@@ -1720,6 +1720,7 @@
   },
   "offer_matches": {
     "unavailable": "This offer is no longer open, so nothing was added to your Sell List.",
+    "decline_unconfirmed": "We couldn't confirm that this offer was declined. This is how it stands now, and it's safe to try again.",
     "add_for": "Add {buyer}'s offer for {title} to the Sell List",
     "decline_for": "Decline {buyer}'s offer for {title}",
     "open_for": "Open {buyer}'s offer for {title}",
@@ -1805,6 +1806,7 @@
     "choose": "Choose at least one offer first.",
     "unknown_action": "Nothing was changed. You can pause, resume or withdraw an offer.",
     "not_changed": "Nothing was changed. Check your offers and try again.",
+    "not_confirmed": "We couldn't confirm that change. This is how things stand now, and it's safe to try again.",
     "hold_badge": "Can't be accepted",
     "away_badge": "Hidden while you're away",
     "away_all": "Your offers are switched off while you're away, so sellers can't see your open offers.",

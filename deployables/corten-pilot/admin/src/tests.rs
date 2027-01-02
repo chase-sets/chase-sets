@@ -3274,6 +3274,17 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
         (Method::POST, "/provider-scope-mappings/commands" | "/provider-scope-mappings/propose") if body.contains("refuse") => {
             refusal(StatusCode::UNPROCESSABLE_ENTITY, "validation_failed", "The mapping moved meanwhile.")
         }
+        (Method::POST, "/provider-scope-mappings/propose") if body.contains("OP01") || body.contains("same") => {
+            let replaced = body.contains("OP01");
+            let kept = if body.contains("none kept") { 0 } else { 125 };
+            let mut answer = written(StatusCode::CREATED, "map_1");
+            *answer.body_mut() = Json(json!({ "mappingId": "map_1", "reviewStatus": "accepted", "version": 4,
+                "changed": replaced, "replaced": replaced, "itemsWithProductId": if replaced { kept } else { 0 } }))
+            .into_response()
+            .into_body();
+            answer.headers_mut().remove(header::CONTENT_LENGTH);
+            answer
+        }
         (Method::POST, "/provider-scope-mappings/commands" | "/provider-scope-mappings/propose") => {
             written(StatusCode::OK, "map_1")
         }
@@ -7495,6 +7506,39 @@ async fn a_scopes_coverage_writes_send_the_commands_and_redirect_with_the_toast(
     );
     let (_, _, html) = pilot.send(get(&to, Some("staff"))).await;
     assert!(html.contains("1 mappings accepted."), "the toast says how many: {html}");
+}
+
+#[tokio::test]
+async fn a_scopes_mapping_says_whether_it_was_replaced_or_nothing_changed() {
+    let pilot = Pilot::new().await;
+    for path in ["/catalog/scopes/scp_paf", "/catalog/scope-coverage/scp_paf"] {
+        let via = if path.starts_with("/catalog/scopes/") { "" } else { "?via=coverage" };
+        let propose = async |set_name: &str| {
+            let form = format!("provider_key=tcgplayer&unit_key=sv&set_name={set_name}&accept=1");
+            let uri = format!("/catalog/scopes/scp_paf/coverage/propose{via}");
+            let (status, headers, _) = pilot.send(post(&uri, &form, false)).await;
+            assert_eq!(status, StatusCode::SEE_OTHER);
+            let to = headers[header::LOCATION].to_str().unwrap().to_owned();
+            assert!(to.starts_with(path), "{to}");
+            let (_, _, html) = pilot.send(get(&to, Some("staff"))).await;
+            (to, html)
+        };
+        let banner = r#"data-mapping-replaced="ids-kept""#;
+
+        let (to, html) = propose("OP01").await;
+        assert!(to.ends_with("&done=mapping_replaced&count=125"), "{to}");
+        assert!(
+            html.contains(banner) && html.contains("from this provider: 125.") && html.contains("choose Unlink and release"),
+            "{html}"
+        );
+
+        let (to, html) = propose("OP01+none+kept").await;
+        assert!(to.contains("&done=mapping_replaced") && html.contains("Mapping replaced.") && !html.contains(banner), "{to}");
+
+        let (to, html) = propose("same").await;
+        assert!(to.ends_with("&done=mapping_unchanged"), "{to}");
+        assert!(html.contains("Nothing was changed.") && !html.contains("Mapping proposed and accepted."), "{html}");
+    }
 }
 
 #[tokio::test]

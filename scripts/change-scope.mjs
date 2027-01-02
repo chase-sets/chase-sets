@@ -277,6 +277,7 @@ const foreignTestInputPatterns = new Map([
     "deployables/platform-api",
     [
       /^deployables\/platform-worker\/src\/(?:context-registry|test-support\/provider-gateways)\.ts$/,
+      /^bounded-contexts\/catalog\/features\/provider-scope-discovery\/api\/provider-scope-refresh-runner\/tests\/fixtures\/options\.json$/,
       /^bounded-contexts\/identity\/features\/accounts\/api\/identity-api\/src\/preference_changes\.rs$/,
       /^bounded-contexts\/inventory\/tests\/worker-graph\.contract\.json$/,
       /^infrastructure\/helm\/platform\/runtime-values\.json$/,
@@ -388,7 +389,7 @@ const clusterPreviewScriptPatterns = [
   /^scripts\/platform-kubernetes-secret\.mjs$/,
   /^scripts\/platform-ingress-wait\.mjs$/,
   /^scripts\/platform-smoke(?!.*\.(?:test|spec)\.[^/]+$)/,
-  /^scripts\/preview-native-discovery-host\.mjs$/,
+  /^scripts\/(?:preview-native-discovery-host|native-only-groups-check)\.mjs$/,
   /^scripts\/public-web-route-smoke(?:\.test)?\.mjs$/,
   /^scripts\/render-platform-helm-values\.mjs$/,
   /^scripts\/stripe-money-smoke-test/,

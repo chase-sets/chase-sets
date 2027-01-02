@@ -4,8 +4,11 @@ use chase_sets_channels_observation_retry_runner::observation::{instant, sha256}
 use chase_sets_inventory_channel_sku_read_port::{Listed, is_sku};
 use chase_sets_inventory_live_export_checker::Listing;
 use chase_sets_projection_runner::js;
-use serde_json::{Map, Value, json};
-use std::collections::{HashMap, HashSet};
+use serde_json::{Map, Value, json, value::RawValue};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    ops::Range,
+};
 
 /// `tcgplayerLiveExportHeader`.
 pub const HEADER: [&str; 16] = [
@@ -38,6 +41,8 @@ const EVIDENCE: [&str; 5] = [
 const FIELD: usize = 256;
 const SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 const UNITS: i64 = 1_000_000;
+/// How many rows one statement stores.
+const PAGE: usize = 1_000;
 
 /// The most an export may hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,13 +51,14 @@ pub struct Limits {
     pub bytes: i64,
 }
 
-#[derive(Debug, PartialEq)]
+/// An export over the text it was kept as. Its rows stay text, and each is read when
+/// it is needed: as values, those of a large export take many times its size.
 pub struct Snapshot<'v> {
     /// When the connector captured it, as it was written.
-    pub captured_at: &'v str,
+    pub captured_at: String,
     /// The sha256 of its file.
-    pub file: &'v str,
-    pub rows: Vec<Row<'v>>,
+    pub file: String,
+    rows: Vec<&'v RawValue>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -70,18 +76,19 @@ pub struct Row<'v> {
 impl<'v> Snapshot<'v> {
     /// `assertDerivedTcgplayerSnapshot`. None is a payload that is no export, or
     /// one larger than the policy admits.
-    pub fn read(payload: &'v Value, limits: Limits) -> Option<Self> {
-        let sent = closed(payload, &["parsed", "fileSha256", "capturedAt"])?;
-        let file = sent.get("fileSha256")?.as_str()?;
+    pub fn read(payload: &'v str, limits: Limits) -> Option<Self> {
+        let sent = members(payload, &["parsed", "fileSha256", "capturedAt"])?;
+        let text = |name: &str| serde_json::from_str::<String>(sent.get(name)?.get()).ok();
+        let file = text("fileSha256")?;
         let hex = |digit: u8| digit.is_ascii_digit() || (b'a'..=b'f').contains(&digit);
         if file.len() != 64 || !file.bytes().all(hex) {
             return None;
         }
         // Only a day there is.
-        let captured_at = sent.get("capturedAt")?.as_str()?;
-        instant(captured_at).ok().flatten()?;
-        let parsed = closed(
-            sent.get("parsed")?,
+        let captured_at = text("capturedAt")?;
+        instant(&captured_at).ok().flatten()?;
+        let mut parsed = members(
+            sent.get("parsed")?.get(),
             &[
                 "kind",
                 "surface",
@@ -92,37 +99,54 @@ impl<'v> Snapshot<'v> {
                 "rows",
             ],
         )?;
+        let rows: Vec<&RawValue> = serde_json::from_str(parsed.remove("rows")?.get()).ok()?;
+        let parsed = parsed.into_iter();
+        let parsed =
+            parsed.map(|(name, said)| Some((name, serde_json::from_str(said.get()).ok()?)));
+        let mut parsed: Map<String, Value> = parsed.collect::<Option<_>>()?;
         let says = |key: &str, value: &str| parsed.get(key).is_some_and(|said| said == value);
         let header = parsed.get("header")?.as_array()?;
-        let stored = parsed.get("rows")?.as_array()?;
         let count = whole(parsed.get("parsedRowCount")?, 1, limits.records)?;
         if !says("kind", "parsed")
             || !says("surface", "live")
             || !says("completeness", "unverified")
             || !says("conditionColumn", "present")
             || !header.iter().eq(&HEADER)
-            || i64::try_from(stored.len()).ok()? != count
+            || i64::try_from(rows.len()).ok()? != count
         {
             return None;
         }
-        let mut listed = HashSet::with_capacity(stored.len());
+        // What it takes as the incumbent writes it: all but its rows, those, and the
+        // commas between them. This bounds each of its texts too.
+        parsed.insert("rows".into(), json!([]));
+        let without = json!({ "parsed": parsed, "fileSha256": file, "capturedAt": captured_at });
+        let mut bytes = js::stringify(&without).len() + rows.len() - 1;
+        let mut listed = HashSet::with_capacity(rows.len());
         let mut last = 1;
-        let mut rows = Vec::with_capacity(stored.len());
-        for stored in stored {
-            let row = Row::read(stored, last)?;
-            if !listed.insert((row.key, row.condition)) {
+        for stored in &rows {
+            let stored: Value = serde_json::from_str(stored.get()).ok()?;
+            bytes += js::stringify(&stored).len();
+            let row = Row::read(&stored, last)?;
+            if !listed.insert((row.key.to_owned(), row.condition.map(str::to_owned))) {
                 return None;
             }
             last = row.number;
-            rows.push(row);
         }
-        // This bounds each of its texts too.
-        let bytes = i64::try_from(js::stringify(payload).len()).ok()?;
-        (bytes <= limits.bytes).then_some(Self {
+        (i64::try_from(bytes).ok()? <= limits.bytes).then_some(Self {
             captured_at,
             file,
             rows,
         })
+    }
+
+    pub fn count(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// What `of` makes of the row at a place.
+    fn row<T>(&self, at: usize, of: impl FnOnce(&Row<'_>) -> T) -> Option<T> {
+        let stored: Value = serde_json::from_str(self.rows.get(at)?.get()).ok()?;
+        Row::read(&stored, 0).as_ref().map(of)
     }
 
     /// `listedSkus`: what the export says of each SKU, for Inventory to link. One
@@ -130,76 +154,91 @@ impl<'v> Snapshot<'v> {
     /// in stock when any of its rows has a quantity.
     pub fn listed(&self) -> Vec<Listed> {
         let mut at = HashMap::new();
-        let mut skus: Vec<(&str, Option<[&str; 5]>, bool)> = Vec::new();
-        for row in &self.rows {
-            let sku = row.key.strip_prefix("product:").filter(|sku| is_sku(sku));
-            let field = |name: &str| {
-                let text = row.columns.get(name)?.as_str()?;
-                (js::length(text) <= FIELD).then_some(text)
-            };
-            let [line, set, name, number, condition] = EVIDENCE.map(field);
-            let (Some(sku), Some(line), Some(set), Some(name), Some(number), Some(condition)) =
-                (sku, line, set, name, number, condition)
-            else {
-                continue;
-            };
-            let evidence = [line, set, name, number, condition];
-            let in_stock = row.quantity > 0;
-            match at.get(sku) {
+        let mut skus: Vec<(String, Option<[String; 5]>, bool)> = Vec::new();
+        let rows = (0..self.count()).filter_map(|at| self.row(at, |row| row.evidence())?);
+        for (sku, evidence, in_stock) in rows {
+            match at.get(&sku) {
                 None => {
-                    at.insert(sku, skus.len());
+                    at.insert(sku.clone(), skus.len());
                     skus.push((sku, Some(evidence), in_stock));
                 }
                 Some(&at) => {
-                    let said = &mut skus[at];
-                    said.1 = said.1.filter(|said| *said == evidence);
-                    said.2 |= in_stock;
+                    let (_, said, is_in_stock) = &mut skus[at];
+                    said.take_if(|said| *said != evidence);
+                    *is_in_stock |= in_stock;
                 }
             }
         }
-        let listed = skus
-            .into_iter()
-            .filter_map(|(sku, evidence, in_stock)| Listed::new(sku, evidence?, in_stock));
+        drop(at);
+        let listed = skus.into_iter().filter_map(|(sku, evidence, in_stock)| {
+            let evidence = evidence?;
+            Listed::new(&sku, evidence.each_ref().map(String::as_str), in_stock)
+        });
         listed.collect()
     }
 
-    /// `liveExportShadowRows`: the rows as Inventory's check reads them.
-    pub fn listings(&self) -> Vec<Listing<'v>> {
-        let listing = |row: &Row<'v>| Listing {
+    /// `liveExportShadowRows`: the row at a place as Inventory's check reads it.
+    pub fn listing(&self, at: usize) -> Option<Listing> {
+        self.row(at, |row| Listing {
             number: row.number,
-            columns: row.columns,
+            columns: row.columns.clone(),
             delta: row.delta,
-            price: row.price,
-        };
-        self.rows.iter().map(listing).collect()
+            price: row.price.to_owned(),
+        })
     }
 
-    /// What the statement that stores the rows reads, as text. Each row is
-    /// written by itself, so a large export is never held twice as values.
-    pub fn stored(&self) -> String {
+    /// What the statement that stores rows reads, as text, for a page of them at a
+    /// time. None is a page with a row that cannot be read.
+    pub fn stored(&self) -> impl Iterator<Item = Option<String>> {
+        let pages = (0..self.count()).step_by(PAGE);
+        pages.map(|from| self.page(from..self.count().min(from + PAGE)))
+    }
+
+    fn page(&self, rows: Range<usize>) -> Option<String> {
         let mut text = String::from("[");
-        for row in &self.rows {
+        for at in rows {
             if text.len() > 1 {
                 text.push(',');
             }
-            let stored = json!({
-                "external_key": row.key,
-                "condition_text": row.condition,
-                "total_quantity": row.quantity,
-                "pending_quantity_delta": row.delta,
-                "price_amount_text": row.price,
-                "price_amount_minor": row.minor,
-                "reference_columns": row.columns,
-                "row_number": row.number,
-            });
-            text.push_str(&stored.to_string());
+            text.push_str(&self.row(at, |row| row.stored())?);
         }
         text.push(']');
-        text
+        Some(text)
     }
 }
 
 impl<'v> Row<'v> {
+    /// The SKU, what the export says it is and whether it is in stock here. None is a
+    /// row that names no SKU, or that has a text too long.
+    fn evidence(&self) -> Option<(String, [String; 5], bool)> {
+        let sku = self
+            .key
+            .strip_prefix("product:")
+            .filter(|sku| is_sku(sku))?;
+        let field = |name: &str| {
+            let text = self.columns.get(name)?.as_str()?;
+            (js::length(text) <= FIELD).then(|| text.to_owned())
+        };
+        let [line, set, name, number, condition] = EVIDENCE.map(field);
+        let evidence = [line?, set?, name?, number?, condition?];
+        Some((sku.to_owned(), evidence, self.quantity > 0))
+    }
+
+    /// The row as the statement that stores it reads it.
+    fn stored(&self) -> String {
+        let stored = json!({
+            "external_key": self.key,
+            "condition_text": self.condition,
+            "total_quantity": self.quantity,
+            "pending_quantity_delta": self.delta,
+            "price_amount_text": self.price,
+            "price_amount_minor": self.minor,
+            "reference_columns": self.columns,
+            "row_number": self.number,
+        });
+        stored.to_string()
+    }
+
     /// None is a row the incumbent refuses, or one that does not come after `last`.
     fn read(stored: &'v Value, last: i64) -> Option<Self> {
         let row = closed(
@@ -251,6 +290,13 @@ impl<'v> Row<'v> {
 /// `liveExportSnapshotId`: the same event always names the same snapshot.
 pub fn id(event: &str) -> String {
     format!("cisn_{}", &sha256(event)[..40])
+}
+
+/// `closed` of a record that is still text. The writer names no member twice.
+fn members<'v>(text: &'v str, known: &[&str]) -> Option<BTreeMap<String, &'v RawValue>> {
+    let record: BTreeMap<String, &RawValue> = serde_json::from_str(text).ok()?;
+    let closed = record.keys().all(|key| known.contains(&key.as_str()));
+    closed.then_some(record)
 }
 
 /// `assertClosedRecord`, which asks for no member that is missing.

@@ -2,14 +2,17 @@
 //! cards that the promotion has passed. `source-observation-set-imports.ts`.
 
 use crate::Stop;
-use chase_sets_api_mounts::{Answer, rows};
-use chase_sets_event_store::{Param, Session, Type};
+use chase_sets_api_mounts::{
+    Answer, Failed,
+    rows::{self, Bind},
+};
+use chase_sets_event_store::{Param, Pool, Session, Type};
 use http::StatusCode;
 
 /// A set is being imported while it waits in a batch, and while a provider's own job for it is open. Nothing ends a
 /// sync that was interrupted while it queued its imports, so what a sync says of itself counts for nothing.
-macro_rules! refusing {
-    ($chosen:literal) => {
+macro_rules! importing {
+    ($($asked:tt)*) => {
         concat!(
             "WITH import AS MATERIALIZED (
          SELECT job_id, payload->>'syncRunId' AS sync_run_id
@@ -31,7 +34,16 @@ macro_rules! refusing {
            FROM import
            JOIN catalog_scope_sync_state AS state ON state.last_job_id = import.job_id
        )
-     SELECT coalesce(record.name, importing.scope_record_id) AS name
+     ",
+            $($asked)*
+        )
+    };
+}
+
+macro_rules! refusing {
+    ($chosen:literal) => {
+        importing!(
+            "SELECT coalesce(record.name, importing.scope_record_id) AS name
        FROM importing
        LEFT JOIN catalog_scope_records AS record ON record.scope_record_id = importing.scope_record_id
       WHERE ",
@@ -42,6 +54,8 @@ macro_rules! refusing {
     };
 }
 
+/// `isCatalogSetBeingImported`
+const ONE: &str = importing!("SELECT 1 FROM importing WHERE scope_record_id = $1 LIMIT 1");
 const SET: &str = refusing!("importing.scope_record_id = $1");
 const OBSERVATIONS: &str = refusing!(
     "EXISTS (
@@ -52,6 +66,11 @@ const OBSERVATIONS: &str = refusing!(
                 AND member.observation_id = ANY($1::text[])
            )"
 );
+
+/// Whether an import of the set has to end before it is promoted.
+pub async fn is_open(db: &Pool, set: &str) -> Result<bool, Failed> {
+    Ok(!rows::all(db, ONE, &[Bind::Text(set)]).await?.is_empty())
+}
 
 /// What somebody wants to promote.
 pub enum Chosen<'a> {
@@ -118,6 +137,11 @@ mod tests {
             assert_eq!(flat(ours), flat(&asked.replace("${isChosen}", &chosen)));
         }
         assert!(RULE.contains("\"importing.scope_record_id = $1\""));
+        let one = between(RULE, "db.query(\n    `", "`,");
+        assert_eq!(
+            flat(ONE),
+            flat(&one.replace("${setsBeingImportedSql}", sets))
+        );
     }
 
     #[test]

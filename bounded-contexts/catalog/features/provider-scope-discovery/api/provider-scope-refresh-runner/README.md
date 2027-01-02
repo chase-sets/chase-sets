@@ -7,7 +7,9 @@ The opt-in `native-postgres` feature runs the worker's scheduled job
   the options operators pick from;
 - keeps each of them as a provider scope observation;
 - proposes which scope record each new or changed one stands for. A certain match is
-  accepted at once. For one that matches nothing, a scope record is proposed too;
+  accepted at once. One by a set code is certain where no other set the provider listed has
+  that code and, where names are compared, its name has every word of a name of the record.
+  For one that matches nothing, a scope record is proposed too;
 - records on the provider's schedule row how its turn came out.
 
 The operators' API uses it for sets that their browser extension saw at TCGplayer: `postgres::extension` keeps and

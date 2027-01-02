@@ -1,7 +1,8 @@
 # Catalog providers API
 
-The routes of the Catalog that tell how its providers stand, those that plan and store a batch of syncs, and the
-one that creates proposed sets with what TCGdex says of them, for the
+The routes of the Catalog that tell how its providers stand, those that plan and store a batch of syncs, quote
+its counts and pay for them, the one that creates proposed sets with what TCGdex says of them and the one that
+refreshes what a provider lists, for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). They are a crate and a mount
 of their own, because they ask a provider, which none of [the Catalog's other routes](../catalog-api/README.md)
 do.
@@ -18,14 +19,17 @@ named with or without `catalog`.
 | `GET /api/catalog/source-observations/workbench-surfaces/health` | `workbench.rs` |
 | `GET /api/catalog/source-observations/workbench-surfaces/daily` | `daily.rs` |
 | `GET /api/catalog/source-observations/workbench-surfaces/daily/source-options` | `daily.rs` |
+| `GET /api/catalog/source-observations/workbench-surfaces/daily/import-preview` | `preflight.rs` |
 | `POST /api/catalog/scope-sync-batches/preview` | `batches.rs` |
 | `POST /api/catalog/scope-sync-batches/confirm` | `confirm.rs` |
+| `POST /api/catalog/scope-sync-batches/counts/quote` | `counts.rs` |
+| `GET /api/catalog/scope-sync-batches/counts/quote/{quoteId}` | `counts.rs` |
+| `POST /api/catalog/scope-sync-batches/counts/acquire` | `counts/acquire.rs` |
 | `POST /api/catalog/provider-scope-discovery/canonical-scope-record-proposals/create` | `scopes.rs`, `tcgdex.rs` |
+| `POST /api/catalog/provider-scope-discovery/refresh-schedule/{providerKey}/run` | `refresh.rs` |
 
-Each `GET` needs `catalog.view`, and each `POST` `catalog.manage`. The attention queue and the workbench wait for
-every projection of the Catalog, the others for none. What an import would bring, which the daily page asks for later
-(`GET .../workbench-surfaces/daily/import-preview`), stays with the TypeScript API: a provider has to be asked
-for it.
+Each `GET` needs `catalog.view`, and each `POST` `catalog.manage`. The attention queue, the workbench and a quote that is
+read again wait for every projection of the Catalog, the others for none.
 
 **What each unit of a provider can do.** An operator is told, for every unit, whether it may be asked for
 options, may import and has what it needs, what the settings of this process stop, and what is left of the
@@ -133,6 +137,17 @@ provider has, which the daily page asks for once it is drawn, with the fields to
 4. An option is called by its English name if that can be trusted, with the provider's own behind it. What else a
    provider says of an option is not told.
 
+**What an import would ask for.** `daily/import-preview` tells what an import of the set that is chosen on the daily
+page would ask its provider for, which that page asks for after the rest. The steps and the estimate are made by
+`preview.rs` of [the planner](../../../features/source-observations/api/providers/sync-scope-planner-native/src/lib.rs).
+
+1. The same location as the page's says which provider, unit and set are meant. Without all three, and where the
+   provider, its unit or the settings allow no import of it, the answer is null. TCGplayer has none.
+2. For a set of Scrydex, the account is asked for as it is now, once for each request, and the check is kept in the
+   ledger. The number of requests is known if the set was counted. No other provider is asked.
+3. After 2.5 seconds the answer is `unavailable`.
+4. One product, and a provider that would have to be asked which sets it has, are left to the TypeScript API.
+
 **A batch of syncs.** An operator chooses Scope Records, by their ids or by game, kind and language, and is told
 what a sync of each would ask of its providers. That is the preview. The confirmation names the preview by its
 `planFingerprint`, and is stored for [the lane of batches](../../../features/scope-sync-batches/api/batch-runner/README.md)
@@ -163,6 +178,65 @@ Scrydex as well.
 Each process that answers has a cache of its own, which these routes share. So with these routes native, every
 replica of the host asks up to four times an hour while somebody looks, as every replica of the TypeScript API
 does without it.
+
+**A quote of counts.** How many cards a set of Scrydex has costs a credit to find out. A quote says, for the scopes that
+were chosen, which of their sets were counted in the last 15 minutes, which would have to be, and what that takes. It is
+kept in the ledger for 15 minutes, and [the count crate](../../../features/scope-sync-batches/read-model/count-quote-backend)
+has its rules. Scrydex is not asked for it.
+
+1. Only an administrator of the platform is told of counts, and only the admin's own page may ask for a quote or
+   pay for one: its `Origin` has to be the site that was asked, and the request may not come from another site.
+   Nothing of it is cached.
+2. `selection` chooses scopes as a batch does. All of them have to be there and active. `cap` is the most that may be
+   spent, a whole number up to 10,000. A quote never says more than what is to be counted, and what the account has.
+3. A set is counted by the accepted mapping of a unit of cards or sealed products, and by the one version in force
+   that lists them. Where that cannot be done, the answer is 409 `count-acquisition-refused` with a `reason`.
+4. The quote names everything it was made from by one fingerprint, and has one of itself. Both are those that the
+   TypeScript makes, so either runtime reads the quotes of the other.
+5. Only the person who asked for a quote, in the same account, can read it again. One of somebody else, one that is not
+   there and one that is not as it was stored are the same 409.
+6. Read again, it has the counts that are there now. `view=preparation` adds what the account has left, whether the
+   quote holds credits, and the requests that were made for it.
+
+A selection of more than 250 scopes is left to the TypeScript API, and so is one with a unit that a setting stops.
+
+**Paying for a quote.** Each set of a quote that has no count is asked for at Scrydex, one after another:
+`GET https://api.scrydex.com/<game>/v1/cards`, or `.../expansions/<set>/sealed`, with the first page alone. That page says
+how many there are. A request costs a credit whatever comes of it, so these rules are about never asking twice.
+
+1. Whoever pays sends the id of their quote, its fingerprint and `periodReserve`: what else the account owes in its
+   billing period. Without a reserve that can be read the answer is 409 `usage-period-cap`, and nothing is read.
+2. The quote has to be the caller's own, as it was stored and no older than 15 minutes, and what it was made from
+   has to be as it was. What the account was seen to have may not have changed either.
+3. What the quote may still cost has to fit under the 50,000 credits of the period, with what was used, what is
+   reserved and what was asked since. Each single request is looked at again. A refusal says what was decided.
+4. `admission` `whole-quote` holds the credits of all of its sets before the first request, or refuses. It can be asked
+   for once. Otherwise the sets are asked for as far as the cap and the credits go.
+5. A request is stored under the lock of the ledger, and committed, before it is sent. Where that cannot be known, it is
+   not sent. A set with a request that nobody knows the end of is not asked for again, by this host or the other API.
+6. A request is sent once. It has 30 seconds and 16 MiB. Without an answer that arrives whole it is `uncertain`. One
+   that is refused, or whose page does not add up, has `failed`. Either ends the quote with what was counted until then.
+7. A set that somebody else counted meanwhile is taken from there.
+8. What came of a request is stored after it. Where that fails, the request stays open, as in rule 5.
+
+**What a provider lists, asked for now.** An operator has one provider asked which series and sets there are. The
+worker does the same on a schedule, and
+[its lane](../../../features/provider-scope-discovery/api/provider-scope-refresh-runner/README.md) has the rules: what is
+asked, what of it is kept and what is proposed.
+
+1. Lorcast, Scryfall, TCGdex and YGOPRODeck are asked here. They cost nothing and list their sets by themselves.
+   LorcanaJSON, MTGJSON and YGOJSON have one file with all they know, for which this host has no room. They and every
+   other name are handed to the TypeScript API before anything is stored.
+2. It takes the provider's turn, also where the schedule is paused or the turn has not come. So the worker does not ask
+   the same provider meanwhile, and not before the next turn.
+3. The lists have 40 seconds, and 2 MiB each. A refresh that needs more of either has failed, and the next turn comes
+   after the usual time. Nothing more is stored after 60 seconds. What was kept until then stays, and the turn is given
+   back, so that the worker goes on at its next pass, unless the schedule is paused.
+4. It goes on when whoever asked has left. No connection is held while a provider is asked. It takes 16 MiB of the
+   host's room, so two are not begun while both callers wait. The one that finds no room in time is handed over.
+   The refresh of a caller who has left goes on without that room, at most one for each provider.
+5. The body is not read. `failed` is 502, and its `errorMessage` says why, as the schedule's row does. What a provider
+   wrote is in neither.
 
 **Proposed sets.** One request creates a Scope Record of each of 1 to 50 proposals, one after another, and accepts
 what providers call the set where no other set can be meant. `creating.rs` of
@@ -205,11 +279,14 @@ Every other route is handed over whole, and nothing is asked here, unless all of
 3. `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` is `false` or unset. With a window, a request needs a permit.
 4. Every setting of the rollout controls means something.
 
-`NATIVE_SCRYDEX_ACCOUNT_BASE_URL` is for tests: a plain HTTP address on this machine that is asked instead of
-Scrydex. With any other address the routes are handed over. `NATIVE_TCGDEX_API_BASE_URL` is the same for TCGdex.
+`NATIVE_SCRYDEX_ACCOUNT_BASE_URL` is for tests: a plain HTTP address on this machine that is asked instead of Scrydex.
+`NATIVE_TCGDEX_API_BASE_URL` is the same for TCGdex, where proposed sets are looked up. For a refresh it is
+`NATIVE_CATALOG_PROVIDERS_BASE_URL`: what would be asked at `https://host/path` is asked at `<address>/host/path`.
+With any other address the routes are handed over.
 
 The host has to have the settings that `EVIDENCE_SETTINGS` of the lane that promotes lists, each as the TypeScript
-API has it. One that is missing is told as one that nobody set.
+API has it. One that is missing is told as one that nobody set. `CHASE_SETS_TRUST_FORWARDED_HEADERS` has to be the same
+as well, or a quote is refused to the admin's own page.
 
 An environment lists `catalog-providers` only once its APIs and workers all run a release with point 6.
 
@@ -264,7 +341,8 @@ In the Catalog's database:
    `catalog_provider_scope_observations`, `catalog_scope_sync_state`, `catalog_provider_option_query_cache`,
    `catalog_source_observation_bulk_review_job_events`, `catalog_categories`, `catalog_display_templates` and
    `catalog_reference_types`.
-2. `SELECT, INSERT` on `catalog_scope_sync_count_history`.
+2. `SELECT, INSERT` on `catalog_scope_sync_count_history`, and to pay for a quote `SELECT` on
+   `catalog_scope_sync_count_capture_history`.
 3. `SELECT, INSERT, UPDATE` on `catalog_scope_sync_count_usage_authority` and, for a provider's page, on
    `catalog_provider_refresh_schedule`.
 4. For a batch, `SELECT` on `catalog_scope_records`, `catalog_provider_scope_mappings`, `catalog_scope_sync_state`,
@@ -275,6 +353,9 @@ In the Catalog's database:
    `catalog_scope_records`, `catalog_reference_records` and `catalog_provider_scope_mappings`, `SELECT, UPDATE` on
    `catalog_scope_record_proposals`, `SELECT, INSERT, UPDATE, DELETE` on `catalog_sync_fanout_leases`, and what an
    append to the event store needs.
+6. To refresh what a provider lists, the same append, `SELECT, INSERT, UPDATE` on `catalog_provider_scope_observations`,
+   `catalog_provider_option_query_cache`, `catalog_scope_record_proposals` and `catalog_provider_refresh_schedule`, and
+   `SELECT` on `catalog_scope_records` and `catalog_reference_record_aliases`.
 
 ## What it promises
 
@@ -311,17 +392,28 @@ These answers differ from those of the TypeScript API:
 12. A preview or a confirmation whose check of the account cannot be kept is 500, and not told with that as a
     blocker.
 13. A `previewedAt` in a form that is not ISO 8601 with a zone is left to the TypeScript API.
-14. The lease for proposed sets is taken for each of them and not for all at once, so somebody else may create one in
+14. A quote for a selection that means nothing, or of scopes that are not all there and active, is 400
+    `validation_failed`, with what is wrong. The TypeScript API answers 500.
+15. Whoever pays for a quote is answered within 60 seconds or not at all. The sets that are left are asked for all
+    the same, and the quote, read again, says what came of them.
+16. The lease for proposed sets is taken for each of them and not for all at once, so somebody else may create one in
     between. Each set looks at what there is by then. A new record and the acceptance of its proposal are one
     transaction.
-15. What TCGdex says of a set is read up to 1 MiB, and only from `https://api.tcgdex.net/`. A longer answer is none, and
+17. What TCGdex says of a set is read up to 1 MiB, and only from `https://api.tcgdex.net/`. A longer answer is none, and
     neither is one that a profile or a redirect looks for elsewhere.
+18. Who has a provider refreshed is answered within 60 seconds or not at all. The refresh goes on, and the schedule says
+    what came of it.
+19. A refresh that fails for what the database, a stored profile or an answer that is no list says is told in fixed
+    sentences. The TypeScript API tells the error itself.
+20. `HEAD` of a quote is answered as `GET` is. The TypeScript API holds it to the origin of the page, as a change.
+21. `chase_sets_catalog_integration_option_queries_total` does not count what a refresh that is asked for here asks a
+    provider. The schedule tells how each ended.
 
 ## Proof
 
 `cargo test` runs the rules, the requests to a stand-in, and pins on the TypeScript that this follows.
 `deployables/platform-api/__tests__/native-catalog-providers-parity.test.ts` sends the same requests to the
-TypeScript API and to the native host, which both ask the stand-in of `native-parity/scrydex.ts`, and compares the
+TypeScript API and to the native host, which both ask the stand-ins of `native-parity/scrydex.ts`, and compares the
 answers, what was asked and what was kept. `native-parity/agent-catalog-scopes.ts` does so for proposed sets, by the
 route and by the tool, with the stand-in of `native-parity/tcgdex.ts`. `native-provider-connections-parity.test.ts`
 does the same for the connections to providers.

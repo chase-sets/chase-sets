@@ -32,7 +32,7 @@ use corten::{
 };
 use futures_util::future::join3;
 use platform::receipt::Receipt;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
@@ -51,7 +51,7 @@ use super::{
 };
 use crate::{
     api::{ApiError, Caller, Method, segment},
-    app::{Shared, read_failed},
+    app::{Shared, read_failed, refused},
     auth::{CatalogAccess, Staff, Viewer},
     text::{Cat, Pilot},
 };
@@ -73,6 +73,9 @@ pub mod url {
         MappingRevoked,
         MappingProposed,
         MappingProposedAccepted,
+        /// A mapping took the place of an earlier one; `count` is how many items hold the provider's product id.
+        MappingReplaced,
+        MappingUnchanged,
         CanonicalConfirmed,
         AliasAccepted,
         AliasRejected,
@@ -200,9 +203,16 @@ pub mod url {
 
 use url::{AliasCommand, MappingInput, ProposeInput, ScopeAt, ScopeDone, Via};
 
+impl ScopeAt {
+    /// After a mapping was replaced: how many items keep a product id from before, if any do.
+    pub fn kept_ids(&self) -> Option<u32> {
+        self.count.filter(|count| *count > 0 && self.done == Some(ScopeDone::MappingReplaced))
+    }
+}
+
 impl ScopeDone {
     /// The toast: admin-web's words for what the command did.
-    pub fn notice(self, t: Cat, count: u32) -> String {
+    pub fn notice(self, t: Cat, p: Pilot, count: u32) -> String {
         match self {
             ScopeDone::MappingAccepted => t.coverage_mapping_accepted().into(),
             ScopeDone::AvailableAccepted => t.coverage_all_available_accepted(count).to_string(),
@@ -210,6 +220,8 @@ impl ScopeDone {
             ScopeDone::MappingRevoked => t.coverage_mapping_revoked().into(),
             ScopeDone::MappingProposed => t.coverage_mapping_proposed().into(),
             ScopeDone::MappingProposedAccepted => t.coverage_mapping_proposed_and_accepted().into(),
+            ScopeDone::MappingReplaced => p.scope_mapping_replaced().into(),
+            ScopeDone::MappingUnchanged => p.scope_mapping_unchanged().into(),
             ScopeDone::CanonicalConfirmed => t.coverage_canonical_record_confirmed().into(),
             ScopeDone::AliasAccepted => AliasDone::Accepted.title(t).into(),
             ScopeDone::AliasRejected => AliasDone::Rejected.title(t).into(),
@@ -593,9 +605,9 @@ async fn render(
         workspace.open(opened);
     }
     let t: Cat = req.t();
-    let notice = at.done.map(|done| done.notice(t, at.count.unwrap_or(0)));
+    let notice = at.done.map(|done| done.notice(t, req.t(), at.count.unwrap_or(0)));
     let status = if matches!(back, ScopeBack::Nothing) { StatusCode::OK } else { StatusCode::UNPROCESSABLE_ENTITY };
-    let page = views::scope_page(req, &view, at.jobs.as_deref(), notice, back, manages(viewer));
+    let page = views::scope_page(req, &view, at, notice, back, manages(viewer));
     let html = html! {
         <crate::views::OwnToastLayout req={req} viewer={Some(viewer)} title={t.route_scope()} head="">
             {page}
@@ -732,6 +744,16 @@ pub(crate) async fn coverage(
 /// The confidence tiers Propose mapping offers (`confidenceOptions`).
 pub const CONFIDENCES: [&str; 3] = ["exact", "high", "manual"];
 
+/// What Propose mapping did. A Catalog API of the release before says none of it, and its answer
+/// then counts as a first mapping.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Proposed {
+    changed: Option<bool>,
+    replaced: Option<bool>,
+    items_with_product_id: Option<u32>,
+}
+
 pub(crate) async fn propose(
     req: Req,
     corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
@@ -773,13 +795,24 @@ pub(crate) async fn propose(
             "setName": (!set_name.is_empty()).then_some(set_name),
         });
     }
-    let done = if accept { ScopeDone::MappingProposedAccepted } else { ScopeDone::MappingProposed };
-    match command(&caller(&config, &headers, None), Method::POST, Kind::ProviderScopeMappings, "/propose", Some(&body)).await {
-        Sent::Refused(errors) => {
-            let back = ScopeBack::Propose(input.clone(), errors.form().map(str::to_owned).unwrap_or_default());
-            again(&req, viewer, &config, &headers, &id, &ScopeAt::default(), back, via).await
+    let sent = caller(&config, &headers, None).post_written::<Proposed>(Kind::ProviderScopeMappings, "/propose", &body).await;
+    match sent {
+        Ok((answer, written)) => {
+            let (done, count) = match answer {
+                Proposed { changed: Some(false), .. } => (ScopeDone::MappingUnchanged, None),
+                _ if !accept => (ScopeDone::MappingProposed, None),
+                Proposed { replaced: Some(true), .. } => (ScopeDone::MappingReplaced, answer.items_with_product_id),
+                _ => (ScopeDone::MappingProposedAccepted, None),
+            };
+            to_scope(&req, &id, Some(&written), done, count, via)
         }
-        sent => answer(&req, viewer, &config, &headers, &id, sent, done, None, via).await,
+        Err(error) => match refused(error) {
+            Ok(errors) => {
+                let back = ScopeBack::Propose(input.clone(), errors.form().map(str::to_owned).unwrap_or_default());
+                again(&req, viewer, &config, &headers, &id, &ScopeAt::default(), back, via).await
+            }
+            Err(denied) => denied.answer(&req),
+        },
     }
 }
 

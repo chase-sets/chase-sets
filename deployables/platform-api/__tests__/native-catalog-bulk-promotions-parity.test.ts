@@ -3,6 +3,7 @@ import { describeParity } from "./native-parity/spec";
 const promoting = () => import("./native-parity/catalog-promoting");
 const activating = () => import("./native-parity/catalog-activating");
 const reapplying = () => import("./native-parity/catalog-reapplying");
+const starting = () => import("./native-parity/catalog-starting");
 const options = () => import("./native-parity/catalog-options");
 
 describeParity(
@@ -17,6 +18,8 @@ describeParity(
       (await import("./native-parity/catalog-set-imports")).ofObservations,
     "what was promoted and is named": async () => (await reapplying()).renamed,
     "what was promoted and a scope finds": async () => (await reapplying()).rescoped,
+    "a sync of a set": async () => (await starting()).syncs,
+    "an import by itself": async () => (await starting()).singles,
     "a way of reading that is put in force": async () => (await activating()).activated,
     "what keeps a way of reading from being put in force": async () => (await activating()).held,
     "a way of reading that breaks its cases": async () => (await activating()).broken,

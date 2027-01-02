@@ -8,7 +8,7 @@ use catalog_source_observation_list::{ListInput, impact::promoted};
 use chase_sets_api_mounts::{Answer, Failed};
 use chase_sets_catalog_api::{
     Refused,
-    requests::{Asked, Reapplied, Stop, named, reapplying as under_way},
+    requests::{Asked, Reapplied, Stop, named, under_way},
 };
 use chase_sets_catalog_bulk_review_jobs_runner::{
     postgres::targets::Asks,
@@ -49,10 +49,7 @@ pub const NONE: &str = "Reapplying requires selected observations or a scope tha
 /// A body that is no JSON names nothing.
 pub async fn answer(of: &Asked<'_>, sent: Option<Value>) -> Result<Answer, Stop> {
     let sent = sent.unwrap_or_default();
-    let mode = match sent["reapplyProfileMode"] == ORIGINAL {
-        true => ORIGINAL,
-        false => NOW,
-    };
+    let mode = mode(&sent);
     let (named, scope) = (named(&sent)?, scope(&sent["scope"]));
     let job = if finds_some(&scope) {
         found(of, &scope, mode).await?
@@ -63,6 +60,14 @@ pub async fn answer(of: &Asked<'_>, sent: Option<Value>) -> Result<Answer, Stop>
         chosen(of, &named, mode).await?
     };
     Ok(Answer::new(StatusCode::ACCEPTED, job))
+}
+
+/// `parseReapplyProfileMode`
+pub fn mode(sent: &Value) -> &'static str {
+    match sent["reapplyProfileMode"] == ORIGINAL {
+        true => ORIGINAL,
+        false => NOW,
+    }
 }
 
 /// `parseReapplyIntegrationScope` and `normalizeIntegrationJobScope`. What is no text is as good as
@@ -82,14 +87,14 @@ fn scope(sent: &Value) -> Scope {
 }
 
 /// `namesReapplyObservations`. A profile or unit alone only says how observations are read.
-fn finds_some(scope: &Scope) -> bool {
+pub fn finds_some(scope: &Scope) -> bool {
     let places = ["provider", "language", "productLineId", "seriesId", "setId"];
     places.iter().any(|place| scope.of(place).is_some())
 }
 
 /// All that was promoted of what a scope finds. Whoever asks for the same again while the first job
 /// is under way is told of that one.
-async fn found(of: &Asked<'_>, scope: &Scope, mode: &'static str) -> Result<Value, Stop> {
+pub async fn found(of: &Asked<'_>, scope: &Scope, mode: &'static str) -> Result<Value, Stop> {
     let version = match mode {
         NOW => {
             let versions = versions(of.db, scope.of("provider")).await?;
@@ -101,7 +106,7 @@ async fn found(of: &Asked<'_>, scope: &Scope, mode: &'static str) -> Result<Valu
         _ => None,
     };
     let snapshot = version.as_ref().map(kept).transpose()?.unwrap_or_default();
-    let jobs = under_way(of.db, of.caller).await?;
+    let jobs = under_way(of.db, "reapply", of.caller).await?;
     if let Some(job) = jobs.into_iter().find(|job| {
         job["scope"] == scope.value()
             && job["reapplyProfileMode"] == mode
@@ -209,17 +214,17 @@ fn common(units: &[(Value, Vec<String>)]) -> Value {
     first.filter(is_common).cloned().unwrap_or_default()
 }
 
-fn is_same(one: &Value, other: &Value) -> bool {
+pub fn is_same(one: &Value, other: &Value) -> bool {
     VERSION.iter().all(|member| one[member] == other[member])
 }
 
 /// What a job keeps of a version.
-fn kept(version: &Stored) -> Result<Value, Failed> {
+pub fn kept(version: &Stored) -> Result<Value, Failed> {
     snapshot(version).map_err(Failed)
 }
 
 /// The versions of a provider's profiles, or of all of them.
-async fn versions(db: &Pool, provider: Option<&str>) -> Result<Vec<Stored>, Stop> {
+pub async fn versions(db: &Pool, provider: Option<&str>) -> Result<Vec<Stored>, Stop> {
     let mut catalog = Catalog::plain(db).await?;
     let provider = provider.map(small).unwrap_or_default();
     Ok(read(&mut catalog, &provider).await?)

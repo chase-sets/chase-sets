@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import type { MarketplaceApiEnv } from "../../../api";
 import { ListingEvidencePolicyError } from "../domain/policy";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
+import { lostCommitAnswer } from "../../listings/tests/lost-commit-test-support";
 import type { ListingEvidencePolicyRuntime } from "./runtime";
 import { createListingEvidencePolicyRoutes } from "./route";
 
@@ -30,6 +32,29 @@ function createApp(runtime: Partial<ListingEvidencePolicyRuntime>, permissions: 
 }
 
 describe("Listing Evidence Policy API", () => {
+  it("never answers a change as refused when nobody knows whether it was stored", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const lost = async () => {
+      throw await lostCommitAnswer();
+    };
+    const app = createApp({ createDraft: lost, rejectDraft: lost, activateDraft: lost, createRollbackDraft: lost }, [
+      "listing-evidence-policy.draft",
+      "listing-evidence-policy.activate",
+    ]);
+    app.onError(errorHandler);
+    for (const path of [
+      "/drafts",
+      "/drafts/pol_1/reject",
+      "/drafts/pol_1/activate",
+      "/documents/pol_1/rollback-draft",
+    ]) {
+      const response = await app.request(path, { method: "POST", body: "{}" });
+      expect(response.status, path).toBe(500);
+      await expect(response.json()).resolves.toMatchObject({ error: { code: "internal_error" } });
+    }
+    vi.restoreAllMocks();
+  });
+
   it("keeps view, draft, validate, and activate permissions distinct", async () => {
     const runtime = {
       getOverview: vi.fn(),

@@ -32,7 +32,7 @@ const REDIRECTS: usize = 20;
 /// `retryDelayMs` of Scryfall's adapter.
 const AGAIN_AFTER: Duration = Duration::from_millis(100);
 
-/// The most bytes read of a list. GitHub, which keeps the longest, takes no file of
+/// The most bytes a worker reads of a list. GitHub, which keeps the longest, takes no file of
 /// 100 MB.
 const LONGEST_LIST: usize = 128 << 20;
 /// Hundreds of pages are held at once.
@@ -47,6 +47,8 @@ const PAGE: Duration = Duration::from_secs(5);
 pub struct Providers {
     client: Client,
     stand_in: Option<String>,
+    /// The most bytes read of a list.
+    longest_list: usize,
     /// How each address starts that is asked, whoever named it.
     within: String,
 }
@@ -110,8 +112,15 @@ impl Providers {
         Some(Self {
             client,
             stand_in,
+            longest_list: LONGEST_LIST,
             within,
         })
+    }
+
+    /// Reads at most `bytes` of a list, for a process with less room than a worker.
+    pub fn with_lists_of(mut self, bytes: usize) -> Self {
+        self.longest_list = bytes;
+        self
     }
 
     /// The list at `url`, read by `until`, which is `limit` after its provider was first
@@ -124,7 +133,7 @@ impl Providers {
         limit: Duration,
     ) -> Result<Vec<u8>, String> {
         let again = |code| source.again(code);
-        let read = self.read(url, LONGEST_LIST, until, again).await;
+        let read = self.read(url, self.longest_list, until, again).await;
         read.map(|(_, body)| body).map_err(|unread| match unread {
             Unread::Unasked => source.unasked(),
             Unread::Unreached(code) => source.unreached(code),

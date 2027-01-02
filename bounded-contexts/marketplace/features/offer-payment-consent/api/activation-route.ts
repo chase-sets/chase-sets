@@ -8,6 +8,7 @@ import {
 import { ConsentActivationDocumentError, type PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { hasPermission } from "@chase-sets/platform-runtime/auth";
 import type { DeploymentEnvironment } from "@chase-sets/platform-runtime/config-schema";
+import { isStoreConflict } from "../../../support/request-support/store-conflict";
 import type { MarketplaceApiEnv } from "../../../api";
 import {
   isOfferPaymentConsentVersion,
@@ -61,7 +62,7 @@ export function createOfferPaymentConsentActivationRoutes(
       return c.json({ error: { code: error.code } }, 409);
     }
     if (error instanceof EventStreamTooLongError) return c.json({ error: { code: "history_too_long" } }, 409);
-    if ("code" in error && error.code === "concurrency_conflict") {
+    if (isStoreConflict(error)) {
       return c.json({ error: { code: "activation_concurrency_conflict" } }, 409);
     }
     return c.json({ error: { code: "activation_unavailable" } }, 503);

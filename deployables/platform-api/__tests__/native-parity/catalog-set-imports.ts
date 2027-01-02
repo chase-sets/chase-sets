@@ -57,11 +57,20 @@ export async function ofASet(bench: Bench) {
   const { sets, start, becomes, end } = importing(bench);
   await bench.sync();
   await sets();
-  const ask = (name: string, scopeRecordId: string, status: number, kind = "merge-candidate-promote") =>
-    change(`${name}: ${kind} of ${scopeRecordId}`, status, ["POST", "/source-observations/merge-candidate-bulk-jobs"], {
-      kind,
-      scopeRecordId,
-    });
+  const promote = "merge-candidate-promote";
+  const ask = async (name: string, scopeRecordId: string, status: number, kind = promote) => {
+    await change(
+      `${name}: ${kind} of ${scopeRecordId}`,
+      status,
+      ["POST", "/source-observations/merge-candidate-bulk-jobs"],
+      { kind, scopeRecordId },
+    );
+    if (kind !== promote || scopeRecordId !== scopeRecordId.trim()) return;
+    const path = `/source-observations/scopes/${scopeRecordId}/promotion`;
+    const told = await bench.compare.same(`${name}: ${path}`, 200, bench.at(path, "platform admin"));
+    const { importing: isOpen } = told.typescript.json<{ importing: boolean }>();
+    bench.compare.note(`${name}: ${path}`, isOpen === (status === 409) ? null : `importing ${isOpen}`);
+  };
 
   for (const [n, kind] of ["import", "extension-sealed-products"].entries()) {
     const job = `job_importing_${n}`;

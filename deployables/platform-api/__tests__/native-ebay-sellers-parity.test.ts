@@ -17,6 +17,7 @@ describeParity(
     "answers about orders": async () => (await sellers()).answers,
     "custom labels": async () => (await sellers()).labels,
     "a list to confirm": async () => (await sellers()).lists,
+    "cards that may be gone": async () => (await import("./native-parity/ebay-missing-cards")).cardsThatMayBeGone,
     "what eBay does not have yet": async () => (await import("./native-parity/ebay-new-listings")).newListings,
     "more than are told at once": async () => (await import("./native-parity/ebay-new-listings")).manyNewListings,
     "what cannot be read or kept": async () => (await import("./native-parity/ebay-new-listings")).failingNewListings,
