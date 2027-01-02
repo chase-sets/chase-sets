@@ -643,6 +643,45 @@ const periodUnknown =
       expect(JSON.stringify(rows)).toContain("The batch of this import was cancelled.");
     });
 
+    it("ends an import that is given more pages than it was planned with", async () => {
+      const batchId = await confirm(["op1"], 9);
+      await turn();
+      const usage = globalThis.fetch;
+      const pages: string[] = [];
+      // Nothing says how many pages there are.
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+        if (String(input).includes("/account/v1/usage")) return usage(input);
+        pages.push(String(input));
+        return Response.json({
+          data: [{ id: `OP01-${pages.length}`, name: "Synthetic" }],
+          next_page: `cards?page=${pages.length + 1}`,
+        });
+      });
+      await services.sourceObservations.processNextIntegrationJob({ claimOwnerId: "import", claimTtlMs: 30_000 });
+      // 121 cards are two pages.
+      expect(pages).toHaveLength(7);
+      const { rows } = await pool.query<{ outcome: unknown; observations: number }>(
+        `SELECT result->'outcomes'->0 AS outcome,
+                (SELECT count(*)::integer FROM event_store_events
+                 WHERE event_type='catalog.source-observation.recorded') AS observations
+         FROM catalog_source_observation_integration_durable_jobs WHERE job_kind='import'`,
+      );
+      expect(rows).toEqual([
+        {
+          outcome: expect.objectContaining({
+            status: "failed",
+            observed: 0,
+            reason: "Scrydex has more pages than were planned. It was asked 7 times and is not asked again.",
+          }),
+          observations: 0,
+        },
+      ]);
+      // The worker that imports looked at the batch first.
+      await pool.query("UPDATE catalog_scope_sync_batch_units SET claimed_until=now()-interval '1 second'");
+      await turn();
+      expect((await standing(batchId)).op1).toEqual(["failed", expect.stringContaining("ended partial")]);
+    });
+
     it("starts nothing of a cancelled batch again until its paid import has ended", async () => {
       const batchId = await confirm(["op1", "op2"], 9);
       await turn();

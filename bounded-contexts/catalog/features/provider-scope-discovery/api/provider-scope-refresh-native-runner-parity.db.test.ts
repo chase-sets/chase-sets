@@ -23,7 +23,6 @@ import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-se
 import { module as catalogModule } from "../../../index";
 import { createCatalogServices } from "../../../support/authoring-support/services";
 import { createCatalogProviderIntegrationProfileVersionStore } from "../../source-observations/api/provider-integration-profile-store";
-import { createPostgresProviderSendLedger } from "../../source-observations/api/providers/provider-send-ledger";
 import { counting } from "../../source-observations/api/worker-counts-parity.test-support";
 import type { ProviderScopeRefreshSummary } from "./runtime";
 
@@ -154,7 +153,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await native.query(`GRANT SELECT,INSERT,UPDATE ON catalog_provider_refresh_schedule,catalog_provider_scope_observations,catalog_scope_record_proposals,catalog_provider_option_query_cache,event_store_streams TO scope_refresh_target_writer;
         GRANT SELECT,INSERT ON event_store_events TO scope_refresh_target_writer;
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO scope_refresh_target_writer;
-        GRANT SELECT ON catalog_provider_integration_profile_versions,catalog_scope_records,catalog_reference_record_aliases,catalog_provider_send_windows,catalog_provider_send_authority TO scope_refresh_target_writer`);
+        GRANT SELECT ON catalog_provider_integration_profile_versions,catalog_scope_records,catalog_reference_record_aliases TO scope_refresh_target_writer`);
   await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO scope_refresh_lease_writer;
         GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO scope_refresh_lease_writer`);
   return { native, control, inc, otherControl, passwords };
@@ -1100,57 +1099,6 @@ it.skipIf(!config)(
         await both("g-after-pause");
         console.info("g: leases, stops and other runs");
 
-        // While a send window counts what is asked, the native job waits.
-        const windows = { CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "true", DEPLOYMENT_ENVIRONMENT: "staging" };
-        await due("mtgjson");
-        await both("h-unarmed", { settings: windows });
-        await due("mtgjson", "lorcast");
-        const elsewhere = { ...windows, DEPLOYMENT_ENVIRONMENT: "production" };
-        await alone("h-not-staging", { settings: elsewhere });
-        await itself("h-not-staging-incumbent", elsewhere);
-        const members = (
-          [
-            [1, "scrydex:lorcana:single-card:source-observation-import", "a"],
-            [2, "scrydex:lorcana:set:reference-data", "a"],
-            [9, "scrydex:lorcana:single-card:source-observation-import", "b"],
-            [10, "scrydex:lorcana:set:reference-data", "b"],
-            [17, "scrydex:one-piece:single-card:source-observation-import", "c"],
-            [18, "scrydex:one-piece:sealed-product:source-observation-import", "c"],
-          ] as const
-        ).map(([ordinal, unitKey, coordinate]) => ({ ordinal, unitKey, language: "en", coordinate }));
-        const arm = ({ db }: Side) =>
-          createPostgresProviderSendLedger(db).arm({
-            windowId: "window",
-            actor: "operator",
-            armedAt: "2026-12-01T00:00:00.000Z",
-            members,
-          });
-        const disarm = async () => {
-          await onBoth("TRUNCATE catalog_provider_send_windows CASCADE");
-          await onBoth("INSERT INTO catalog_provider_send_authority (singleton,window_id) VALUES (true,NULL)");
-        };
-        const spent = async ({ db }: Side) =>
-          "spent " + String((await all(db, "SELECT used FROM catalog_provider_send_windows"))[0]?.used);
-        for (const side of sides) await arm(side);
-        await due("mtgjson", "lorcast");
-        await alone("h-armed", { settings: windows });
-        note("h-armed-spent", await spent(ours));
-        await due();
-        await alone("h-armed-none-due", { settings: windows });
-        // Nor does it ask again when the window has ended, since every request is still refused.
-        await onBoth("UPDATE catalog_provider_send_windows SET state='terminal'");
-        await due("mtgjson", "lorcast");
-        await alone("h-ended", { settings: windows });
-        await disarm();
-        providers.says(before(changed, "mtgjson", () => arm(ours)));
-        await due("mtgjson", "lorcast");
-        await alone("h-armed-meanwhile", { settings: windows });
-        await disarm();
-        providers.says(changed);
-        await due("mtgjson", "lorcast");
-        await both("h-over", { settings: windows });
-        console.info("h: send windows");
-
         // Neither gets far without the schedule.
         await onBoth("ALTER TABLE catalog_provider_refresh_schedule RENAME TO gone");
         await comeDue();
@@ -1398,15 +1346,6 @@ const RECEIPTS: readonly string[] = [
   "g-paused-meanwhile=ran 1 1 1 | asked 1 | ygoprodeck succeeded 3 | no mapping | due none",
   "g-paused=ran 0 0 0 | asked 0 | no run | no mapping | due none",
   "g-after-pause=ran 2 2 2 | due 2 failed 0 kept 7 mapped 0 | asked 2 2 | ygojson succeeded 4; ygoprodeck succeeded 3 | no mapping",
-  "h-unarmed=ran 1 1 1 | due 1 failed 0 kept 14 mapped 0 | asked 1 2 | mtgjson succeeded 14 | no mapping",
-  "h-not-staging=setting refused | asked 0 | no run | no mapping | due mtgjson,lorcast",
-  "h-not-staging-incumbent=setting refused | asked 0 | no run | due mtgjson,lorcast",
-  "h-armed=ran 1 0 0 provider-send-window:in-force | asked 0 | no run | no mapping | due mtgjson,lorcast",
-  "h-armed-spent=spent 0",
-  "h-armed-none-due=ran 0 0 0 | asked 0 | no run | no mapping | due none",
-  "h-ended=ran 1 0 0 provider-send-window:in-force | asked 0 | no run | no mapping | due mtgjson,lorcast",
-  "h-armed-meanwhile=ran 1 1 1 | asked 1 | mtgjson succeeded 14 | no mapping | due lorcast",
-  "h-over=ran 2 2 2 | due 2 failed 0 kept 28 mapped 0 | asked 2 4 | lorcast succeeded 14; mtgjson succeeded 14 | no mapping",
   "i-no-schedule=database refused | threw | 0",
   "i-profile=ran 2 1 1 ygojson:refresh-failed | due 2 failed 1 kept 3 mapped 0 | asked 1 1 | ygojson An active provider profile could not be read: Catalog provider profile ygojson/yugioh-set-reference-data is malformed.; ygoprodeck succeeded 3 | no mapping",
   "i-profile-ygojson=An active provider profile could not be read: version.profile.optionQueries is not iterable",

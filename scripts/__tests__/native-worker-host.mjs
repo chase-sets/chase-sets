@@ -356,7 +356,6 @@ const written = {
   },
   "a key for Scrydex": { SCRYDEX_API_KEY: "a" },
   "listings that are checked again": { CHANNEL_LISTING_RECHECK_ENABLED: "true" },
-  "send windows": { CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "true" },
   "services at other addresses": {
     STRIPE_API_BASE_URL: "http://127.0.0.1:1",
     EASYPOST_API_BASE_URL: "http://localhost:2/v2",
