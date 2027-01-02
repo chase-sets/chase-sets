@@ -278,16 +278,28 @@ Of what a payout would cost:
    Stripe is asked again, five times in all. After that, or when Stripe cannot say it, the answer has the reason
    `payout-setup-refresh-required`, and it is safe to ask again.
 5. Stored rows, a policy or a month that cannot be read are 500, where the TypeScript answers 400.
-6. Another bank account or card than before starts the day in which no payout may be asked for. No log holds the
-   id Stripe gave the account.
+6. Another bank account or card than before starts the day in which no payout may be asked for. When Stripe thinks
+   something else of the same one, such as that it is verified, that is no change. No log holds the id Stripe gave the
+   account.
+7. Payouts go to the default for US dollars, else to a default for another currency, else to the first by its id. An
+   account of Stripe's second interface does not say what it can be paid out to, so that is asked for once the account
+   answered: up to five pages of 100, until the default for US dollars is found. An answer that does not say it in full
+   is as none, and never an account without a bank account.
+8. A closed account is paid out to no more, whatever else Stripe says of it, and is not asked what it can be paid out
+   to. Where payouts are active but there is no bank account or card, `external_account` is among what is missing.
 
 Of a payout:
 
 1. Everything that may be in the way of it is looked at first, in the order of the TypeScript, and is 400 with one
-   sentence. Nothing is stored for one that is refused, except how the seller's account is when it was looked at
-   again. The platform has to have what is sent, less only the fee that every payout costs.
+   sentence. Nothing is stored for one that is refused, except how the seller's account is. The platform has to have
+   what is sent, less only the fee that every payout costs.
 2. A seller whose payouts go somewhere else since less than a day is answered 400 `step_up_required`. Nothing in the
-   request changes that.
+   request changes that. The wait is judged by the time of the request.
+   1. The record may not know of a change yet. So Stripe is asked how a setup is that is whole on record, as for a
+      refresh, once the key is taken and before anything is stored. While a seller waits already, only a setup that is
+      older than 30 days is asked for.
+   2. When that is not found out, it is 503 `payout_destination_unavailable`. Nothing is stored, the key is given
+      back, and it is safe to ask again.
 3. An `Idempotency-Key` of up to 255 characters stands for one payout of one amount. It is taken before anything else
    is looked at, for an amount of at most 9999999999.99. Without a key every request is a payout.
    1. Whoever sends a key again whose payout is stored is told of that payout as it is now, and nothing else happens.
@@ -509,14 +521,18 @@ Without either it leaves every report to the TypeScript API, which may know the 
 6. The return is on record before Stripe is asked for it, under one key for good, so that an answer that was lost
    does not return it twice. When Stripe does not return it, or while a worker may still be sending the payout,
    the report is taken in and the wallet waits. The next report or the scheduled check finishes it.
-7. Of an account Stripe is asked twice. The first answer only tells whose it is: the seller's who has it on record,
+7. Of an account Stripe tells by `account.updated` and `account.external_account.created`, `.updated` and `.deleted`,
+   whichever of its interfaces the account is kept with. The second interface has two names of its own beside them. A
+   report on a bank account or card names the account only in `account`.
+8. Of an account Stripe is asked twice. The first answer only tells whose it is: the seller's who has it on record,
    unless Stripe names somebody else as its owner. Then nothing is stored and the report is not wanted again. How
    the account is comes from the second, which is asked for and stored as for a refresh. Reports come in any order,
    so nothing else that a report says of an account is used, nor when it was sent.
-8. Every append names the version that was read. Whoever was overtaken reads and decides again, five times.
+9. Every append names the version that was read. Whoever was overtaken reads and decides again, five times.
 
 Payouts that go somewhere else than the seller's own events say are stored in one transaction with a notice to the
-seller, by email where there is an address and on the site. Whoever sees it first sends it: a report or a preview.
+seller, by email where there is an address and on the site. Whoever sees it first sends it: a report, a
+preview or a payout that is asked for.
 
 ## What Checkout asks
 

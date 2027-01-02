@@ -49,15 +49,11 @@ const REPLACEMENTS: &[&str] = &[
     // To be ported.
     "/api/catalog/reference-records/{id}/artwork",
 ];
-/// What a browser asks before it sends an agent's call from another site. The TypeScript API answers in front of its
-/// routes, so its list of routes doesn't have these.
-const PREFLIGHTS: &[&str] = &["/mcp", "/ucp/mcp"];
 
-const LEFT: [(Method, &[&str]); 4] = [
+const LEFT: [(Method, &[&str]); 3] = [
     (Method::GET, READS),
     (Method::POST, CHANGES),
     (Method::PUT, REPLACEMENTS),
-    (Method::OPTIONS, PREFLIGHTS),
 ];
 
 /// The route of such a request. None is one that is not listed.
@@ -152,7 +148,6 @@ mod tests {
         let template = "/api/identity/internal/auth/users/{userId}/contact-proof";
         assert_eq!(route_of(&Method::GET, user), Some(template));
         assert_eq!(route_of(&Method::POST, user), None);
-        assert_eq!(route_of(&Method::OPTIONS, "/mcp"), Some("/mcp"));
         for (path, area) in [
             (user, Some("/api/identity")),
             ("/api/identity", Some("/api/identity")),

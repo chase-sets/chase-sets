@@ -16,6 +16,7 @@ import type {
   ChannelPublicationSettings,
 } from "../../listing-composition/domain/contracts";
 import type { ChannelPublicationPrice } from "../../publication-port/domain/contracts";
+import { stateCondition } from "../../publication-port/domain/stated-condition";
 import { ebayCompositionProfiles } from "./profile";
 
 /** Everything eBay needs for a listing it does not have yet, apart from its photos. */
@@ -82,6 +83,9 @@ export const minimumPriceMinor = 99;
 const maximumTitle = 80;
 const maximumAspect = 65;
 const maximumCertificate = 30;
+
+/** eBay's name for the best condition of an ungraded card. */
+const bestUngraded = { name: "eBay", listedAs: "Near mint or better" };
 
 const { categories } = catalogSeedIds;
 /** Games by the categories Catalog files their single cards under, with eBay's name for each. */
@@ -153,6 +157,8 @@ export function judgeNewEbayListing(scope: NewListingScope, facts: NewListingFac
 
   const name = identity.itemTitle.value;
   const subtitle = identity.itemSubtitle.kind === "present" ? identity.itemSubtitle.value : "";
+  const stated = graded ? null : stateCondition(identity.selectedOptions, bestUngraded);
+  const ending = stated ? ` ${stated.title}` : "";
   const summary = identity.productSummary.kind === "present" ? identity.productSummary.value : "";
   // Catalog names a card by its name and then its number, as in "Dragonite 4/62".
   const [, cardName, cardNumber] = /^(.+)\s(\S*\d\S*)$/u.exec(name) ?? [null, name, null];
@@ -162,8 +168,11 @@ export function judgeNewEbayListing(scope: NewListingScope, facts: NewListingFac
     kind: "ready",
     listing: {
       sku: ebaySku(facts.inventoryItemId),
-      title: shorten([graded && `${graded.gradingCompany} ${graded.grade}`, name, subtitle], maximumTitle),
-      description: [...new Set([name, subtitle, summary])]
+      // A long name is cut, never the condition behind it.
+      title:
+        shorten([graded && `${graded.gradingCompany} ${graded.grade}`, name, subtitle], maximumTitle - ending.length) +
+        ending,
+      description: [...new Set([name, subtitle, summary, stated?.description ?? ""])]
         .filter(Boolean)
         .map((line) => `<p>${escapeHtml(line)}</p>`)
         .join(""),
@@ -211,7 +220,8 @@ function shorten(parts: readonly (string | null)[], maximum: number) {
   if (text.length <= maximum) return text;
   const cut = text.slice(0, maximum + 1);
   const end = cut.lastIndexOf(" ");
-  return (end > 0 ? cut.slice(0, end) : text.slice(0, maximum)).trimEnd();
+  // A word cut by length may end in half a character.
+  return (end > 0 ? cut.slice(0, end) : text.slice(0, maximum).replace(/\p{Cs}$/u, "")).trimEnd();
 }
 
 function escapeHtml(value: string) {

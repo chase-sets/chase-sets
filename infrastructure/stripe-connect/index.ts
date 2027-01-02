@@ -53,25 +53,28 @@ type StripeConnectAccountApiStrategy = Readonly<{
   handlesReadinessWebhook: (eventType: string) => boolean;
 }>;
 
+type StripeExternalAccount = Readonly<{
+  id?: string | null;
+  object?: string | null;
+  bank_name?: string | null;
+  last4?: string | null;
+  currency?: string | null;
+  country?: string | null;
+  default_for_currency?: boolean | null;
+  status?: string | null;
+}>;
+
 type StripeAccountResponse = Readonly<{
   id?: string;
+  closed?: boolean | null;
   metadata?: Readonly<Record<string, string>> | null;
   dashboard?: string | null;
+  /** A v1 account calls it `email`, a v2 account `contact_email`. */
   email?: string | null;
+  contact_email?: string | null;
   payouts_enabled?: boolean | null;
   external_accounts?: Readonly<{
-    data?:
-      | readonly Readonly<{
-          id?: string | null;
-          object?: string | null;
-          bank_name?: string | null;
-          last4?: string | null;
-          currency?: string | null;
-          country?: string | null;
-          default_for_currency?: boolean | null;
-          status?: string | null;
-        }>[]
-      | null;
+    data?: readonly StripeExternalAccount[] | null;
   }> | null;
   capabilities?: Readonly<{
     payouts?: string | null;
@@ -444,17 +447,25 @@ function mapAccountReadiness(account: StripeAccountResponse): ProviderPayoutRead
   }
 
   const stripeBalance = account.configuration?.recipient?.capabilities?.stripe_balance;
-  const transferCapabilityStatus = statusToCapabilityStatus(
+  // A closed account is never paid, whatever else the answer still says of it.
+  const capabilityStatus = (status: string | null | undefined) =>
+    account.closed === true ? "inactive" : statusToCapabilityStatus(status);
+  const transferCapabilityStatus = capabilityStatus(
     stripeBalance?.stripe_transfers?.status ?? account.capabilities?.transfers,
   );
-  const payoutCapabilityStatus = statusToCapabilityStatus(
+  const payoutCapabilityStatus = capabilityStatus(
     stripeBalance?.payouts?.status ??
       account.capabilities?.payouts ??
       (account.payouts_enabled === true ? "active" : account.payouts_enabled === false ? "inactive" : undefined),
   );
-  const blockingRequirements = [...new Set(collectBlockingRequirements(account))].sort((left, right) =>
-    left.localeCompare(right),
-  );
+  // Payouts that Stripe calls active need a destination we can see: without one, a change of it goes unnoticed.
+  const lacksDestination =
+    payoutCapabilityStatus === "active" &&
+    Array.isArray(account.external_accounts?.data) &&
+    payoutDestinations(account).length === 0;
+  const blockingRequirements = [
+    ...new Set([...collectBlockingRequirements(account), ...(lacksDestination ? ["external_account"] : [])]),
+  ].sort((left, right) => left.localeCompare(right));
   const advisoryRequirements = [...new Set(collectAdvisoryRequirements(account))]
     .filter((requirement) => !blockingRequirements.includes(requirement))
     .sort((left, right) => left.localeCompare(right));
@@ -470,7 +481,7 @@ function mapAccountReadiness(account: StripeAccountResponse): ProviderPayoutRead
   return {
     providerReference,
     ownerAccountId: metadataValue(account, OWNER_METADATA_KEY),
-    contactEmail: normalizeContactEmail(account.email),
+    contactEmail: normalizeContactEmail(account.contact_email ?? account.email),
     onboardingStatus: blockingRequirements.length === 0 ? "complete" : "pending",
     transferCapabilityStatus,
     payoutCapabilityStatus,
@@ -495,15 +506,45 @@ function mapAccountReadiness(account: StripeAccountResponse): ProviderPayoutRead
   };
 }
 
-function payoutDestinationFingerprint(account: StripeAccountResponse) {
-  const destinations = [...(account.external_accounts?.data ?? [])]
+/** Five pages of 100. An account with more bank accounts and cards than that is not one a seller made by hand. */
+const MAX_EXTERNAL_ACCOUNT_PAGES = 5;
+
+/** Payouts are in US dollars, so they go to the default for that currency. */
+function isPayoutDefault(destination: StripeExternalAccount) {
+  return destination.default_for_currency === true && destination.currency?.toLowerCase() === "usd";
+}
+
+/**
+ * Whether Stripe named everything that tells one bank account or card from another. The status is not asked for: Stripe
+ * moves it by itself, and Settlement leaves it out when it compares. A card's country may be null.
+ */
+function isWholeDestination(destination: StripeExternalAccount) {
+  const named = (value: string | null | undefined) => typeof value === "string" && value.trim() !== "";
+  if (!named(destination.id) || !named(destination.object)) {
+    return false;
+  }
+  if (destination.object !== "bank_account" && destination.object !== "card") {
+    return true;
+  }
+  return (
+    named(destination.currency) &&
+    named(destination.last4) &&
+    (named(destination.country) || (destination.object === "card" && destination.country === null))
+  );
+}
+
+function payoutDestinations(account: StripeAccountResponse) {
+  return [...(account.external_accounts?.data ?? [])]
     .filter((destination) => destination.object === "bank_account" || destination.object === "card")
     .sort((left, right) => {
-      const leftDefault = left.default_for_currency === true ? 0 : 1;
-      const rightDefault = right.default_for_currency === true ? 0 : 1;
-      return leftDefault - rightDefault || String(left.id ?? "").localeCompare(String(right.id ?? ""));
+      const rank = (destination: StripeExternalAccount) =>
+        isPayoutDefault(destination) ? 0 : destination.default_for_currency === true ? 1 : 2;
+      return rank(left) - rank(right) || String(left.id ?? "").localeCompare(String(right.id ?? ""));
     });
-  const destination = destinations[0];
+}
+
+function payoutDestinationFingerprint(account: StripeAccountResponse) {
+  const destination = payoutDestinations(account)[0];
   const id = destination?.id?.trim();
   if (!destination || !id) {
     return null;
@@ -541,11 +582,23 @@ function providerEventIdFromEvent(event: StripeEventEnvelope, fallbackReference:
   return event.id?.trim() || `stripe:${event.type ?? "event"}:${fallbackReference}`;
 }
 
+/** What Stripe tells the endpoint for connected accounts, whichever Accounts API an account was made with. */
+function isConnectedAccountEvent(eventType: string) {
+  return (
+    eventType === "account.updated" ||
+    eventType === "account.external_account.created" ||
+    eventType === "account.external_account.updated" ||
+    eventType === "account.external_account.deleted"
+  );
+}
+
 function accountReferenceFromReadinessWebhook(
   event: StripeEventEnvelope,
   object: Record<string, unknown> | null | undefined,
 ) {
-  const references = [object?.id, event.related_object?.id, event.account];
+  // An event about a bank account or card has that as its object, and names the account it belongs to beside it.
+  const isAboutDestination = event.type?.startsWith("account.external_account.") === true;
+  const references = isAboutDestination ? [event.account] : [object?.id, event.related_object?.id, event.account];
 
   for (const reference of references) {
     const normalized = typeof reference === "string" ? reference.trim() : "";
@@ -701,7 +754,7 @@ export function createStripeConnectMoneyMovementGateway(
           idempotencyKey,
         });
       },
-      handlesReadinessWebhook: (eventType) => eventType === "account.updated",
+      handlesReadinessWebhook: isConnectedAccountEvent,
     };
   }
 
@@ -712,11 +765,62 @@ export function createStripeConnectMoneyMovementGateway(
       include.set("include[1]", "requirements");
       include.set("include[2]", "defaults");
 
-      return stripeRequest<StripeAccountResponse>(
+      const account = await stripeRequest<StripeAccountResponse>(
         `/v2/core/accounts/${encodeURIComponent(providerReference)}?${include.toString()}`,
         {
           method: "GET",
         },
+      );
+      // A closed account is paid out to no more, so what Stripe says of its bank accounts must not get in the way.
+      return account.closed === true
+        ? account
+        : { ...account, external_accounts: await listExternalAccounts(providerReference) };
+    }
+
+    /**
+     * The bank accounts and cards an account can be paid out to. A v2 account doesn't carry them; Stripe's v1 list has
+     * them for accounts of both APIs. An answer that can't be read is an error, never an account without a
+     * destination, so the caller records nothing and asks again.
+     */
+    async function listExternalAccounts(providerReference: string) {
+      const path = `/v1/accounts/${encodeURIComponent(providerReference)}/external_accounts?limit=100`;
+      const data: StripeExternalAccount[] = [];
+      let after = "";
+      for (let page = 1; page <= MAX_EXTERNAL_ACCOUNT_PAGES; page += 1) {
+        const listed: StripeListResponse<StripeExternalAccount> | null = await stripeRequest<
+          StripeListResponse<StripeExternalAccount>
+        >(`${path}${after}`, { method: "GET" });
+        if (!Array.isArray(listed?.data) || typeof listed.has_more !== "boolean") {
+          break;
+        }
+        const listedDestinations = listed.data as readonly (StripeExternalAccount | null)[];
+        const whole = listedDestinations.filter(
+          (destination) => destination !== null && isWholeDestination(destination),
+        );
+        if (whole.length !== listedDestinations.length) {
+          break;
+        }
+        data.push(...(whole as readonly StripeExternalAccount[]));
+        // The default for US dollars is the one compared, so nothing after it matters.
+        if (data.some(isPayoutDefault)) {
+          return { data };
+        }
+        if (!listed.has_more) {
+          // Without that default the others are ranked by whether they are a default, which Stripe must have said.
+          if (data.length > 1 && data.some((destination) => destination.default_for_currency === undefined)) {
+            break;
+          }
+          return { data };
+        }
+        const last = data.at(-1)?.id?.trim();
+        if (listedDestinations.length === 0 || !last) {
+          break;
+        }
+        after = `&starting_after=${encodeURIComponent(last)}`;
+      }
+      throw new ProviderAdapterError(
+        "provider_unavailable",
+        "Stripe did not say which payout destinations the account has.",
       );
     }
 
@@ -788,7 +892,9 @@ export function createStripeConnectMoneyMovementGateway(
       },
       updateAccountContactEmail,
       handlesReadinessWebhook: (eventType) =>
-        eventType === "v2.core.account[requirements].updated" || eventType === "v2.core.account.updated",
+        eventType === "v2.core.account[requirements].updated" ||
+        eventType === "v2.core.account.updated" ||
+        isConnectedAccountEvent(eventType),
     };
   }
 
@@ -1354,9 +1460,9 @@ type StripeListedPayout = Readonly<{
 type StripeListedAccount = Readonly<{ id?: string; metadata?: Readonly<Record<string, string>> | null }>;
 
 /**
- * How long the lookup of an owner's account may take. The seller's page waits 10 seconds for payout setup, and six
- * more requests to Stripe follow one another in it: create and read the account, set its payout schedule, set its
- * email address, read it again and open the setup session.
+ * How long the lookup of an owner's account may take. The seller's page waits 10 seconds for payout setup, and eight
+ * more requests to Stripe usually follow one another in it: create the account and read it, set its payout schedule
+ * and its email address, read it again and open the setup session. Reading an account takes two requests on v2.
  */
 const ACCOUNT_LOOKUP_TIME_LIMIT_MS = 4_000;
 
@@ -1430,8 +1536,9 @@ async function findOwnersAccount(
 ): Promise<Readonly<{ account: ProviderPayoutReadiness | null; complete: boolean }>> {
   const { references, complete } = await listOwnersAccounts(accountId, ownerSince, request);
   // A closed (v2) or deleted (v1) account can't be paid, so it is not the owner's account.
-  const accounts: readonly (StripeAccountResponse & Readonly<{ closed?: boolean | null; deleted?: boolean }>)[] =
-    await Promise.all(references.map((reference) => strategy.retrieveAccount(reference)));
+  const accounts: readonly (StripeAccountResponse & Readonly<{ deleted?: boolean }>)[] = await Promise.all(
+    references.map((reference) => strategy.retrieveAccount(reference)),
+  );
   const [account, ...others] = accounts.filter(({ closed, deleted }) => closed !== true && deleted !== true);
   if (others.length > 0) {
     throw new ProviderAccountOwnerError("provider_account_owner_unclear");

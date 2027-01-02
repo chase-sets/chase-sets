@@ -8,6 +8,7 @@ describeParity(
   {
     "what there is": async () => (await tools()).lists,
     "the form of a request": async () => (await tools()).forms,
+    "pages of other sites": async () => (await tools()).pages,
     versions: async () => (await tools()).versions,
     "every caller": async () => (await tools()).everybody,
     "whose agent it is": async () => (await tools()).platforms,

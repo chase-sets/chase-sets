@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use unicode_normalization::UnicodeNormalization;
 
-const CONDITION: &str = "dim_seed_condition";
+pub const CONDITION: &str = "dim_seed_condition";
 const COMPANY: &str = "dim_seed_grading_company";
 const GRADE: &str = "dim_seed_grade";
 

@@ -179,8 +179,8 @@ export async function beginnings({ compare }: Bench) {
       });
 }
 
-export async function relayed({ compare, fixture }: Bench) {
-  const relay = { relayed: true };
+/** What is asked in another way than agents do. */
+export async function oddities({ compare, fixture }: Bench) {
   const { headers } = fixture.callers.owner;
   const texts: readonly (readonly [name: string, status: number, body: string])[] = [
     ["nothing", 400, ""],
@@ -196,41 +196,92 @@ export async function relayed({ compare, fixture }: Bench) {
     ["an id too large", 200, '{"id":9007199254740993,"method":"tools/list"}'],
     ["an id that is a list", 200, '{"id":[1.0],"method":"tools/list"}'],
     ["an id that is an object", 200, '{"id":{"b":1,"a":2},"method":"tools/list"}'],
-    ["half of a surrogate", 200, '{"id":"\\ud800","method":"tools/list"}'],
+    ["an id with members named by numbers", 200, '{"id":{"b":1,"10":[{"a":1,"0":2}],"2":3},"method":"tools/list"}'],
+    ["an id with much after its point", 200, '{"id":0.1000000000000000055,"method":"initialize"}'],
+    ["something after it", 400, '{"id":1,"method":"tools/list"}}'],
+    ["a method that is a list", 200, '{"id":1,"method":["tools/list",null,[5]]}'],
+    ["a method that is an object", 200, '{"id":1,"method":{}}'],
+    ["a method that is null", 200, '{"id":1,"method":null}'],
+    ["a prompt", 200, '{"id":1,"method":"prompts/get","params":{"name":"a"}}'],
   ];
   for (const [name, status, body] of texts)
     for (const [who, its] of [
       ["nobody", {}],
       ["owner", headers],
     ] as const)
-      await compare.same(`${name} by ${who}`, status, { path: talk, body, headers: its }, relay);
+      await compare.same(`${name} by ${who}`, status, { path: talk, body, headers: its });
+  for (const [name, status, method, given] of [
+    ["a method that is a number beside its header", 400, 1, { [MCP_METHOD_HEADER]: "1" }],
+    ["a prompt without its name in the header", 400, "prompts/get", { [MCP_METHOD_HEADER]: "prompts/get" }],
+    ["a tool nobody knows without its name in the header", 400, "tools/call", { [MCP_METHOD_HEADER]: "tools/call" }],
+  ] as const) {
+    const body = { id: 1, method, params: { name: "nothing" } };
+    await compare.same(name, status, { path: talk, body, headers: given });
+  }
   for (const [method, params] of [
     ["tools/call", { name: "nothing", arguments: {} }],
+    ["tools/call", { name: "" }],
+    ["tools/call", { name: 5 }],
+    ["tools/call", null],
     ["resources/read", { uri: "chase-sets://nothing" }],
-    ["resources/read", { uri: "ui://chase-sets/product-cards/v2.html" }],
+    ["resources/read", { uri: ["ui://chase-sets/product-cards/v2.html"] }],
   ] as const)
-    await compare.same(`${method} ${JSON.stringify(params)}`, 200, say(method, { params }), relay);
+    await compare.same(`${method} ${JSON.stringify(params)}`, 200, say(method, { params }));
+}
 
+/** Which pages of other sites may ask, and what their browsers are told. */
+export async function pages({ compare, fixture }: Bench) {
   const pages: readonly (readonly [origin: string, status: number])[] = [
     ["https://chasesets.com", 200],
     ["https://app.chasesets.com", 200],
+    ["https://chasesets.com.", 200],
+    ["https://Admin.ChaseSets.Test:6181", 200],
     ["http://api.test", 200],
+    ["http://api.test:80/", 200],
+    ["https://api.test", 403],
+    ["http://chasesets.com", 403],
+    ["https://chasesets.com/cards", 403],
+    ["https://notchasesets.com", 403],
+    ["http://localhost:3000", 403],
     ["https://elsewhere.example", 403],
     ["null", 403],
   ];
   for (const [origin, status] of pages) {
-    for (const path of lists)
-      await compare.same(`${path} from ${origin}`, status, { path, headers: { origin } }, relay);
-    await compare.same(`a request from ${origin}`, status, say("tools/list", {}, { origin }), relay);
+    for (const path of lists) await compare.same(`${path} from ${origin}`, status, { path, headers: { origin } });
+    await compare.same(`a request from ${origin}`, status, say("tools/list", {}, { origin }));
+    await compare.same(`nonsense from ${origin}`, status === 200 ? 400 : 403, {
+      path: talk,
+      body: "{",
+      headers: { origin },
+    });
+    for (const path of [talk, ...lists])
+      await compare.same(`what ${origin} may at ${path}`, status === 200 ? 204 : 403, {
+        path,
+        method: "OPTIONS",
+        headers: { origin, "access-control-request-method": "POST" },
+      });
+  }
+  await compare.same("what somebody may who names no page", 204, { path: talk, method: "OPTIONS" });
+  const { headers } = fixture.callers.owner;
+  const origin = "https://chasesets.com";
+  await compare.same("a page for the owner", 200, say("tools/list", {}, { ...headers, origin }));
+  for (const site of ["same-origin", "same-site", "cross-site", "none"]) {
+    await compare.same(`a request from a ${site} page`, 200, say("tools/list", {}, { "sec-fetch-site": site }));
     await compare.same(
-      `what ${origin} may`,
-      status === 200 ? 204 : 403,
-      { path: talk, method: "OPTIONS", headers: { origin } },
-      relay,
+      `one of ours from a ${site} page`,
+      200,
+      say("tools/list", {}, { "sec-fetch-site": site, origin }),
     );
   }
-  for (const site of ["same-origin", "cross-site"])
-    await compare.same(`a request from a ${site} page`, 200, say("tools/list", {}, { "sec-fetch-site": site }), relay);
+}
+
+export async function relayed({ compare }: Bench) {
+  const relay = { relayed: true };
+  const cards = say("resources/read", { params: { uri: "ui://chase-sets/product-cards/v2.html" } });
+  await compare.same("a widget", 200, cards, relay);
+  await compare.same("a widget for a page", 200, { ...cards, headers: { origin: "https://chasesets.com" } }, relay);
+  const half = { path: talk, body: '{"id":"\\ud800","method":"tools/list"}' };
+  await compare.same("half of a surrogate", 200, half, relay);
   for (const [method, path] of [
     ["GET", talk],
     ["GET", `${talk}/`],

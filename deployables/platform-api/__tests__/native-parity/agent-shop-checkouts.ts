@@ -275,6 +275,10 @@ export async function signatures(bench: Bench) {
   await same(bench, "signed with p521", beyond, unpaid, { relayed: true });
   const queried = { ...bare(bench, "complete", { of: n }), path: `${path}?a=1` };
   await same(bench, "signed with its query", signed(queried, fresh(), { more: ["@query"] }), unpaid);
+  const asked = bare(bench, "complete", { of: n });
+  const page = { origin: "https://chasesets.com", "sec-fetch-site": "cross-site" };
+  const ofPage = signed({ ...asked, headers: { ...asked.headers, ...page } }, fresh(), { more: Object.keys(page) });
+  await same(bench, "signed with the page it comes from", ofPage, unpaid);
   const right = await keptKeys(bench);
   for (const [name, how, why] of [
     ["with another key", { by: "p384", as: "p256" }, "HTTP Message Signature verification failed."],

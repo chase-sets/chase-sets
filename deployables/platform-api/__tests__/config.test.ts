@@ -1058,7 +1058,13 @@ describe("platform api config", () => {
     expect(loadConfig().stripeGoLive.requiredWebhookEvents).toContain("payment_intent.succeeded");
     expect(loadConfig().stripeGoLive.requiredWebhookEvents).not.toContain("shared_payment.granted_token.used");
     expect(loadConfig().stripeGoLive.requiredWebhookEvents).not.toContain("shared_payment.granted_token.deactivated");
-    expect(loadConfig().stripeGoLive.requiredWebhookEvents).toContain("v2.core.account[requirements].updated");
+    expect(loadConfig().stripeGoLive.requiredWebhookEvents).toEqual(
+      expect.arrayContaining([
+        "v2.core.account[requirements].updated",
+        "account.updated",
+        "account.external_account.updated",
+      ]),
+    );
     expect(loadConfig().stripeGoLive.requiredWebhookEvents).toContain("payout.failed");
   });
 

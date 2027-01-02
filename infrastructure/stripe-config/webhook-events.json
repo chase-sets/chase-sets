@@ -25,7 +25,12 @@
     "review.closed"
   ],
   "connectAccounts": {
-    "v1": ["account.updated"],
+    "v1": [
+      "account.updated",
+      "account.external_account.created",
+      "account.external_account.updated",
+      "account.external_account.deleted"
+    ],
     "v2": ["v2.core.account[requirements].updated", "v2.core.account.updated"]
   },
   "connectMoneyMovement": ["payout.paid", "payout.failed"]

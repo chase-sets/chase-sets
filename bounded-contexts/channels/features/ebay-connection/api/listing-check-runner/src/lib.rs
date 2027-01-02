@@ -13,6 +13,7 @@ pub mod offers;
 pub mod origins;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
+pub mod stated;
 #[cfg(test)]
 mod tests;
 
