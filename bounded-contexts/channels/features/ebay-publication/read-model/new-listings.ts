@@ -127,7 +127,8 @@ export async function claimNewListings(
        due_at=now()+make_interval(secs=>$4)
      FROM due WHERE queued.connection_id=due.connection_id AND queued.listing_id=due.listing_id
      RETURNING queued.connection_id AS "connectionId",queued.account_id AS "accountId",queued.listing_id AS "listingId",
-       queued.photos,queued.context,queued.attempts,queued.publishing_at AS "publishingAt",due.due_at AS "waitedSince")
+       queued.photos,queued.context,queued.attempts,queued.publishing_at AS "publishingAt",
+       due.due_at AS "waitedSince")
      SELECT * FROM taken ORDER BY "waitedSince","listingId"`,
     [lease, environment, limits.rows, limits.leaseSeconds],
   );
