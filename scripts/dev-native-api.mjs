@@ -20,8 +20,8 @@ const healthContext = "platform-health";
 
 /**
  * The host to start, or undefined. CHASE_SETS_DEV_NATIVE_API lists the contexts it answers; `preview` stands for all
- * that a preview's host answers. With PLATFORM_API_RELAYS=refused it answers for the API's health too, since the stack
- * waits for that.
+ * that a preview's host answers. With PLATFORM_API_RELAYS=refused it answers for the API's health too, since the
+ * browser tests wait for that.
  */
 export function resolveDevNativeApi(environment = process.env, platform = process.platform) {
   const named = (environment.CHASE_SETS_DEV_NATIVE_API ?? "")
