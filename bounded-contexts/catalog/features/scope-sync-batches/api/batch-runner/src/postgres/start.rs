@@ -686,7 +686,7 @@ impl Fan<'_> {
 
         let key = requests::key(scope, &snapshot, self.start.context);
         requests::hold(handler, &key).await?;
-        if let Some(id) = requests::linked(handler, wanted, run).await? {
+        if let Some(id) = requests::linked(handler, wanted, run, unit.unit()).await? {
             let held = self.held(handler, &id).await?.ok_or(Error::State)?;
             return Ok(Asked::UnderWay(held));
         }

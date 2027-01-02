@@ -178,6 +178,31 @@ fn settled_keeps_owned_targets_and_refuses_foreign_rows_before_payload_decode() 
 }
 
 #[test]
+fn a_unit_linked_to_the_job_of_another_one_has_failed_and_is_told_nothing_of_it() {
+    for (asked, is_own) in [(" unit ", true), (" ", true), ("another", false)] {
+        let mut row = fixture();
+        let scope = json!({ "provider": "fixture", "ingestionUnitKey": asked });
+        row["children"]["child"]["record"]["payload"] =
+            json!({ "action": "import", "scope": scope });
+        let run = read(row).unwrap().unwrap();
+        let child = &run["childJobs"][0];
+        assert_eq!(child["job"].is_null(), !is_own);
+        let (status, words, targets) = match is_own {
+            true => ("completed", Value::Null, json!({"completed":3,"total":4})),
+            false => (
+                "failed",
+                json!("This unit was not asked for. Sync it again."),
+                json!({"completed":1,"total":1}),
+            ),
+        };
+        assert_eq!(run["status"], status);
+        assert_eq!(child["status"], status);
+        assert_eq!(child["errorMessage"], words);
+        assert_eq!(run["progress"]["providerTargets"], targets);
+    }
+}
+
+#[test]
 fn absent_child_array_keeps_the_selected_unit_count() {
     for result in [Value::Null, json!({}), json!({ "childJobs": null })] {
         let mut row = fixture();

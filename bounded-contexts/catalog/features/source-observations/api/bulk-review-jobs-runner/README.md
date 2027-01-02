@@ -286,9 +286,15 @@ TCGdex is not looked for. TCGdex's own is kept as it came, and one of pokemon-tc
 
 Only the hosts in [`picture-hosts.ts`](../providers/picture-hosts.ts) are asked for a picture, each
 for its own provider's records, and TCGplayer has none. Every address is looked at before it is
-asked, also those that a host sends the worker on to, which are three at most. A card whose picture
-is refused is promoted without one, and an Item that has one keeps it. The log then has the code
-`picture-host-refused`.
+asked, also those that a host sends the worker on to, which are three at most. Yugipedia keeps its
+files at `img.yugipedia.com`, which is asked only when `ms.yugipedia.com` leads there: a record that
+names it is refused. A card whose picture is refused is promoted without one, and an Item that has one
+keeps it. The log then has the code `picture-host-refused`.
+
+Where a host leads to an address that is not followed, or leads on a fourth time, the picture fails with
+the code `redirect-refused`, except for TCGdex's cards and Lorcana: there the first is a refused picture too.
+A card that is complete but for its picture tells the operator why there is still none, in the words
+of `Why` in `src/promotion/pictures.rs`, which name no address.
 
 One observation by itself that names no picture is promoted without one if there is none at the address
 that was worked out for it. A new Item then shows no address, and one that has a picture keeps it. A
@@ -334,8 +340,8 @@ begun is finished with the picture it has.
 - An Item with contents to promote is refused before anything is written. No import records any.
 - A card whose picture at pokemon-tcg-data is over 10 MiB, or too small to be cut (less than 3 by 3 pixels), goes
   without one.
-- A picture is asked for over HTTPS only and as `ChaseSets/1.0`. For every provider a request may
-  take 15 seconds and a picture have 10 MiB. For TCGdex's cards and Lorcana the 15 seconds hold for the whole
+- A picture is asked for over HTTPS only and as `ChaseSets/1.0`, and may have 10 MiB. The
+  operator of a TCGdex card with a larger one is told that its file is too large. The 15 seconds hold for the whole
   picture, with every address it leads to. A call to the bucket ends within 10 seconds, its repeats included. A
   picture that has over 8 megapixels, or that takes over 45 seconds or 384 MiB to make, fails and is
   not tried again. The 45 seconds are from the first request to the last upload, and the wait while

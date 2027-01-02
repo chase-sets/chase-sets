@@ -65,6 +65,46 @@ fn a_picture_comes_only_from_where_its_provider_keeps_them() {
 }
 
 #[test]
+fn a_host_that_only_others_lead_to_is_not_asked_first() {
+    let kept = "https://img.yugipedia.com/a/a.png";
+    for provider in ["ygojson", "ygoprodeck"] {
+        assert!(is_known(provider, "https://ms.yugipedia.com/a/a.png"));
+        assert!(!is_known(provider, kept));
+        assert!(is_followed(provider, "https://ms.yugipedia.com/a/a.png"));
+        assert!(is_followed(provider, kept));
+        for other in [
+            "http://img.yugipedia.com/a.png",
+            "https://img.yugipedia.com:8443/a.png",
+            "https://img.yugipedia.com/a.png?size=1",
+            "https://yugipedia.com/a.png",
+        ] {
+            assert!(!is_followed(provider, other), "{other}");
+        }
+    }
+    assert!(!is_followed("scryfall", kept));
+}
+
+#[test]
+fn the_operator_reads_the_incumbent_words() {
+    let incumbent = include_str!("../../../../promotion/catalog-merge-candidate-application.ts");
+    for why in [
+        Why::Absent,
+        Why::NoPicture,
+        Why::TooLarge,
+        Why::Late,
+        Why::Redirected,
+        Why::Unreached,
+        Why::Unmade,
+    ] {
+        assert!(incumbent.contains(&format!("\"{why}\"")), "{why}");
+    }
+    let answered = "its host answered with HTTP ${request.httpStatus} instead of a picture";
+    assert!(incumbent.contains(answered));
+    let status = answered.replace("${request.httpStatus}", "403");
+    assert_eq!(Why::Answered(403).to_string(), status);
+}
+
+#[test]
 fn a_lorcana_picture_is_one_of_its_own_provider() {
     let own = "https://cards.lorcast.io/2.avif?1700";
     let facts = json!({
@@ -215,7 +255,8 @@ fn a_card_goes_without_a_picture_that_tcgdex_does_not_have() {
     let order = order(&author, "cat_1", &Item::default()).unwrap().unwrap();
     let ended = |cause| {
         let words = "Words.".to_owned();
-        planned(&order, &Err(Unmade { words, cause }))
+        let why = Why::default();
+        planned(&order, &Err(Unmade { words, cause, why }))
     };
     assert_eq!(ended(Some(Cause::NotFound)), Ok(Some(without())));
     for cause in [None, Some(Cause::Passing), Some(Cause::Invalid)] {
@@ -246,6 +287,7 @@ fn a_card_goes_without_a_picture_that_pokemon_tcg_data_does_not_send() {
     let unmade = Unmade {
         words: "Words.".into(),
         cause: Some(Cause::Invalid),
+        why: Why::default(),
     };
     assert_eq!(planned(&order, &Err(unmade)), Ok(Some(without())));
 }

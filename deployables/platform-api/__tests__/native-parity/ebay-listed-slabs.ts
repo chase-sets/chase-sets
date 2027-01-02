@@ -8,6 +8,7 @@ import {
   atEbay,
   bySlab,
   cardsAdded,
+  cardsLeavingOut,
   certificate,
   digit,
   draftOf,
@@ -148,8 +149,10 @@ export async function listingStock(bench: Bench) {
   const { tried } = slabs;
   for (const place of [...places.filter((place) => place !== "loc_shelf"), "storage-1"])
     await became(`one for ${place}`, add([pick(tried)], { storageLocationId: place }), { [tried]: "location" });
-  for (const card of ["cat_draft", "cat_box", "cat_other", "cat_odd", "cat_unnamed", "cat_nobody"])
-    await became(`one that is to be ${card}`, add([pick(tried, card)], { photos: true }), { [tried]: "card" });
+  const refused = ["cat_draft", "cat_box", "cat_odd", "cat_unnamed", "cat_unheard", "cat_ungraded", "cat_nobody"];
+  for (const [reason, cards] of Object.entries({ card: refused, grade: cardsLeavingOut }))
+    for (const card of cards)
+      await became(`one that is to be ${card}`, add([pick(tried, card)], { photos: true }), { [tried]: reason });
   await became("the same as what it is", add([pick(tried)], { photos: false }), { [tried]: "added" });
   await became(
     "several at once",
