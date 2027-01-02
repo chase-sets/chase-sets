@@ -1302,7 +1302,9 @@ async function backfillAppliedCandidateItem(
         },
       )
     : null;
-  const diagnostic: Partial<FailedPicture> = pictureFailure ? { diagnosticCode: "asset-processing-failed", pictureFailure } : {};
+  const diagnostic: Partial<FailedPicture> = pictureFailure
+    ? { diagnosticCode: "asset-processing-failed", pictureFailure }
+    : {};
   const cardVariantCommands: CatalogItemCommand[] =
     cardVariant && cardVariantFieldId && needsFieldValue(target, baseline, cardVariantFieldId)
       ? [{ type: "SetCatalogItemFieldValue", fieldId: cardVariantFieldId, value: cardVariant.value }]
