@@ -15,7 +15,6 @@
 // The list ratchets: the guard fails on an entry whose declaration is gone or
 // is now registered, so delete the entry in the same change.
 
-const noChannelsConsoleSource = "No console source exists for the Channels context yet.";
 const consentActivationAuthored =
   "Authored by consent activation (`activateConsentPolicyVersion`), which the console's generic revision does not replace.";
 const neverResolvedEbayPolicy =
@@ -58,49 +57,10 @@ export const policyConsoleRegistrationExceptions = [
     reason: "Worked example for the shared machinery, never mounted by a context.",
   },
   {
-    file: "bounded-contexts/channels/features/connection-health/domain/policy.ts",
-    symbol: "channelHealthPolicy",
-    reason: noChannelsConsoleSource,
-  },
-  {
-    file: "bounded-contexts/channels/features/connector-feed/domain/policy.ts",
-    symbol: "connectorTransportPolicy",
-    reason: noChannelsConsoleSource,
-  },
-  {
-    file: "bounded-contexts/channels/features/connector-feed/domain/staged-import-policy.ts",
-    symbol: "tcgplayerStagedImportDispatchPolicy",
-    reason: noChannelsConsoleSource,
-  },
-  {
     file: "bounded-contexts/channels/features/listing-composition/domain/allocation.ts",
     symbol: "channelStockAllocationBufferPolicy",
-    reason: noChannelsConsoleSource,
-  },
-  {
-    file: "bounded-contexts/channels/features/manual-sync/domain/policy.ts",
-    symbol: "tcgplayerManualClaimLeasePolicy",
-    reason: noChannelsConsoleSource,
-  },
-  {
-    file: "bounded-contexts/channels/features/outbound-sync/domain/policy.ts",
-    symbol: "outboundOperationBudgetPolicy",
-    reason: noChannelsConsoleSource,
-  },
-  {
-    file: "bounded-contexts/channels/features/reconciliation/domain/policy.ts",
-    symbol: "channelReconciliationPolicy",
-    reason: noChannelsConsoleSource,
-  },
-  {
-    file: "bounded-contexts/channels/features/reconciliation/domain/policy.ts",
-    symbol: "channelOutboundKillSwitchPolicy",
-    reason: noChannelsConsoleSource,
-  },
-  {
-    file: "bounded-contexts/channels/features/tcgplayer-csv/domain/policy.ts",
-    symbol: "tcgplayerStagedImportPolicy",
-    reason: noChannelsConsoleSource,
+    reason:
+      "Declared under Inventory's name but resolved from Channels' database, so no one console source can own it yet.",
   },
   {
     file: "bounded-contexts/customer-feedback/features/privacy/domain/policy.ts",
@@ -111,11 +71,6 @@ export const policyConsoleRegistrationExceptions = [
     file: "bounded-contexts/channels/features/ebay-connection/domain/credential-maintenance.ts",
     symbol: "ebayCredentialMaintenancePolicy",
     reason: neverResolvedEbayPolicy,
-  },
-  {
-    file: "bounded-contexts/channels/features/ebay-connection/domain/setup-reconciliation.ts",
-    symbol: "ebaySellerSetupReconciliationPolicy",
-    reason: noChannelsConsoleSource,
   },
   {
     file: "bounded-contexts/channels/features/ebay-account-deletion/domain/policy.ts",
