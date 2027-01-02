@@ -52,8 +52,11 @@ export function readSubscriptions(status) {
         checkpointKey,
         at: position(subscription.lastGlobalPosition, "position"),
         head: position(subscription.sourceHeadGlobalPosition, "source head"),
-        // A lost checkpoint has to be applied again from the start, wherever the status says it stands.
-        needsRecovery: subscription.recoveryRequired === true,
+        // A lost checkpoint, or a group that has to be emptied first, is applied again from the start,
+        // wherever the status says it stands.
+        needsRecovery: subscription.recoveryRequired === true || group.recoveryRequired === true,
+        // The group still has to be rebuilt for the revision this release brought.
+        needsRebuild: group.revisionStale === true,
         hasStarted: subscription.initialized !== false,
       };
     });
@@ -138,9 +141,11 @@ function describe(one) {
     ? "missing from the last status"
     : one.needsRecovery
       ? "needs recovery"
-      : one.hasStarted
-        ? moved
-        : "never started";
+      : one.needsRebuild
+        ? "its rebuild for this release's revision has not finished"
+        : one.hasStarted
+          ? moved
+          : "never started";
   return (
     `${one.projectionName} (${one.targetContextName}) from ${one.sourceContextName}: ` +
     `${one.behind} events behind position ${one.head}, ${note}`
@@ -215,15 +220,17 @@ export async function runStagingReadersGate(
         const current = seen.get(first.id);
         const at = current?.at ?? first.at;
         const needsRecovery = current?.needsRecovery ?? first.needsRecovery;
+        const needsRebuild = current?.needsRebuild ?? first.needsRebuild;
         return {
           ...first,
           at,
           needsRecovery,
+          needsRebuild,
           hasStarted: current?.hasStarted ?? first.hasStarted,
           isMissing: !current,
           moved: at > first.first ? at - first.first : 0n,
           behind: first.head > at ? first.head - at : 0n,
-          isLevel: Boolean(current) && !needsRecovery && at >= first.head,
+          isLevel: Boolean(current) && !needsRecovery && !needsRebuild && at >= first.head,
         };
       });
       lastProblem = null;
@@ -266,6 +273,7 @@ export async function runStagingReadersGate(
     eventsBehind: one.behind.toString(),
     movedDuringWait: one.moved.toString(),
     needsRecovery: one.needsRecovery,
+    needsRebuild: one.needsRebuild,
     hasStarted: one.hasStarted,
     missingFromLastStatus: one.isMissing,
   });

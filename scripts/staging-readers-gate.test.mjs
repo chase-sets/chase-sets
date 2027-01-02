@@ -188,6 +188,31 @@ describe("staging readers gate", () => {
     expect(run.record.behind).toHaveLength(2);
   });
 
+  it("holds a group that has to be recovered or rebuilt as a whole, although its checkpoints are at the head", async () => {
+    const emptied = group("emptied-projection", "pricing", [sub("catalog", 9, 9)], { recoveryRequired: true });
+    const stale = group("revised-projection", "discovery", [sub("catalog", 9, 9)], { revisionStale: true });
+    const rebuilt = group("revised-projection", "discovery", [sub("catalog", 9, 9)], { revisionStale: false });
+
+    const run = await gate([status(emptied, stale)], { PROJECTION_CONVERGENCE_BUDGET_MS: "0" });
+    expect(run.exit).toBe(1);
+    expect(run.err).toContain("emptied-projection (pricing) from catalog: 0 events behind position 9, needs recovery");
+    expect(run.err).toContain(
+      "revised-projection (discovery) from catalog: 0 events behind position 9, " +
+        "its rebuild for this release's revision has not finished",
+    );
+    expect(run.record.behind.map((one) => [one.needsRecovery, one.needsRebuild])).toEqual([
+      [true, false],
+      [false, true],
+    ]);
+
+    expect(await gate([status(stale), status(rebuilt)])).toMatchObject({ exit: 0, sleeps: [DEFAULT_POLL_INTERVAL_MS] });
+    const recovered = group("emptied-projection", "pricing", [sub("catalog", 9, 9)]);
+    expect(await gate([status(emptied), status(recovered)])).toMatchObject({
+      exit: 0,
+      sleeps: [DEFAULT_POLL_INTERVAL_MS],
+    });
+  });
+
   it("holds a projection that is no longer in the status, although it was level when last seen", async () => {
     const run = await gate([status(search(90, 100), session(7, 7)), status(search(100, 100))]);
 
