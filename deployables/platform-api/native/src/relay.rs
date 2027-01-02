@@ -13,8 +13,8 @@ use crate::{
 use chase_sets_api_mounts::Answer;
 use chase_sets_platform_control_api::health;
 use corten::http::{
-    Body, Bytes, HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode, Uri,
-    header, uri,
+    Body, Bytes, HeaderMap, HeaderName, HeaderValue, IntoResponse, Method, Request, Response,
+    StatusCode, Uri, header, uri,
 };
 use hyper_util::{
     client::legacy::{Client, connect::HttpConnector},
@@ -150,7 +150,11 @@ impl Relay {
     /// for the TypeScript API comes through here, where it is counted, and refused if the host is to answer alone.
     async fn pass(&self, request: Request, left: Left) -> Response {
         if !self.0.handovers.count(request.method(), left) {
-            return not_native();
+            return if left.is_unknown() {
+                not_found()
+            } else {
+                not_native()
+            };
         }
         let is_read = [Method::GET, Method::HEAD].contains(request.method());
         let answer = self.forward(request).await;
@@ -295,6 +299,12 @@ fn not_native() -> Response {
         "not_native",
         "This request cannot be answered here.",
     ))
+}
+
+/// Nobody has this address. The TypeScript API's words for it, which are its framework's.
+fn not_found() -> Response {
+    let kind = [(header::CONTENT_TYPE, "text/plain; charset=UTF-8")];
+    (StatusCode::NOT_FOUND, kind, "404 Not Found").into_response()
 }
 
 fn unkept(mut response: Response) -> Response {

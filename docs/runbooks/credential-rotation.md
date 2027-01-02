@@ -127,6 +127,16 @@ Examples:
 
 Values never enter argv, a child process environment, stdout, stderr or a file; they reach only `gh secret set` on stdin and the in-process liveness check.
 
+### Retired Release Qualification Key
+
+No workflow uses this dedicated key. Remove `RELEASE_EVIDENCE_SPACES_ACCESS_ID`
+and `RELEASE_EVIDENCE_SPACES_SECRET_KEY` from both the `merge-gate` and
+`production` GitHub environments. With separate approval, revoke the dedicated
+bucket key. Do not destroy the bucket for this cleanup. Its current and
+noncurrent records retain the existing 400-day lifecycle; follow the
+[bucket retirement instructions](../../infrastructure/digitalocean/release-qualification/README.md#retire-the-bucket)
+only after confirming retention and evidence needs.
+
 ### Runtime Storage Keys
 
 Staging and previews each have a storage key of their own for what runs there: Catalog pictures, listing photos and evidence pictures. Each is readwrite on the one bucket of its environment.
