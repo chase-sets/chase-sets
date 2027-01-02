@@ -7,6 +7,7 @@ use crate::{
     SubscriptionEvent, SubscriptionHandlerFailure, SubscriptionHandlerFailureKind,
     SubscriptionHandlerProgress, SubscriptionPageTarget,
     subscription_application::{claim_from, completed},
+    subscription_application_transaction::complete_application,
     subscription_stream::DEFER,
 };
 
@@ -45,21 +46,6 @@ pub trait SubscriptionBatchTarget<T>: SubscriptionPageTarget<T> {
         key: &str,
         event: ApplicationEvent<'_>,
     ) -> impl Future<Output = Result<(), Self::Error>>;
-    /// Executes the operations in this order and returns the replies in it. None
-    /// depends on the reply to another, so a target may send them all at once. The
-    /// first that fails is the failure of all.
-    fn ledger_all(
-        &mut self,
-        operations: &[ApplicationOperation<'_>],
-    ) -> impl Future<Output = Result<Vec<ApplicationReply>, Self::Error>> {
-        async move {
-            let mut replies = Vec::with_capacity(operations.len());
-            for operation in operations {
-                replies.push(self.ledger(*operation).await?);
-            }
-            Ok(replies)
-        }
-    }
     /// How many rows the statement deleted.
     fn unclaim(
         &mut self,
@@ -236,6 +222,8 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
         }
         let mut replies = replies.into_iter();
         let mut complete = Vec::new();
+        // The removal of the cursors of an event that has the page to itself.
+        let mut clear = None;
         let mut incomplete = None;
         let mut done = events.len();
         let mut rows = rows.into_iter().peekable();
@@ -309,15 +297,18 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
                     output_global_positions,
                 } => {
                     if bounded && (!settings.batch_bounded_cascades || visited) {
-                        let reply = db
-                            .ledger(ApplicationOperation::ClearCascade {
-                                key,
-                                event_id: row.application_identity().id,
-                            })
-                            .await
-                            .map_err(|e| Ledger(ApplicationError::Query(e)))?;
-                        if !matches!(reply, ApplicationReply::Affected(_)) {
-                            return Err(Ledger(ApplicationError::InvalidReply));
+                        let clears = ApplicationOperation::ClearCascade {
+                            key,
+                            event_id: event.id,
+                        };
+                        if single {
+                            clear = Some(clears);
+                        } else {
+                            let reply = db.ledger(clears).await;
+                            let reply = reply.map_err(|e| Ledger(ApplicationError::Query(e)))?;
+                            if !matches!(reply, ApplicationReply::Affected(_)) {
+                                return Err(Ledger(ApplicationError::InvalidReply));
+                            }
                         }
                     }
                     if span == PageSpan::Whole {
@@ -326,8 +317,7 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
                     }
                     let output = output_global_positions.as_deref();
                     // At once, so that the locks of an append are held for one statement more.
-                    claim
-                        .complete(output, &mut *active, async |op| db.ledger(op).await)
+                    complete_application(db, clear.take(), &claim, output, active)
                         .await
                         .map_err(Ledger)?;
                     if output.is_some_and(|positions| !positions.is_empty()) {
@@ -338,7 +328,9 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
             }
         }
         check(active)?;
-        let mut completions = Vec::with_capacity(complete.len());
+        let clears = usize::from(clear.is_some());
+        let mut completions = Vec::with_capacity(clears + complete.len());
+        completions.extend(clear);
         for (claim, positions) in &complete {
             let output_positions = positions.as_deref();
             let applied = ApplicationCompletion::Applied { output_positions };
@@ -350,7 +342,11 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
         if replies.len() != completions.len() {
             return Err(Ledger(ApplicationError::InvalidReply));
         }
-        for reply in &replies {
+        let (cleared, marked) = replies.split_at(clears);
+        if !(cleared.iter()).all(|reply| matches!(reply, ApplicationReply::Affected(_))) {
+            return Err(Ledger(ApplicationError::InvalidReply));
+        }
+        for reply in marked {
             completed(reply).map_err(Ledger)?;
         }
         db.commit().await.map_err(CommitUnconfirmed)?;

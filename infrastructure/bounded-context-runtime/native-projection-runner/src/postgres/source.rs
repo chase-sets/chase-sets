@@ -1,9 +1,12 @@
-use super::{Error, Session, append::Context};
+use super::{Error, Session, append::Context, statements::Typed};
 use crate::{Fact, Replay, pass::Page, signals::Operation};
 use chase_sets_event_core_postgres_read_model::{EventPageParam, EventPageStatement};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::Value;
-use tokio_postgres::{Row, types::ToSql};
+use tokio_postgres::{
+    Row,
+    types::{ToSql, Type},
+};
 
 /// What metrics call it.
 pub(super) const READ_STREAM: &str = "read_stream";
@@ -94,27 +97,31 @@ fn audit(row: &Row) -> Result<Audit, Error> {
 
 pub(crate) struct Source(pub(super) Session);
 impl Source {
+    /// The rows of one of the runner's own reads. Its text goes out unnamed together with
+    /// its values, in one round trip.
+    async fn all(&self, sql: &str, params: &[Typed<'_>]) -> Result<Vec<Row>, Error> {
+        let rows = self.0.db.client().query_typed(sql, params).await;
+        rows.map_err(|_| Error::Source)
+    }
+    /// `all` of a read that has to answer one row.
+    async fn one(&self, sql: &str, params: &[Typed<'_>]) -> Result<Row, Error> {
+        let mut rows = self.all(sql, params).await?;
+        match rows.len() {
+            1 => rows.pop().ok_or(Error::Source),
+            _ => Err(Error::Source),
+        }
+    }
     /// Whether the source projection `key` has applied `fact`. Every failure
     /// is `Error::Source`, which the group retries.
     pub async fn projection_applied(&self, key: &str, fact: &Fact) -> Result<bool, Error> {
-        let client = self.0.db.client();
-        let statement = client
-            .prepare(PROJECTION_APPLIED)
-            .await
-            .map_err(|_| Error::Source)?;
-        let types = statement.params();
-        if types.len() != 4
-            || types[..3]
-                .iter()
-                .any(|t| *t != tokio_postgres::types::Type::TEXT)
-            || types[3] != tokio_postgres::types::Type::INT8
-        {
-            return Err(Error::Source);
-        }
-        client
-            .query_one(&statement, &[&key, &fact.id, &fact.stream, &fact.position])
-            .await
-            .map_err(|_| Error::Source)?
+        let params: [Typed<'_>; 4] = [
+            (&key, Type::TEXT),
+            (&fact.id, Type::TEXT),
+            (&fact.stream, Type::TEXT),
+            (&fact.position, Type::INT8),
+        ];
+        self.one(PROJECTION_APPLIED, &params)
+            .await?
             .try_get::<_, Option<bool>>(0)
             .map(|applied| applied == Some(true))
             .map_err(|_| Error::Source)
@@ -122,46 +129,21 @@ impl Source {
     /// The stored audit of `fact`. Every failure, including a missing row,
     /// is `Error::Source`, which the group retries.
     pub async fn audit(&self, fact: &Fact) -> Result<Audit, Error> {
-        let client = self.0.db.client();
-        let statement = client.prepare(AUDIT).await.map_err(|_| Error::Source)?;
-        let types = statement.params();
-        if types.len() != 2
-            || types[0] != tokio_postgres::types::Type::TEXT
-            || types[1] != tokio_postgres::types::Type::INT8
-        {
-            return Err(Error::Source);
-        }
-        let row = client
-            .query_opt(&statement, &[&fact.id, &fact.position])
-            .await
-            .map_err(|_| Error::Source)?
-            .ok_or(Error::Source)?;
-        audit(&row)
+        let params: [Typed<'_>; 2] = [(&fact.id, Type::TEXT), (&fact.position, Type::INT8)];
+        audit(&self.one(AUDIT, &params).await?)
     }
     /// The stored audit of each event of `fact`'s stream up to `fact`, in
     /// version order. Every failure is `Error::Source`, which the group retries.
     pub async fn audits(&self, fact: &Fact) -> Result<Vec<Audit>, Error> {
-        let rows = self
-            .0
-            .db
-            .client()
-            .query(AUDITS, &[&fact.stream, &fact.version])
-            .await
-            .map_err(|_| Error::Source)?;
-        rows.iter().map(audit).collect()
+        let params: [Typed<'_>; 2] = [(&fact.stream, Type::TEXT), (&fact.version, Type::INT8)];
+        self.all(AUDITS, &params).await?.iter().map(audit).collect()
     }
     /// The stored audit, tenant and trace of `fact`. The incumbent reads an
     /// empty trace field as absent. Every failure, including a missing row, is
     /// `Error::Source`, which the group retries.
     pub async fn context(&self, fact: &Fact) -> Result<Context, Error> {
-        let row = self
-            .0
-            .db
-            .client()
-            .query_opt(CONTEXT, &[&fact.id, &fact.position])
-            .await
-            .map_err(|_| Error::Source)?
-            .ok_or(Error::Source)?;
+        let params: [Typed<'_>; 2] = [(&fact.id, Type::TEXT), (&fact.position, Type::INT8)];
+        let row = self.one(CONTEXT, &params).await?;
         let text = |at: usize| row.try_get::<_, String>(at).map_err(|_| Error::Source);
         let trace = |at: usize| {
             row.try_get::<_, Option<String>>(at)
@@ -186,13 +168,8 @@ impl Source {
         lock: i64,
         table: &str,
     ) -> Result<Option<String>, Error> {
-        let row = self
-            .0
-            .db
-            .client()
-            .query_one(sql, &[&lock, &table])
-            .await
-            .map_err(|_| Error::Source)?;
+        let params: [Typed<'_>; 2] = [(&lock, Type::INT8), (&table, Type::TEXT)];
+        let row = self.one(sql, &params).await?;
         row.try_get(0).map_err(|_| Error::Source)
     }
     /// One page of the subscribed types after the checkpoint, through the
@@ -219,7 +196,11 @@ impl Source {
         if types.as_slice() != config.event_types || *limit != 100 {
             return Err(Error::Source);
         }
-        let mut params: Vec<&(dyn ToSql + Sync)> = vec![after, through, types];
+        let mut params: Vec<Typed<'_>> = vec![
+            (after, Type::INT8),
+            (through, Type::INT8),
+            (types, Type::TEXT_ARRAY),
+        ];
         let mut pending = prefixes;
         for prefix in stream_prefixes {
             let (context, _) = prefix.split_once('.').ok_or(Error::Source)?;
@@ -227,8 +208,8 @@ impl Source {
                 [Text(name), LikePrefix(like), rest @ ..]
                     if *name == context && *like == escape_like(prefix) =>
                 {
-                    params.push(name);
-                    params.push(like);
+                    params.push((name, Type::TEXT));
+                    params.push((like, Type::TEXT));
                     pending = rest;
                 }
                 _ => return Err(Error::Source),
@@ -237,15 +218,9 @@ impl Source {
         if !pending.is_empty() {
             return Err(Error::Source);
         }
-        params.push(limit);
+        params.push((limit, Type::INT8));
         let read = Operation::begin("read_all");
-        let rows = self
-            .0
-            .db
-            .client()
-            .query(&within_bytes(stmt.sql()), &params)
-            .await
-            .map_err(|_| Error::Source)?;
+        let rows = self.all(&within_bytes(stmt.sql()), &params).await?;
         let found: i64 = match rows.first() {
             Some(row) => row.try_get("found").map_err(|_| Error::Source)?,
             None => 0,
@@ -258,21 +233,15 @@ impl Source {
     }
     /// Whether an earlier event of the fact's stream has another tenant.
     pub async fn foreign_before(&self, fact: &Fact) -> Result<bool, Error> {
-        let row = self
-            .0
-            .db
-            .client()
-            .query_one(FOREIGN_BEFORE, &[&fact.id, &fact.stream])
-            .await
-            .map_err(|_| Error::Source)?;
+        let params: [Typed<'_>; 2] = [(&fact.id, Type::TEXT), (&fact.stream, Type::TEXT)];
+        let row = self.one(FOREIGN_BEFORE, &params).await?;
         row.try_get(0).map_err(|_| Error::Source)
     }
     /// Up to `limit` events of one stream from `from`, in version order.
     pub async fn stream(&self, id: &str, from: i64, limit: i64) -> Result<Vec<Fact>, Error> {
         let read = Operation::begin(READ_STREAM);
-        let client = self.0.db.client();
-        let rows = client.query(STREAM, &[&id, &from, &limit]).await;
-        let rows = rows.map_err(|_| Error::Source)?;
+        let params: [Typed<'_>; 3] = [(&id, Type::TEXT), (&from, Type::INT8), (&limit, Type::INT8)];
+        let rows = self.all(STREAM, &params).await?;
         let facts = rows.iter().map(fact).collect::<Option<_>>();
         let facts = facts.ok_or(Error::Source)?;
         read.done();
