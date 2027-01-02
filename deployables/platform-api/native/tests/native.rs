@@ -801,7 +801,12 @@ async fn only_the_routes_listed_are_answered_here() {
 async fn a_host_that_answers_alone_asks_nobody_else() {
     let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let except = "GET /api/lists/handed-back";
-    let mut config = owning(upstream.local_addr().unwrap(), &[&LISTS], "lists", except);
+    // As every build, this one knows of the host's own health, which nobody turned on here.
+    let health = CONTEXTS
+        .iter()
+        .find(|context| context.mount.name == "platform-health");
+    let known = [&LISTS, *health.unwrap()];
+    let mut config = owning(upstream.local_addr().unwrap(), &known, "lists", except);
     config.is_alone = true;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let host = listener.local_addr().unwrap();
@@ -811,9 +816,10 @@ async fn a_host_that_answers_alone_asks_nobody_else() {
     for line in [
         "GET /api/lists/handed-back",
         "GET /api/lists/forecast",
-        "PUT /api/lists",
-        "GET /api/lists/",
         "GET /health",
+        // These could be read in two ways, and one may be a route.
+        "GET /api/lists/",
+        "GET /api/lists/%61",
         // What a handler leaves, and what there is no room for.
         "GET /api/lists/a/left",
         "POST /api/lists/a/left",
@@ -826,6 +832,22 @@ async fn a_host_that_answers_alone_asks_nobody_else() {
             (501, vec!["cache-control: no-store".to_owned()], refused),
             "{line}"
         );
+    }
+    // Nobody has these.
+    for line in [
+        "PUT /api/lists",
+        "GET /mcp",
+        "GET /.well-known/openid-configuration",
+        "GET /wp-login.php",
+    ] {
+        let answer = ask(
+            host,
+            request(line, &[], ""),
+            &["cache-control", "content-type"],
+        )
+        .await;
+        let kind = vec!["content-type: text/plain; charset=UTF-8".to_owned()];
+        assert_eq!(answer, (404, kind, "404 Not Found".to_owned()), "{line}");
     }
     let own = ask(host, request("GET /api/lists/a", &[], ""), &[]).await;
     assert_eq!(own.0, 200);

@@ -227,7 +227,7 @@ pub(crate) async fn list(
     };
     let address = Address::read(&raw).with_market(Market::Sell);
     let caller = config.platform.caller(&headers, config.proto, None);
-    let item = read_item(&caller, &slug).await?;
+    let item = crate::printing::contents_named(&config, read_item(&caller, &slug).await?).await;
     let slug = item.slug.clone().unwrap_or(slug);
     if matches!(session, Some(Session::Unavailable)) {
         return Err(corten::Error::status(StatusCode::BAD_GATEWAY));
@@ -372,7 +372,7 @@ pub(crate) async fn ship_from(
     };
     let address = Address::read(&raw).with_market(Market::Sell);
     let caller = config.platform.caller(&headers, config.proto, None);
-    let item = read_item(&caller, &slug).await?;
+    let item = crate::printing::contents_named(&config, read_item(&caller, &slug).await?).await;
     let slug = item.slug.clone().unwrap_or(slug);
     match session {
         Some(Session::Unavailable) => return Err(corten::Error::status(StatusCode::BAD_GATEWAY)),
