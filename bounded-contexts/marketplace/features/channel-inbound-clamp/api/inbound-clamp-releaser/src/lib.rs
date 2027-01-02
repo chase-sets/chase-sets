@@ -115,7 +115,6 @@ impl Run<'_> {
             clamp, name, account, connection, run, listing, version
         ]));
         let key = format!("channel_clamp_{name}_{}", &key[..48]);
-        // `canonicalMarketplaceRequest` puts members in key order, as these are.
         let target = json!({ "id": listing, "kind": "listing" });
         let request = match act {
             Act::Pause => json!({ "listingId": listing, "reason": DARK }),
@@ -231,8 +230,9 @@ fn last(history: &[Fact]) -> i64 {
     history.last().map_or(0, |event| event.version)
 }
 
+/// As `canonicalMarketplaceRequest` writes it: each object's members in key order.
 fn sha256(value: &Value) -> String {
-    Sha256::digest(js::stringify(value).as_bytes())
+    Sha256::digest(js::identity(value).as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
