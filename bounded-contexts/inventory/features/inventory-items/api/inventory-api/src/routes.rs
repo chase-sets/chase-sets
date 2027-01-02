@@ -10,7 +10,7 @@ use crate::{
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount,
-    Projection, Refusals, Relayed, Rule, Subscription, Waits,
+    Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits,
 };
 use chase_sets_event_store::{Pool, room::changes_only_databases};
 use chase_sets_marketplace_api::for_inventory;
@@ -232,9 +232,42 @@ pub static CONTEXT: Context = Context {
     // worth, what a buyer's checkout may keep, where else a card is for sale, and what its listing costs
     // the seller.
     reads: &[MARKETPLACE, PRICING, CHECKOUT, CHANNELS, TERMS, IDENTITY],
-    settings: &for_inventory::SETTINGS,
+    settings: &SETTINGS,
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
+
+/// Of `reads`, the databases that no wait asks, and no read but that of a card whose details can be corrected. It
+/// goes with the changes: see [`corrections_left`].
+pub const READ_BY_CHANGES: &[&str] = &[CHANNELS, TERMS, IDENTITY];
+
+/// Where the photos are that a corrected card brings along.
+const SETTINGS: [Setting; 8] = {
+    let mut settings = [Setting {
+        name: "",
+        is_needed: false,
+    }; 8];
+    let mut at = 0;
+    while at < settings.len() {
+        settings[at].name = for_inventory::SETTINGS[at];
+        at += 1;
+    }
+    settings
+};
+
+/// The routes of a card's correction, where this host can't answer them: without the bucket that the TypeScript API
+/// keeps listings' photos in, or where that API makes all changes of this context.
+pub fn corrections_left(
+    makes_changes: bool,
+    setting: impl Fn(&str) -> Option<String>,
+) -> impl Iterator<Item = (Method, &'static str)> {
+    let is_left = !makes_changes || !for_inventory::is_open(setting);
+    let routes = [
+        (Method::GET, CORRECTION),
+        (Method::POST, CORRECTION),
+        (Method::POST, CORRECTED_DRAFT),
+    ];
+    routes.into_iter().filter(move |_| is_left)
+}
 
 struct Routes {
     db: Pool,
@@ -392,7 +425,7 @@ fn unhandled() -> Failed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mutations::NAMED;
+    use crate::{mutations::NAMED, slab_correction};
     use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query, Unread};
     use http::{HeaderMap, HeaderValue, StatusCode};
     use std::{collections::HashMap, time::Duration};
@@ -410,6 +443,21 @@ mod tests {
         body: Body,
         named: Option<&'static str>,
     ) -> Result<Answer, Failed> {
+        let may = vec![
+            "inventory.view",
+            "recovered-inventory.view",
+            "listings.manage",
+        ];
+        sent_by(may, rule, query, body, named).await
+    }
+
+    async fn sent_by(
+        permissions: Vec<&'static str>,
+        rule: &'static Rule,
+        query: &str,
+        body: Body,
+        named: Option<&'static str>,
+    ) -> Result<Answer, Failed> {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
             idle: Duration::ZERO,
@@ -418,7 +466,11 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
-            HashMap::from([NAME, MARKETPLACE, PRICING, CHECKOUT].map(|name| (name, pool.clone()))),
+            [NAME]
+                .iter()
+                .chain(CONTEXT.reads)
+                .map(|name| (*name, pool.clone()))
+                .collect(),
             HashMap::new(),
             Arc::new(Limits::new(pool)),
         );
@@ -426,7 +478,7 @@ mod tests {
             tenant_id: "tnt_1".into(),
             user_id: "usr_1".into(),
             account_id: "acc_1".into(),
-            permissions: vec!["inventory.view", "recovered-inventory.view"],
+            permissions,
         };
         let path = rule.path.split('/').map(|segment| match segment {
             "{id}" if rule.path == RELEASE => "hld_1",
@@ -475,6 +527,8 @@ mod tests {
             SELLER_SKUS,
             INTAKE_COST,
             CHECKOUT_MORE,
+            CORRECTION,
+            CORRECTED_DRAFT,
             // Each of its lines has a name.
             CHECKOUT_BATCH,
         ];
@@ -696,9 +750,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_record_is_a_file_with_a_name() {
-        let mut rules = CONTEXT.mount.rules.iter();
-        let taking = rules.find(|rule| rule.method != Method::GET && rule.path == SWITCHING);
-        let taking = taking.unwrap();
+        let taking = change_of(SWITCHING);
         for (named, status, code) in [
             (None, 400, "invalid-attempt"),
             (Some("again"), 400, "invalid-attempt"),
@@ -713,6 +765,50 @@ mod tests {
         let refused = sent(taking, "", large, None).await.unwrap();
         assert_eq!(refused.status, StatusCode::PAYLOAD_TOO_LARGE);
         assert_eq!(refused.body["error"]["reason"], "file-limit");
+    }
+
+    /// The change a route makes, where a read has the same path.
+    fn change_of(path: &str) -> &'static Rule {
+        let mut rules = CONTEXT.mount.rules.iter();
+        let rule = rules.find(|rule| rule.method != Method::GET && rule.path == path);
+        rule.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_card_is_corrected_by_two_options_and_maybe_a_number() {
+        for body in [
+            "{",
+            "null",
+            r#"{"companyOptionId":"psa"}"#,
+            r#"{"companyOptionId":"psa","gradeOptionId":"ten","certificationNumber":1}"#,
+            r#"{"companyOptionId":"psa","gradeOptionId":"ten","quantity":1}"#,
+        ] {
+            let refused = sent(change_of(CORRECTION), "", holding(body), None).await;
+            let refused = refused.unwrap();
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{body}");
+            let error = &refused.body["error"];
+            assert_eq!(error["code"], "validation_failed", "{body}");
+            assert_eq!(error["message"], slab_correction::NO_DETAILS, "{body}");
+        }
+        let whole = r#"{"companyOptionId":"psa","gradeOptionId":"ten"}"#;
+        // A draft asks for nothing, so nothing of a body is looked at.
+        for (path, body) in [(CORRECTION, whole), (CORRECTED_DRAFT, "{")] {
+            let made = sent(change_of(path), "", holding(body), None).await;
+            assert!(made.is_err_and(|failed| failed != unhandled()), "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_card_is_corrected_by_who_may_change_its_listings() {
+        for path in [CORRECTION, CORRECTED_DRAFT] {
+            let may = vec!["inventory.manage", "listings.view"];
+            let refused = sent_by(may, change_of(path), "", holding("{"), None).await;
+            let refused = refused.unwrap();
+            assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
+            let error = &refused.body["error"];
+            assert_eq!(error["code"], "authorization_forbidden", "{path}");
+            assert_eq!(error["message"], slab_correction::FORBIDDEN, "{path}");
+        }
     }
 
     #[tokio::test]

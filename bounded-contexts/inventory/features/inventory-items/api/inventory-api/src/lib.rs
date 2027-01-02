@@ -56,7 +56,7 @@ mod switching;
 mod switching_changes;
 mod turnaround;
 
-pub use routes::CONTEXT;
+pub use routes::{CONTEXT, READ_BY_CHANGES, corrections_left};
 
 use chase_sets_api_mounts::{Answer, Failed, Page, Query, coerce, rows};
 use chase_sets_event_store::{FromSql, Row as Stored};
@@ -66,7 +66,7 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashMap, fmt::Write as _};
 
 /// The context, as events, databases and counters name it.
-const NAME: &str = "inventory";
+pub const NAME: &str = "inventory";
 
 type Row = Map<String, Value>;
 

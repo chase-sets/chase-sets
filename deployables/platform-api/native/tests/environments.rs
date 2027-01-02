@@ -260,6 +260,8 @@ const CHANGES: &[&str] = &[
     "POST /api/inventory/items/{id}/adjustments",
     "POST /api/inventory/items/{id}/holds",
     "POST /api/inventory/items/{id}/offline-sales",
+    "POST /api/inventory/items/{id}/slab-correction",
+    "POST /api/inventory/items/{id}/slab-correction/draft",
     "POST /api/inventory/recovered-items/{id}/actions",
     "POST /api/inventory/restock-decisions/{id}/decision",
     "POST /api/inventory/stock-intake",
@@ -547,10 +549,12 @@ const CHANGES: &[&str] = &[
 
 /// The changes a preview's host leaves to the TypeScript API, though it answers their context. It makes every other one.
 const NOT_IN_PREVIEWS: &[&str] = &[
-    // Those of photos need a bucket and the program that draws them, and no preview gives the host either. The
-    // others ask Stripe or check what it sent, and no preview gives it a key. The connector's drill signs in in
+    // Those of photos need a bucket and the program that draws them, and no preview gives the host either. Correcting
+    // a graded card needs the bucket, for its photos go along. The others ask Stripe or check what it sent, and no preview gives it a key. The connector's drill signs in in
     // staging alone.
     "POST /api/auth/staging-persona-sign-in",
+    "POST /api/inventory/items/{id}/slab-correction",
+    "POST /api/inventory/items/{id}/slab-correction/draft",
     "POST /api/marketplace/account/checkout/recover",
     "POST /api/marketplace/account/payment-methods/reconcile",
     "POST /api/marketplace/account/payment-methods/setup-sessions",
@@ -996,6 +1000,11 @@ fn is_given_control(values: &str) -> bool {
     values.lines().any(|line| line.trim() == named)
 }
 
+/// How a host is told of the bucket of listings' photos, which takes more than any text.
+const PHOTO_STORAGE: &str = "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND";
+const PHOTO_BASE: &str = "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL";
+const PHOTO_ENDPOINT: &str = "MARKETPLACE_LISTING_PHOTO_S3_ENDPOINT";
+
 /// What decides whether the Catalog's promotions run, and with it who answers them.
 fn is_control(name: &str) -> bool {
     name.starts_with("CATALOG_INTEGRATION_")
@@ -1052,6 +1061,8 @@ fn lacking(values: &str, absent: &str) -> Config {
         // Set where the connector's drill signs in, and no host starts with it that is not staging's.
         VERIFIER => has_drill.then(|| "0".repeat(64)),
         "DEPLOYMENT_ENVIRONMENT" if has_drill => Some("staging".into()),
+        PHOTO_STORAGE => is_given(values, name).then(|| "s3".into()),
+        PHOTO_BASE | PHOTO_ENDPOINT => is_given(values, name).then(|| "https://localhost".into()),
         // The host leaves the search to the TypeScript API over a number that it cannot read.
         _ if is_control(name) || name.starts_with("DISCOVERY_") => charted(values, name),
         _ => None,

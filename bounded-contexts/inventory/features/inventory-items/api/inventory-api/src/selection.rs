@@ -535,6 +535,70 @@ pub mod tests {
     }
 
     #[test]
+    fn a_slab_can_be_every_company_and_grade_that_is_offered_together() {
+        let when = |dimension: &str, option: &str| json!([{ "dimensionId": dimension, "optionIds": [option] }]);
+        let mut slab = card();
+        slab["canonicalDimensionOrder"] = json!([
+            { "dimensionId": "form" }, { "dimensionId": "condition" }, { "dimensionId": "company" }, { "dimensionId": "grade" },
+            { "dimensionId": "label" },
+        ]);
+        let dimensions = slab["dimensions"].as_array_mut().unwrap();
+        dimensions[2]["allowedOptions"] = json!([
+            { "optionId": "ten", "label": "10" }, { "optionId": "pristine", "label": "10P", "appliesWhen": when("company", "cgc") },
+        ]);
+        dimensions.push(json!({
+            "dimensionId": "company", "dimensionName": "Grading Company", "required": true,
+            "appliesWhen": when("form", "slab"),
+            "allowedOptions": [{ "optionId": "psa", "label": "PSA" }, { "optionId": "cgc", "label": "CGC" }],
+        }));
+        dimensions.push(json!({
+            "dimensionId": "label", "dimensionName": "Label", "required": false, "appliesWhen": when("company", "cgc"),
+            "allowedOptions": [{ "optionId": "gold", "label": "Gold" }],
+        }));
+        let of = |schema: Option<&Value>, chosen: &[Value]| {
+            let found = slabs("cat_1", schema, chosen).unwrap();
+            let told = found.into_iter().map(|slab| {
+                let ids = [&slab.company_option, &slab.grade_option].map(|id| id.as_str().unwrap());
+                let selection = slab.product.selection.iter();
+                let options = selection.map(|entry| entry["optionId"].as_str().unwrap());
+                let options = options.collect::<Vec<_>>().join(" ");
+                format!(
+                    "{} {}: {} {}: {options}",
+                    ids[0], ids[1], slab.company, slab.grade
+                )
+            });
+            told.collect::<Vec<_>>()
+        };
+        let is = chosen(&[
+            ("form", "slab"),
+            ("company", "cgc"),
+            ("grade", "ten"),
+            ("label", "gold"),
+        ]);
+        // What does not go with a company is left out, and the order is that of the schema.
+        let all = [
+            "psa ten: PSA 10: slab psa ten",
+            "cgc ten: CGC 10: slab cgc ten gold",
+            "cgc pristine: CGC 10P: slab cgc pristine gold",
+        ];
+        assert_eq!(of(Some(&slab), &is), all);
+        // An option nobody offers does not keep the card from being the others.
+        let odd = chosen(&[("form", "slab"), ("company", "gone"), ("grade", "gone")]);
+        let bare = all.map(|one| one.trim_end_matches(" gold"));
+        assert_eq!(of(Some(&slab), &odd), bare);
+        for none in [chosen(&[("form", "raw"), ("condition", "nm")]), vec![]] {
+            assert!(of(Some(&slab), &none).is_empty());
+        }
+        // No dimension of it is a company.
+        assert!(of(Some(&card()), &is).is_empty());
+        assert!(of(None, &is).is_empty());
+        assert!(matches!(
+            slabs("cat_1", Some(&json!({})), &is),
+            Err(Misshapen)
+        ));
+    }
+
+    #[test]
     fn a_selection_is_graded_by_the_option_it_names() {
         let mut slab = card();
         slab["dimensions"][2]["dimensionName"] = " Grade".into();

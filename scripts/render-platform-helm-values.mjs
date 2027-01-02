@@ -754,7 +754,7 @@ export const nativeApiContexts = {
   discovery: [],
   fulfillment: ["catalog", "channels", "identity", "inventory", "ordering", "payments", "settlement"],
   identity: ["marketplace", "settlement"],
-  inventory: ["marketplace", "pricing", "checkout"],
+  inventory: ["marketplace", "pricing", "checkout", "channels", "commercial-terms", "identity"],
   marketplace: ["commercial-terms", "identity", "pricing", "inventory", "ordering", "channels", "control"],
   notifications: [
     ...["pricing", "ordering", "fulfillment", "inventory"],
@@ -800,6 +800,7 @@ export const nativeApiMounts = {
 // Of these, the databases that only the changes of a context read (`READ_BY_CHANGES` in its crate).
 export const nativeApiReadByChanges = {
   checkout: ["channels", "pricing", "control"],
+  inventory: ["channels", "commercial-terms", "identity"],
   marketplace: ["channels"],
 };
 
