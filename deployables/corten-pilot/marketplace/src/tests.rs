@@ -39138,8 +39138,8 @@ async fn every_stuck_listing_says_what_is_wrong_and_links_to_where_it_is_fixed()
         ("Match details: Snorlax", "/account/channels/publication/conn_active"),
         ("Contact support: Gengar", "/account/support"),
         ("Contact support: Abra", "/account/support"),
-        ("Open TCGplayer: Lugia", "/account/channels/conn_active"),
-        ("Open TCGplayer: Ho-Oh", "/account/channels/conn_active"),
+        ("See TCGplayer connection: Lugia", "/account/channels/conn_active"),
+        ("See TCGplayer connection: Ho-Oh", "/account/channels/conn_active"),
         ("Open listing: Celebi", "/account/listings/lst_celebi"),
         // A reason from a newer server still has a row and a way on.
         ("Open listing: Mew", "/account/listings/lst_mew"),
@@ -39148,7 +39148,7 @@ async fn every_stuck_listing_says_what_is_wrong_and_links_to_where_it_is_fixed()
         let link = link.unwrap_or_else(|| panic!("no {action}: {html}"));
         assert!(link.contains(&format!(r#"href="{href}""#)), "{action}: {link}");
     }
-    let words = text(&html);
+    let words = text(&html).replace("&#39;", "'");
     for expected in [
         "Listings to fix",
         "Syncing to TCGplayer hasn't started",

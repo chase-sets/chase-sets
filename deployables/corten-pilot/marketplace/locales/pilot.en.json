@@ -374,7 +374,7 @@
     "waiting_hint": "Your Staged inventory on TCGplayer has a change that Chase Sets didn't make. Move it to Live or remove it there. We don't overwrite it.",
     "absent": "Not found on TCGplayer",
     "absent_hint": "We couldn't find the listing in your TCGplayer inventory. Check that it's still there.",
-    "open_channel": "Open {channel}",
+    "open_channel": "See {channel} connection",
     "twice": "Linked to the same TCGplayer listing",
     "twice_hint": "Two of your Chase Sets listings go to one TCGplayer listing. Withdraw the one you don't need.",
     "other": "Needs a look",
