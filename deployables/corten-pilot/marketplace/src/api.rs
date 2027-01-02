@@ -11812,6 +11812,20 @@ pub enum ChannelSkuAnswer {
     Ignore { sku: String, ignored: bool, revision: u64 },
 }
 
+/// How long a page of printings may take to confirm: each is checked and written by itself.
+const PRINTINGS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// What became of the listings one answer confirmed the printing of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelSkuConfirmed {
+    pub confirmed: u64,
+    /// Answered or changed after the seller's page was drawn: left as they are.
+    pub changed: u64,
+    /// The card has, or may have, another printing of the seller's: each keeps its own question.
+    pub needs_look: u64,
+}
+
 /// The TCGplayer listing review's calls.
 pub trait ChannelSkuReviews {
     /// The summary: status, counts, the form answer and the first listings that need the seller.
@@ -11819,8 +11833,12 @@ pub trait ChannelSkuReviews {
     /// Fifty listings of `group`, after the listing `after` names; the awaiting list records the
     /// page in the seller's look.
     async fn channel_sku_items(&self, group: ChannelSkuGroup, after: Option<&str>) -> Result<ChannelSkuItemPage, ApiError>;
-    /// Send an answer: the API's refusal is its status (400, or 409 when the revision is stale).
+    /// Send an answer: the API's refusal is its status (400, or 409 when the revision is stale, and
+    /// `channel_sku_another_printing` when the card holds the seller's SKUs of another printing).
     async fn answer_channel_sku(&self, answer: &ChannelSkuAnswer) -> Result<(), ApiError>;
+    /// Confirm the printing of several listings (SKU and revision) at once. Each is decided by
+    /// itself, and sending them again changes nothing.
+    async fn confirm_channel_sku_printings(&self, skus: &[(String, u64)]) -> Result<ChannelSkuConfirmed, ApiError>;
 }
 
 impl ChannelSkuReviews for Caller<'_> {
@@ -11854,6 +11872,15 @@ impl ChannelSkuReviews for Caller<'_> {
         };
         let _: (serde_json::Value, _) = self.write(self.request(Method::POST, &path, INVENTORY).json(&body)).await?;
         Ok(())
+    }
+
+    async fn confirm_channel_sku_printings(&self, skus: &[(String, u64)]) -> Result<ChannelSkuConfirmed, ApiError> {
+        let skus: Vec<_> = skus.iter().map(|(sku, revision)| serde_json::json!({ "skuId": sku, "revision": revision })).collect();
+        let path = format!("{CHANNEL_SKUS}/tcgplayer/confirm-printings");
+        let body = serde_json::json!({ "skus": skus });
+        let request = self.request(Method::POST, &path, INVENTORY).timeout(PRINTINGS_TIMEOUT).json(&body);
+        let (confirmed, _) = self.write(request).await?;
+        Ok(confirmed)
     }
 }
 

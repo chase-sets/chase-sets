@@ -679,7 +679,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "seller" => actor(&["inventory.view", "inventory.manage"]),
             "shop_floor" => actor(&["fulfillment.view", "inventory.view", "listings.view", "orders.view"]),
             // A seller who said some TCGplayer listings are graded slabs and is marking them.
-            "slab_seller" | "unlinked_seller" => actor(&["inventory.view", "inventory.manage"]),
+            "slab_seller" | "unlinked_seller" | "printing_seller" | "printing_mixed" | "printing_lost" => actor(&["inventory.view", "inventory.manage"]),
             // A seller who brings the slabs they list on eBay into their inventory.
             // `slab_shelves` keeps them in more than one place.
             // `gone_cards`' eBay listings of some are gone, `gone_none`'s of none, and `gone_dark`'s can't be read.
@@ -4940,7 +4940,9 @@ async fn guest_theme_is_resolved_on_the_first_paint_without_an_identity_lookup()
 /// and three it cannot stock. The awaiting list has two pages, both recorded in the seller's look
 /// `SLABS_LOOK`, which reaches the end with the second; a page skipped ahead to continues no look.
 /// An answer sent with revision 99 is stale, and "the rest are raw" from any other look is refused.
-/// None of `unlinked_seller`'s 412 listings is in the catalog.
+/// None of `unlinked_seller`'s 412 listings is in the catalog. The `printing_` sellers have two
+/// listings that only ask whether they are the card: `printing_mixed` has another printing of them,
+/// and `printing_lost`'s answers fail without saying whether they were saved.
 fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let path = uri.path().strip_prefix("/api/inventory/channel-skus")?;
     let item = |sku: &str, name: &str, reason: &str, action: Value| {
@@ -4954,6 +4956,34 @@ fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
         json!({"kind": "choose-option", "dimensionId": "dim", "dimensionName": name, "options": options})
     };
     let printing = choose("Printing", &[("opt_holo", "Holofoil"), ("opt_reverse", "Reverse Holofoil")]);
+    if session.starts_with("printing_") && path.is_empty() {
+        let first = choose("", &[("printing:1stedition", "1st Edition")]);
+        return Some(
+            Json(json!({"review": {
+                "status": "needs-you",
+                "counts": {"matched": 412, "needsYou": 3, "awaitingForm": 0, "excluded": 0, "matching": 0},
+                "form": {"assertion": "all-raw", "assertedAt": null, "revision": 4, "awaiting": 0},
+                "needsYou": {"items": [
+                    item("7004001", "Kuriboh", "choose-printing", first.clone()),
+                    item("7004002", "Umbreon ex", "choose-printing", printing),
+                    item("7004003", "Feral Imp", "choose-printing", first),
+                ], "nextCursor": null},
+            }}))
+            .into_response(),
+        );
+    }
+    if session.starts_with("printing_") && *method == Method::POST {
+        return Some(match (session, path) {
+            ("printing_lost", _) => refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", ""),
+            ("printing_mixed", "/tcgplayer/confirm-printings") => {
+                Json(json!({"kind": "confirmed", "confirmed": 0, "changed": 1, "needsLook": 1, "skus": []})).into_response()
+            }
+            (_, "/tcgplayer/confirm-printings") => {
+                Json(json!({"kind": "confirmed", "confirmed": 2, "changed": 0, "needsLook": 0, "skus": []})).into_response()
+            }
+            _ => refusal(StatusCode::CONFLICT, "channel_sku_another_printing", ""),
+        });
+    }
     if *method == Method::GET && path.is_empty() && session == "unlinked_seller" {
         return Some(
             Json(json!({"review": {
@@ -5603,6 +5633,65 @@ async fn tcgplayer_listing_review_turns_needs_you_pages_and_words_a_printing_con
         assert!(html.contains(text), "{text}: {html}");
     }
     assert!(!html.contains("Umbreon ex"), "{html}");
+}
+
+#[tokio::test]
+async fn tcgplayer_listing_review_confirms_the_printings_on_the_page_together() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(SKU_REVIEW, Some("printing_seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    // Only the listings that ask about the one printing TCGplayer names, each at the revision read.
+    assert_eq!(html.matches("These are the cards shown").count(), 1, "{html}");
+    assert!(html.contains(r#"value="7004001:3 7004003:3""#), "{html}");
+    assert!(html.contains("ask about their printing: 2."), "{html}");
+    // The listings that offer a choice are never answered together.
+    let (_, _, choices) = pilot.send(get(SKU_REVIEW, Some("seller"))).await;
+    assert!(!choices.contains("These are the cards shown"), "{choices}");
+
+    let body = "intent=printings&skus=7004001%3A3+7004003%3A3";
+    let (status, _, page) = pilot.send(post(SKU_REVIEW, "printing_seller", body, true)).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Confirmed: 2.") && !page.contains("Still need a look"), "{page}");
+    let (status, _, page) = pilot.send(post(SKU_REVIEW, "printing_mixed", body, true)).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    for text in ["Confirmed: 0.", "Still need a look: 1.", "changed since you opened the page: 1."] {
+        assert!(page.contains(text), "{text}: {page}");
+    }
+    // Without JavaScript the same is said once, after the redirect.
+    let (status, headers, _) = pilot.send(post(SKU_REVIEW, "printing_mixed", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], SKU_REVIEW);
+    let notice = &cookies_set(&headers)["__Host-corten-notice"];
+    let cookie = format!("chase_sets_session=printing_mixed; {}", notice.split(';').next().unwrap());
+    let (_, _, page) = pilot.send(with_cookie(SKU_REVIEW, &cookie)).await;
+    assert!(page.contains("Still need a look: 1."), "{page}");
+
+    let sent = json!({"skus": [{"skuId": "7004001", "revision": 3}, {"skuId": "7004003", "revision": 3}]});
+    let writes: Vec<(String, Value)> =
+        pilot.writes().iter().map(|c| (c.path.clone(), serde_json::from_str(&c.body).unwrap())).collect();
+    assert_eq!(writes, vec![("/api/inventory/channel-skus/tcgplayer/confirm-printings".to_owned(), sent); 3]);
+    for body in ["intent=printings&skus=", "intent=printings&skus=7004001", "intent=printings&skus=70a%3A3"] {
+        let (status, _, _) = pilot.send(post(SKU_REVIEW, "printing_seller", body, true)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+    assert_eq!(pilot.writes().len(), 3, "a form the page never draws sends nothing");
+}
+
+#[tokio::test]
+async fn tcgplayer_listing_review_tells_another_printing_and_an_unknown_answer_from_a_refusal() {
+    let pilot = Pilot::new().await;
+    let one = "intent=answer&sku=7004001&option=printing%3A1stedition&revision=3";
+    let (status, _, page) = pilot.send(post(SKU_REVIEW, "printing_mixed", one, true)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(page.contains("You already confirmed another printing for this card"), "{page}");
+    for body in [one, "intent=printings&skus=7004001%3A3+7004003%3A3"] {
+        for patched in [true, false] {
+            let (status, _, page) = pilot.send(post(SKU_REVIEW, "printing_lost", body, patched)).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{page}");
+            assert!(page.contains("confirm whether that was saved"), "{page}");
+            assert!(!page.contains("save that answer") && page.contains("Kuriboh"), "{page}");
+        }
+    }
 }
 
 #[tokio::test]

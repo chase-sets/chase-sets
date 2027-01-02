@@ -18,7 +18,7 @@ use super::Fold;
 use crate::{
     api::{ChannelSkuAction as Action, ChannelSkuItem as Item, ChannelSkuItemPage as ItemPage},
     app::url,
-    sku_review::{Notice, Place, ReviewInput, ReviewScreen},
+    sku_review::{Notice, Place, ReviewInput, ReviewScreen, confirmed},
     text::Pilot,
 };
 
@@ -92,6 +92,13 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
                     Some(Notice::Changed) => { <p class={Callout::WARNING}>{t.sku_review_changed()}</p> }
                     Some(Notice::Unseen) => { <p class={Callout::WARNING}>{t.sku_review_unseen()}</p> }
                     Some(Notice::Refused) => { <p class={Callout::WARNING}>{t.sku_review_refused()}</p> }
+                    Some(Notice::AnotherPrinting) => { <p class={Callout::WARNING}>{t.sku_review_another_printing()}</p> }
+                    Some(Notice::Unknown) => { <p class={Callout::WARNING}>{t.sku_review_unknown()}</p> }
+                    Some(Notice::Confirmed(told)) => {
+                        <p class={if told.needs_look + told.changed > 0 { Callout::WARNING } else { Callout::SUCCESS }}>
+                            {confirmed(t, told)}
+                        </p>
+                    }
                     None => {}
                 }
             </div>
@@ -151,6 +158,17 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
             if !screen.needs.items.is_empty() {
                 <section id={NEEDS} class={Queue} aria-labelledby="sku-review-needs-you" tabindex="-1">
                     <h2 id="sku-review-needs-you" class={PartTitle {}}>{t.sku_review_needs_you()}</h2>
+                    if let Some((count, skus)) = screen.printings().filter(|_| screen.can_manage) {
+                        <p>{t.sku_review_printings_hint(&t.number(count as u64).to_string())}</p>
+                        <form method="post" action={url::SkuReview::default()} data-patch>
+                            <input type="hidden" name={ReviewInput::FIELDS.intent} value="printings">
+                            <input type="hidden" name={ReviewInput::FIELDS.skus} value={skus}>
+                            <Keep place={place} />
+                            <button type="submit" class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}>
+                                {t.sku_review_printings_confirm()}
+                            </button>
+                        </form>
+                    }
                     <Items t={t} screen={screen} page={&screen.needs} more={needs_more.as_ref()} target={NEEDS} />
                 </section>
             }

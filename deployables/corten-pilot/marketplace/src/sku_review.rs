@@ -19,7 +19,10 @@ use corten::{
 use serde::Serialize;
 
 use crate::{
-    api::{ChannelSkuAnswer, ChannelSkuGroup as Group, ChannelSkuItemPage, ChannelSkuReview, ChannelSkuReviews},
+    api::{
+        ChannelSkuAction, ChannelSkuAnswer, ChannelSkuConfirmed, ChannelSkuGroup as Group, ChannelSkuItemPage, ChannelSkuReview,
+        ChannelSkuReviews,
+    },
     app::{MANAGE, Shared, read_failed, sign_in, url::SkuReview},
     auth::{Seller, Viewer},
     text::Pilot,
@@ -47,8 +50,9 @@ impl Place {
 
 /// The page's forms: `intent` is `form` (with `assertion`, empty to change the answer, and for
 /// "the rest are raw" the `look` the API returned with the page), `answer` (with `sku` and
-/// `option`), `ignore` or `include` (with `sku`); `revision` is the one the page read. The
-/// other fields keep the lists the seller had open (see `Place`).
+/// `option`), `ignore` or `include` (with `sku`); `revision` is the one the page read. `printings`
+/// answers every printing question on the page at once: `skus` names each listing and its revision
+/// (`7001001:3 7001002:4`). The other fields keep the lists the seller had open (see `Place`).
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(default)]
 pub struct ReviewInput {
@@ -57,6 +61,7 @@ pub struct ReviewInput {
     pub revision: String,
     pub sku: String,
     pub option: String,
+    pub skus: String,
     pub show: String,
     pub needs: String,
     pub slabs: String,
@@ -73,6 +78,32 @@ pub enum Notice {
     /// "The rest are raw" before the seller's look reached the list's last page.
     Unseen,
     Refused,
+    /// The card holds the seller's listings of another printing.
+    AnotherPrinting,
+    /// What became of the printings confirmed together.
+    Confirmed(ChannelSkuConfirmed),
+    /// The answer may have been saved: no reply came, or one that does not say.
+    Unknown,
+}
+
+impl Notice {
+    /// Whether the answer was, or may have been, saved.
+    fn wrote(self) -> bool {
+        matches!(self, Notice::Saved | Notice::Confirmed(_) | Notice::Unknown)
+    }
+}
+
+/// The seller's words for what became of the printings confirmed together.
+pub fn confirmed(t: Pilot, told: ChannelSkuConfirmed) -> String {
+    let number = |count: u64| t.number(count).to_string();
+    let mut said = vec![t.sku_review_printings_confirmed(&number(told.confirmed)).to_string()];
+    if told.needs_look > 0 {
+        said.push(t.sku_review_printings_need_look(&number(told.needs_look)).to_string());
+    }
+    if told.changed > 0 {
+        said.push(t.sku_review_printings_changed(&number(told.changed)).to_string());
+    }
+    said.join(" ")
 }
 
 #[derive(Serialize, ToJson)]
@@ -93,6 +124,23 @@ pub struct ReviewScreen {
 }
 
 impl ReviewScreen {
+    /// The listings on the page that only ask whether they are the card in the printing TCGplayer
+    /// names, as `ReviewInput::skus` sends them; none unless one answer saves the seller another.
+    pub fn printings(&self) -> Option<(usize, String)> {
+        let asked: Vec<String> = self
+            .needs
+            .items
+            .iter()
+            .filter(|item| {
+                item.reason == "choose-printing"
+                    && matches!(&item.action, ChannelSkuAction::ChooseOption { dimension_name, options }
+                        if dimension_name.is_empty() && options.len() == 1)
+            })
+            .map(|item| format!("{}:{}", item.sku_id, item.revision))
+            .collect();
+        (asked.len() > 1).then(|| (asked.len(), asked.join(" ")))
+    }
+
     /// "The rest are raw" covers only listings the seller has seen: it is offered on the list's last
     /// page once the API says their own look shows every listing held (never above "Show more").
     pub fn seen_every_slab(&self) -> bool {
@@ -133,9 +181,11 @@ async fn show(
     notice: Option<Notice>,
 ) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, None);
+    // A page that cannot be read after an answer says that the answer may stand.
+    let after_write = notice.filter(|notice| notice.wrote()).map(|_| req.t::<Pilot>().sku_review_unknown());
     let review = match caller.channel_sku_review().await {
         Ok(review) => review,
-        Err(error) => return read_failed(req, Some(viewer), error, None),
+        Err(error) => return read_failed(req, Some(viewer), error, after_write),
     };
     let mut place = Place { show: asked.show.clone().filter(|_| asked.held_open()), ..Place::default() };
     let needs = match asked.needs.as_deref().filter(|_| review.counts.needs_you > 0) {
@@ -144,7 +194,7 @@ async fn show(
                 place.needs = Some(after.to_owned());
                 page
             }
-            Err(error) => return read_failed(req, Some(viewer), error, None),
+            Err(error) => return read_failed(req, Some(viewer), error, after_write),
         },
         None => review.needs_you.clone(),
     };
@@ -158,7 +208,7 @@ async fn show(
                 place.slabs = after.map(str::to_owned);
                 Some(page)
             }
-            Err(error) => return read_failed(req, Some(viewer), error, None),
+            Err(error) => return read_failed(req, Some(viewer), error, after_write),
         }
     } else {
         None
@@ -169,14 +219,14 @@ async fn show(
                 place.held = asked.held.clone();
                 Some(page)
             }
-            Err(error) => return read_failed(req, Some(viewer), error, None),
+            Err(error) => return read_failed(req, Some(viewer), error, after_write),
         }
     } else {
         None
     };
     let screen = ReviewScreen { review, needs, slabs, held, can_manage: viewer.actor.can(MANAGE), place, notice };
     let status = match notice {
-        Some(Notice::Changed | Notice::Unseen) => StatusCode::CONFLICT,
+        Some(Notice::Changed | Notice::Unseen | Notice::AnotherPrinting | Notice::Unknown) => StatusCode::CONFLICT,
         Some(Notice::Refused) => StatusCode::UNPROCESSABLE_ENTITY,
         _ => StatusCode::OK,
     };
@@ -201,37 +251,70 @@ pub(crate) async fn act(
     let kept = |value: &str| Some(value.to_owned()).filter(|v| !v.is_empty());
     let mut place =
         Place { show: kept(&input.show), needs: kept(&input.needs), slabs: kept(&input.slabs), held: kept(&input.held) };
-    let Some(answer) = answer(&input) else {
-        return show(&req, &viewer, &config, &headers, place, Some(Notice::Refused)).await;
-    };
     let caller = config.platform.caller(&headers, config.proto, None);
-    let notice = match caller.answer_channel_sku(&answer).await {
-        Ok(()) => {
+    let saved = if input.intent == "printings" {
+        let Some(skus) = printings(&input.skus) else {
+            return show(&req, &viewer, &config, &headers, place, Some(Notice::Refused)).await;
+        };
+        caller.confirm_channel_sku_printings(&skus).await.map(Notice::Confirmed)
+    } else {
+        let Some(answer) = answer(&input) else {
+            return show(&req, &viewer, &config, &headers, place, Some(Notice::Refused)).await;
+        };
+        caller.answer_channel_sku(&answer).await.map(|()| {
             // Only a saved account-level answer changes which lists the page shows.
             if matches!(answer, ChannelSkuAnswer::Form { .. }) {
-                place = Place { show: place.show, ..Place::default() };
-            }
-            if req.action().is_none() {
-                let t: Pilot = req.t();
-                return req.redirect_with_notice(&SkuReview { place }, t.sku_review_saved());
+                place = Place { show: place.show.take(), ..Place::default() };
             }
             Notice::Saved
+        })
+    };
+    let notice = match saved {
+        Ok(notice) => {
+            if req.action().is_none() {
+                let t: Pilot = req.t();
+                let said = match notice {
+                    Notice::Confirmed(told) => confirmed(t, told),
+                    _ => t.sku_review_saved().to_owned(),
+                };
+                return req.redirect_with_notice(&SkuReview { place }, said);
+            }
+            notice
         }
         Err(error) => match error.status() {
             Some(StatusCode::CONFLICT) if error.code() == Some("channel_sku_unseen") => Notice::Unseen,
+            Some(StatusCode::CONFLICT) if error.code() == Some("channel_sku_another_printing") => Notice::AnotherPrinting,
             Some(StatusCode::CONFLICT) => Notice::Changed,
             Some(StatusCode::BAD_REQUEST) => Notice::Refused,
             Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
+            None => Notice::Unknown,
+            Some(status) if status.is_server_error() => Notice::Unknown,
             _ => return read_failed(&req, Some(&viewer), error, None),
         },
     };
     show(&req, &viewer, &config, &headers, place, Some(notice)).await
 }
 
+/// The listings a form confirms together, or `None` for a form the page never draws.
+fn printings(skus: &str) -> Option<Vec<(String, u64)>> {
+    let skus: Option<Vec<_>> = skus
+        .split_ascii_whitespace()
+        .map(|entry| {
+            let (sku, revision) = entry.split_once(':')?;
+            Some((sku_id(sku)?, revision.parse().ok()?))
+        })
+        .collect();
+    skus.filter(|skus| !skus.is_empty() && skus.len() <= 100)
+}
+
+fn sku_id(sku: &str) -> Option<String> {
+    (!sku.is_empty() && sku.len() <= 16 && sku.bytes().all(|b| b.is_ascii_digit())).then(|| sku.to_owned())
+}
+
 /// The answer a form sends, or `None` for a form the page never draws.
 fn answer(input: &ReviewInput) -> Option<ChannelSkuAnswer> {
     let revision: u64 = input.revision.parse().ok()?;
-    let sku = || Some(input.sku.clone()).filter(|s| !s.is_empty() && s.len() <= 16 && s.bytes().all(|b| b.is_ascii_digit()));
+    let sku = || sku_id(&input.sku);
     match input.intent.as_str() {
         "form" => {
             let assertion = match input.assertion.as_str() {
