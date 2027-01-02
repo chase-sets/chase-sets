@@ -20,7 +20,7 @@ pub async fn body(body: Body) -> Result<Value, Refusal> {
     let read = body.read_up_to(LARGEST).await;
     let bytes = read.map_err(|unread| match unread.status {
         StatusCode::PAYLOAD_TOO_LARGE => Refusal::InvalidRequest,
-        _ => Refusal::Unavailable,
+        _ => super::unavailable("a request could not be read to its end"),
     })?;
     let text = std::str::from_utf8(&bytes).map_err(|_| Refusal::InvalidRequest)?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
