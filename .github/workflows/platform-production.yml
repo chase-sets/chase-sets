@@ -2011,6 +2011,7 @@ jobs:
           SMOKE_SELLER_CHANGES_STOP: "true"
           SMOKE_ACCOUNT_CHANGES: warn
           SMOKE_LISTING_CHANGES: warn
+          SMOKE_MARKETPLACE_READS: warn
           SMOKE_ORDER_IDS: ${{ vars.STAGING_SMOKE_ORDER_IDS || '' }}
           SMOKE_BALANCE_CREDIT_AMOUNT: ${{ vars.STAGING_SMOKE_BALANCE_CREDIT_AMOUNT || '' }}
           SMOKE_PAYMENT_METHOD_CATEGORY: ${{ vars.STAGING_SMOKE_PAYMENT_METHOD_CATEGORY || '' }}
@@ -2033,7 +2034,8 @@ jobs:
 
       # Only the host that answers a request logs it. The smoke's seller sets the open order limit once and clears it
       # once. Where that failed a second seller does the same. scripts/smoke-account-changes.mjs and
-      # scripts/smoke-listing-changes.mjs make the other changes counted here.
+      # scripts/smoke-listing-changes.mjs make the other changes counted here. scripts/smoke-marketplace-reads.mjs only
+      # reads, and the smoke can't tell which host answered it, so the routes are told here.
       - name: Say which API host answered the staging seller changes
         if: ${{ !cancelled() && steps.staging_money_smoke.outputs.started_at != '' }}
         continue-on-error: true
@@ -2056,12 +2058,15 @@ jobs:
               echo >> "$GITHUB_STEP_SUMMARY"
             fi
           done
-          answered() {
+          completed() {
             for pod in $(having "$1"); do
               kubectl logs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" "$pod" \
                 -c "$1" --since-time="$SMOKE_STARTED_AT" --tail=-1 || exit 1
             done |
-              { grep -F 'http.request.completed' || true; } |
+              { grep -F 'http.request.completed' || true; }
+          }
+          answered() {
+            completed "$1" |
               { grep -F "$2" || true; } |
               { grep -cE 'method=(POST|PUT|DELETE)|"method":"(POST|PUT|DELETE)"' || true; }
           }
@@ -2080,6 +2085,21 @@ jobs:
           tell "whether the shop is away" 1 /api/marketplace/account/listing-availability/
           tell "the listing" "9, or more where one was asked for again," /api/marketplace/account/listings
           tell "its stock" "2, or more where one was asked for again," /api/inventory/items/
+
+          routes_read() {
+            completed "$1" |
+              { grep -E 'method=GET|"method":"GET"' || true; } |
+              sed -nE 's#.*route(="|":")(/api/marketplace/[^"]*)".*#\2#p' | sort -u
+          }
+          native="$(routes_read platform-api-native)"
+          typescript="$(routes_read platform-api)"
+          printf 'Marketplace reads answered by the native host:\n%s\n' "${native:-none}"
+          {
+            echo "Marketplace reads since the money smoke began: $(grep -c . <<< "$native" || true) routes answered by the native host. Answered by the TypeScript API:"
+            echo
+            while IFS= read -r route; do echo "- $route"; done <<< "${typescript:-none}"
+            echo
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Promote staging Argo Rollouts
         if: env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
