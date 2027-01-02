@@ -45,12 +45,16 @@ pub struct Printed<'a> {
     pub number: Option<&'a str>,
 }
 
+/// Whether a number names a card that came in one edition only, and a printing is that one.
+pub fn names_only_edition(number: Option<&str>, printing: &str) -> bool {
+    number
+        .and_then(single_edition)
+        .is_some_and(|edition| option_keys(printing, YUGIOH_PRINTINGS).contains(&edition))
+}
+
 /// `provesOnlyEdition`: whether a card was printed in one edition only and its SKU is of that one.
 /// `listing` is the number on the seller's listing, which has to be the card's own to the letter.
 pub fn proves_only_edition(card: Printed<'_>, listing: Option<&str>, printing: &str) -> bool {
     let known = card.blueprint == Some(YUGIOH_CARD) && card.language == "en";
-    let number = card.number.filter(|_| known && card.number == listing);
-    number
-        .and_then(single_edition)
-        .is_some_and(|edition| option_keys(printing, YUGIOH_PRINTINGS).contains(&edition))
+    known && card.number == listing && names_only_edition(listing, printing)
 }

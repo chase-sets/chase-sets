@@ -721,6 +721,9 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // it back to the TypeScript API; its `<context>:writes`, where the exceptions name it, has to go with it, or the
 // host does not start.
 export const nativeApiContexts = {
+  // What agents ask at `/mcp`. Each tool also needs the routes that it does the same as, so an exception for one of
+  // those leaves the tool to the TypeScript API too.
+  "agent-tools": [],
   auth: ["identity", "marketplace", "public-presence"],
   // Its cases, which nobody has the permission for. The host refuses whoever asks and reads no database for it.
   authenticity: [],
@@ -810,8 +813,6 @@ export function nativeApiReads(contexts, except = []) {
 
 // Those a preview's host answers: staging's, and what is to be tried there first.
 export const nativeApiPreviewContexts = {
-  // Each tool also needs the routes that it does the same as.
-  "agent-tools": [],
   // What tells an open page that something it shows has changed.
   realtime: [],
   ...nativeApiContexts,
@@ -891,6 +892,8 @@ export const nativeApiStagingExcept = [
   ...socialSignInRoutes,
   // Only who registers asks this, and registering stays with the TypeScript API.
   "GET /api/auth/registration-consent",
+  // The calls of agents' tools are counted here, and with them streams would be answered here too.
+  ...nativeApiStreamRoutes,
   "auth:writes",
 ];
 

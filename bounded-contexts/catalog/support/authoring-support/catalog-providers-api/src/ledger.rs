@@ -26,10 +26,9 @@ use tokio::sync::Mutex;
 /// The Catalog's one revision of the account, `countAccountRevision`.
 const REVISION: &str = "runtime";
 
-/// None where a check may not be kept natively, which is everywhere but in staging.
-pub fn slot(environment: &str) -> Option<CountAccountSlot> {
-    let slot = CountAccountSlot::from_configuration(environment, REVISION);
-    slot.permits_preparation().then_some(slot)
+/// Where the counts of an environment are kept.
+pub fn slot(environment: &str) -> CountAccountSlot {
+    CountAccountSlot::from_configuration(environment, REVISION)
 }
 
 /// Keeps one check of the account. An error may leave it kept, where the answer to the commit was lost.

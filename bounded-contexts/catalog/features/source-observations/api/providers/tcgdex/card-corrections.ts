@@ -121,8 +121,57 @@ const setIdsWithoutReverseFoils: ReadonlySet<string> = new Set([
   "neo4",
 ]);
 
-/** Expansions whose reverse foil carries the expansion's logo. TCGdex lists it as a stamped version and marks none. */
+/** Expansions whose reverse foil TCGdex lists as a stamped version and marks nowhere. */
 const setIdsWithLogoReverseFoils: ReadonlySet<string> = new Set(["ex11", "ex12", "ex13", "ex14", "ex15", "ex16"]);
+
+/**
+ * Expansions whose reverse foils all look the same way, where TCGdex's API says so as a stamp or not at all:
+ * the set's logo in EX Team Rocket Returns to EX Power Keepers, fireworks in Legendary Collection. In `swsh1` it
+ * names a Quick Ball pattern of two Quick Ball cards, which is no parallel of its own.
+ */
+const reverseFoilLookBySet: ReadonlyMap<string, "set-logo" | "firework" | null> = new Map([
+  ...["ex7", "ex8", "ex9", "ex10", "ex11", "ex12", "ex13", "ex14", "ex15", "ex16"].map(
+    (setId) => [setId, "set-logo"] as const,
+  ),
+  ["lc", "firework"] as const,
+  ["swsh1", null] as const,
+]);
+
+type GalleryRarities = readonly (readonly [lastNumber: number, rarity: string])[];
+
+const trainerGalleryRarities = (lastHolo: number, lastV: number): GalleryRarities => [
+  [lastHolo, "Trainer Gallery Holo Rare"],
+  [lastV, "Trainer Gallery Holo Rare V or VMAX"],
+  [28, "Trainer Gallery Ultra Rare"],
+  [30, "Trainer Gallery Secret Rare"],
+];
+
+/**
+ * The rarities of the galleries' own cards, by the last number of each. TCGdex has the main set's words for
+ * them. The Galarian Gallery's names are those of the legend in the player's guide of the Crown Zenith Elite
+ * Trainer Box. The Trainer Galleries' names and all numbers are those of the sets' lists on Bulbapedia, such as
+ * https://bulbapedia.bulbagarden.net/wiki/Crown_Zenith_(TCG), but for `swsh10tg`, whose numbers follow from the
+ * cards: V and VMAX, then Supporters, then the two golden ones. Only English names are known.
+ */
+const galleryRarities = new Map<string, GalleryRarities>([
+  ["swsh9tg", trainerGalleryRarities(12, 23)],
+  ["swsh10tg", trainerGalleryRarities(12, 23)],
+  ["swsh11tg", trainerGalleryRarities(11, 22)],
+  ["swsh12tg", trainerGalleryRarities(11, 22)],
+  [
+    "swsh12.5gg",
+    [
+      [34, "Galarian Gallery Holo Rare"],
+      [66, "Galarian Gallery Ultra Rare"],
+      [70, "Galarian Gallery Secret Rare"],
+    ],
+  ],
+]);
+
+function galleryRarity(card: CorrectableCard, setId: string): string | undefined {
+  const number = Number(/^(?:TG|GG)(\d+)$/.exec(String(card.localId ?? ""))?.[1] ?? 0);
+  return number > 0 ? galleryRarities.get(setId)?.find(([last]) => number <= last)?.[1] : undefined;
+}
 
 /**
  * Sets with cards whose picture TCGdex has but does not name, and where it keeps them. A gallery's are
@@ -237,8 +286,10 @@ export function correctTcgdexCard<Card extends CorrectableCard>(
     ...(language === "ja" ? correctJapaneseCard(card, setId) : {}),
   } as Card;
   if (language === "ja" && isMirrored(corrected, setId)) return withMirror(corrected, setId);
-  const printed = correctPrintings(corrected, setId, languageCode, setPrintedCount);
+  const printed = withReverseFoilLook(correctPrintings(corrected, setId, languageCode, setPrintedCount), setId);
   if (blackStarPromoSetIds.has(setId)) return { ...printed, rarity: "Promo" };
+  const ofGallery = language === "en" ? galleryRarity(card, setId) : undefined;
+  if (ofGallery) return { ...printed, rarity: ofGallery };
   if (printed.rarity && printed.rarity !== "None") return printed;
   const listed = languageCode.toLowerCase() === "ja" ? japaneseRarities.get(setId)?.get(cardNumber(card)) : undefined;
   if (listed) return { ...printed, rarity: listed };
@@ -590,6 +641,24 @@ export function specialCopyFinishes(
 /** TCGdex writes the stamp "1st-edition", "1st edition" and "1st Edition". A stamp that says more is another one. */
 export function isFirstEditionStamp(stamp: unknown): boolean {
   return typeof stamp === "string" && /^1st[ -]edition$/i.test(stamp.trim());
+}
+
+/** The card with the look of its set's reverse foils. It changes what they are called and not which there are. */
+function withReverseFoilLook<Card extends CorrectableCard>(card: Card, setId: string): Card {
+  const look = reverseFoilLookBySet.get(setId);
+  if (look === undefined || !card.variants_detailed) return card;
+  return {
+    ...card,
+    variants_detailed: card.variants_detailed.map((detail) => {
+      const isOrdinary = detail.type === "reverse" && !detail.subtype && (!detail.size || detail.size === "standard");
+      if (!isOrdinary) return detail;
+      if (look === null) return detail.foil === "quickball" ? { ...detail, foil: "" } : detail;
+      const isPlain = [detail.stamp ?? []].flat().length === 0 || (look === "set-logo" && isLogoReverseFoil(detail));
+      if (detail.foil || !isPlain) return detail;
+      const { stamp: _stamp, ...version } = detail;
+      return { ...version, foil: look };
+    }),
+  };
 }
 
 function isLogoReverseFoil(detail: Readonly<Record<string, unknown>>): boolean {

@@ -352,11 +352,6 @@ describe("projection operations routes", () => {
                 readinessCount: 0,
                 expiredReadinessCount: 0,
                 latestReadyRecordedAt: null,
-                pendingWaiterCount: 0,
-                expiredPendingWaiterCount: 0,
-                satisfiedWaiterCount: 0,
-                oldestPendingWaiterAt: null,
-                pendingWaiterOrigins: [],
               })),
             };
       const app = createRouteApp(platformActor, createRuntime(), { deriveWakeAttentionItems, workSignalStore });
@@ -412,11 +407,6 @@ describe("projection operations routes", () => {
           readinessCount: 0,
           expiredReadinessCount: 0,
           latestReadyRecordedAt: null,
-          pendingWaiterCount: 0,
-          expiredPendingWaiterCount: 0,
-          satisfiedWaiterCount: 0,
-          oldestPendingWaiterAt: null,
-          pendingWaiterOrigins: [],
         }),
       },
       controlPlane: createControlPlane({

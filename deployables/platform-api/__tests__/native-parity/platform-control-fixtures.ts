@@ -92,20 +92,6 @@ const intent = (n: number, state: string, more: Readonly<Record<string, unknown>
   ...more,
 });
 
-const waiter = (n: number, more: Readonly<Record<string, unknown>> = {}) => ({
-  waiter_id: `waiter-${n}`,
-  checkpoint_key: "discovery-search-item-projection:catalog:v5",
-  source_context_name: "catalog",
-  target_context_name: "discovery",
-  projection_name: "discovery-search-item-projection",
-  required_position: n,
-  origin: "api-wait",
-  metadata: { note: unsaid },
-  created_at: day(n),
-  expires_at: "2036-01-01T00:00:00Z",
-  ...more,
-});
-
 const cursor = (source: string, position: string, metadata: unknown) => ({
   source_context_name: source,
   last_fanout_position: position,
@@ -180,13 +166,6 @@ export async function seedPlatformControl(urls: ContextUrls): Promise<Fixture> {
       intent(9, "completed"),
     ])
       await insert(db, "platform_projection_wake_intents", row);
-    for (const row of [
-      waiter(1),
-      waiter(2, { origin: "operator" }),
-      waiter(3, { expires_at: day(3, "09:00:00") }),
-      waiter(4, { satisfied_at: day(4) }),
-    ])
-      await insert(db, "platform_projection_checkpoint_waiters", row);
     for (const [n, expires_at] of [[1, day(2)] as const, [2, "2036-01-01T00:00:00Z"] as const])
       await insert(db, "platform_projection_checkpoint_readiness", {
         checkpoint_key: `ready-${n}`,

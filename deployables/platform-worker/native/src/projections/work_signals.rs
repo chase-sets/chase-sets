@@ -1,5 +1,5 @@
 //! What the projection wake scheduler leaves behind in the control plane: overdue
-//! wake intents, checkpoint readiness and waiters. This is the worker's
+//! wake intents and checkpoint readiness. This is the worker's
 //! `work-signals.cleanup` runner, whose statements are those of
 //! `cleanupExpiredWorkSignals` in platform-runtime/work-signal-store.ts.
 //! native-work-signal-cleanup.test.ts holds them and their limits to it.
@@ -129,19 +129,6 @@ DELETE FROM platform_projection_checkpoint_readiness readiness
 USING doomed
 WHERE readiness.ctid = doomed.ctid";
 
-/// Deletes the checkpoint waiters that are satisfied or whose time has passed.
-const WAITERS: &str = "WITH doomed AS (
-  SELECT ctid
-  FROM platform_projection_checkpoint_waiters
-  WHERE expires_at <= $1::timestamptz
-    OR satisfied_at <= $1::timestamptz
-  ORDER BY expires_at
-  LIMIT $2
-)
-DELETE FROM platform_projection_checkpoint_waiters waiters
-USING doomed
-WHERE waiters.ctid = doomed.ctid";
-
 /// What the session last read of the server's activity is kept until its
 /// transaction ends, so a count after the first would not see who has gone.
 const FORGET_ACTIVITY: &str = "SELECT pg_stat_clear_snapshot()";
@@ -195,7 +182,7 @@ async fn expired(handler: &Handler<'_>, sql: &'static str) -> Result<Outcome, Er
 }
 
 /// Independent of each other, so which one a pass starts with changes nothing.
-pub const TASKS: [Task; 3] = [
+pub const TASKS: [Task; 2] = [
     Task {
         context: CONTROL,
         name: "wake-intents",
@@ -205,11 +192,6 @@ pub const TASKS: [Task; 3] = [
         context: CONTROL,
         name: "checkpoint-readiness",
         run: |handler| Box::pin(expired(handler, READINESS)),
-    },
-    Task {
-        context: CONTROL,
-        name: "checkpoint-waiters",
-        run: |handler| Box::pin(expired(handler, WAITERS)),
     },
 ];
 

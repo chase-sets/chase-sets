@@ -741,7 +741,12 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
         ["Shadowless - Red Cheeks", ["Unlimited", "Unlimited Holofoil"]],
         ["1st Edition", ["1st Edition", "1st Edition Holofoil"]],
         ["Parallel Set - Reverse Foil", ["Reverse Holofoil", "Reverse Holo"]],
-        ["Premium Parallel Set - Poke Ball", ["Holofoil"]],
+        ["Parallel Set", ["Reverse Holofoil"]],
+        ["Parallel Set - Energy Foil", ["Reverse Holofoil"]],
+        ["Parallel Set - Set Logo Stamp", ["Reverse Holofoil"]],
+        // Holofoil in Prismatic Evolutions, Reverse Holofoil in Ascended Heroes.
+        ["Premium Parallel Set - Poke Ball", ["Holofoil", "Reverse Holofoil"]],
+        ["Premium Parallel Set - Dusk Ball", ["Reverse Holofoil"]],
         ["Premium Parallel Set - Master Ball", ["Holofoil"]],
       ] as const) {
         for (const printing of printings) {
@@ -760,7 +765,9 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
         ["Shadowless", ["Normal", "Holofoil", "1st Edition", "1st Edition Holofoil"]],
         ["1st Edition", ["Normal", "Holofoil", "Unlimited", "Unlimited Holofoil"]],
         ["Parallel Set - Reverse Foil", ["Normal", "Holofoil"]],
-        ["Premium Parallel Set - Poke Ball", ["Normal", "Reverse Holofoil"]],
+        ["Parallel Set - Energy Foil", ["Normal", "Holofoil"]],
+        ["Premium Parallel Set - Poke Ball", ["Normal", "1st Edition"]],
+        ["Premium Parallel Set - Dusk Ball", ["Normal", "Holofoil"]],
         ["Premium Parallel Set - Master Ball", ["Normal", "Reverse Holofoil"]],
       ] as const;
       for (const [cardVariant, printings] of cases) {
@@ -858,6 +865,10 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
       expect(resolve(print("MP18-EN131"), "Unlimited")).toMatchObject(asks("Unlimited"));
       expect(resolve(print("DB2-EN227"), "1st Edition")).toMatchObject(asks("1st Edition"));
       expect(resolve(print("MP18-EN131"), "Normal")).toMatchObject(asks("Normal"));
+      // Nor does the card settle its own edition once the seller has another printing on it.
+      expect(resolve(print("MP18-EN131", { holdsOtherPrinting: true }), "1st Edition")).toMatchObject(
+        asks("1st Edition"),
+      );
     });
 
     it("still asks when the print came in both editions or is not listed", () => {
@@ -894,9 +905,10 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
       const item = print("MP18-EN131", { productSchema: seededCardSchema() });
       const sku = { ...facts, condition: "NM", printing: "1st Edition" };
       expect(resolveChannelSku(sku, item, [], undefined, "MP18-EN131")).toEqual(heldOnForm(null));
-      expect(resolveChannelSku(sku, item, [], allRaw, "MP18-EN131")).toEqual(
-        confirmedRaw(seededConditionId["near-mint"]!),
-      );
+      expect(resolveChannelSku(sku, item, [], allRaw, "MP18-EN131")).toEqual({
+        ...confirmedRaw(seededConditionId["near-mint"]!),
+        printingSettledByCard: true,
+      });
     });
 
     it("keeps the seller's own confirmation of another edition", () => {
