@@ -666,11 +666,12 @@ inclusion policies and the password) does not count as missing. Whatever becomes
    templates) where they are missing, ends what one that was cut off had begun, and adds what this release says more
    of one. What an operator wrote stays, but a display template becomes the release's again, and the items it is for, and
    was for before, are queued for their names to be put together anew: those of its Blueprint, or every item where it
-   is for anything else. It writes this release's content types and inclusion policies over those that are there. It stops at a record that is out of use, that differs from what it begins with while it is a
-   draft, or whose key another record has, and names it. It makes the profiles of product measures that were never
-   made, and writes the row of each anew from its events. Each record is one append at the version that was read,
-   where the TypeScript bootstrap makes one for each event. It leaves the read models to the worker: it neither runs
-   the projections nor tries a blocked stream again, which the TypeScript bootstrap does for reference types.
+   is for anything else. It writes this release's content types and inclusion policies over those that are there. It
+   stops at a record that is out of use, that differs from what it begins with while it is a draft, or whose key
+   another record has, and names it. It makes the profiles of product measures that were never made, and writes the
+   row of each anew from its events. Each record is one append at the version that was read, where the TypeScript
+   bootstrap makes one for each event. It leaves the read models to the worker: it neither runs the projections nor
+   tries a blocked stream again, which the TypeScript bootstrap does for reference types.
 3. It writes the two rows a worker has to find when it starts, where they are missing: who Marketplace is as a consumer of
    sessions and connections, and the moment label postage counts from. With `CHASE_SETS_RUNTIME_PROFILE` at `landing`, where
    no worker needs them, it writes neither.
