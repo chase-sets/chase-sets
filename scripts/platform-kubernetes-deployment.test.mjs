@@ -7952,9 +7952,10 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
       const mounting = workloads.filter((item) =>
         JSON.stringify(item.spec.template.spec.volumes ?? []).includes(secret.metadata.name),
       );
-      // Only the worker's and the API's native hosts and the server read this material; the hosts read only the CA.
+      // Only the native programs and the server read this material; the programs read only the CA.
       expect(mounting.map((item) => item.metadata.labels["app.kubernetes.io/component"]).sort()).toEqual([
         "platform-api",
+        "platform-bootstrap",
         "platform-worker",
         "preview-postgres",
       ]);
@@ -7991,6 +7992,38 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
         "preview-postgres-tls",
       );
     }
+  });
+
+  it("prepares a preview's release without Node, and every other one with it", () => {
+    const jobOf = (args) =>
+      documents(helmTemplate(templateArgs(args))).find(
+        (item) => item.kind === "Job" && item.metadata.labels["app.kubernetes.io/component"] === "platform-bootstrap",
+      ).spec.template.spec;
+    const command = "/usr/local/bin/chase-sets-platform-api bootstrap /usr/local/share/chase-sets/schema.json";
+    const native = jobOf(deployArgs("preview", "chase-sets-pr-123"));
+    // Without a shell in between, the program hears that its pod has to end.
+    expect(native.containers[0].args).toEqual([
+      `exec /usr/local/bin/chase-sets-platform-api workers-stopped -- ${command}`,
+    ]);
+    expect(native.terminationGracePeriodSeconds).toBe(90);
+    expect(native.containers[0].volumeMounts).toEqual([
+      { name: "preview-postgres-ca", mountPath: "/var/run/secrets/chase-sets/preview-postgres", readOnly: true },
+    ]);
+    const script = "node ./infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs -- node ";
+    for (const environment of ["staging", "production"]) {
+      const job = jobOf(deployArgs(environment, "chase-sets-platform"));
+      expect(job.containers[0].args[0].startsWith(script), environment).toBe(true);
+      expect(job).not.toHaveProperty("terminationGracePeriodSeconds");
+    }
+    expect(() =>
+      helmTemplate(
+        templateArgs([
+          ...deployArgs("staging", "chase-sets-platform"),
+          "--set",
+          "components.platform-bootstrap.job.nativeCommand=anything",
+        ]),
+      ),
+    ).toThrow(/job\.nativeCommand requires terminationGracePeriodSeconds/);
   });
 
   it("refuses conflicting global affinity when preview stack colocation is enabled", () => {
