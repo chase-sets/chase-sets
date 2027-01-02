@@ -175,6 +175,10 @@ export type ScopeCoverageProviderRow = Readonly<{
   /** The mapping this row's state was computed from (latest, any status). */
   mapping: ProviderScopeMappingCandidateSummary | null;
   acceptedMappings: readonly ProviderScopeMappingCandidateSummary[];
+  /** The mapping of each of the provider's units, whatever was decided about it. A scope has one for a unit. */
+  mappings: readonly ProviderScopeMappingCandidateSummary[];
+  /** The units the scope needs from this provider that have no mapping yet. */
+  unitsWithoutMapping: readonly string[];
   syncedObservations: number;
   promotedObservations: number;
 }>;
@@ -246,6 +250,10 @@ export async function buildScopeCoverageMatrix(input: {
     [...byProvider.entries()]
       .sort(([left], [right]) => left.localeCompare(right))
       .map(async ([providerKey, rows]): Promise<ScopeCoverageProviderRow> => {
+        const unitsWithoutMapping = (input.requiredProviderUnits ?? [])
+          .filter((unit) => unit.providerKey === providerKey && !rows.some((row) => row.unit_key === unit.unitKey))
+          .map((unit) => unit.unitKey)
+          .sort((left, right) => left.localeCompare(right));
         if (rows.length === 0) {
           return {
             providerKey,
@@ -253,12 +261,19 @@ export async function buildScopeCoverageMatrix(input: {
             state: "not-offered",
             mapping: null,
             acceptedMappings: [],
+            mappings: [],
+            unitsWithoutMapping,
             syncedObservations: 0,
             promotedObservations: 0,
           };
         }
         const representative = latestRelevantMapping(rows);
         const mapping = mapProviderScopeMappingCandidate(representative);
+        const mappings = rows
+          .map(mapProviderScopeMappingCandidate)
+          .sort(
+            (left, right) => left.unitKey.localeCompare(right.unitKey) || left.mappingId.localeCompare(right.mappingId),
+          );
         const isAccepted = mapping.reviewStatus === "accepted" || mapping.reviewStatus === "auto-accepted";
         const syncStatus = isAccepted
           ? await input.loadSyncStatus(representative)
@@ -273,13 +288,11 @@ export async function buildScopeCoverageMatrix(input: {
             promotedObservations: syncStatus.promotedObservations,
           }),
           mapping,
-          acceptedMappings: rows
-            .filter((row) => row.review_status === "accepted" || row.review_status === "auto-accepted")
-            .map(mapProviderScopeMappingCandidate)
-            .sort(
-              (left, right) =>
-                left.unitKey.localeCompare(right.unitKey) || left.mappingId.localeCompare(right.mappingId),
-            ),
+          acceptedMappings: mappings.filter(
+            (one) => one.reviewStatus === "accepted" || one.reviewStatus === "auto-accepted",
+          ),
+          mappings,
+          unitsWithoutMapping,
           syncedObservations: syncStatus.totalObservations,
           promotedObservations: syncStatus.promotedObservations,
         };

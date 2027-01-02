@@ -94,9 +94,16 @@ async fn queued(
         &found,
         asked.as_draft,
     );
-    let job = job.await?;
-    catalog.0.commit().await?;
-    Ok(Some(job))
+    match job.await {
+        Ok(job) => {
+            catalog.0.commit().await?;
+            Ok(Some(job))
+        }
+        Err(stop) => {
+            let _ = catalog.0.rollback().await;
+            Err(stop)
+        }
+    }
 }
 
 /// The observations that the filter finds, if there is one and the token still holds.

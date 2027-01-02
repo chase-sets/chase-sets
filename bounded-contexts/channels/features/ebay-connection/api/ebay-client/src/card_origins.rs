@@ -89,6 +89,102 @@ pub const SOLD: &str = concat!(
        AND (origin.seen_at IS NULL OR origin.seen_at-make_interval(secs => $4)<sale.sold_at)"
 );
 
+/// Nothing stands against selling the card here: it is managed, or the seller said that it is still there.
+macro_rules! settled {
+    () => {
+        concat!("(origin.confirmed_at IS NOT NULL OR ", managed!(), ")")
+    };
+}
+
+/// It may have sold at eBay without a sale that was counted here, so it may not stay on sale.
+macro_rules! gone {
+    () => {
+        "(origin.missing_at IS NOT NULL OR (origin.managed_at IS NULL AND NOT (origin.external_listing_id IS NOT NULL AND EXISTS (SELECT 1 FROM channels_ebay_seller_bindings binding
+  WHERE binding.binding_id=origin.binding_id AND binding.current_connection_id IS NOT NULL))))"
+    };
+}
+
+/// Takes one card that is for sale here and may not be, or one whose listings may go back. It comes due again,
+/// later each time, until `FINISHED` says it is done. Each pause has a name of its own. `held_at` is the epoch once
+/// listings may have begun to go back, so the next pause has a new name and waits for nothing. Every fourth try of a
+/// pause that did not finish takes a further name: see the README of `card-origins-runner`.
+pub const HOLD: &str = concat!(
+    "WITH next AS (SELECT origin.account_id,origin.item_id,",
+    settled!(),
+    " AS settled FROM channels_ebay_card_origins origin
+       WHERE origin.retry_at<=now() AND (missing_at IS NOT NULL OR (managed_at IS NULL AND confirmed_at IS NULL) OR hold_ids<>'{}')
+         AND CASE WHEN ",
+    settled!(),
+    " THEN origin.hold_ids<>'{}' ELSE ",
+    gone!(),
+    " AND EXISTS (SELECT 1 FROM channels_listing_publication_facts listing
+  WHERE listing.inventory_item_id=origin.item_id AND listing.account_id=origin.account_id
+    AND listing.listing_status='active')
+           AND (origin.held_at IS NULL OR origin.held_at<now()-make_interval(secs => $2)) END
+       ORDER BY origin.retry_at,origin.item_id LIMIT 1 FOR UPDATE SKIP LOCKED)
+     UPDATE channels_ebay_card_origins origin SET attempts=origin.attempts+1,
+       hold_ids=CASE WHEN next.settled OR (origin.held_at IS NULL AND origin.hold_ids<>'{}'
+         AND origin.attempts%4<>3) THEN origin.hold_ids
+         ELSE origin.hold_ids||gen_random_uuid() END,
+       held_at=CASE WHEN next.settled THEN 'epoch'::timestamptz END,
+       retry_at=now()+make_interval(secs => least(60*power(2,least(origin.attempts,10)),$1))
+     FROM next WHERE origin.account_id=next.account_id AND origin.item_id=next.item_id
+     RETURNING origin.account_id AS \"accountId\",origin.item_id AS \"itemId\",origin.binding_id AS \"bindingId\",
+       origin.hold_ids::text[] AS \"holdIds\",next.settled,
+       ARRAY(SELECT listing.listing_id FROM channels_listing_publication_facts listing
+         WHERE listing.inventory_item_id=origin.item_id AND listing.account_id=origin.account_id
+         ORDER BY listing.listing_id) AS \"listingIds\""
+);
+/// The longest wait between two tries (`slowestSeconds`).
+pub const SLOWEST: f64 = 3600.0;
+/// How long Channels' facts may take to show a pause (`settleSeconds`).
+pub const SHOWN: f64 = 300.0;
+pub const FINISHED: &str =
+    "UPDATE channels_ebay_card_origins SET held_at=CASE WHEN $4 THEN NULL ELSE now() END,
+       hold_ids=CASE WHEN $4 THEN '{}' ELSE hold_ids END,retry_at=now(),attempts=0
+     WHERE account_id=$1 AND item_id=$2 AND hold_ids=$3::text[]::uuid[]";
+
+/// Takes the connected seller who waits longest for the daily look: one with a card in stock whose eBay listing is
+/// not managed and of which nothing is known to have changed.
+pub const LOOK: &str = concat!(
+    "UPDATE channels_ebay_seller_bindings SET cards_check_due_at=now()+make_interval(secs => $2)
+     WHERE binding_id=(SELECT binding.binding_id FROM channels_ebay_seller_bindings binding
+       WHERE binding.environment=$1 AND binding.current_connection_id IS NOT NULL
+         AND binding.capabilities ? 'listingCensus'
+         AND (binding.cards_check_due_at IS NULL OR binding.cards_check_due_at<=now())
+         AND EXISTS (SELECT 1 FROM channels_ebay_card_origins origin
+           JOIN channels_inventory_item_facts item ON item.item_id=origin.item_id AND item.account_id=origin.account_id
+             AND item.total_quantity>0
+           WHERE origin.binding_id=binding.binding_id AND origin.external_listing_id IS NOT NULL
+             AND origin.missing_at IS NULL AND origin.confirmed_at IS NULL
+             AND origin.added_at<now()-make_interval(secs => $3) AND NOT ",
+    managed!(),
+    ")
+       ORDER BY binding.cards_check_due_at NULLS FIRST,binding.binding_id LIMIT 1 FOR UPDATE SKIP LOCKED)
+     RETURNING account_id AS \"accountId\",current_connection_id AS \"connectionId\",now() AS \"startedAt\""
+);
+/// How long a look that did not finish waits for the next try, in seconds (`lookAgainSeconds`).
+pub const LOOK_AGAIN: f64 = 10_800.0;
+/// Whether the scan that names the listings eBay was asked to move is from the last day (`scannedToday`).
+pub const SCANNED: &str = "SELECT 1 FROM event_store_events WHERE stream_id=$1 AND stream_version=$2 AND recorded_at>now()-make_interval(secs => $3)";
+
+/// Has orders read for each seller with a card that was added from an eBay listing (`startAddedCardSales`).
+pub const SALES: &str = "INSERT INTO channels_ebay_order_reads(connection_id,account_id)
+     SELECT binding.current_connection_id,binding.account_id FROM channels_ebay_seller_bindings binding
+     WHERE binding.capabilities ? 'orders'
+       AND EXISTS (SELECT 1 FROM channels_ebay_listing_stock stock WHERE stock.connection_id=binding.current_connection_id
+         AND stock.account_id=binding.account_id AND stock.status='added')
+       AND NOT EXISTS (SELECT 1 FROM channels_ebay_order_reads reads WHERE reads.connection_id=binding.current_connection_id)
+     FOR SHARE OF binding SKIP LOCKED ON CONFLICT DO NOTHING";
+
+/// The cards of closed accounts.
+pub const CLOSED: &str = "DELETE FROM channels_ebay_card_origins origin WHERE EXISTS (SELECT 1 FROM channels_ebay_closed_accounts closed
+     WHERE closed.account_id=origin.account_id)";
+/// Which listing at eBay a card had, once the seller's account there is forgotten.
+pub const UNNAMED: &str = "UPDATE channels_ebay_card_origins origin SET external_listing_id=NULL
+     WHERE origin.external_listing_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM channels_ebay_seller_bindings binding
+       WHERE binding.binding_id=origin.binding_id AND binding.subject_fingerprint IS NOT NULL)";
+
 /// How many seconds the search may still show a listing that sold (`searchLagSeconds`).
 pub const LAG: f64 = 3600.0;
 /// `daySeconds`

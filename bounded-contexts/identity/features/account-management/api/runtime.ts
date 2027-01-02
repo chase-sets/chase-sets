@@ -6,6 +6,7 @@ import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventRecordToStore, EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
+import { isCommitOutcomeUnknown, isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import { hasPermission } from "../../../support/request-support/permissions";
 import type { IdentityServices } from "../../../support/runtime-support/services";
 import { deleteApiKeySecret, upsertApiKeySecret } from "../../api-keys/api/secret-store";
@@ -380,14 +381,15 @@ export function createAccountManagementRuntime(
           return result;
         });
     } catch (error) {
-      conflict =
-        typeof error === "object" && error !== null && "code" in error && error.code === "concurrency_conflict";
-      if (conflict) {
+      conflict = isStoreConflict(error);
+      if (conflict || isCommitOutcomeUnknown(error)) {
         const recovered = await lookup(input);
         if (recovered.outcome === "committed")
           return recovered.receipt.hash === request.hash
             ? recovered
             : { outcome: "conflict", code: "attempt-hash-conflict", current: recovered.current };
+        // Without an answer to COMMIT, a receipt that is not there yet says nothing: it may still be stored.
+        if (!conflict) return { outcome: "indeterminate", code: "INDETERMINATE" };
         return conflictResult("owner-version-conflict");
       }
       if (error instanceof Error && ["conflict", "last-active-owner", "current-consent"].includes(error.message))

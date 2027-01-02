@@ -38,6 +38,7 @@ export {
 } from "./features/connector-feed/read-model/liveness";
 export { connectorAuditMiddleware } from "./features/connector-feed/api/routes";
 export { createEbayCardOriginAuthority } from "./features/ebay-card-origins/api/runtime";
+export { ebayCardOriginsWaitingSql } from "./features/ebay-card-origins/read-model/waiting-cards";
 export { ebayListingChecksWaitingSql } from "./features/ebay-connection/read-model/waiting-listing-checks";
 export { ebayListingLabelsWaitingSql } from "./features/ebay-listing-labels/read-model/waiting-labels";
 export { ebayListingPhotosWaitingSql } from "./features/ebay-listing-photos/read-model/waiting-photos";

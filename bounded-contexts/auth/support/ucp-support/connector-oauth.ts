@@ -94,6 +94,28 @@ function redirect(value: unknown): string {
   return result;
 }
 
+/** What an exchange sends, checked for its shape before anything is read. A refresh has no verifier and no redirect. */
+function connectorExchange(input: unknown) {
+  const body = connectorRecord(input, [
+    "grant_type",
+    "client_id",
+    "redirect_uri",
+    "code",
+    "code_verifier",
+    "refresh_token",
+  ]);
+  const clientId = connectorString(body.client_id);
+  const refreshing = body.grant_type === "refresh_token";
+  if (!refreshing && body.grant_type !== "authorization_code") throw new ConnectorOAuthError("invalid-request");
+  if (refreshing && [body.code, body.code_verifier, body.redirect_uri].some((value) => value !== undefined))
+    throw new ConnectorOAuthError("invalid-request");
+  if (!refreshing && body.refresh_token !== undefined) throw new ConnectorOAuthError("invalid-request");
+  const secret = connectorString(refreshing ? body.refresh_token : body.code);
+  const verifier = refreshing ? null : pkce(body.code_verifier);
+  const redirectUri = refreshing ? null : redirect(body.redirect_uri);
+  return { clientId, refreshing, secret, verifier, redirectUri };
+}
+
 type ConnectorOAuthOptions = Readonly<{ connectorRedirectUris: readonly [string, ...string[]] }>;
 
 const connectorLifetimeKeys = ["ucpAccessTokenTtlMs", "ucpRefreshTokenTtlMs", "ucpAuthorizationCodeTtlMs"] as const;
@@ -327,24 +349,19 @@ function createConnectorOAuthServiceForPort(
       }
       return { grantId, code };
     },
+    /**
+     * The grant a refresh would renew, without using its token up. It refuses what `exchange` refuses, and answers
+     * null for the exchange of a code.
+     */
+    async refreshGrant(input: unknown): Promise<ConnectorGrant | null> {
+      const { clientId, refreshing, secret } = connectorExchange(input);
+      if (!refreshing) return null;
+      const found = await readTokenGrant(secret, "refresh");
+      if (found?.clientId !== clientId) throw new ConnectorOAuthError("invalid-credential");
+      return found;
+    },
     async exchange(input: unknown) {
-      const body = connectorRecord(input, [
-        "grant_type",
-        "client_id",
-        "redirect_uri",
-        "code",
-        "code_verifier",
-        "refresh_token",
-      ]);
-      const clientId = connectorString(body.client_id);
-      const refreshing = body.grant_type === "refresh_token";
-      if (!refreshing && body.grant_type !== "authorization_code") throw new ConnectorOAuthError("invalid-request");
-      if (refreshing && [body.code, body.code_verifier, body.redirect_uri].some((value) => value !== undefined))
-        throw new ConnectorOAuthError("invalid-request");
-      if (!refreshing && body.refresh_token !== undefined) throw new ConnectorOAuthError("invalid-request");
-      const secret = connectorString(refreshing ? body.refresh_token : body.code);
-      const verifier = refreshing ? null : pkce(body.code_verifier);
-      const redirectUri = refreshing ? null : redirect(body.redirect_uri);
+      const { clientId, refreshing, secret, verifier, redirectUri } = connectorExchange(input);
       const auth = getAuth();
       const lifetimes = authSecurityLifetimesOf(auth);
       return withPgTransaction(auth.pool, async (db: PgQueryable) => {

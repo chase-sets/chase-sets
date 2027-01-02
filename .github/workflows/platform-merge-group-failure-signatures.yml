@@ -27,16 +27,23 @@ jobs:
       actions: read
       contents: read
       issues: write
+    outputs:
+      # Set when a successful merge group left nothing to record. Most passes end there.
+      idle: ${{ steps.evaluate.outputs.idle }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-
-      - uses: ./.github/actions/setup-pnpm-workspace
+        with:
+          sparse-checkout: |
+            scripts
+            .github/actions
 
       - name: Evaluate completed delivery run
+        id: evaluate
         env:
           GITHUB_TOKEN: ${{ github.token }}
           SOURCE_RUN_ID: ${{ github.event.workflow_run.id || '' }}
           SOURCE_WORKFLOW: ${{ github.event.workflow_run.name || '' }}
+          SOURCE_CONCLUSION: ${{ github.event.workflow_run.conclusion || '' }}
         run: |
           set -euo pipefail
           mkdir -p artifacts/release-health
@@ -46,12 +53,12 @@ jobs:
             --github-summary "$GITHUB_STEP_SUMMARY"
           )
           if [ -n "$SOURCE_RUN_ID" ]; then
-            args+=(--source-run-id "$SOURCE_RUN_ID" --source-workflow "$SOURCE_WORKFLOW")
+            args+=(--source-run-id "$SOURCE_RUN_ID" --source-workflow "$SOURCE_WORKFLOW" --source-conclusion "$SOURCE_CONCLUSION")
           fi
-          pnpm run ops -- release-health:merge-group-failure-signatures "${args[@]}"
+          node ./scripts/release-health-merge-group-failure-signatures.mjs "${args[@]}"
 
       - name: Validate canonical delivery failure signature artifact
-        if: ${{ always() }}
+        if: ${{ always() && steps.evaluate.outputs.idle != 'true' }}
         run: |
           set -euo pipefail
           record="artifacts/release-health/delivery-failure-signatures.json"
@@ -65,7 +72,7 @@ jobs:
           NODE
 
       - name: Upload delivery failure signature state
-        if: ${{ always() }}
+        if: ${{ always() && steps.evaluate.outputs.idle != 'true' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: platform-delivery-failure-signatures-${{ github.run_id }}-${{ github.run_attempt }}
@@ -81,6 +88,16 @@ jobs:
           github-token: ${{ github.token }}
           workflow-name: Platform Delivery Failure Signatures
           alert-status: success
+
+  # A failed deploy is never idle, so its receipt follows the same pass that records it.
+  receipts:
+    name: Production Marker Recovery Receipts
+    needs: evaluate
+    if: ${{ !cancelled() && needs.evaluate.result != 'skipped' && needs.evaluate.outputs.idle != 'true' }}
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/platform-production-marker-recovery-receipt.yml
 
   reporter:
     name: Report Delivery Failure Signatures Failure
