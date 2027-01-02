@@ -58,7 +58,7 @@ import {
   settleTrackingWriteBack,
 } from "./tracking-writeback";
 import { assertClaimedOperationClaimant, canonicalJson } from "../domain/validation";
-import { readInPlaceEvidence, recordInPlaceEvidence } from "../read-model/listings-in-place";
+import { readInPlaceEvidence, recordInPlaceEvidence } from "./listings-in-place";
 import { assertClaimedSubjectOutcome } from "../domain/subject-outcome-validation";
 import {
   assertOrderPullReportFence,

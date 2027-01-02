@@ -1,6 +1,6 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { parseTcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
-import { readListingsInPlace } from "../../outbound-sync/read-model/listings-in-place";
+import { readListingsInPlace } from "../../outbound-sync/api/listings-in-place";
 import { tcgplayerLocalSnapshotRowCeiling } from "../../tcgplayer-csv/domain/contracts";
 import {
   readAppliedListingMembership,

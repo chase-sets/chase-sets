@@ -11,7 +11,7 @@ import { connectorFeedSchemaMigrations } from "../read-model/schema";
 import type { ClaimedOperationReservation } from "../../outbound-sync/domain/contracts";
 import { channelProviderRegistry } from "../../publication-port/api/registry";
 import { connectorPolicyDefaults } from "../domain/policy";
-import { readListingsInPlace } from "../../outbound-sync/read-model/listings-in-place";
+import { readListingsInPlace } from "../../outbound-sync/api/listings-in-place";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import { stagedLiveBasisMaxAgeSeconds } from "../domain/staged-live-basis";
 import { describeDb, seller, target, transportContext, transportDatabase } from "./transport-test-support";

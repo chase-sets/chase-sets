@@ -2,7 +2,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { parseTcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import type { ExtensionLiveChange } from "../../tcgplayer-csv/domain/contracts";
 import type { OutboundOperationRecord } from "../domain/contracts";
-import { showsChange } from "../domain/shows-change";
+import { showsChange } from "./resume-listings";
 
 /** The Live export that showed a listing exactly as Chase Sets wants it, so nothing had to be sent. */
 export type InPlaceEvidence = Readonly<{ snapshotId: string; externalListingId: string; capturedAt: string }>;
