@@ -303,7 +303,8 @@ pub fn build(
             text.extend(entries.into_iter().map(Entry::into_utf8));
             vec![]
         };
-        for (index, r) in expansion.iter().enumerate() {
+        let own_type = expansion.first().map(|root| &root.type_key);
+        for r in &expansion {
             let key = &r.type_key;
             let rid = &r.reference_record_id;
             let normalized = rid.to_lowercase();
@@ -323,7 +324,7 @@ pub fn build(
                 }),
             );
             if let Some(d) = def.filter(|d| d.value_type == "reference") {
-                let (fid, label) = if index == 0 {
+                let (fid, label) = if own_type == Some(key) {
                     (id.clone(), d.name.clone())
                 } else {
                     (

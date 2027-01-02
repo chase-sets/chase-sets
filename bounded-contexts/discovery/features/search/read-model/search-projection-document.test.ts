@@ -94,6 +94,10 @@ const rows = {
     ref("f", "year", ["g"]),
     ref("g", "four", ["outside"]),
     ref("outside", "five", []),
+    // A release and the gallery printed with it are records of one type.
+    ref("gallery", "expansion", ["era", "release"]),
+    ref("release", "expansion", ["era"]),
+    ref("era", "series", []),
   ],
   dimensions: [
     { ...dimension, option_id: "z", option_label: "Z", numeric_value: "002.500" },
@@ -278,6 +282,17 @@ it("records the incumbent search document, identity and product content binds fr
       if (values === "A😀B") expect(binds[34]).toBe("b88d02b7ca12fff6fbc5173a74dc14c1da56505a1c82e0f02aae4cef928ae4b6");
       records.push(result);
     }
+    const gallery = await record(
+      { ...fieldItem, field_values: [{ fieldId: "set", value: { referenceId: "gallery" } }] },
+      true,
+    );
+    const sets = JSON.parse(String(document(gallery)[18])) as { fieldId: string; label: string; value: string }[];
+    expect(sets.map(({ fieldId, label, value }) => [fieldId, label, value])).toEqual([
+      ["set", "Set", "gallery"],
+      ["set:series", "Set Series", "era"],
+      ["set", "Set", "release"],
+    ]);
+    records.push(gallery);
     await expect(records.map((row) => JSON.stringify(row)).join("\n") + "\n").toMatchFileSnapshot(
       "./search-projection-backend/document-binds.ndjson",
     );

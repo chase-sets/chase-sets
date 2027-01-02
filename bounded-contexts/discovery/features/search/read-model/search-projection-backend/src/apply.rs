@@ -5,8 +5,10 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::{DecodeError, Plan, Refresh, document::ItemRow};
+use cascade::Shown;
 
 mod cascade;
+mod lists;
 mod mirrors;
 pub mod rebuild;
 mod refresh;
@@ -101,6 +103,8 @@ pub struct Turn {
     /// Leave the item's own refresh to the next fact. What the item is contained in is
     /// still refreshed, because its lines keep this fact's time.
     pub leaves: bool,
+    /// Leave all its items to a later fact, which is stored and refreshes them too.
+    pub passes_on: bool,
 }
 
 pub fn apply_in_run<T: Transaction>(
@@ -113,7 +117,11 @@ pub fn apply_in_run<T: Transaction>(
     if turn.settles {
         pass.refresh(&plan.id, false)?;
     }
-    let shown = pass.shown(plan)?;
+    let shown = match turn.passes_on {
+        true => Shown::Nowhere,
+        false => pass.shown(plan)?,
+    };
+    let lists = pass.tx.in_slices() && plan.write.is_of_lists();
     pass.mutate(plan)?;
     match plan.refresh() {
         Refresh::None => (),
@@ -121,6 +129,7 @@ pub fn apply_in_run<T: Transaction>(
         Refresh::ItemAndContainingProducts if turn.leaves => pass.refold(&plan.id)?,
         Refresh::Item => pass.refresh(&plan.id, false)?,
         Refresh::ItemAndContainingProducts => pass.refresh(&plan.id, true)?,
+        scope if lists => return pass.relist(scope, &plan.id, shown),
         scope => return pass.cascade(scope, &plan.id, shown),
     }
     Ok(Outcome::Complete)
