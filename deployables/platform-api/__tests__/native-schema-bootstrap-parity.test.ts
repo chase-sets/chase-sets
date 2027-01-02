@@ -548,9 +548,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
         right,
         undefined,
         undefined,
-        logTablesMs === "count"
-          ? logTablesMs
-          : { beginUntil: now + logTablesMs.begin, endAt: now + logTablesMs.end },
+        logTablesMs === "count" ? logTablesMs : { beginUntil: now + logTablesMs.begin, endAt: now + logTablesMs.end },
       );
       return warned.mock.calls.flat();
     };

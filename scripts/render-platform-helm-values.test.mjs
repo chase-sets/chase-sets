@@ -2007,8 +2007,11 @@ spec:
     // Staging's works without TypeScript, as a preview's does, and is kept for its lines as production's is. Without the
     // command it would apply the schemas first and look at the seeds after.
     const { envOverrides, ...staging } = buildPlatformHelmStagingValues().components["platform-bootstrap"];
-    const { envOverrides: previewSettings, job: preview, terminationGracePeriodSeconds } =
-      buildPlatformHelmPreviewValues().components["platform-bootstrap"];
+    const {
+      envOverrides: previewSettings,
+      job: preview,
+      terminationGracePeriodSeconds,
+    } = buildPlatformHelmPreviewValues().components["platform-bootstrap"];
     expect(staging).toEqual({
       terminationGracePeriodSeconds,
       job: { ...production.components["platform-bootstrap"].job, ...preview },
