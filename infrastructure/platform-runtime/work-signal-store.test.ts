@@ -1003,18 +1003,16 @@ describe("work signal store", () => {
     const store = createPostgresWorkSignalStore({
       query: async (sql: string, values: readonly unknown[] = []) => {
         calls.push({ sql, values });
-        if (sql.includes("readiness_count")) {
-          return {
-            rows: [
-              {
-                readiness_count: "5",
-                expired_readiness_count: "1",
-                latest_ready_recorded_at: "2026-06-10T11:59:45.000Z",
-              },
-            ],
-            rowCount: 1,
-          };
-        }
+        return {
+          rows: [
+            {
+              readiness_count: "5",
+              expired_readiness_count: "1",
+              latest_ready_recorded_at: "2026-06-10T11:59:45.000Z",
+            },
+          ],
+          rowCount: 1,
+        };
       },
     });
 
