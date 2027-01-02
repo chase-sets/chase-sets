@@ -39,7 +39,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "catalog-merge-candidate-application.ts",
-            0x59eb_bd26_f056_f3ab
+            0xac84_a490_258e_9592
         ),
         whole!("promotion/", "operator-picture.ts", 0xb408_1734_a3fb_dd5f),
         whole!(
@@ -149,11 +149,11 @@ fn the_files_are_the_incumbent_text() {
             0x41c0_012f_a99a_629a
         ),
         whole!("providers/", "magic-finishes.ts", 0x5177_f1f4_51a9_cdee),
-        whole!("providers/", "picture-hosts.ts", 0x374a_02e0_c91b_3ecf),
+        whole!("providers/", "picture-hosts.ts", 0xf492_9781_674b_bee5),
         whole!(
             "seeding/",
             "product-asset-normalization.ts",
-            0xdd95_5bfd_813f_ddca
+            0x8400_dc68_b3b1_d232
         ),
         whole!(
             "../../../support/runtime-support/",
@@ -464,13 +464,19 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX,
             "function normalizeTcgdexImageAsset(",
             "\n}\n",
-            0x1c11_a755_ca95_64eb,
+            0x4c68_fecd_70e0_b223,
         ),
         (
             TCGDEX,
             "async function fetchPokemonTcgDataPicture(",
             "\n}\n",
-            0x3078_ecec_66dd_75b1,
+            0x0508_95fc_15d0_6fbd,
+        ),
+        (
+            TCGDEX,
+            "const scrydexCardBack = ",
+            "\nfunction sanitizeTcgdexCardPayload(",
+            0x0000_0000_0000_0000,
         ),
         (
             TCGDEX,

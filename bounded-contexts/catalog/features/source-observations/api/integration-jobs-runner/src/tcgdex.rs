@@ -208,11 +208,11 @@ impl Plan {
         let made = |(variant, references): (&variants::Variant, Vec<references::Reference>)| {
             let key = (!variant.is_primary).then_some(variant.key.as_str());
             let print = prints::picture(set_id, &number, &variant.key, &self.language);
-            let (own, is_shown) = match print {
+            let (of_print, is_shown) = match print {
                 Some(print) => (print.address, print.is_of_this_print),
                 None => (None, key.is_none()),
             };
-            let picture = own.or_else(|| of_card.clone());
+            let picture = of_print.or_else(|| of_card.clone());
             let urls = picture.iter();
             let urls: Vec<_> = urls
                 .map(|image| pictures::file(image, &self.picture))

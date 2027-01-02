@@ -35,6 +35,7 @@ const SHARED: &str = include_str!(
 );
 const PATIENT: &str = include_str!("../../../providers/patient-provider-read.ts");
 const TCGDEX_CORRECTED: &str = include_str!("../../../providers/tcgdex/card-corrections.ts");
+const TCGDEX_PRINTS: &str = include_str!("../../../providers/tcgdex/print-pictures.ts");
 const TCGDEX_VARIANTS: &str = include_str!("../../../providers/tcgdex/card-variants.ts");
 const NAMES_TAKEN: &str = include_str!("../../../providers/tcgdex-alias-intake.ts");
 const NAMES: &str = include_str!("../../../providers/tcgdex-alias-extraction.ts");
@@ -696,13 +697,13 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CLIENT,
             "async function toObservations(",
             "\nexport async function normalizeTcgdexImageAsset(",
-            0xd6a0_d520_3efb_1d5a,
+            0x0c2c_bd15_a6a3_464e,
         ),
         (
             TCGDEX_CLIENT,
             "function sanitizeTcgdexCardPayload(",
             "\nfunction toJsonValue(",
-            0xade7_a8b9_2e91_adad,
+            0xc453_e85a_62db_6863,
         ),
         (
             TCGDEX_CLIENT,
@@ -787,7 +788,19 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CORRECTED,
             "",
             "the corrections",
-            0x8cce_c64d_5a41_6e91,
+            0xd5c4_ce3f_a1e0_ab11,
+        ),
+        (
+            TCGDEX_PRINTS,
+            "",
+            "the pictures of single prints",
+            0xe59f_f244_5038_89b6,
+        ),
+        (
+            TCGDEX_CLIENT,
+            "function buildImageDisclaimer(",
+            "\n}\n",
+            0x0000_0000_0000_0002,
         ),
         (TCGDEX_VARIANTS, "", "the variants", 0x8fe4_409f_3a20_6f82),
         (REFERENCES, "", "the references", 0xc47c_6c98_68fe_23ad),
