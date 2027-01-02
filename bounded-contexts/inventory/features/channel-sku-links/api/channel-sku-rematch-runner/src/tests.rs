@@ -433,6 +433,9 @@ fn a_dimension_of_two_kinds_keeps_the_option_chosen_last() {
 
 #[test]
 fn a_raw_card_needs_the_sellers_word() {
+    // Said of every listing, it outweighs a graded copy in stock.
+    let is_of_all = |assertion| raw(assertion).raw.is_some_and(|said| said.is_of_all());
+    assert!(is_of_all("all-raw") && !is_of_all("raw-except-marked"));
     let mut slab = target(card(&["raw", "graded"]));
     slab.variant = Some("Standard Set".into());
     let near = facts("NM", "Normal", "English");
@@ -1071,8 +1074,10 @@ mod sql {
             "exactSelection: exact ? exact.selected_options : null,",
             "row.listing.number || null,",
             "const settled = resolution.kind === \"matched\" && resolution.printingSettledByCard;",
-            "const printingConfirmation = answered ?? (settled ? { printing: facts.printing, alone: false } : undefined);",
-            "if (written === \"another-printing\" && !answered) { holdsOtherPrinting = true; continue; }",
+            "let sellerSelection = \"sellerSelection\" in fence ? fence.sellerSelection : row.sellerSelection;",
+            "const confirmed = sellerSelection.some( (entry) => entry.dimensionId === channelSkuPrintingConfirmationDimensionId, );",
+            "const printingConfirmation = answered ?? (settled || confirmed ? { printing: facts.printing, alone: false } : undefined);",
+            "if (written === \"another-printing\" && !answered) { holdsOtherPrinting = true; sellerSelection = sellerSelection.filter( (entry) => entry.dimensionId !== channelSkuPrintingConfirmationDimensionId, ); continue; }",
             "return { state: \"excluded\", facts, reason: resolution.reason, catalogItemId: targetItemId };",
         ] {
             assert!(runtime.contains(rule), "{rule}");
@@ -1080,6 +1085,8 @@ mod sql {
         for rule in [
             "if (!sameAssertion(current, input.assertionRevision)) return \"assertion-changed\";",
             "WHERE catalog_item_id = $1 FOR SHARE",
+            "seller_selection = COALESCE($11::jsonb, seller_selection),",
+            "if (confirmation && write.state !== \"excluded\") {",
         ] {
             assert!(store.contains(rule), "{rule}");
         }

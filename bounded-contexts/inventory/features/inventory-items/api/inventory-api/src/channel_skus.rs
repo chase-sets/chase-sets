@@ -45,6 +45,9 @@ pub const REASONS: [&str; 16] = [
 /// about again as before.
 pub(crate) const UNREAD: &str = "(state = 'matching' AND facts IS NULL AND attempts >= 8)";
 
+/// `answeredSql`: a matched listing that the seller answered something about.
+const ANSWERED: &str = "state = 'matched' AND NOT ignored AND seller_selection <> '[]'::jsonb";
+
 /// `cardWordsSql`
 fn words(value: &str) -> String {
     format!(
@@ -108,14 +111,15 @@ static READABLE: LazyLock<String> = LazyLock::new(|| {
 /// Materialized, so that whether a SKU is readable is worked out once for each.
 static COUNTS: LazyLock<String> = LazyLock::new(|| {
     format!(
-        "WITH link AS MATERIALIZED (SELECT state, reason, ignored, \
+        "WITH link AS MATERIALIZED (SELECT state, reason, ignored, seller_selection, \
                 (state <> 'matching' OR facts IS NOT NULL OR {}) AS readable, {UNREAD} AS unread \
             FROM inventory_channel_sku_links WHERE account_id = $1) \
         SELECT count(*) FILTER (WHERE state = 'matched' AND NOT ignored) AS matched, \
             count(*) FILTER (WHERE state = 'needs-you' AND reason <> 'confirm-raw-listings' AND NOT ignored) AS needs_you, \
             count(*) FILTER (WHERE state = 'needs-you' AND reason = 'confirm-raw-listings' AND NOT ignored) AS awaiting_form, \
             count(*) FILTER (WHERE state = 'excluded' OR ignored OR NOT readable OR unread) AS excluded, \
-            count(*) FILTER (WHERE state = 'matching' AND NOT ignored AND readable AND NOT unread) AS matching \
+            count(*) FILTER (WHERE state = 'matching' AND NOT ignored AND readable AND NOT unread) AS matching, \
+            count(*) FILTER (WHERE {ANSWERED}) AS answered \
         FROM link",
         *READABLE
     )
@@ -131,6 +135,7 @@ enum Group {
     NeedsYou,
     AwaitingForm,
     Excluded,
+    Answered,
 }
 
 /// The empty cursor stands for the first page.
@@ -142,13 +147,15 @@ fn listed(group: Group) -> String {
         Group::AwaitingForm => {
             "state = 'needs-you' AND reason = 'confirm-raw-listings' AND NOT ignored"
         }
+        Group::Answered => ANSWERED,
         Group::Excluded => &format!(
             "(state = 'excluded' OR ignored OR {UNREAD} OR (state = 'matching' AND facts IS NULL AND NOT {}))",
             *READABLE
         ),
     };
     format!(
-        "SELECT sku_id, listing, state, reason, facts, catalog_item_id, dimension_id, question_options, ignored, revision, \
+        "SELECT sku_id, listing, state, reason, facts, catalog_item_id, dimension_id, question_options, \
+            seller_selection, ignored, revision, \
             ({UNREAD} AND {}) AS unread \
          FROM inventory_channel_sku_links WHERE account_id = $1 AND {is_in} \
             AND ($2::text = '' OR (length(sku_id), sku_id) > (length($2::text), $2::text)) \
@@ -171,6 +178,7 @@ pub async fn items(db: &Pool, caller: &Caller, query: &Query) -> Result<Answer, 
         Some("needs-you") => Group::NeedsYou,
         Some("awaiting-form") => Group::AwaitingForm,
         Some("excluded") => Group::Excluded,
+        Some("answered") => Group::Answered,
         _ => {
             let status = StatusCode::BAD_REQUEST;
             return Ok(Answer::refused(status, REFUSED, None));
@@ -250,6 +258,7 @@ pub async fn review(db: &Pool, account: &str) -> Result<Answer, Failed> {
                 "awaitingForm": awaiting,
                 "excluded": excluded,
                 "matching": matching,
+                "answered": count("answered")?,
             },
             "form": {
                 "assertion": said("assertion"),
@@ -284,7 +293,9 @@ async fn page(
 ) -> Result<Listed, Failed> {
     let binds = [Bind::Text(account), Bind::Text(after), Bind::Whole(limit)];
     let links = rows::all(db, &listed(group), &binds).await?;
-    let asked = links.iter().filter(|link| asks_of_card(link));
+    let asked = links
+        .iter()
+        .filter(|link| asks_of_card(link) || !answers(link).is_empty());
     let ids = distinct(asked.filter_map(|link| link["catalog_item_id"].as_str()));
     let cards = match ids.as_slice() {
         [] => HashMap::new(),
@@ -325,18 +336,46 @@ fn asks_of_card(link: &Row) -> bool {
         && named("catalog_item_id").is_some()
 }
 
+/// What the seller answered about a listing that they can start over, as it is stored: nothing where they
+/// cannot (`canStartOver`).
+fn answers(link: &Row) -> &[Value] {
+    let can_start_over =
+        link["ignored"] != true && link["state"] != "matching" && !link["facts"].is_null();
+    let answers = link["seller_selection"]
+        .as_array()
+        .filter(|_| can_start_over);
+    answers.map(Vec::as_slice).unwrap_or_default()
+}
+
+/// `answersOf`: the same in Catalog's words. What Catalog no longer names is left out.
+fn told(answers: &[Value], link: &Row, schema: Option<&Value>) -> Vec<Value> {
+    let mut told = Vec::new();
+    for answer in answers {
+        if answer["dimensionId"] == PRINTING {
+            told.push(link["facts"]["printing"].clone());
+            continue;
+        }
+        // A card that cannot be read names nothing.
+        let labels = selection::labels(schema, &answer["dimensionId"], &answer["optionId"]);
+        told.extend(labels.unwrap_or_default());
+    }
+    told
+}
+
 /// `reviewItem`: a listing, and the one thing its seller may do about it.
 fn item(link: &Row, cards: &HashMap<String, Row>) -> Result<Value, Failed> {
     let options = link["question_options"].as_array();
     let options = options.map(Vec::as_slice).unwrap_or_default();
     let ignore = || json!({ "kind": "ignore" });
+    let card = link["catalog_item_id"]
+        .as_str()
+        .and_then(|id| cards.get(id));
+    let schema = card.and_then(|card| card.get("product_schema"));
     let (reason, action) = if link["ignored"] == true {
         ("ignored".into(), json!({ "kind": "include-again" }))
+    } else if link["state"] == "matched" {
+        ("linked".into(), ignore())
     } else if asks_of_card(link) {
-        let card = link["catalog_item_id"]
-            .as_str()
-            .and_then(|id| cards.get(id));
-        let schema = card.and_then(|card| card.get("product_schema"));
         let dimension = text(link, "dimension_id")?;
         // A card that cannot be read has nothing to ask.
         match selection::question(schema, dimension, options).unwrap_or_default() {
@@ -359,13 +398,18 @@ fn item(link: &Row, cards: &HashMap<String, Row>) -> Result<Value, Failed> {
     } else {
         (reason(link, "not-in-catalog"), ignore())
     };
-    Ok(json!({
+    let mut item = json!({
         "skuId": link["sku_id"],
         "revision": counted(Some(link), "revision")?,
         "listing": link["listing"],
         "reason": reason,
         "action": action,
-    }))
+    });
+    let answers = answers(link);
+    if !answers.is_empty() {
+        item["answers"] = told(answers, link, schema).into();
+    }
+    Ok(item)
 }
 
 /// The one option is the listing's own printing, as TCGplayer names it.
