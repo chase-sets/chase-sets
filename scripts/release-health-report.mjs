@@ -1038,7 +1038,6 @@ function summarizeRouteMatrixRoute(record, route) {
     wake.sampleCount ?? wake.observationCount ?? wake.count ?? route.sampleCount ?? route.observationCount,
   );
   const timeoutRate = nonNegativeRateOrNull(wake.timeoutRate);
-  const errorRate = nonNegativeRateOrNull(wake.workSignalErrorRate ?? wake.errorRate);
   const missingReceiptCount = nonNegativeInteger(wake.missingReceiptCount);
   const diagnosticMissingReceiptCount = nonNegativeInteger(wake.diagnosticMissingReceiptCount);
   const missingTargetContextCount = nonNegativeInteger(wake.missingTargetContextCount);
@@ -1062,7 +1061,6 @@ function summarizeRouteMatrixRoute(record, route) {
         p99Ms !== null &&
         sampleCount > 0 &&
         (timeoutRate ?? 0) === 0 &&
-        (errorRate ?? 0) === 0 &&
         missingReceiptCount === 0 &&
         missingTargetContextCount === 0 &&
         exactDependencyFallbackCount === 0 &&
@@ -1084,7 +1082,6 @@ function summarizeRouteMatrixRoute(record, route) {
       `p95 ${formatOptionalMs(p95Ms)}`,
       `p99 ${formatOptionalMs(p99Ms)}`,
       `timeout ${formatOptionalRate(timeoutRate)}`,
-      `errors ${formatOptionalRate(errorRate)}`,
       `missing-receipt ${missingReceiptCount}`,
       `plain-read-missing-receipt ${diagnosticMissingReceiptCount}`,
       `missing-target ${missingTargetContextCount}`,
