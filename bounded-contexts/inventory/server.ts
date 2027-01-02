@@ -55,7 +55,6 @@ export {
   createInventoryChannelSkuNameReader,
   createInventoryChannelSkuReadPort,
   createInventoryConnectorShadowImportPort,
-  createInventoryChannelSaleHoldsForPool,
   createInventoryExternalChannelSaleCancellationForPool,
   createInventoryExternalChannelSaleRecorderForPool,
   createInventoryHoldCleanupAuthorityForPool,

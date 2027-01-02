@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   closeMultiContextTestPools,
@@ -22,6 +23,7 @@ import {
   releaseInventoryAdjustmentIdempotency,
 } from "../../../support/runtime-support/inventory-adjustment-idempotency";
 import { externalChannelSaleStreamId } from "../domain/validation";
+import { withInventoryMutationAttempt } from "../../../support/runtime-support/mutation-attempt";
 import {
   createInventoryChannelSaleHoldsForPool,
   createInventoryExternalChannelSaleCancellationForPool,
@@ -834,7 +836,10 @@ describeDb("external-channel-sale real event-store authority", () => {
       );
       for (const { hold_id: holdId } of placed.rows)
         await expect(
-          services.holds.releaseHold({ accountId, holdId, releaseReason: "manual" }, context),
+          services.holds.releaseHold(
+            { accountId, holdId, releaseReason: "manual" },
+            withInventoryMutationAttempt(context, randomUUID()),
+          ),
         ).rejects.toThrow("Only manual inventory holds can be released by sellers.");
       await held().release({
         accountId,
