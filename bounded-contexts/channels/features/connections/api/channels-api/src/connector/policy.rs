@@ -162,12 +162,16 @@ fn asked(query: &str) -> Result<Asked, Refusal> {
             "reservationId" => reservation = Some(value.into_owned()),
             "requestNonce" => nonce = Some(value.into_owned()),
             "basis" => {}
-            _ => return Err(Refusal::Unavailable),
+            _ => {
+                return Err(super::unavailable(
+                    "the pace is asked for with another word",
+                ));
+            }
         }
     }
     let word = |said: Option<String>| {
         let word = said.filter(|said| plain(said).is_ok());
-        word.ok_or(Refusal::Unavailable)
+        word.ok_or_else(|| super::unavailable("the pace is asked for without a word it needs"))
     };
     let (reservation, nonce) = (word(reservation)?, word(nonce)?);
     let is_hex = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
@@ -209,7 +213,8 @@ impl Connector {
         let token = authorization.and_then(bearer);
         let token = token.ok_or(Refusal::InvalidCredential)?;
         let asked = asked(query)?;
-        let token = plain(token).map_err(|_| Refusal::Unavailable)?;
+        let token =
+            plain(token).map_err(|_| super::unavailable("the access is not one of ours"))?;
         let grant = grants::by_access(&mut self.auth.session().await?, token).await?;
         let grant = grant.ok_or(Refusal::InvalidCredential)?;
         let of = grant.binding()?;
@@ -250,7 +255,17 @@ async fn answer(
         return Err(Refusal::NotAllowed.into());
     }
     // Whatever went wrong, it is the pace that is not known.
-    let policy = in_force(db, &at).await.ok().flatten().ok_or(Stop::NoPace)?;
+    let policy = match in_force(db, &at).await {
+        Ok(Some(policy)) => policy,
+        Ok(None) => {
+            super::unavailable("no pace is in force");
+            return Err(Stop::NoPace);
+        }
+        Err(why) => {
+            super::unavailable(why);
+            return Err(Stop::NoPace);
+        }
+    };
     let dispatch = json!({
         "schemaVersion": 1,
         "policyKey": PACE.key,

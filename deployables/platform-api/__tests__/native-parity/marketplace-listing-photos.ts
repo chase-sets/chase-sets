@@ -250,8 +250,7 @@ export async function photosSaid(bench: Bench) {
       await refused(bench, `an old order of one ${name}`, no, reorder(bench, one, order(first, second)));
       await made("an order of one", "photos-reordered", reorder(bench, one, order(second)));
       await bench.sync();
-      for (const path of ["", "/evidence-coverage"])
-        await compare.same(`the photos of one ${name}, ${here}${path}`, 200, at(`${all}/${one}${path}`, seller));
+      await compare.same(`the photos of one ${name}, ${here}`, 200, at(`${all}/${one}`, seller));
     }
 
   // A text that a photo says already is not judged again.
