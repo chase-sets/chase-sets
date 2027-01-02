@@ -151,7 +151,7 @@ fn the_rules_are_the_incumbent_text() {
             SNAPSHOT,
             "export function prepareInventoryImportSnapshot",
             "export async function loadInventoryImportSnapshotHeader",
-            0x278f_ca90_9cd3_f6c4,
+            0x0b7b_be0f_d0e4_4008,
         ),
         (
             CSV,

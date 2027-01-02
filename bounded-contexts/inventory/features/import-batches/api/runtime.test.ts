@@ -1185,7 +1185,7 @@ describe("inventory import batch runtime", () => {
     },
   );
 
-  it("refuses a row number that can't be stored", async () => {
+  it("refuses a row number that isn't one or can't be stored", async () => {
     const create = (rowNumber: number) =>
       runtime(dbWithLocations()).createBatch(
         {
@@ -1197,7 +1197,8 @@ describe("inventory import batch runtime", () => {
         context,
       );
     expect((await create(2_147_483_647)).rows).toHaveLength(1);
-    await expect(create(2_147_483_648)).rejects.toThrow("Import source snapshot is invalid");
+    for (const rowNumber of [2_147_483_648, 1.5, { toString: 1 } as never])
+      await expect(create(rowNumber)).rejects.toThrow("Import source snapshot is invalid");
   });
 
   it.each(

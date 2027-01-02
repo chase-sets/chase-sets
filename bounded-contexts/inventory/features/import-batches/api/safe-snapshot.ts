@@ -418,9 +418,9 @@ export function prepareInventoryImportSnapshot(input: InventoryImportSnapshotInp
   for (const value of read) {
     // Only this file's own reader says that a row is refused.
     const row = object(value, input.parsedRows ? ["rowNumber", "values"] : ["rowNumber", "values", "refusal"]);
-    const rowNumber = Number(row.rowNumber);
-    if (!Number.isSafeInteger(row.rowNumber) || rowNumber < 1 || rowNumber > MAX_ROW_NUMBER || seen.has(rowNumber))
-      invalid();
+    const { rowNumber } = row;
+    if (typeof rowNumber !== "number" || !Number.isSafeInteger(rowNumber)) invalid();
+    if (rowNumber < 1 || rowNumber > MAX_ROW_NUMBER || seen.has(rowNumber)) invalid();
     seen.add(rowNumber);
     if (
       !row.values ||
