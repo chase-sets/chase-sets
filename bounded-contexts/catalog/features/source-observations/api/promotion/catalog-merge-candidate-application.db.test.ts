@@ -1248,6 +1248,17 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       itemEvents: () => itemEvents,
       recordItem,
       recordObservation,
+      recordBlueprint(blueprintId: string, allowedOptionIds: string[]) {
+        streams.set(`catalog.blueprint-${blueprintId}`, [
+          { type: "catalog.blueprint.created", data: { blueprintId, key: blueprintId } },
+          {
+            type: "catalog.blueprint.dimensions-set",
+            data: { dimensionRules: [{ dimensionId: "form", required: true, allowedOptionIds }] },
+          },
+          { type: "catalog.blueprint.product-resolution-rules-set", data: { canonicalDimensionOrder: ["form"] } },
+          { type: "catalog.blueprint.published", data: {} },
+        ]);
+      },
       recordOtherCandidate(otherId: string) {
         streams.set(catalogMergeCandidateStreamId(otherId), created);
       },
@@ -1704,6 +1715,26 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
   it("adds a picture when application refreshes an existing Item without an asset set", async () => {
     const fixture = await arrange([member("scryfall", "magic-card-print")], itemWithoutPicture());
     await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "refresh" });
+    expectCatalogPicture(fixture, "scryfall");
+  });
+
+  it("refreshes the same published Item after it moved to a Blueprint with another form", async () => {
+    const original = magic.profile.catalogFieldMapping.blueprintKey as BlueprintId;
+    const extended = "bp_synthetic_extended" as BlueprintId;
+    const fixture = await arrange(
+      [member("scryfall", "magic-card-print")],
+      [
+        ...itemWithoutPicture(),
+        { type: "catalog.catalog-item.published", data: { blueprintId: original } },
+        { type: "catalog.catalog-item.blueprint-assigned", data: { blueprintId: extended } },
+      ],
+    );
+    fixture.recordBlueprint(original, ["raw", "graded"]);
+    fixture.recordBlueprint(extended, ["raw", "graded", "wrapped"]);
+
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "refresh" });
+    expect(fixture.plan().catalogItemId).toBe(existingId);
+    expect(fixture.item()).toMatchObject({ id: existingId, blueprintId: extended, status: "active" });
     expectCatalogPicture(fixture, "scryfall");
   });
 
