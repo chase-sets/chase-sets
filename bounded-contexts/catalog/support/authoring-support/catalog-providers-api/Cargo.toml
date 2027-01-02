@@ -22,6 +22,7 @@ chrono = { version = "0.4", default-features = false, features = ["std"] }
 http = "1"
 # Bundled roots and ring, as the host's PostgreSQL connections use: nothing to install in the image.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+serde = "1"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value"] }
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt", "sync", "time"] }

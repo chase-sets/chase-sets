@@ -26,7 +26,9 @@ use chase_sets_catalog_sync_scope_planner::{
     profile::Profile,
     scrydex::Counts,
 };
-use chase_sets_event_store::{Param, Session, Type, column, room::changes_only_databases};
+use chase_sets_event_store::{
+    DbError, Param, Row, Session, Type, column, room::changes_only_databases,
+};
 use chase_sets_projection_runner::postgres::Error;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -34,38 +36,37 @@ use tokio::sync::{Mutex, Semaphore};
 
 /// How many scopes are planned here. The plans of more are left to the TypeScript API, because all of them
 /// are held until the answer is made.
-const MOST: usize = 250;
+pub const MOST: usize = 250;
 /// One request at a time holds the plans of a batch.
 pub static PLANNING: Semaphore = Semaphore::const_new(1);
 
-/// `resolveScopeRecords`
-macro_rules! records {
-    ($which:literal) => {
-        concat!(
-            "SELECT scope_record_id,
-                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),
-                    lifecycle_status, scope_kind, product_domain
-             FROM catalog_scope_records
-             WHERE ",
-            $which,
-            " ORDER BY scope_record_id ASC LIMIT 251"
-        )
-    };
-}
-const CHOSEN: &str = records!("scope_record_id = ANY($1)");
-const MATCHING: &str = records!(
-    "lifecycle_status = 'active'
-       AND ($1::text IS NULL OR product_domain = $1)
-       AND ($2::text IS NULL OR scope_kind = $2)
-       AND ($3::text IS NULL OR language_editions ? $3)"
-);
+/// What a batch reads of each of its scopes.
+const COLUMNS: &str = "scope_record_id,
+    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),
+    lifecycle_status, scope_kind, product_domain";
+const CHOSEN: &str = "scope_record_id = ANY($1)";
+const MATCHING: &str = "lifecycle_status = 'active'
+    AND ($1::text IS NULL OR product_domain = $1)
+    AND ($2::text IS NULL OR scope_kind = $2)
+    AND ($3::text IS NULL OR language_editions ? $3)";
 /// The one game whose sets are chosen by the languages they appeared in.
 const BY_LANGUAGE: &str = "pokemon";
 
-async fn records(db: &mut Session, selection: &Selection) -> Result<Vec<Record>, Failed> {
-    let rows = match selection {
-        Selection::Ids(ids) if ids.is_empty() => return Ok(Vec::new()),
-        Selection::Ids(ids) => db.query(CHOSEN, &[(ids, Type::TEXT_ARRAY)]).await?,
+/// `resolveScopeRecords`: these columns of the scopes that were chosen, and of one more than are planned here.
+pub async fn chosen(
+    db: &mut Session,
+    columns: &str,
+    selection: &Selection,
+) -> Result<Vec<Row>, DbError> {
+    let sql = |which: &str| {
+        format!(
+            "SELECT {columns} FROM catalog_scope_records
+             WHERE {which} ORDER BY scope_record_id ASC LIMIT 251"
+        )
+    };
+    match selection {
+        Selection::Ids(ids) if ids.is_empty() => Ok(Vec::new()),
+        Selection::Ids(ids) => db.query(&sql(CHOSEN), &[(ids, Type::TEXT_ARRAY)]).await,
         Selection::Matching {
             domain,
             kind,
@@ -78,9 +79,13 @@ async fn records(db: &mut Session, selection: &Selection) -> Result<Vec<Record>,
                 (kind, Type::TEXT),
                 (&language, Type::TEXT),
             ];
-            db.query(MATCHING, &binds).await?
+            db.query(&sql(MATCHING), &binds).await
         }
-    };
+    }
+}
+
+async fn records(db: &mut Session, selection: &Selection) -> Result<Vec<Record>, Failed> {
+    let rows = chosen(db, COLUMNS, selection).await?;
     let read = |row| {
         Ok(Record {
             id: column(row, 0)?,

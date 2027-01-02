@@ -1,6 +1,6 @@
 # Catalog API
 
-The 188 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
+The 189 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
 display templates, reference data and what a sealed product holds with, read what waits for them and
 what providers said in, put aside what can wait with, decide about that, other names, mappings and proposed sets with, follow, stop
 and repeat imports of one set and of many with, give products their sizes with, and keep the versions of how each provider is
@@ -75,6 +75,7 @@ so requests may be split between them.
 | `GET /source-observations/merge-candidates` | `observations.rs` |
 | `GET /source-observations/merge-candidate-bulk-jobs/failed` | `observations.rs` |
 | `GET /source-observations/bulk-jobs/active`, `/bulk-jobs/{jobId}`, `/bulk-jobs/{jobId}/events` and `/bulk-jobs/{jobId}/outcome` | `observations.rs` |
+| `GET /source-observations/scopes/{scopeRecordId}/promotion` | `scope_promotion.rs` |
 | `GET /source-observations/integration-jobs/active`, `/integration-jobs/{jobId}` and `/integration-jobs/{jobId}/events` | `imports.rs` |
 | `GET /source-observations/catalog-sync-scope/runs/{syncRunId}` | `imports.rs` |
 | `POST /source-observations/integration-jobs/{jobId}/cancel`, `/retry` and `/resume` | `import_changes.rs`, `import_unit.rs` |
@@ -105,10 +106,7 @@ Two other crates answer under names of their own:
 
 The host relays everything else under `/api/catalog`, but for `/operator-session`, which has
 [a mount of its own](../../../features/operator-session/api/operator-session-api/README.md). That includes
-the creation of many proposed sets at once, a provider that is read at once, and whatever plans, starts or
-counts a batch of sets. Of source observations it includes how far the promotion of a set is, the start of an
-import or of a sync, the generation of merge candidates and what an import would bring, on the daily page of the
-workbench.
+the generation of merge candidates.
 
 A read needs `catalog.view`. A change needs `catalog.manage`, and so does a preview, which changes
 nothing.
@@ -632,6 +630,12 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
 97. A set of a file is looked for by its name among the English sets and expansions that were listed for its game,
     without regard to capitals and blanks. It is one of ours when exactly one of them has the name and exactly
     one of our sets was accepted for that. Every other is told with the reason why it is not.
+98. How far the promotion of a set is says the open job that runs first, or else the one that was started last,
+    whoever started it. `ahead` counts the open jobs that run before a queued one. Only to who started it is the
+    job named, in `ownJobId`. A set that was never promoted has `null`. `newerCards` counts the set's promoted
+    cards that need another promotion: an import changed a source record of theirs after the last finished
+    promotion was queued, or that promotion failed for them. Without a finished one, a card counts when a record
+    of it differs from the reviewed one.
 
 ## Proof
 

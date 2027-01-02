@@ -22,22 +22,23 @@ type Page = Readonly<{
 type Told = Readonly<{ status: string; pages: readonly Page[] }>;
 
 /** Runs where no provider can be reached, with a stand-in for Scrydex. `far` has who was tried. */
-const alone = (run: (bench: Bench, scrydex: Scrydex, far: string[]) => Promise<void>) => async (bench: Bench) => {
-  const { fetch } = globalThis;
-  const far: string[] = [];
-  globalThis.fetch = (input, init) => {
-    const { hostname } = new URL(input instanceof Request ? input.url : input);
-    if (near.has(hostname)) return fetch(input, init);
-    far.push(hostname);
-    return Promise.reject(new Error("nothing here may ask a provider"));
+export const alone =
+  (run: (bench: Bench, scrydex: Scrydex, far: string[]) => Promise<void>) => async (bench: Bench) => {
+    const { fetch } = globalThis;
+    const far: string[] = [];
+    globalThis.fetch = (input, init) => {
+      const { hostname } = new URL(input instanceof Request ? input.url : input);
+      if (near.has(hostname)) return fetch(input, init);
+      far.push(hostname);
+      return Promise.reject(new Error("nothing here may ask a provider"));
+    };
+    try {
+      await withScrydex((own, scrydex) => run(own, scrydex, far))(bench);
+    } finally {
+      globalThis.fetch = fetch;
+      for (const side of sides) await bench.databases.on(side, "catalog").query(`DELETE FROM ${lists}`);
+    }
   };
-  try {
-    await withScrydex((own, scrydex) => run(own, scrydex, far))(bench);
-  } finally {
-    globalThis.fetch = fetch;
-    for (const side of sides) await bench.databases.on(side, "catalog").query(`DELETE FROM ${lists}`);
-  }
-};
 
 const listing = async (bench: Bench, scrydex: Scrydex) => {
   const it = working(bench, scrydex);

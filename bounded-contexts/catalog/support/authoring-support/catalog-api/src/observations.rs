@@ -2,7 +2,7 @@
 //! were joined to, and what an operator's own decisions about many of them have come to.
 //! `source-observations/api/route-modules` and `source-observations/read-model/queries.ts`.
 
-use crate::{Stop, jobs, table::Row};
+use crate::{Stop, jobs, scope_promotion, table::Row};
 use catalog_observation_bulk_review_status::{
     InvalidJob, Owner, ReadStage,
     list::{InvalidList, ListFilter, ListRead, plan as plan_jobs, plan_failed},
@@ -451,6 +451,9 @@ pub async fn read(
         OUTCOME => outcome(db, params.get(job_id), caller)
             .await?
             .unwrap_or_else(|| missing(JOB_NOT_FOUND)),
+        scope_promotion::ONE => {
+            scope_promotion::read(db, params.get("scopeRecordId"), caller).await?
+        }
         _ => return Ok(None),
     }))
 }
