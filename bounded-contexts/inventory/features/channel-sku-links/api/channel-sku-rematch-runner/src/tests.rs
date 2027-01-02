@@ -825,7 +825,7 @@ fn a_card_that_settles_its_printing_has_no_product_ready_before_its_form_is_know
     };
     assert_eq!(
         of(&item, &Form::default()),
-        "confirm-raw-listings dim_form opt_raw"
+        "confirm-raw-listings dim_form opt_raw,opt_graded"
     );
     let product = "cat_eevee::dim_form:opt_raw|dim_condition:opt_near-mint|dim_grade:-";
     assert_eq!(of(&item, &raw("all-raw")), product);
@@ -837,7 +837,7 @@ fn a_card_that_settles_its_printing_has_no_product_ready_before_its_form_is_know
     };
     assert_eq!(
         of(&proven, &Form::default()),
-        format!("confirm-raw-listings dim_form opt_raw or {product}")
+        format!("confirm-raw-listings dim_form opt_raw,opt_graded or {product}")
     );
 }
 
