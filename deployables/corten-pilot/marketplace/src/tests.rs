@@ -3743,6 +3743,14 @@ fn set(slug: &str, edition: Option<&str>) -> Response {
         }))
         .into_response();
     }
+    if slug == "errors" {
+        let errors = json!({ "key": "error-cards", "name": "Error Cards", "item_count": 1, "field_id": "fld_variant", "field_values": ["error"] });
+        return Json(json!({
+            "editions": [errors], "edition": edition.map(|_| &errors), "reference_record_id": "ref_errors", "type_key": "expansion",
+            "key": slug, "slug": slug, "name": "Errors", "item_count": if edition.is_some() { 1 } else { 65 }, "items": [], "updated_at": "2026-10-24T03:54:25.877Z",
+        }))
+        .into_response();
+    }
     if slug == "blisters" {
         let special = json!({ "key": "special-prints", "name": "Special Prints", "item_count": 2, "field_id": "fld_variant", "field_values": ["cosmos"] });
         let own = edition.map(|_| special.clone());
@@ -12239,6 +12247,12 @@ async fn a_set_counts_its_special_prints_by_themselves() {
     assert!(html.contains("Where a print with a special foil and no stamp is from is not confirmed."), "{html}");
     let own = r#"<a href="/sets/blisters/special-prints" aria-current="page">Special Prints (2)</a>"#;
     assert!(html.contains(own) && html.contains(r#"<a href="/sets/blisters">Whole set</a>"#), "{html}");
+
+    let (_, _, html) = pilot.send(get("/sets/errors", None)).await;
+    assert!(html.contains("Cataloged items: 64") && !html.contains("All editions"), "{html}");
+    assert!(html.contains(r#"<a href="/sets/errors/error-cards">Error Cards (1)</a>"#), "{html}");
+    let (_, _, html) = pilot.send(get("/sets/errors/error-cards", None)).await;
+    assert!(html.contains("Cataloged items: 1") && !html.contains("All editions"), "{html}");
 
     // Beside editions they come last there and not among the sections, and a count never falls below zero.
     let (_, _, html) = pilot.send(get("/sets/blisters-mixed", None)).await;
@@ -31171,6 +31185,11 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
         ("POST", "/api/settlement/payouts") if sent["amount"] == "14.00" => {
             refusal(StatusCode::SERVICE_UNAVAILABLE, "payout_request_unconfirmed", "We couldn't confirm your payout request.")
         }
+        ("POST", "/api/settlement/payouts") if sent["amount"] == "15.00" => refusal(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "payout_destination_unavailable",
+            "We can't check where your payouts go right now, so we didn't start this one.",
+        ),
         ("POST", "/api/settlement/payouts") => {
             committed(StatusCode::CREATED, "settlement", "42", json!({ "id": "pyo_new", "version": 1, "status": "requested" }))
         }
@@ -32448,15 +32467,19 @@ async fn a_payout_is_previewed_then_confirmed_with_its_attempt() {
         pilot.send(post(MONEY, "banker", &format!("intent=confirm-payout&amount=13.00&attempt={ATTEMPT}"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("That didn’t work") && html.contains("Recent sales are held"), "{html}");
+    let (status, _, html) =
+        pilot.send(post(MONEY, "banker", &format!("intent=confirm-payout&amount=15.00&attempt={ATTEMPT}"), false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "nothing was started, so the page says why: {html}");
+    assert!(text(&html).contains("start this one") && kept(&html, "15.00"), "{html}");
     let (status, _, _) = pilot.send(post(MONEY, "banker", "intent=confirm-payout&amount=5.00&attempt=nope", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "no attempt, nothing sent");
-    assert_eq!(money_writes(&pilot).iter().filter(|(p, ..)| p == "/api/settlement/payouts").count(), 2);
+    assert_eq!(money_writes(&pilot).iter().filter(|(p, ..)| p == "/api/settlement/payouts").count(), 3);
 
     // One that may have been made is no refusal. The page offers no new form with a new attempt, and the
     // 5xx makes the browser keep the attempt of the form it has (`SubmitKey`), so sending it again is the
     // same request to Settlement.
     let unconfirmed = format!("intent=confirm-payout&amount=14.00&attempt={ATTEMPT}");
-    for sent in 3..=4 {
+    for sent in 4..=5 {
         let (status, _, html) = pilot.send(post(MONEY, "banker", &unconfirmed, false)).await;
         assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
         assert!(text(&html).contains("Check your payouts before you ask for another, or contact support."), "{html}");

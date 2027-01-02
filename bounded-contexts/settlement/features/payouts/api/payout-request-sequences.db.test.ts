@@ -31,6 +31,11 @@ const context = {
 const request = { accountId: accountId as never, amount: "12.50", idempotencyKey: "one-key" };
 const REFUSED = "Available balance is too low for this payout.";
 
+/** Payout setup whose provider says again what is recorded. */
+function answeredAgain(recorded: { getPayoutReadiness: () => Promise<unknown> }) {
+  return { ...recorded, refreshProviderReadiness: recorded.getPayoutReadiness } as unknown as PayoutReadinessServices;
+}
+
 /** A point a request stops at the first time it gets there, until it is let go. */
 function stop() {
   let goOn = () => {};
@@ -174,7 +179,7 @@ describeDb("payout requests with one key on two servers", () => {
           return planned;
         },
       } satisfies WalletServices,
-      payoutReadiness: {
+      payoutReadiness: answeredAgain({
         getPayoutReadiness: async () => ({
           account_id: accountId,
           status: "ready" as const,
@@ -196,7 +201,7 @@ describeDb("payout requests with one key on two servers", () => {
           requirements_collector: "application" as const,
           updated_at: new Date().toISOString(),
         }),
-      } as unknown as PayoutReadinessServices,
+      }),
       moneyMovementGateway: {
         ...gateway,
         retrievePlatformBalance: async (input) => {

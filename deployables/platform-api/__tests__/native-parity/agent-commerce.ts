@@ -373,12 +373,12 @@ export async function prices(bench: Bench) {
 
 export async function bodies({ compare }: Bench) {
   for (const route of every) {
-    for (const body of ["null", "[]", '["ids"]', "5", '"text"', "\ufeff{}"])
+    for (const body of ["null", "[]", '["ids"]', "5", '"text"', "\ufeff{}", "", " ", "{", "{}{}", '{"ids": ["'])
       await compare.same(`${route} with ${JSON.stringify(body)}`, 200, ask(route, body));
     // What this host cannot read may say something to the other.
     const surrogate = JSON.stringify(simple[route]).replace(/\}$/, ',"more":"\\ud800"}');
     const deep = `${"[".repeat(200)}${"]".repeat(200)}`;
-    for (const body of ["", " ", "{", "{}{}", '{"ids": ["', surrogate, '{"more":1e999}', `{"more":${deep}}`])
+    for (const body of [surrogate, '{"more":1e999}', `{"more":${deep}}`])
       await compare.same(`${route} with ${JSON.stringify(body).slice(0, 60)}`, 200, ask(route, body), {
         relayed: true,
       });
@@ -417,14 +417,27 @@ export async function addresses(bench: Bench) {
       }
 }
 
+/** A page is answered like anybody, whatever its site. */
+export async function ofPages({ compare }: Bench) {
+  const pages: Headers[] = [
+    { origin: "https://shop.example" },
+    { origin: "https://elsewhere.example", "sec-fetch-site": "cross-site" },
+    { origin: "null" },
+    { "sec-fetch-site": "same-origin" },
+    { "sec-fetch-site": "cross-site" },
+  ];
+  for (const page of pages) {
+    const its = JSON.stringify(page);
+    for (const route of every) await compare.same(`${route} with ${its}`, 200, ask(route, simple[route], page));
+    await compare.same(`the profile with ${its}`, 200, { path: own, headers: { ...secure, ...page } });
+  }
+}
+
 export async function relayed({ compare, fixture }: Bench) {
   const relay = { relayed: true };
   const { headers } = fixture.callers.nobody;
-  const ofPages: readonly Headers[] = [{ origin: "https://shop.example" }, { "sec-fetch-site": "same-origin" }];
   for (const route of every) {
     const asked = ask(route, simple[route], headers);
-    for (const page of ofPages)
-      await compare.same(`${route} from a page`, 200, { ...asked, headers: { ...asked.headers, ...page } }, relay);
     const long = JSON.stringify({ ...simple[route], more: "x".repeat(70_000) });
     await compare.same(`${route} with too much`, 200, ask(route, long), relay);
     await compare.same(`${route} read`, 404, { path: routes[route], headers: secure }, relay);
@@ -432,7 +445,6 @@ export async function relayed({ compare, fixture }: Bench) {
     const odd = { ...asked, headers: { ...asked.headers, "x-forwarded-host": "caller@shop.example" } };
     await compare.same(`${route} at a host that is none`, 200, odd, relay);
   }
-  await compare.same("the profile for a page", 200, { path: own, headers: { origin: "https://shop.example" } }, relay);
   for (const [method, path, status] of [
     ["GET", `${own}/checkout-sessions`, 404],
     ["GET", `${own}/orders`, 404],

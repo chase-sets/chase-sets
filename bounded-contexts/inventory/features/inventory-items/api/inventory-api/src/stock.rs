@@ -176,7 +176,16 @@ async fn histories(work: &mut Work<'_>, streams: &[String]) -> Result<Vec<Stored
 /// `enroll`: a price or an offer rests on what there is of an item, so whoever changes it closes it
 /// to them first.
 pub async fn close(work: &mut Work<'_>, account: &str, id: &str) -> Result<(), Stop> {
-    let stock = predicate("repricing-stock", &[account, id]);
-    let allocation = format!("inventory.channel-stock-allocation-{id}");
-    work.fence(&[stock], &[allocation, stream(id)]).await
+    close_all(work, account, &[id]).await
+}
+
+/// [`close`], of every item that one change is of.
+pub async fn close_all(work: &mut Work<'_>, account: &str, ids: &[&str]) -> Result<(), Stop> {
+    let allocation = |id: &str| format!("inventory.channel-stock-allocation-{id}");
+    let predicates = ids
+        .iter()
+        .map(|id| predicate("repricing-stock", &[account, id]));
+    let streams = ids.iter().flat_map(|id| [allocation(id), stream(id)]);
+    let (predicates, streams): (Vec<_>, Vec<_>) = (predicates.collect(), streams.collect());
+    work.fence(&predicates, &streams).await
 }
