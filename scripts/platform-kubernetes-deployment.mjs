@@ -2951,7 +2951,8 @@ export async function tellNativeSchemaLook(options = {}) {
     .split(/\r?\n/)
     .filter((line) => nativeSchemaMarks.some((mark) => line.startsWith(mark)))
     .map((line) => line.slice(0, nativeSchemaLookMaxLineLength));
-  for (const line of lines.slice(0, nativeSchemaLookMaxLines)) say(line);
+  for (const [at, line] of lines.entries())
+    if (at < nativeSchemaLookMaxLines || line.startsWith(unloggedTablesMark)) say(line);
   // One for all databases: GitHub shows about ten of a step, and those after this one matter too.
   const unlogged = lines.filter((line) => line.startsWith(unloggedTablesMark));
   if (unlogged.length > 0) {

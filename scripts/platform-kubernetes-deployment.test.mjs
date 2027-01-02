@@ -1681,6 +1681,13 @@ describe("platform Kubernetes deployment", () => {
       ended,
       `${allUnlogged}${counts}. No release tries these again, because they were too slow: cards-3: a, b. The log names them.`,
     ]);
+    // The log names them however much else there is to repeat.
+    const much = Array.from({ length: 120 }, (_, i) => `[bootstrap] cards-${i}: 1 migration applied.`);
+    expect(await told({ stdout: [...much, unlogged, ended].join("\n") })).toEqual([
+      ...much.slice(0, 100),
+      unlogged,
+      unloggedWarning,
+    ]);
 
     const looks = [done("before"), done("after")];
     for (const differs of ["done: 2 missing, there now.", "problem: no answer.", "1 first product measures made"]) {
