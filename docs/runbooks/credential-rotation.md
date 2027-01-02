@@ -9,6 +9,7 @@ Platform credentials live as GitHub Actions secrets in the repository and its en
 - **Rotation kinds**:
   - `automatic`: tooling replaces the value on a schedule without a person.
   - `assisted`: a person starts the rotation and tooling validates and distributes the new value.
+  - `on-demand`: unset between recoveries. Follow the recovery runbook to create and remove it; do not renew it.
   - `external-owner`: another workstream owns the value's lifecycle; the entry names its `owner` issue (the TCGplayer cookie belongs to #8447).
 - **Value group**: the environments that share one value. By default each environment is its own group. A group ages from its oldest member's GitHub `updated_at`, so a stale copy is never hidden by a fresh one.
 - **Provider expiry**: `updated_at` plus `providerExpiryDays` (30 for the three DigitalOcean OAuth deployment credentials). A `github-token` check's measured expiry replaces it.
@@ -38,7 +39,7 @@ The top-level `agentTier` holds `project`, the Bitwarden project name, and `keys
 Membership rules, enforced by `scripts/credential-inventory.test.mjs` in `test:scripts` and settled by the [#10031 decision](https://github.com/chase-sets/chase-sets/issues/10031):
 
 - A key must name an inventory entry.
-- `DIGITALOCEAN_`, `SES_` and `TCGPLAYER_` names, names containing `ADMIN_PASSWORD`, `external-owner` entries, and entries whose liveness is `digitalocean-account` or `spaces-list-buckets` are CI/deploy-only.
+- `DIGITALOCEAN_`, `SES_` and `TCGPLAYER_` names, names containing `ADMIN_PASSWORD`, `external-owner` and `on-demand` entries, and entries whose liveness is `digitalocean-account` or `spaces-list-buckets` are CI/deploy-only.
 - Every `pairedWith` partner of a key is in the agent tier too, so a pair never joins by halves.
 - A Spaces pair joins only when its liveness is `spaces-bucket`, neither member's scope includes `production` or `repository` (production jobs can read repository secrets), and no other entry with such a scope uses its bucket.
 - `STRIPE_SECRET_KEY` and `STRIPE_PUBLISHABLE_KEY` list exactly the test-mode prefixes that `STRIPE_KEY_CASES` in `scripts/stripe-key-mode.mjs` gives their role.
@@ -97,6 +98,7 @@ Network errors and 5xx are unknown for every kind. A secret absent from an envir
 ## Responding To The Alert
 
 - **liveness-dead** or **provider-expiry-within-7-days**: rotate now. Create the replacement with the provider and rotate an `assisted` entry with [`credential:rotate`](#rotating-an-assisted-credential), which stores it only in the GitHub secrets the entry's value group names and dispatches each workflow in `proofWorkflows`; then revoke the old value. Never paste a value into an issue, PR, log or screenshot.
+- **expired-on-demand-credential-still-set**: remove the GitHub secret and revoke the token. Do not replace it until the next authorized recovery.
 - **provider-expiry-within-21-days** or **max-age-within-30-days**: schedule the rotation before the failure threshold.
 - **liveness-unknown** on a DigitalOcean token: a 403 usually means the token lacks the `account:read` scope; add it at the next rotation. On Spaces, `SignatureDoesNotMatch` or `AccessDenied` means the pair or bucket grant does not match the credential inventory.
 - **not-inventoried** or **missing-from-scope**: update the credential inventory, or set or delete the secret so the two agree.
@@ -107,7 +109,7 @@ The run summary table lists every live name per scope with its update date, age,
 
 ## Rotating An Assisted Credential
 
-`pnpm run ops -- credential:rotate --secret <NAME> [--env <name>[,<name>...]] [--dry-run]` (`scripts/credential-rotate.mjs`) rotates one `assisted` entry together with its `pairedWith` partners. It runs on the operator's machine under the operator's own `gh` login, which is production credential custody: never in CI and never as the rotation App. It refuses `automatic` and `external-owner` entries, and any pair that includes one, naming the owner.
+`pnpm run ops -- credential:rotate --secret <NAME> [--env <name>[,<name>...]] [--dry-run]` (`scripts/credential-rotate.mjs`) rotates one `assisted` entry together with its `pairedWith` partners. It runs on the operator's machine under the operator's own `gh` login, which is production credential custody: never in CI and never as the rotation App. It refuses every other rotation kind, including when part of a pair.
 
 1. Create the replacement with the provider. Keep the old value until the last step.
 2. Preview with `--dry-run`. It prints the values in prompt order with each one's validation, every `gh secret set` target in write order, and the proof workflows. It prompts, reads, validates, writes and dispatches nothing. The dry run is the per-credential reference; this runbook does not copy the credential inventory.
@@ -120,7 +122,6 @@ The run summary table lists every live name per scope with its update date, age,
 
 Examples:
 
-- `pnpm run ops -- credential:rotate --secret PROJECTS_TOKEN`: checks the token against GitHub `/user` and writes the repository secret.
 - `pnpm run ops -- credential:rotate --secret STAGING_RUNTIME_SPACES_ACCESS_ID`: prompts for the access key, then `STAGING_RUNTIME_SPACES_SECRET_KEY`, checks the pair against staging's bucket, and writes both to `staging`.
 - `pnpm run ops -- credential:rotate --secret STRIPE_SECRET_KEY --env staging`: prompts for the secret key, then `STRIPE_PUBLISHABLE_KEY`, and writes only `staging`.
 

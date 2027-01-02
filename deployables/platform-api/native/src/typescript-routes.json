@@ -353,6 +353,7 @@
   "GET /api/marketplace/reviews/received",
   "GET /api/marketplace/reviews/written",
   "GET /api/marketplace/reviews/{}",
+  "GET /api/marketplace/sets",
   "GET /api/marketplace/sets/{}",
   "GET /api/marketplace/sitemap-entities/{}/{}",
   "GET /api/marketplace/sitemap-entity-counts",
