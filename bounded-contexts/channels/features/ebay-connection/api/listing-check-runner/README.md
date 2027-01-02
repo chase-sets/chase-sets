@@ -75,10 +75,12 @@ as completed.
   here stays managed.
 - A listing that can't be managed keeps the first reason why in the scan, as `blocker`.
 - A listing without a title, or with one that can't be shown, is shown with the title that the
-  listing search of the same check has for it, if that search finished. Only what the seller sees
-  depends on it.
+  listing search of the same check has for it, if that search finished. What is linked depends on
+  it only for a slab whose grading company eBay has no name for.
 - A slab eBay names by its certificate is that one card, wherever eBay says that it ships
   from. Everything else about it still has to agree.
+- eBay calls AGS and FCG only "Other". A slab of theirs is linked, moved or labelled only when
+  the listing's title names that company and not the other (`condition::title_names_grader`).
 - A listing has moved when it has an offer id beside a success. It was refused when it has
   none beside a status from 400 to 499. What an answer does not settle stays unclear, and what
   it says of the other listings counts. A limit that was reached, with any body or none, moved

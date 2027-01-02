@@ -80,6 +80,7 @@ pub const CONFLICTS: [(&str, &str); 7] = [
 pub const OPEN: [&str; 4] = ["uploaded", "ready-to-commit", "partial", "committed"];
 pub const CUSTOM: &str =
     "Custom TCGplayer listings have no TCGplayer SKU to link and cannot be manually resolved.";
+pub const LEFT_OUT: &str = "This row was not imported and cannot be manually resolved. Correct it in the file, then import it again.";
 pub const TWICE: &str = "Duplicate selected option dimension.";
 
 const ROW: &str = "SELECT row_id, row_number, status, raw_row, row_fingerprint, quantity_mode, set_quantity \
@@ -352,10 +353,10 @@ fn picked(batch: &Row, row: &Row, fix: &Fix) -> Result<SourceRow, Stop> {
     let raw = row["raw_row"].as_object().into_iter().flatten();
     let raw = raw.map(|(name, value)| Some((name.as_str(), value.as_str()?)));
     let raw: Vec<_> = raw.collect::<Option<_>>().ok_or_else(rows::unread)?;
-    let is_custom =
-        |(name, reason): &(&str, &str)| *name == "importSkipReason" && !reason.is_empty();
-    if raw.iter().any(is_custom) {
-        return Err(Stop::refused(CUSTOM));
+    let skipped = raw.iter().find(|(name, _)| *name == "importSkipReason");
+    if let Some((_, reason)) = skipped.filter(|(_, reason)| !reason.is_empty()) {
+        let is_custom = *reason == adapters::CUSTOM;
+        return Err(Stop::refused(if is_custom { CUSTOM } else { LEFT_OUT }));
     }
     let number = row["row_number"].as_i64();
     let number = number.and_then(|number| i32::try_from(number).ok());

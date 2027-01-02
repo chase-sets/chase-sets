@@ -535,6 +535,51 @@ describeDb("pricing repricing-policy assignment resolution (#4330)", () => {
     ]);
   });
 
+  it("never opens a slab at the price of another company's slab of the same card", async () => {
+    const pool = pools.pricing;
+    await seedListingsAndCatalog(pool);
+    const slab = (company: string, grade: string) =>
+      `cat_1::dim_seed_form:chc_seed_form_graded|dim_seed_condition:-|dim_seed_grading_company:chc_seed_grading_company_${company}|dim_seed_grade:chc_seed_grade_${grade}`;
+    const estimate = (productId: string, amount: string) =>
+      pool.query(
+        `INSERT INTO pricing_market_price_estimates
+           (catalog_catalog_item_id, product_id, estimate_version, window_started_at, window_ended_at, amount,
+            currency_code, confidence, estimated_at, fresh_until, disclosure, updated_at)
+         VALUES ('cat_1', $1, 1, now() - interval '1 day', now(), $2, 'USD', 'high', now(),
+           now() + interval '1 day', 'public', now())`,
+        [productId, amount],
+      );
+    await estimate(slab("psa", "mint_9"), "90.00");
+    await estimate(slab("bgs", "mint_9"), "80.00");
+    const { priceUnlistedStock } = createRepricingEngineRuntime({
+      economics: economicsNeverResolved,
+      db: pool,
+      eventStore: createPostgresEventStore({ pool }),
+    });
+    const smaller = ["rcg", "bccg", "ags", "fcg"];
+    const items = smaller.map((company) => ({
+      listingId: `new_${company}`,
+      inventoryItemId: `inv_${company}`,
+      catalogItemId: "cat_1",
+      productId: slab(company, "9"),
+      grading: "graded" as const,
+      quantity: 1,
+    }));
+    const prices = () => priceUnlistedStock({ sellerAccountId: "acc_other", items });
+    const none = items.map(({ listingId }) => ({
+      listingId,
+      amount: null,
+      currencyCode: null,
+      reason: "no-market-price",
+    }));
+    expect(await prices()).toEqual(none);
+
+    // Its own company's price counts, and only for that company.
+    await estimate(slab("bccg", "9"), "12.00");
+    const bccg = { listingId: "new_bccg", amount: "12.00", currencyCode: "USD", basis: "market" };
+    expect(await prices()).toEqual(none.map((price) => (price.listingId === bccg.listingId ? bccg : price)));
+  });
+
   it("resolves a cost-basis-plus-margin floor from Inventory's acquisition_cost_amount fact", async () => {
     const pool = pools.pricing;
     const inventoryHandlers = buildPricingInventoryInputProjectionHandlers(pool);

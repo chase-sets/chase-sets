@@ -3,6 +3,7 @@ use corten::{http::Uri, prelude::*};
 use platform::ui::motion::{Effect, Motion, gesture};
 use reqwest::Url;
 
+use super::product_options::grader_name;
 use crate::{
     api::{GalleryAsset, GalleryImage, Listing},
     text::Pilot,
@@ -76,6 +77,9 @@ pub fn ListingEvidence<'a>(p: Pilot, listing: &'a Listing, refresh: &'a str) -> 
                 <strong>{p.evidence_title()}</strong>
                 if let Some(card) = grade {
                     <span class={Grade}>{&card.grading_company}" "{&card.grade}</span>
+                    if let Some(name) = grader_name(&card.grading_company) {
+                        <span class={Number}>{name}</span>
+                    }
                     if let Some(number) = card.certification_number.as_deref().filter(|s| !s.trim().is_empty()) {
                         <span class={Number}>{p.evidence_certificate(number)}</span>
                     }

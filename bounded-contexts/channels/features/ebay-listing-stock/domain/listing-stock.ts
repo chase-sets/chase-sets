@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
-import { catalogSeedIds } from "@chase-sets/catalog-seed/ids";
+import { catalogSeedIds, gradesAwardedBy } from "@chase-sets/catalog-seed/ids";
 import {
   ebayCertificate,
   ebayCondition,
   ebayConditionKey,
   identifyingCertificate,
+  titleNamesGrader,
+  unnamedGrader,
 } from "../../ebay-connection/domain/condition";
 import type { EbayLegacyListing } from "../../ebay-connection/domain/legacy-listings";
 import { EbaySetupError } from "../../ebay-connection/domain/setup-material";
@@ -28,6 +30,10 @@ const companies: readonly (readonly [optionId: string, label: string])[] = [
   [gradingCompany.optionIds.sgc, "SGC"],
   [gradingCompany.optionIds.ace, "ACE"],
   [gradingCompany.optionIds.tag, "TAG"],
+  [gradingCompany.optionIds.rcg, "RCG"],
+  [gradingCompany.optionIds.bccg, "BCCG"],
+  [gradingCompany.optionIds.ags, "AGS"],
+  [gradingCompany.optionIds.fcg, "FCG"],
 ];
 const grades: readonly (readonly [optionId: string, label: string])[] = [
   [grade.optionIds.gemMint10, "Gem Mint 10"],
@@ -43,6 +49,27 @@ const grades: readonly (readonly [optionId: string, label: string])[] = [
   [grade.optionIds.good3, "Good 3"],
   [grade.optionIds.good2, "Good 2"],
   [grade.optionIds.poor1, "Poor 1"],
+  [grade.optionIds.number10, "10"],
+  [grade.optionIds.crownJewel10, "Crown Jewel 10"],
+  [grade.optionIds.legendary10, "Legendary 10"],
+  [grade.optionIds.number95, "9.5"],
+  [grade.optionIds.number9, "9"],
+  [grade.optionIds.number85, "8.5"],
+  [grade.optionIds.number8, "8"],
+  [grade.optionIds.number75, "7.5"],
+  [grade.optionIds.number7, "7"],
+  [grade.optionIds.number65, "6.5"],
+  [grade.optionIds.number6, "6"],
+  [grade.optionIds.number55, "5.5"],
+  [grade.optionIds.number5, "5"],
+  [grade.optionIds.number45, "4.5"],
+  [grade.optionIds.number4, "4"],
+  [grade.optionIds.number35, "3.5"],
+  [grade.optionIds.number3, "3"],
+  [grade.optionIds.number25, "2.5"],
+  [grade.optionIds.number2, "2"],
+  [grade.optionIds.number15, "1.5"],
+  [grade.optionIds.number1, "1"],
 ];
 
 export type SlabOption = Readonly<{ dimensionId: string; optionId: string }>;
@@ -56,16 +83,27 @@ export const slabOptions = (companyId: string, gradeId: string): readonly SlabOp
 
 type Slab = { companyId: string; company: string; grades: SlabGrade[] };
 /** eBay's words for a slab, back to the company and grades they can mean. One value can stand for two grades. */
-const slabs = new Map<string, Slab>();
+const slabs = new Map<string, Slab[]>();
 for (const [companyId, company] of companies)
   for (const [optionId, label] of grades) {
+    if (!gradesAwardedBy(companyId)?.has(optionId)) continue;
     const condition = ebayCondition(slabOptions(companyId, optionId), true);
     if (!condition) continue;
     const key = ebayConditionKey(condition);
-    const known = slabs.get(key) ?? { companyId, company, grades: [] };
-    known.grades.push({ optionId, label });
-    slabs.set(key, known);
+    const same = slabs.get(key) ?? [];
+    const known = same.find((slab) => slab.companyId === companyId);
+    if (known) known.grades.push({ optionId, label });
+    else slabs.set(key, [...same, { companyId, company, grades: [{ optionId, label }] }]);
   }
+
+/** The one company a listing's slab can be from, or nothing when eBay and the title leave it open. */
+function slabOf(title: string | null, condition: string | null): Slab | undefined {
+  const fits = (slabs.get(condition ?? "") ?? []).filter(
+    ({ companyId, grades: [first] }) =>
+      !unnamedGrader(slabOptions(companyId, first!.optionId)) || titleNamesGrader(title, companyId),
+  );
+  return fits.length === 1 ? fits[0] : undefined;
+}
 
 /** A live listing of one graded card, which can become one inventory item. */
 export type StockChoice = Readonly<{
@@ -125,26 +163,37 @@ export function judgeStockListings(
   listings: readonly EbayLegacyListing[],
   single: ReadonlySet<string>,
 ): StockList {
-  const copies = new Map<string, number>();
   const slab = (listing: EbayLegacyListing) => {
     const [item] = listing.items;
     const certificate = identifyingCertificate(item?.certificate ?? null);
     return certificate && item!.graded === "complete" ? { certificate, item: item! } : null;
   };
-  const identity = (certificate: string, condition: string | null) =>
-    JSON.stringify([slabs.get(condition ?? "")?.company, certificate]);
+  const byCertificate = new Map<string, { listing: EbayLegacyListing; company?: string; condition: string | null }[]>();
   for (const listing of listings) {
     const found = slab(listing);
     if (!found) continue;
-    const key = identity(found.certificate, found.item.condition);
-    copies.set(key, (copies.get(key) ?? 0) + 1);
+    const { condition } = found.item;
+    const same = byCertificate.get(found.certificate) ?? [];
+    byCertificate.set(found.certificate, [
+      ...same,
+      { listing, company: slabOf(listing.title, condition)?.company, condition },
+    ]);
   }
+  // Another listing of the same slab, or one that eBay and its title leave open and that could be it.
+  const listedTwice = (listing: EbayLegacyListing, certificate: string, company: string, condition: string | null) =>
+    byCertificate
+      .get(certificate)!
+      .some(
+        (other) =>
+          other.listing !== listing &&
+          (other.company === company || (other.company === undefined && other.condition === condition)),
+      );
   const choices: StockChoice[] = [];
   const skipped: { reason: StockSkip; title: string | null }[] = [];
   for (const listing of listings) {
     const { listingId, title } = listing;
     const found = slab(listing);
-    const known = found && slabs.get(found.item.condition ?? "");
+    const known = found && slabOf(title, found.item.condition);
     const reason: StockSkip | null =
       listing.format !== "FIXED_PRICE"
         ? "format"
@@ -164,7 +213,7 @@ export function judgeStockListings(
                       ? "quantity"
                       : !sellable(found.item.priceUsd)
                         ? "price"
-                        : copies.get(identity(found.certificate, found.item.condition)) !== 1
+                        : listedTwice(listing, found.certificate, known.company, found.item.condition)
                           ? "duplicate"
                           : null;
     if (reason) skipped.push({ reason, title });

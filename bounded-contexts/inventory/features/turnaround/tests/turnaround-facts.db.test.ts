@@ -159,6 +159,30 @@ describeDb("Inventory turnaround facts", () => {
     ]);
   });
 
+  it("counts the purchase of a card once when its details were corrected", async () => {
+    const corrected = event(
+      "inventory.item.created",
+      {
+        itemId: "inv_a_corrected",
+        correctedFromItemId: "inv_a",
+        accountId: "acc_a",
+        catalogItemId: "cat_1",
+        productId: "cat_1::",
+        totalQuantity: 1,
+        acquisitionCostAmount: "7.00",
+        acquisitionOccurrence: { kind: "occurred", occurredAt: "2026-01-03T00:00:00.000Z", source: "seller-supplied" },
+        receipt: { quantity: 1, status: "actual", currencyCode: "USD", totalCents: "700", allocation: [] },
+      },
+      "evt_receipt_a_corrected",
+      "inventory.item-inv_a_corrected",
+      "2026-01-06T00:00:00.000Z",
+    );
+    await project(all);
+    const before = composeTurnaround("acc_a", await loadTurnaroundFacts(pool, "acc_a"));
+    await project([corrected]);
+    expect(composeTurnaround("acc_a", await loadTurnaroundFacts(pool, "acc_a"))).toEqual(before);
+  });
+
   it("isolates sellers at the read model (red control: the other seller's facts exist)", async () => {
     await project(all);
     const facts = await loadTurnaroundFacts(pool, "acc_a");
