@@ -1588,7 +1588,7 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
             ("what is proposed of them", 957, 0x263e_3b9a_b7a9_1c9e),
             ("the targets", 5040, 0x35b9_ac6e_45e8_90fd),
             ("the cadences", 3887, 0x0509_4c0a_2832_2b6e),
-            ("schedules and observations", 16692, 0x3b09_5ecb_3cae_eaed),
+            ("schedules and observations", 17053, 0xd7a3_e465_0a48_b1bb),
             ("the matches", 25753, 0xe92a_5420_0ad4_d32d),
             ("proposed scope records", 9639, 0x223e_f262_d23f_60ad),
             ("a mapping", 8574, 0x5270_6b91_824b_aed5),
