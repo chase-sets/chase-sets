@@ -582,6 +582,12 @@ export const contextManifest = {
         "Name a seller's own matched TCGplayer SKUs, so their market evidence prices cards that no shared sale names.",
     },
     {
+      portName: "channelUnitsSoldTogether",
+      providedBy: "channels",
+      purpose:
+        "Read what sold together in a seller's own TCGplayer orders, so shipping thresholds learn from those orders too.",
+    },
+    {
       portName: "catalogCategoryAncestry",
       providedBy: "catalog",
       purpose: "Read the categories above the ones a repricing policy can use, so two with one name can be told apart.",

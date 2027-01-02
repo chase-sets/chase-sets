@@ -65,6 +65,7 @@ import { createBuyerOfferPricing, createPricingHostPorts, type PricingHostPorts 
 import {
   createEbayCardOriginAuthority,
   isChannelsServices,
+  readTcgplayerUnitsSoldTogether,
   connectorAuditMiddleware,
   createSlabCorrectionChannelPort,
   listHeldChannelPickOrders,
@@ -527,6 +528,9 @@ export function createPlatformApiHost(
     ...(inventoryPool
       ? { sellerMarketNames: createInventoryChannelSkuNameReader(() => runtime?.services.inventory) }
       : {}),
+    ...(channelsPool
+      ? { channelUnitsSoldTogether: (input) => readTcgplayerUnitsSoldTogether(channelsPool, input) }
+      : {}),
   });
 
   // Only the seller's own TCGplayer link proves which Product a SKU of theirs is.
@@ -802,6 +806,9 @@ export function createPlatformApiHost(
               ? { sellerMarketEvidenceSubjects: pricingHostPorts.sellerMarketEvidenceSubjects }
               : {}),
             ...(pricingHostPorts.sellerMarketNames ? { sellerMarketNames: pricingHostPorts.sellerMarketNames } : {}),
+            ...(pricingHostPorts.channelUnitsSoldTogether
+              ? { channelUnitsSoldTogether: pricingHostPorts.channelUnitsSoldTogether }
+              : {}),
           }
         : {}),
     },

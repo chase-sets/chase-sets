@@ -72,6 +72,7 @@ import {
   type RepricingRoundListing,
 } from "../read-model/queries";
 import type { SellerMarketCurvePolicies } from "../read-model/seller-market-curve";
+import type { ChannelUnitsSoldTogetherReader } from "../read-model/channel-units-sold-together";
 import type { OwnMarketNamesReader } from "../read-model/seller-market-names";
 
 const REPRICING_EVALUATION_JOB_KIND = "repricing-evaluation";
@@ -176,6 +177,7 @@ type RepricingEngineRuntimeDeps = Readonly<{
   pricingPredicateConsumerPool?: PgTransactionalPool | undefined;
   economics: Pick<EconomicsServices, "resolve" | "resolveFromRecordedTerms">;
   sellerMarketNames?: OwnMarketNamesReader | undefined;
+  channelUnitsSoldTogether?: ChannelUnitsSoldTogetherReader | undefined;
 }>;
 
 export type RepricingEngineServices = ReturnType<typeof createRepricingDryRunServices> &
@@ -409,6 +411,7 @@ export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): 
       policy,
       sellerMarketPolicies: await resolveSellerMarketPolicies(),
       ...(deps.sellerMarketNames ? { sellerMarketNames: deps.sellerMarketNames } : {}),
+      ...(deps.channelUnitsSoldTogether ? { channelUnitsSoldTogether: deps.channelUnitsSoldTogether } : {}),
       economics: deps.economics,
     });
     return planRepricingRound(round, capturedAt, policy);
@@ -524,13 +527,20 @@ export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): 
   };
 
   return {
-    ...createRepricingDryRunServices(deps.db, resolvePolicy, deps.economics, deps.sellerMarketNames),
+    ...createRepricingDryRunServices(
+      deps.db,
+      resolvePolicy,
+      deps.economics,
+      deps.sellerMarketNames,
+      deps.channelUnitsSoldTogether,
+    ),
     ...createOpeningPriceServices({
       db: deps.db,
       economics: deps.economics,
       resolvePolicy,
       resolveSellerMarketPolicies,
       sellerMarketNames: deps.sellerMarketNames,
+      channelUnitsSoldTogether: deps.channelUnitsSoldTogether,
     }),
     enqueueMarketPriceSignal,
     enqueueCompetingAskSignal,
@@ -641,6 +651,7 @@ async function executeAdmittedProductRound(
     policy,
     sellerMarketPolicies,
     ...(deps.sellerMarketNames ? { sellerMarketNames: deps.sellerMarketNames } : {}),
+    ...(deps.channelUnitsSoldTogether ? { channelUnitsSoldTogether: deps.channelUnitsSoldTogether } : {}),
     economics: deps.economics,
   });
   // Forecasts are fixed from the curve and the provider weeks as read now; a week's count changes later.

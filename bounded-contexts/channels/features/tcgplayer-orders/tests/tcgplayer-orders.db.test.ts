@@ -30,6 +30,7 @@ import { salesReadBeforeChanges } from "../read-model/sales-before-changes";
 import { tcgplayerSellerPortalUrl } from "../../outbound-sync/domain/staged-hold";
 import type { HistoricalOrder, OrderShipping } from "../domain/history";
 import { historySummary } from "../read-model/history-summary";
+import { readTcgplayerUnitsSoldTogether } from "../read-model/units-sold-together";
 import { createSaleEarnings } from "../../sale-earnings/api/runtime";
 import {
   composeTcgplayerOrderInbound,
@@ -557,6 +558,68 @@ describeDb("TCGplayer connector sale interpretation", () => {
     await recordHistory(db, scope.accountId, history, at(60), crypto.randomUUID());
     expect((await historySummary(db, scope.accountId, 0)).count).toBe(0);
     expect(await sales()).toHaveLength(1);
+  });
+  it("units sold together: reads whole TCGplayer orders of the window and leaves cancelled, refunded and eBay orders out", async () => {
+    const db = pools.channels;
+    const line = (unitPriceAmount: string, quantity = 1) => ({
+      productId: "202",
+      skuId: "101",
+      quantity,
+      unitPriceAmount,
+    });
+    const keep = (orderNumber: string, lines: HistoricalOrder["lines"], changed: Partial<HistoricalOrder> = {}) =>
+      recordHistory(
+        db,
+        "account-1",
+        {
+          orderNumber,
+          soldAt: "2026-09-12T16:56:27.225Z",
+          status: "completed",
+          lines,
+          gross: null,
+          fees: null,
+          shipping: null,
+          refund: 0,
+          ...changed,
+        },
+        new Date("2026-10-01T00:00:00.000Z"),
+        null,
+      );
+    await keep("TOGETHER", [line("5.25", 2), line("0.40"), line("30.00")]);
+    await keep("ALONE", [line("5.25")], { refund: null });
+    await keep("ALONE-TOO", [line("5.25")], { status: "shipped" });
+    await keep("CANCELLED", [line("5.25")], { status: "cancelled" });
+    await keep("REFUNDED", [line("5.25")], { refund: 100 });
+    await keep("GIVEN-AWAY", [line("5.25"), line("0.00")]);
+    await keep("UNREAD", []);
+    await keep("EARLIER", [line("5.25")], { soldAt: "2026-05-01T00:00:00.000Z" });
+    await keep("LATER", [line("5.25")], { soldAt: "2026-10-02T00:00:00.000Z" });
+    await db.query(
+      `INSERT INTO channel_fulfillment_orders
+         (connection_id,order_reference,account_id,status,last_sequence,provider_order_status)
+       VALUES ('ebay-connection','EBAY','account-1','active',1,'{"surface":"ebay","value":"ready"}')`,
+    );
+    const read = (accountId: string, unitCents: readonly { minimum: number; maximum: number }[]) =>
+      readTcgplayerUnitsSoldTogether(db, {
+        accountId,
+        since: "2026-07-03T00:00:00.000Z",
+        asOf: "2026-10-01T00:00:00.000Z",
+        unitCents,
+      });
+    const near = [
+      { unitCents: 525, remainingCents: 0, units: 2 },
+      { unitCents: 525, remainingCents: 3_565, units: 2 },
+    ];
+    expect(await read("account-1", [{ minimum: 250, maximum: 1_000 }])).toEqual(near);
+    // A unit within two ranges is counted once.
+    expect(
+      await read("account-1", [
+        { minimum: 250, maximum: 1_000 },
+        { minimum: 525, maximum: 3_000 },
+      ]),
+    ).toEqual([...near, { unitCents: 3_000, remainingCents: 1_090, units: 1 }]);
+    expect(await read("account-1", [])).toEqual([]);
+    expect(await read("account-2", [{ minimum: 250, maximum: 1_000 }])).toEqual([]);
   });
   it("history-absorption: a never-enabled connection stays history only, then records each sale from the cutoff exactly once", async () => {
     const at = historyClock(4 * 3_600_000);

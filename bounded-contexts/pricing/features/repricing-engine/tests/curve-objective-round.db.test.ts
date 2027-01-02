@@ -20,6 +20,7 @@ import { shippingEvidenceHandlers } from "../../market-trades/integrations/sourc
 import { sha256 } from "../../repricing-policies/domain/portfolio/portfolio";
 import { resolvePricingGoal, type RepricingRule } from "../../repricing-policies/domain/domain";
 import { listRepricingActivity } from "../api/activity";
+import type { ChannelUnitsSoldTogetherReader } from "../read-model/channel-units-sold-together";
 import { createRepricingEngineRuntime, type RepricingMarketplaceGateway } from "../api/runtime";
 import type { RepricingListingEvaluation } from "../domain/evaluate";
 import {
@@ -177,6 +178,7 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
       commercialTermsResolver?: CommercialTermsResolver;
       failingSql?: RegExp | undefined;
       afterStatement?: (sql: string) => Promise<void>;
+      channelUnitsSoldTogether?: ChannelUnitsSoldTogetherReader;
     }> = {},
   ) {
     const eventStore = createPostgresEventStore({ pool });
@@ -198,7 +200,12 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
       await options.afterStatement?.(sql);
       return result;
     });
-    const services = createRepricingEngineRuntime({ db, eventStore, economics: { ...real, resolve } });
+    const services = createRepricingEngineRuntime({
+      db,
+      eventStore,
+      economics: { ...real, resolve },
+      channelUnitsSoldTogether: options.channelUnitsSoldTogether,
+    });
     const curveQueries = () => ({
       versions: statements.filter((sql) => sql.includes("pricing_demand_curve_versions")).length,
       points: statements.filter((sql) => sql.includes("pricing_demand_curve_points")).length,
@@ -470,6 +477,99 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
     expect(held.shippingThresholdSnap!.basketVersion).not.toBe(basketVersion);
   });
 
+  it("learns from the seller's TCGplayer orders too in preview, dry run and live when the rule names its own costs", async () => {
+    const shippingRules = await seedShippingRule();
+    await pool.query(
+      `INSERT INTO pricing_market_trades (order_id,line_id,seller_account_id,buyer_account_id,
+         catalog_catalog_item_id,product_id,unit_price_amount,currency_code,quantity,sale_channel,sold_at,updated_at)
+       SELECT 'ord_' || n,'line',$1,'buyer','other','product',9,'USD',1,'listing',
+         now() - interval '1 day',now() - interval '1 hour'
+       FROM generate_series(1,5) AS n`,
+      [seller],
+    );
+    const channelUnitsSoldTogether = vi.fn<ChannelUnitsSoldTogetherReader>(async () => [
+      { unitCents: 900, remainingCents: 0, units: 13 },
+      { unitCents: 900, remainingCents: 500, units: 2 },
+    ]);
+    const { eventStore, services, runLive } = harness({ channelUnitsSoldTogether });
+    const now = new Date().toISOString();
+    const preview = await services.previewProductRound({ ...product, now });
+    expect(channelUnitsSoldTogether.mock.calls).toEqual([
+      [
+        {
+          accountId: seller,
+          since: new Date(Date.parse(now) - 90 * 86_400_000).toISOString(),
+          asOf: now,
+          unitCents: [{ minimum: 450, maximum: 1_800 }],
+        },
+      ],
+    ]);
+    const run = await services.enqueueDryRun(
+      {
+        sellerAccountId: seller,
+        body: { scope: { kind: "all-listings" }, rules: shippingRules, maxChangesPerDay: 100 },
+        replacingPolicyId: policyId,
+      },
+      context,
+    );
+    await services.processNextDryRunJob({ claimOwnerId: "shipping-dry", claimTtlMs: 30_000 });
+    const dry = await services.listDryRunTraces(seller, run!.dryRunId);
+    await expect(runLive()).resolves.toBe(1);
+    const event = (await eventStore.readAll()).find((entry) => entry.eventType === repricingPolicyEvaluatedEventType)!;
+    const samples = [
+      { unitCents: 900, remainingCents: 0, units: 18 },
+      { unitCents: 900, remainingCents: 500, units: 2 },
+    ];
+    for (const traces of [preview, dry, (event.payload as RepricingPolicyEvaluatedEvent["data"]).listings])
+      expect(traces.find((trace) => trace.listingId === listings.percentile)).toMatchObject({
+        targetPriceAmount: "8.99",
+        shippingThresholdSnap: {
+          outcome: "snapped",
+          sampleCount: 20,
+          basketVersion: sha256([seller, "USD", samples]),
+        },
+      });
+    // Without those orders the five sales here are too few.
+    expect(
+      (await harness().services.previewProductRound({ ...product, now })).find(
+        (trace) => trace.listingId === listings.percentile,
+      ),
+    ).toMatchObject({
+      targetPriceAmount: "9.00",
+      shippingThresholdSnap: { sampleCount: 5, reason: "insufficient-samples" },
+    });
+  });
+
+  it("does not ask for TCGplayer orders when a rule takes its costs from Chase Sets orders, and fails a round that cannot read them", async () => {
+    const channelUnitsSoldTogether = vi.fn<ChannelUnitsSoldTogetherReader>(async () => {
+      throw new Error("synthetic order history outage");
+    });
+    const { services } = harness({ channelUnitsSoldTogether });
+    await seedShippingRule(true);
+    await services.previewProductRound({ ...product });
+    expect(channelUnitsSoldTogether).not.toHaveBeenCalled();
+    await pool.query("UPDATE pricing_repricing_policies SET rules = $1::jsonb WHERE policy_id = $2", [
+      JSON.stringify([
+        {
+          conditions: [],
+          directive: goalDirective({
+            anchorChain: [{ source: "market-estimate" }],
+            guardrails: [
+              {
+                kind: "shipping-threshold-snap",
+                thresholdsCents: [900],
+                netCostCents: [0, 100],
+                minimumSamples: 20,
+                rangeBps: 1000,
+              },
+            ],
+          }),
+        },
+      ]),
+      policyId,
+    ]);
+    await expect(services.previewProductRound({ ...product })).rejects.toThrow("synthetic order history outage");
+  });
   it("learns the same seller baskets in preview, dry run and live and keeps applied sales through a no-op", async () => {
     const shippingRules = await seedShippingRule();
     await pool.query(

@@ -21,6 +21,7 @@ import { readsDemandCurve, requiresGoalEconomics } from "../domain/round";
 import { readShippingEvidencePage } from "../../market-trades/read-model/shipping-evidence";
 import { readSellerMarketEvidence } from "../../price-signals/read-model/seller-market-evidence-queries";
 import { buildSellerMarketCurve, type SellerMarketCurvePolicies, type SellerMarketSource } from "./seller-market-curve";
+import { readChannelUnitsSoldTogether, type ChannelUnitsSoldTogetherReader } from "./channel-units-sold-together";
 import { readSellerMarketNames, type OwnMarketNamesReader } from "./seller-market-names";
 
 /** A curve read that throws fails the round; an absent curve never does. */
@@ -54,6 +55,8 @@ export type RepricingRoundCapture = Readonly<{
   sellerMarketPolicies?: SellerMarketCurvePolicies;
   /** The seller's own names for a product no shared sale names; without it such a product has no private curve. */
   sellerMarketNames?: OwnMarketNamesReader;
+  /** The seller's TCGplayer orders; without it shipping thresholds learn from their Chase Sets orders alone. */
+  channelUnitsSoldTogether?: ChannelUnitsSoldTogetherReader;
 }>;
 
 export type RepricingRoundListing = Readonly<{
@@ -538,16 +541,23 @@ async function readGoalInputs(
       }),
     ),
   );
-  // The Trades Tape describes native orders only. Never substitute that
-  // basket mix for a connection's missing order history.
-  const baskets =
-    sellers.size && input.economicsScope?.kind !== "channel-connection"
-      ? await readShippingBaskets(
-          db,
-          [...sellers],
-          input.capturedAt,
-          input.policy.shippingBasketHistoryDays ?? REPRICING_ENGINE_LAUNCH_POLICY_VALUE.shippingBasketHistoryDays,
-          automatic,
+  const historyDays =
+    input.policy.shippingBasketHistoryDays ?? REPRICING_ENGINE_LAUNCH_POLICY_VALUE.shippingBasketHistoryDays;
+  // Neither read says which connection an order came through. Never substitute
+  // them for a connection's missing order history.
+  const learnsBaskets = sellers.size > 0 && input.economicsScope?.kind !== "channel-connection";
+  const baskets = learnsBaskets
+    ? await readShippingBaskets(db, [...sellers], input.capturedAt, historyDays, automatic)
+    : null;
+  const withChannelOrders =
+    learnsBaskets && input.channelUnitsSoldTogether
+      ? await readChannelUnitsSoldTogether(
+          input.channelUnitsSoldTogether,
+          Array.from(rounds.values()).flatMap((round) => round.listings),
+          {
+            since: new Date(Date.parse(input.capturedAt) - historyDays * 86_400_000).toISOString(),
+            asOf: input.capturedAt,
+          },
         )
       : null;
   for (const round of rounds.values()) {
@@ -555,6 +565,7 @@ async function readGoalInputs(
       if (!requiresGoalEconomics(round, listing, input.capturedAt, input.policy)) continue;
       const resolved = await resolveListingEconomics(input, round, listing);
       const resolution = resolved.resolution;
+      const own = baskets?.get(listing.sellerAccountId)?.get(listing.priceCurrencyCode!) ?? null;
       round.listings[index] = {
         ...listing,
         economics: resolved.goal,
@@ -562,7 +573,7 @@ async function readGoalInputs(
           ? {
               economicsRevision:
                 resolution?.kind === "resolved" ? resolution.economics.revision : (resolution?.revision ?? null),
-              shippingBaskets: baskets?.get(listing.sellerAccountId)?.get(listing.priceCurrencyCode!) ?? null,
+              shippingBaskets: withChannelOrders ? withChannelOrders(listing, own) : own,
             }
           : {}),
       };

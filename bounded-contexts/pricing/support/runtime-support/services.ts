@@ -32,6 +32,7 @@ import { createRepricingEngineRuntime } from "../../features/repricing-engine/ap
 import type { OpeningPriceServices } from "../../features/repricing-engine/api/opening-prices";
 import { repricingEnginePolicy } from "../../features/repricing-engine/domain/policy";
 import type { CatalogCategoryAncestryReader } from "../../features/repricing-policies/domain/category-labels";
+import type { ChannelUnitsSoldTogetherReader } from "../../features/repricing-engine/read-model/channel-units-sold-together";
 import type { OwnMarketNamesReader } from "../../features/repricing-engine/read-model/seller-market-names";
 import type { SellerListingNamesReader } from "../../features/repricing-engine/api/activity-listings";
 import { createRepricingActivityDigestRunner } from "../../features/repricing-engine/api/activity-digest";
@@ -59,6 +60,8 @@ export type PricingHostPorts = Readonly<{
   sellerMarketEvidenceSubjects?: SellerMarketEvidenceSubjectResolver;
   /** Inventory's names for a seller's own TCGplayer SKUs, so their evidence prices cards no shared sale names. */
   sellerMarketNames?: OwnMarketNamesReader;
+  /** Channels' read of a seller's TCGplayer orders, so shipping thresholds learn from what sells together there too. */
+  channelUnitsSoldTogether?: ChannelUnitsSoldTogetherReader;
   /** Catalog's category tree, so categories with one name read apart; without it they keep bare names. */
   catalogCategoryAncestry?: CatalogCategoryAncestryReader;
   /** Marketplace's names for a seller's listings, so repricing activity says which item each row is about. */
@@ -244,6 +247,7 @@ export function createPricingServices(pool: PgTransactionalPool, ports: PricingH
     economics,
     pricingPredicateConsumerPool,
     ...(ports.sellerMarketNames ? { sellerMarketNames: ports.sellerMarketNames } : {}),
+    ...(ports.channelUnitsSoldTogether ? { channelUnitsSoldTogether: ports.channelUnitsSoldTogether } : {}),
   });
   const runRepricingActivityDigest = createRepricingActivityDigestRunner({ pool, eventStore, policies });
   const forecastLedger = createForecastLedgerRuntime({
@@ -269,6 +273,7 @@ export function createPricingServices(pool: PgTransactionalPool, ports: PricingH
       economy: economics,
       configuration,
       standing,
+      channelUnitsSoldTogether: ports.channelUnitsSoldTogether,
       hasConsumerRoute: (expected) =>
         ports.pricingEvaluationConsumers?.some(
           ({ identity, pool: consumer }) =>

@@ -23,6 +23,7 @@ import {
   createChannelsWorkerExternalChannelSaleRecorder,
   createEbayCardOriginAuthority,
   isChannelsServices,
+  readTcgplayerUnitsSoldTogether,
 } from "@chase-sets/channels/server";
 import { createBuyerOfferPricing, createOpeningPriceReader, createPricingHostPorts } from "@chase-sets/pricing/server";
 import {
@@ -331,6 +332,7 @@ const commercialTermsResolver = createCommercialTermsHostResolver(
   Boolean(pools.checkout),
   () => readIdentityAccounts(runtime?.services.identity),
 );
+const channelOrdersPool = pools.channels;
 const pricingHostPorts = createPricingHostPorts({
   hasPricingPool: Boolean(pools.pricing),
   commercialTermsResolver,
@@ -344,6 +346,9 @@ const pricingHostPorts = createPricingHostPorts({
   },
   ...(pools.inventory
     ? { sellerMarketNames: createInventoryChannelSkuNameReader(() => runtime?.services.inventory) }
+    : {}),
+  ...(channelOrdersPool
+    ? { channelUnitsSoldTogether: (input) => readTcgplayerUnitsSoldTogether(channelOrdersPool, input) }
     : {}),
 });
 const termsAcceptanceResolver = pools.identity ? createIdentityTermsAcceptanceResolver(pools.identity) : undefined;

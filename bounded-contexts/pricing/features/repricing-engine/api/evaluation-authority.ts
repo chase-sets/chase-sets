@@ -140,6 +140,7 @@ export function createPricingEvaluationAuthority(
     configuration: RepricingConfigurationWriter;
     standing: RepricingStanding;
     hasConsumerRoute: (consumer: ConfigurationConsumer) => boolean;
+    channelUnitsSoldTogether?: ChannelUnitsSoldTogetherReader | undefined;
   }>,
 ) {
   const { captureInventoryStock, ...ownerPools } = deps.owners;
@@ -328,6 +329,7 @@ export function createPricingEvaluationAuthority(
             ),
         },
         economicsScope: binding.target,
+        ...(deps.channelUnitsSoldTogether ? { channelUnitsSoldTogether: deps.channelUnitsSoldTogether } : {}),
         capturedAsks: competitors.parts.flatMap((part) => part.asks),
       });
       const evaluation = planRepricingRound(round, challengeTime, platform.value)[0];

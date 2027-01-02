@@ -26,6 +26,7 @@ export type {
 } from "./features/connections/domain/contracts";
 export type { ConnectionConsumerTopology } from "./features/connections/api/owner-epochs";
 export type { TcgplayerOrderObservation, TcgplayerSaleLine } from "./features/tcgplayer-orders/domain/contracts";
+export { readTcgplayerUnitsSoldTogether } from "./features/tcgplayer-orders/read-model/units-sold-together";
 export type { TcgplayerOrderServices } from "./features/tcgplayer-orders/api/runtime";
 export type { ConnectorFeedServices } from "./features/connector-feed/api/runtime";
 export type { ConnectorTransportServices } from "./features/connector-feed/api/transport";

@@ -81,6 +81,13 @@ export const shippingThresholdTraceSchema = z.strictObject({
 });
 export type ShippingThresholdTrace = Readonly<z.infer<typeof shippingThresholdTraceSchema>>;
 
+/** The thresholds a guard compares prices at with costs the seller entered, in cents. */
+export function shippingThresholdsWithOwnCosts(guard: RepricingGuardrail): readonly number[] {
+  if (!usesShippingThreshold(guard)) return [];
+  const parameters = guard as unknown as ShippingThresholdSettings;
+  return parameters.costSource === "orders" ? [] : bands(parameters);
+}
+
 export function nearbyShippingSamples(source: ShippingBaskets["samples"], threshold: number) {
   const minimum = Math.ceil(threshold / 2);
   const maximum = threshold * 2;
