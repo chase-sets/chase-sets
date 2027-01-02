@@ -22,6 +22,7 @@ import {
 import {
   ACTIVE_GC_NOT_FOUND_PHRASE,
   assertRegistryWritable,
+  listGarbageCollections,
   parseGarbageCollectionRecord,
   parseStartedGarbageCollection,
   waitForRegistryGarbageCollection,
@@ -795,6 +796,77 @@ function validateFile(recordPath) {
 }
 
 describe("registry garbage collection gate", () => {
+  const automatedDetail =
+    'GET https://api.digitalocean.com/v2/registry/chase-sets/garbage-collection: 412 (request "test-request") manual garbage collection is not available while automated garbage collection is enabled for this registry';
+  const providerError = (detail) => JSON.stringify({ errors: [{ detail }] });
+  const failedCommand = (fields) => Object.assign(new Error("doctl failed"), { code: 1, ...fields });
+
+  it.each(["stdout", "stderr"])("allows writes on the exact automated GC error in %s", async (stream) => {
+    const commandOutput = vi.fn().mockRejectedValue(failedCommand({ [stream]: providerError(automatedDetail) }));
+    await expect(assertRegistryWritable("chase-sets", { commandOutput })).resolves.toEqual({
+      schemaVersion: "digitalocean-registry-gc-gate/v1",
+      repository: "chase-sets",
+      result: "writable",
+      reason: "automated-garbage-collection",
+      active: false,
+      rootCauseCode: "",
+    });
+    expect(commandOutput).toHaveBeenCalledExactlyOnceWith("doctl", [
+      "registry",
+      "garbage-collection",
+      "get-active",
+      "chase-sets",
+      "--output",
+      "json",
+    ]);
+  });
+
+  it.each([
+    ["another 412", { stderr: providerError(automatedDetail.replace(/manual garbage.*/, "precondition failed")) }],
+    ["another status", { stderr: providerError(automatedDetail.replace(": 412 ", ": 403 ")) }],
+    ["another registry", { stderr: providerError(automatedDetail.replace("/chase-sets/", "/another-registry/")) }],
+    ["extra text", { stderr: providerError(`${automatedDetail}; unrelated failure`) }],
+    ["no JSON envelope", { stderr: automatedDetail }],
+    ["malformed JSON", { stderr: providerError(automatedDetail).slice(0, -1) }],
+    ["another simultaneous error", { stderr: providerError(automatedDetail), stdout: "401 unauthorized" }],
+    ["signal termination", { stderr: providerError(automatedDetail), code: null, signal: "SIGTERM", killed: true }],
+  ])("refuses writes for %s", async (_name, fields) => {
+    const commandOutput = vi.fn().mockRejectedValue(failedCommand(fields));
+    await expect(assertRegistryWritable("chase-sets", { commandOutput })).resolves.toMatchObject({
+      result: "refused",
+      reason: "provider-error",
+      active: false,
+    });
+  });
+
+  it("does not infer that a manual collection succeeded when automated GC is enabled", async () => {
+    const uuid = "c5cf2bde-b606-4663-b6ec-7320b0f8b262";
+    const commandOutput = vi
+      .fn()
+      .mockRejectedValueOnce(failedCommand({ stderr: providerError(automatedDetail) }))
+      .mockResolvedValue(JSON.stringify([{ uuid, status: "succeeded" }]));
+    await expect(
+      waitForRegistryGarbageCollection({ registry: "chase-sets", uuid }, { commandOutput }),
+    ).resolves.toMatchObject({ uuid, result: "refused", reason: "automated-garbage-collection", active: false });
+    expect(commandOutput).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads an empty list as history with no entries, not proof of a finished collection", async () => {
+    const uuid = "c5cf2bde-b606-4663-b6ec-7320b0f8b262";
+    const commandOutput = vi
+      .fn()
+      .mockRejectedValueOnce(failedCommand({ stderr: `404 ${ACTIVE_GC_NOT_FOUND_PHRASE}` }))
+      .mockResolvedValueOnce("[]")
+      .mockResolvedValueOnce("");
+    await expect(
+      waitForRegistryGarbageCollection({ registry: "chase-sets", uuid }, { commandOutput }),
+    ).resolves.toMatchObject({ result: "refused", reason: "missing-garbage-collection" });
+    await expect(listGarbageCollections("chase-sets", { commandOutput })).resolves.toMatchObject({
+      kind: "error",
+      reason: "malformed",
+    });
+  });
+
   it("accepts the doctl one-record array shape for active and start responses", () => {
     const raw = JSON.stringify([
       {
