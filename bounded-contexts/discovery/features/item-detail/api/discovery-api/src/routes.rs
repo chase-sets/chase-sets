@@ -4,13 +4,15 @@
 use crate::{
     NAME, account,
     alerts::{Alerts, Change},
-    budget, card_sets, categories, guest_alerts, items,
+    budget, card_sets, categories,
+    counts::Counts,
+    guest_alerts, items,
     maker::Maker,
     market, meaning, printings, refusal, search,
     searching::Searching,
     shopping,
     shopping_jobs::{self, Work},
-    similar,
+    set_directory, similar,
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Limiter, Limits,
@@ -19,6 +21,7 @@ use chase_sets_api_mounts::{
 use chase_sets_event_store::Pool;
 use discovery_seller_overlay::collation::EnglishOfferCollation;
 use http::Method;
+use serde_json::Value;
 use std::sync::Arc;
 
 const LISTING: &str = "/api/marketplace/listings/{slug}";
@@ -27,6 +30,7 @@ const SITEMAP_COUNTS: &str = "/api/marketplace/sitemap-entity-counts";
 const SITEMAP_PAGE: &str = "/api/marketplace/sitemap-entities/{kind}/{page}";
 const CATEGORIES: &str = "/api/marketplace/categories";
 const CATEGORY: &str = "/api/marketplace/categories/{slug}";
+const SETS: &str = "/api/marketplace/sets";
 const SET: &str = "/api/marketplace/sets/{slug}";
 pub const ITEMS: &str = "/api/marketplace/items";
 const SUGGEST: &str = "/api/marketplace/items/suggest";
@@ -145,6 +149,7 @@ pub static CONTEXT: Context = Context {
             open(SITEMAP_PAGE, Waits::All),
             open(CATEGORIES, Waits::All),
             open(CATEGORY, Waits::All),
+            open(SETS, Waits::All),
             open(SET, Waits::All),
             read(ITEMS, Access::Optional, NONE, Waits::All),
             open(SUGGEST, SUGGESTIONS),
@@ -212,6 +217,7 @@ struct Routes {
     collation: Arc<EnglishOfferCollation>,
     searching: Arc<Searching>,
     by_meaning: bool,
+    sets: Counts<Value>,
     /// How often guests ask, counted by this process alone.
     guests: Limiter,
     limits: Arc<Limits>,
@@ -233,6 +239,7 @@ impl Routes {
             searching: Searching::shared(hosted),
             collation: collation(hosted),
             by_meaning: similar::by_meaning(hosted.setting(similar::EMBEDDINGS)),
+            sets: Counts::new(),
             guests: guest_alerts::limiter(),
             limits: hosted.limits.clone(),
         }
@@ -274,6 +281,7 @@ impl Routes {
             SITEMAP_PAGE => market::sitemap_page(db, given("kind"), given("page")).await,
             CATEGORIES => categories::all(db, query).await,
             CATEGORY => categories::single(db, given("slug")).await,
+            SETS => set_directory::sets(db, &self.sets).await,
             SET => search::set(db, given("slug"), query).await,
             ITEMS => {
                 let who = (call.caller.as_ref(), acting.as_ref());

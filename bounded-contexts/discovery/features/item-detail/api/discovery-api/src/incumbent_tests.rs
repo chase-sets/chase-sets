@@ -42,6 +42,8 @@ const SUGGESTIONS: &str = include_str!("../../../../search/read-model/suggestion
 const SIMILAR: &str = include_str!("../../../../search/read-model/similar-items.ts");
 const SET_ROUTES: &str = include_str!("../../../../browse/api/route.ts");
 const SET_QUERIES: &str = include_str!("../../../../browse/read-model/queries.ts");
+const SET_RUNTIME: &str = include_str!("../../../../browse/api/runtime.ts");
+const SET_DIRECTORY: &str = include_str!("../../../../browse/read-model/set-directory.ts");
 const SET_EDITIONS: &str = include_str!("../../../../browse/read-model/set-editions.ts");
 const SET_SECTIONS: &str = include_str!("../../../../browse/read-model/set-sections.ts");
 const SET_WORDS: &str = include_str!("../../../../browse/api/localization/locales/en.ts");
@@ -341,6 +343,24 @@ fn the_typescript_is_the_one_this_follows() {
             "export const DISCOVERY_SIMILAR_ITEMS_DEFAULT_LIMIT",
             "",
             0x2d11_a529_61a9_8b3a,
+        ),
+        (
+            SET_ROUTES,
+            "app.get(\"/\",",
+            "app.get(\"/:slug\"",
+            0x0000_0000_0000_0001,
+        ),
+        (
+            SET_RUNTIME,
+            "const SETS_FRESH_MS",
+            "export type",
+            0x0000_0000_0000_0002,
+        ),
+        (
+            SET_DIRECTORY,
+            "export type DiscoverySetSummary",
+            "",
+            0x0000_0000_0000_0003,
         ),
         (
             SET_ROUTES,
