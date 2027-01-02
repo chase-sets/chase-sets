@@ -162,6 +162,19 @@ impl Decision<'_> {
         Ok(Some(self.event(of, actor)))
     }
 
+    /// The same of what still waits. One that was decided about meanwhile is left as it is.
+    fn on_waiting(
+        &self,
+        of: &Kind,
+        now: Option<&Review>,
+        actor: &str,
+    ) -> Result<Option<Event>, Refused> {
+        match now {
+            Some(now) if now.status != of.waiting => Ok(None),
+            _ => self.on(of, now, actor),
+        }
+    }
+
     fn event(&self, of: &Kind, actor: &str) -> Event {
         let (event, decided) = match self.intent {
             Intent::Accept => (of.accepted, "accepted"),
@@ -222,11 +235,16 @@ async fn review(
     of: &Kind,
     id: &str,
     decision: &Decision<'_>,
+    only_waiting: bool,
 ) -> Result<Told, Stop> {
     let actor = &commands.context.performed_by_user_id;
     let stream = format!("{}{id}", of.stream);
     let seen: Seen<Review> = commands.look(&stream).await?;
-    let event = decision.on(of, seen.now.as_ref(), actor)?;
+    let now = seen.now.as_ref();
+    let event = match only_waiting {
+        true => decision.on_waiting(of, now, actor)?,
+        false => decision.on(of, now, actor)?,
+    };
     store(commands, &stream, seen, event.into_iter().collect()).await
 }
 
@@ -350,7 +368,7 @@ async fn review_aliases(commands: &Commands<'_>, sent: &Value) -> Result<Answer,
             skipped.push(json!({ "aliasHash": hash, "reason": "not-eligible" }));
             continue;
         }
-        let told = review(commands, &ALIAS, hash, &decision).await?;
+        let told = review(commands, &ALIAS, hash, &decision, false).await?;
         applied.push(told.as_answer("aliasHash", hash));
     }
     Ok(Answer::ok(json!({
@@ -384,13 +402,19 @@ async fn review_mappings(commands: &Commands<'_>, sent: &Value) -> Result<Answer
     if intent != Intent::Accept && reason.is_empty() {
         return Err(no_reason());
     }
+    let only_waiting = match sent.get("waitingOnly") {
+        None => false,
+        Some(Value::Bool(is_said)) => *is_said,
+        Some(_) => return Err(Refused("waitingOnly must be true or false.".into()).into()),
+    };
+    let only_waiting = only_waiting && intent == Intent::Accept;
     let decision = Decision {
         intent,
         reason: &reason,
     };
     let mut applied = Vec::new();
     for id in ids {
-        let told = review(commands, &MAPPING, id, &decision).await?;
+        let told = review(commands, &MAPPING, id, &decision, only_waiting).await?;
         applied.push(told.as_answer("mappingId", id));
     }
     Ok(Answer::ok(json!({
@@ -765,6 +789,23 @@ mod tests {
             decision.on(&MAPPING, None, "a"),
             Err(Refused(MAPPING.unproposed.into()))
         );
+    }
+
+    #[test]
+    fn what_was_decided_about_meanwhile_can_be_left_as_it_is() {
+        let decision = Decision {
+            intent: Intent::Accept,
+            reason: "",
+        };
+        let kind = |now: Option<Review>| {
+            let event = decision.on_waiting(&MAPPING, now.as_ref(), "a");
+            event.map(|event| event.map(|(kind, _)| kind))
+        };
+        assert_eq!(kind(at("proposed")), Ok(Some(MAPPING.accepted)));
+        for status in ["rejected", "revoked", "accepted", "auto-accepted"] {
+            assert_eq!(kind(at(status)), Ok(None), "{status}");
+        }
+        assert_eq!(kind(None), Err(Refused(MAPPING.unproposed.into())));
     }
 
     #[test]

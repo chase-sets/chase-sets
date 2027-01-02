@@ -4,9 +4,8 @@ use chase_sets_channels_ebay::card_origins::{ADDED, DAY, FOUND, LAG, LATEST, TO_
 use chase_sets_projection_runner::postgres::{Error, Handler};
 use chrono::{DateTime, Utc};
 
-/// Keeps what a finished check read, in the transaction that finishes it, unless one that began later
-/// is kept already. It comes after every change of order reads and sale links, the order in which
-/// orders are saved.
+/// Keeps what a finished check read, in the transaction that finishes it. It comes after every
+/// change of order reads and sale links, the order in which orders are saved.
 pub(crate) async fn found(
     handler: &Handler<'_>,
     account: &str,
@@ -15,6 +14,16 @@ pub(crate) async fn found(
     started: DateTime<Utc>,
 ) -> Result<(), Error> {
     handler.run(ADDED, &[&account]).await?;
+    read(handler, binding, reading, started).await
+}
+
+/// Keeps one complete reading of a seller's listings, unless one that began later is kept already.
+pub async fn read(
+    handler: &Handler<'_>,
+    binding: &str,
+    reading: Option<&Reading>,
+    started: DateTime<Utc>,
+) -> Result<(), Error> {
     let Some(Reading { live, unclear }) = reading else {
         return Ok(());
     };

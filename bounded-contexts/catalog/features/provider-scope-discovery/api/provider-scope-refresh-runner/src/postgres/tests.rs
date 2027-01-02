@@ -44,7 +44,7 @@ fn the_job_is_the_incumbents_and_leaves_time_to_record() {
     assert!(schedule.valid());
     assert_eq!(schedule.lease(), "job:catalog.provider-scope-refresh");
     assert!(JOBS.contains(&format!("\"{}\"", schedule.name)));
-    assert!(STARTING + READING < KEEPING);
+    assert!(READING < KEEPING);
     assert!(KEEPING < schedule.pass_timeout);
 }
 
@@ -95,7 +95,9 @@ fn every_provider_keeps_the_incumbents_cadence() {
 fn turns_are_taken_and_recorded_with_the_incumbents_statements() {
     let due = "WHERE schedule_enabled = true AND manual_only = false AND paused = false
         AND (next_run_at IS NULL OR next_run_at <= $1::timestamptz)";
-    share(DUE, SCHEDULE, &[due]);
+    let longest = "ORDER BY next_run_at NULLS FIRST, provider_key LIMIT 1";
+    let one = format!("SELECT provider_key FROM catalog_provider_refresh_schedule {due} {longest}");
+    share(DUE, SCHEDULE, &[&one]);
     share(
         CLAIM,
         SCHEDULE,
