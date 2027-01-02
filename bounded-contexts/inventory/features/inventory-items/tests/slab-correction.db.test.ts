@@ -468,6 +468,45 @@ describeDb("correcting a graded card", () => {
     expect((await history(corrected))[0]!.payload.gradedCard).toMatchObject({ certificationNumber: "12345678" });
   });
 
+  const changeCost = (itemId: string, correctsEntryId: string) =>
+    services.items.adjustItem(
+      {
+        itemId,
+        accountId,
+        quantityDelta: 0,
+        reason: "Typo",
+        reasonCode: "correction",
+        correctsEntryId,
+        receiptCost: { kind: "actual", currencyCode: "USD", unitAmount: "60.00" },
+      } as never,
+      attempt(),
+    );
+
+  it("changes no cost on an item for any card that left it as another one", async () => {
+    const old = await add();
+    itemOf(await correct(old, { certificationNumber: "87654321" }));
+    await services.items.adjustItem(
+      {
+        itemId: old,
+        accountId,
+        quantityDelta: 1,
+        reason: "Bought another",
+        reasonCode: "correction",
+        receiptCost: { kind: "actual", currencyCode: "USD", unitAmount: "50.00" },
+      } as never,
+      attempt(),
+    );
+    await project();
+    itemOf(await correct(old, { certificationNumber: "11223344" }));
+    const { rows } = await pools.inventory.query<{ event_id: string }>(
+      "SELECT event_id FROM event_store_events WHERE stream_id=$1 AND payload ? 'receipt' ORDER BY stream_version",
+      ["inventory.item-" + old],
+    );
+    expect(rows).toHaveLength(2);
+    for (const { event_id } of rows)
+      await expect(changeCost(old, event_id)).rejects.toThrow("Change its cost on the item it is now.");
+  });
+
   it("carries a cost the seller changes while the card moves", async () => {
     const old = await add();
     const firstEvent = async (streamId: string) =>
@@ -524,19 +563,6 @@ describeDb("correcting a graded card", () => {
     });
     await project();
     // From now on the card's cost is changed on the item it is now.
-    const changeCost = (itemId: string, correctsEntryId: string) =>
-      services.items.adjustItem(
-        {
-          itemId,
-          accountId,
-          quantityDelta: 0,
-          reason: "Typo",
-          reasonCode: "correction",
-          correctsEntryId,
-          receiptCost: { kind: "actual", currencyCode: "USD", unitAmount: "60.00" },
-        } as never,
-        attempt(),
-      );
     await expect(changeCost(old, await firstEvent("inventory.receipt-cost-" + old))).rejects.toThrow(
       "Change its cost on the item it is now.",
     );

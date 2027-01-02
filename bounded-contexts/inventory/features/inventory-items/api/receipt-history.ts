@@ -23,11 +23,13 @@ export async function readReceiptHistory(store: EventStore, itemId: string, acco
   );
   const entries: ReceiptEntry[] = [];
   const current = new Map<string, ReceiptEntry>();
-  let correctedReceiptId: string | null = null;
+  /** Receipts of cards that became another item. Such a card is always the one that came in last. */
+  const correctedReceiptIds = new Set<string>();
+  let lastReceivedId = created.eventId;
   for (const event of stock) {
     if (event.eventType !== "inventory.item.created" && event.eventType !== "inventory.item.adjusted") continue;
-    // The card that became another item is the one that came in last.
-    if (event.payload.correctedToItemId !== undefined) correctedReceiptId = entries.at(-1)?.receiptId ?? null;
+    if (event.payload.correctedToItemId !== undefined) correctedReceiptIds.add(lastReceivedId);
+    if (Number(event.payload.quantityDelta) > 0) lastReceivedId = event.eventId;
     const receipt = event.payload.receipt as InventoryReceiptFact | undefined;
     if (receipt === undefined) continue;
     const quantity =
@@ -70,7 +72,7 @@ export async function readReceiptHistory(store: EventStore, itemId: string, acco
   return {
     entries,
     current,
-    correctedReceiptId,
+    correctedReceiptIds,
     tenantId: created.tenantId,
     stockVersion: stock.length,
     correctionVersion: corrections.length,
@@ -99,7 +101,7 @@ export async function correctReceiptCost(
     "Correction requires the current cost entry for this receipt.",
   );
   assert(
-    prior.receiptId !== history.correctedReceiptId || prior.receipt.quantity > 1,
+    !history.correctedReceiptIds.has(prior.receiptId) || prior.receipt.quantity > 1,
     "This card's details were corrected. Change its cost on the item it is now.",
   );
   const events = await store.appendToStream({
