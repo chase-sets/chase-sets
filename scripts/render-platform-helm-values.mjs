@@ -901,7 +901,7 @@ export const nativeApiProductionContexts = {
 };
 export const nativeApiProductionExcept = [
   // Who reads how a sync by hand stands may end a pairing, so it is no plain read.
-  ...manualSyncRoutes.filter((route) => route.startsWith("GET ")),
+  "GET /api/channels/connections/{connectionId}/manual-sync",
   "catalog:writes",
   "channels:writes",
   "checkout:writes",

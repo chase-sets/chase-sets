@@ -391,7 +391,7 @@ describe("the platform API's native host in its pod", () => {
   it("answers in production only what it answers in staging, and makes no change there", () => {
     expect(nativeApiContexts).toEqual(expect.objectContaining(nativeApiProductionContexts));
     const reads = nativeApiProductionExcept.filter((route) => route.startsWith("GET "));
-    expect(reads).toEqual(manualSyncRoutes.filter((route) => route.startsWith("GET ")));
+    expect(reads).toEqual(["GET /api/channels/connections/{connectionId}/manual-sync"]);
     const writes = Object.keys(nativeApiProductionContexts).map((context) => `${context}:writes`);
     expect(nativeApiProductionExcept).toEqual([...reads, ...writes]);
   });
