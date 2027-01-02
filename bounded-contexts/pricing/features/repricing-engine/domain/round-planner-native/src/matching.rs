@@ -6,7 +6,9 @@ use crate::{
     Refusal, Result,
     curve::Curve,
     guardrails::Evidence,
-    input::{Ask, Condition, Directive, Document, Economics, Grading, Listing, PricingMode, Rule, Terms},
+    input::{
+        Ask, Condition, Directive, Document, Economics, Grading, Listing, PricingMode, Rule, Terms,
+    },
     js,
     market::{InputState, Market, milliseconds, without_outliers},
     money, number,
@@ -91,9 +93,11 @@ impl<'a> Subject<'a> {
         if wrapped && matched.is_none() {
             return Ok(Selection::NoWrapperRule);
         }
-        let rule_index = matched.or_else(|| listing.rules.len().checked_sub(1)).ok_or_else(|| {
-            Refusal::thrown("Repricing policy must include an unconditional default rule.")
-        })?;
+        let rule_index = matched
+            .or_else(|| listing.rules.len().checked_sub(1))
+            .ok_or_else(|| {
+                Refusal::thrown("Repricing policy must include an unconditional default rule.")
+            })?;
         Ok(Selection::Rule(Matched {
             subject: self,
             currency,

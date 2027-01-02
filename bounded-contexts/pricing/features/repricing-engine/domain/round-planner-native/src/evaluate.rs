@@ -194,8 +194,10 @@ impl<'a> Entry<'a> {
     pub(crate) fn evaluate(&self, assignment: Option<Assignment>) -> Result<Evaluation> {
         let evaluation = match self.matched()? {
             Selection::Rule(matched) => matched.evaluate(assignment)?,
-            Selection::NoWrapperRule => Evaluation::new(self.listing(), 0, Adjustment::Percent { percent: 0.0 })
-                .stopped(Action::Hold, SkipReason::NoWrapperRule),
+            Selection::NoWrapperRule => {
+                Evaluation::new(self.listing(), 0, Adjustment::Percent { percent: 0.0 })
+                    .stopped(Action::Hold, SkipReason::NoWrapperRule)
+            }
             Selection::IncompatibleCurrency => {
                 let listing = self.listing();
                 let tolerance = match listing.rules.first() {

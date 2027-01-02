@@ -306,7 +306,11 @@ pub fn plan(row: &Fact) -> Result<Option<Statement>, Stop> {
                 bind(data, "quantityCap")?,
                 // Keep the product form even when there is no grading certificate.
                 Some(
-                    if data.get("productId").and_then(Value::as_str).is_some_and(grading::wrapped) {
+                    if data
+                        .get("productId")
+                        .and_then(Value::as_str)
+                        .is_some_and(grading::wrapped)
+                    {
                         "sealed-wrapper"
                     } else if truthy(data.get("gradedCard")) {
                         "graded"

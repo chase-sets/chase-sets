@@ -265,11 +265,17 @@ fn a_listing_creation_binds_its_members_grading_time_and_version() {
 #[test]
 fn grading_keeps_wrapped_products_apart_from_raw_cards() {
     for (id, expected) in [
-        ("cat_1::dim_seed_form:chc_seed_form_wrapped|dim_seed_condition:-", "sealed-wrapper"),
+        (
+            "cat_1::dim_seed_form:chc_seed_form_wrapped|dim_seed_condition:-",
+            "sealed-wrapper",
+        ),
         ("cat_1::dim_seed_form:chc_seed_form_wrapped_other", "raw"),
     ] {
         let data = json!({ "listingId": "lst_1", "productId": id });
-        assert_eq!(planned(LISTING_CREATED, LISTING, data).values[8], s(expected));
+        assert_eq!(
+            planned(LISTING_CREATED, LISTING, data).values[8],
+            s(expected)
+        );
     }
 }
 
