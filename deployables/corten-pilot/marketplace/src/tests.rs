@@ -3434,7 +3434,7 @@ fn search(uri: &Uri, illustrated: bool) -> Option<Response> {
         });
     }
     if let Some(slug) = path.strip_prefix("/api/marketplace/sets/") {
-        return Some(set(slug));
+        return Some(set(slug, query(&uri.to_string()).get("edition").map(String::as_str)));
     }
     if path != "/api/marketplace/items" {
         return None;
@@ -3670,7 +3670,8 @@ fn bulk_cart(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
 
 /// A set's read, as the stand-in answers it: `base-set` (old slug `base`) with two of its three
 /// items, one listed; `empty-set` with none; `down` failing; any other unknown.
-fn set(slug: &str) -> Response {
+/// `base-set` was printed in two editions; the stand-in knows no other.
+fn set(slug: &str, edition: Option<&str>) -> Response {
     let card = |n: u32, listed: bool| {
         json!({
             "catalog_item_id": format!("cat_set_{n}"), "slug": format!("set-card-{n}"), "title": format!("Set Card {n}"),
@@ -3679,15 +3680,28 @@ fn set(slug: &str) -> Response {
             "market_summary": listed.then(|| json!({ "lowest_price_amount": "12.50", "lowest_price_currency_code": "USD", "active_listing_count": 1 })),
         })
     };
+    let editions = json!([
+        { "key": "shadowless", "name": "Shadowless", "item_count": 1, "field_id": "fld_variant", "field_values": ["sl", "sl-red"] },
+        { "key": "unlimited", "name": "Unlimited", "item_count": 2, "field_id": "fld_variant", "field_values": ["std"] },
+    ]);
+    let own = edition.map(|key| editions.as_array().unwrap().iter().find(|of| of["key"] == key).cloned());
+    if matches!(own, Some(None)) || edition.is_some() && !["base-set", "base", "ref_base"].contains(&slug) {
+        return refusal(StatusCode::NOT_FOUND, "not_found", "Set not found.");
+    }
     let set = |slug: &str, items: Vec<Value>, count: u64| {
+        let editions = if slug == "base-set" { editions.clone() } else { json!([]) };
         json!({
+            "editions": editions, "edition": own,
             "reference_record_id": "ref_base_set", "type_key": "expansion", "key": slug, "slug": slug, "name": "Base Set",
             "code": "BS", "game": "Pokemon Trading Card Game", "release_date": "1999-01-09", "reference_card_count": 102,
             "item_count": count, "items": items, "updated_at": "2026-10-24T03:54:25.877Z",
         })
     };
     match slug {
-        "base-set" | "base" => Json(set("base-set", vec![card(1, true), card(2, false)], 3)).into_response(),
+        "base-set" | "base" | "ref_base" if edition == Some("unlimited") => {
+            Json(set("base-set", vec![card(2, false)], 2)).into_response()
+        }
+        "base-set" | "base" | "ref_base" => Json(set("base-set", vec![card(1, true), card(2, false)], 3)).into_response(),
         "empty-set" => Json(set("empty-set", Vec::new(), 0)).into_response(),
         "down" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         _ => refusal(StatusCode::NOT_FOUND, "not_found", "Set not found."),
@@ -8127,11 +8141,13 @@ async fn a_reference_in_the_details_opens_its_records_dialog_with_no_script() {
     );
     assert!(html.contains(r#"commandfor="reference-ref_series""#), "{html}");
     let at = html.find(r#"<dialog class="item-detail__ref-dialog" id="reference-ref_base""#).expect("the dialog");
+    assert_eq!(html.matches(r#"href="/sets/ref_base">See the cards in this set</a>"#).count(), 1, "a series is no set: {html}");
     let dialog = text(&html[at..at + html[at..].find("</dialog>").unwrap()]);
     assert_eq!(
         dialog,
         concat!(
             "Base Set Expansion Close reference detail Reference type Expansion Status active Reference key base-set ",
+            "See the cards in this set ",
             // The stand-in's JSON sorts its keys; `attributes_keep_the_apis_order` covers the order.
             r#"Attributes abbreviation BS card-count 102 language-editions [&quot;en&quot;] Relationships Part Of Base"#,
         ),
@@ -11704,6 +11720,43 @@ async fn a_set_page_shows_the_set_and_its_cards_and_links_to_all_of_them() {
 
     let (_, _, html) = pilot.send(get("/sets/empty-set", None)).await;
     assert!(html.contains(">No cards yet</p>") && html.contains(r#"href="/search">Browse marketplace</a>"#), "{html}");
+}
+
+#[tokio::test]
+async fn each_edition_of_a_set_has_a_page_of_its_own() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get("/sets/base-set", None)).await;
+    assert!(html.contains(r#"<a href="/sets/base-set" aria-current="page">All editions</a>"#), "{html}");
+    assert!(html.contains(r#"<a href="/sets/base-set/unlimited">Unlimited (2)</a>"#), "{html}");
+    let (_, _, html) = pilot.send(get("/sets/empty-set", None)).await;
+    assert!(!html.contains("All editions"), "{html}");
+
+    let (status, _, html) = pilot.send(get("/sets/base-set/unlimited", None)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("<title>Base Set Unlimited card list | Marketplace</title>"), "{html}");
+    assert!(html.contains(">Base Set Unlimited</h1>") && html.contains("Cataloged items: 2"), "{html}");
+    assert!(html.contains(r#"<link rel="canonical" href="http://localhost:7753/sets/base-set/unlimited" "#), "{html}");
+    assert!(html.contains(r#"<a href="/sets/base-set/unlimited" aria-current="page">Unlimited (2)</a>"#), "{html}");
+    assert!(html.contains(r#"<a href="/sets/base-set">All editions</a>"#), "{html}");
+    assert!(
+        html.contains(r#""item":"http://localhost:7753/sets/base-set","name":"Base Set","position":3"#)
+            && html.contains(r#""name":"Unlimited","position":4"#),
+        "{html}"
+    );
+    assert!(
+        html.contains(r#"href="/search?field.fld_variant=std&amp;reference.expansion=ref_base_set">Browse all 2 cards"#),
+        "{html}"
+    );
+
+    let (status, headers, _) = pilot.send(get("/sets/base/unlimited?ref=nav", None)).await;
+    let to = "/sets/base-set/unlimited?ref=nav";
+    assert_eq!((status, headers["location"].to_str().unwrap()), (StatusCode::MOVED_PERMANENTLY, to));
+    // An item's page knows its set by its record alone.
+    let (status, headers, _) = pilot.send(get("/sets/ref_base", None)).await;
+    assert_eq!((status, headers["location"].to_str().unwrap()), (StatusCode::MOVED_PERMANENTLY, "/sets/base-set"));
+    for path in ["/sets/base-set/4th-print", "/sets/empty-set/unlimited"] {
+        assert_eq!(pilot.send(get(path, None)).await.0, StatusCode::NOT_FOUND, "{path}");
+    }
 }
 
 #[tokio::test]

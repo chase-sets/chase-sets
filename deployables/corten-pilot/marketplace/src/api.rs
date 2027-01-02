@@ -3879,7 +3879,7 @@ pub trait Search {
     /// The category with the slug; `None` when there is none.
     async fn category(&self, slug: &str) -> Result<Option<SearchCategory>, ApiError>;
     /// The set with the slug (or an old one) and its first items; `None` when there is none.
-    async fn set(&self, slug: &str) -> Result<Option<SetPage>, ApiError>;
+    async fn set(&self, slug: &str, edition: Option<&str>) -> Result<Option<SetPage>, ApiError>;
     /// What adding every result of `query` (a search's query string) to the buy cart would add
     /// (`previewBulkAddSearchResults`).
     async fn bulk_cart_preview(&self, query: &str) -> Result<BulkCartPreview, ApiError>;
@@ -3915,8 +3915,9 @@ impl Search for Caller<'_> {
         }
     }
 
-    async fn set(&self, slug: &str) -> Result<Option<SetPage>, ApiError> {
-        match self.read(&format!("/api/marketplace/sets/{}", segment(slug)), DISCOVERY).await {
+    async fn set(&self, slug: &str, edition: Option<&str>) -> Result<Option<SetPage>, ApiError> {
+        let edition = edition.map(|edition| format!("?edition={}", segment(edition))).unwrap_or_default();
+        match self.read(&format!("/api/marketplace/sets/{}{edition}", segment(slug)), DISCOVERY).await {
             Ok(set) => Ok(Some(set)),
             Err(error) if error.status() == Some(StatusCode::NOT_FOUND) => Ok(None),
             Err(error) => Err(error),
@@ -3938,8 +3939,25 @@ pub struct SetPage {
     #[serde(default)]
     pub reference_card_count: Option<u64>,
     pub item_count: u64,
+    /// The editions of the set, each complete in itself; none when it was printed in one alone.
+    #[serde(default)]
+    pub editions: Vec<SetEdition>,
+    /// The edition this page is of, or None when it is of the whole set.
+    #[serde(default)]
+    pub edition: Option<SetEdition>,
     #[serde(default)]
     pub items: Vec<SearchItem>,
+}
+
+/// One edition of a set (`DiscoverySetEdition`), and the Field values its cards are found by.
+#[derive(Clone, Debug, Deserialize)]
+pub struct SetEdition {
+    pub key: String,
+    pub name: String,
+    pub item_count: u64,
+    pub field_id: String,
+    #[serde(default)]
+    pub field_values: Vec<String>,
 }
 
 /// What the item page reads for a seller (`GET /api/marketplace/items/{id}/seller-overlay`,

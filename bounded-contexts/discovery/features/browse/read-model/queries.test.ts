@@ -168,4 +168,57 @@ describe("getDiscoveryBrowseSetPageBySlug", () => {
     expect(result?.items[0]?.title).toBe("Charizard (French printing)");
     expect(searchDiscoveryItems.mock.calls[0]?.[1]).not.toHaveProperty("dimensionFilters");
   });
+
+  const baseSet = {
+    reference_record_id: "ref_01HZX",
+    type_key: "expansion",
+    key: "base-set",
+    slug: "base-set",
+    name: "Base Set",
+    attributes: {},
+    status: "active",
+    updated_at: "2026-07-01T00:00:00.000Z",
+  };
+  const printings = [
+    { value: "1st-edition", label: "1st Edition", items: 102 },
+    { value: "red-cheeks", label: "Shadowless - Red Cheeks", items: 1 },
+    { value: "shadowless", label: "Shadowless", items: 102 },
+    { value: "standard", label: "Standard Set", items: 86 },
+    { value: "standard-foil", label: "Standard Set Foil", items: 16 },
+  ];
+
+  it("gives each edition of a release its own count, and a page of its items alone", async () => {
+    const release = await getDiscoveryBrowseSetPageBySlug(queryDbSequence([[baseSet], printings]), "base-set");
+    expect(release?.edition).toBeNull();
+    expect(release?.editions.map(({ key, name, item_count }) => [key, name, item_count])).toEqual([
+      ["1st-edition", "1st Edition", 102],
+      ["shadowless", "Shadowless", 103],
+      ["unlimited", "Unlimited", 102],
+    ]);
+    expect(searchDiscoveryItems.mock.calls[0]?.[1]).not.toHaveProperty("fieldFilters");
+
+    const db = queryDbSequence([[baseSet], printings]);
+    const page = await getDiscoveryBrowseSetPageBySlug(db, "base-set", "shadowless");
+    expect(db.queries[1]?.values).toEqual([["9:expansionref_01hzx"]]);
+    expect(page?.edition?.key).toBe("shadowless");
+    expect(searchDiscoveryItems.mock.calls[1]?.[1]).toMatchObject({
+      fieldFilters: [
+        { fieldId: "fld_seed_card_variant", value: "red-cheeks" },
+        { fieldId: "fld_seed_card_variant", value: "shadowless" },
+      ],
+    });
+  });
+
+  it("has no edition for a release with one alone, and no page for an edition it lacks", async () => {
+    const ordinary = printings.slice(3);
+    const release = await getDiscoveryBrowseSetPageBySlug(queryDbSequence([[baseSet], ordinary]), "base-set");
+    expect(release?.editions).toEqual([]);
+    for (const [rows, edition] of [
+      [ordinary, "unlimited"],
+      [printings, "4th-print"],
+    ] as const) {
+      expect(await getDiscoveryBrowseSetPageBySlug(queryDbSequence([[baseSet], rows]), "base-set", edition)).toBeNull();
+    }
+    expect(searchDiscoveryItems).toHaveBeenCalledTimes(1);
+  });
 });
