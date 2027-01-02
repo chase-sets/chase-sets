@@ -1,4 +1,5 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { productGrading, type ItemGrading } from "../../repricing-policies/domain/item-grading";
 import { normalizeMoneyAmount } from "@chase-sets/primitives/money";
 import type { EconomicsServices } from "../../economics/api/services";
 import type { EconomicsScope } from "../../economics/domain/contracts";
@@ -69,7 +70,7 @@ export type RepricingRoundListing = Readonly<{
   listingStatus: "active" | "paused";
   pauseReason: string | null;
   categoryIds: readonly string[];
-  grading: "graded" | "raw" | null;
+  grading: ItemGrading | null;
   createdAt: string | null;
   costBasisAmount: string | null;
   costBasisCurrencyCode: string | null;
@@ -119,7 +120,7 @@ type ListingRow = Readonly<{
   last_stream_version: number;
   status: "active" | "paused";
   pause_reason: string | null;
-  grading: "graded" | "raw" | null;
+  grading: ItemGrading | null;
   created_at: string | null;
   category_ids: readonly string[] | null;
   acquisition_cost_amount: string | null;
@@ -349,7 +350,7 @@ export async function loadRepricingRoundInputsPage(
       listingStatus: row.status,
       pauseReason: row.pause_reason,
       categoryIds: row.category_ids ?? [],
-      grading: row.grading,
+      grading: productGrading(row.product_id, row.grading),
       createdAt: row.created_at,
       costBasisAmount: row.acquisition_cost_amount,
       costBasisCurrencyCode: row.acquisition_cost_currency_code,
@@ -388,7 +389,7 @@ export async function loadRepricingRoundInputsPage(
       catalog_catalog_item_id: row.catalog_catalog_item_id,
       product_id: row.product_id,
       price_currency_code: row.price_currency_code,
-      grading: row.grading,
+      grading: productGrading(row.product_id, row.grading),
     })),
     ...(suppliedListings ?? []).map((listing) => ({
       listing_id: listing.listingId,

@@ -127,7 +127,7 @@ CREATE TABLE IF NOT EXISTS pricing_market_listing_inputs (
   price_currency_code text NULL,
   quantity_cap integer NOT NULL CHECK (quantity_cap >= 0),
   status text NOT NULL,
-  grading text NULL CHECK (grading IS NULL OR grading IN ('graded', 'raw')),
+  grading text NULL CHECK (grading IS NULL OR grading IN ('graded', 'raw', 'sealed-wrapper')),
   created_at timestamptz NULL,
   pause_reason text NULL,
   updated_at timestamptz NOT NULL,
@@ -147,7 +147,7 @@ ALTER TABLE pricing_market_listing_inputs
 
 ALTER TABLE pricing_market_listing_inputs
   ADD COLUMN IF NOT EXISTS grading text NULL
-  CHECK (grading IS NULL OR grading IN ('graded', 'raw'));
+  CHECK (grading IS NULL OR grading IN ('graded', 'raw', 'sealed-wrapper'));
 
 ALTER TABLE pricing_market_listing_inputs
   ADD COLUMN IF NOT EXISTS created_at timestamptz NULL;
@@ -228,6 +228,16 @@ CREATE INDEX IF NOT EXISTS pricing_fulfillment_signal_lines_lookup_idx
 `;
 
 export const pricingRecommendationSourceSchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20270102_pricing_wrapped_listing_grading",
+    description: "Keep cards sealed in their original wrappers apart from loose cards in repricing.",
+    statements: [
+      `ALTER TABLE pricing_market_listing_inputs
+       DROP CONSTRAINT IF EXISTS pricing_market_listing_inputs_grading_check,
+       ADD CONSTRAINT pricing_market_listing_inputs_grading_check
+       CHECK (grading IS NULL OR grading IN ('graded', 'raw', 'sealed-wrapper'))`,
+    ],
+  },
   {
     migrationId: "20261016_pricing_product_line_inputs",
     description: "Project Catalog-owned Product Line references onto Pricing catalog inputs.",

@@ -160,6 +160,7 @@ mod tests {
                 (json!({ "type": "category", "categoryId": "cat_1" }), true),
                 (json!({ "type": "category", "categoryId": " " }), false),
                 (json!({ "type": "item-grading", "grading": "raw" }), true),
+                (json!({ "type": "item-grading", "grading": "sealed-wrapper" }), true),
                 (json!({ "type": "cost-basis-present" }), true),
                 (json!({ "type": "quantity-at-least", "quantity": 0 }), false),
                 (

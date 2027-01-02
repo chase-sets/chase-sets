@@ -3,6 +3,7 @@ import { compareMoneyAmounts, tryMoneyToCents, trySignedMoneyToCents } from "@ch
 import type { AccountId, RepricingPolicyId } from "@chase-sets/primitives/typed-ids";
 import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 import { worstCaseRepricingFloorAmount } from "./floor-resolution";
+import type { ItemGrading } from "./item-grading";
 import { bindAuthoringIntent, recognizeAuthoringIntent, type RepricingAuthoringIntent } from "./authoring-intent";
 import { cashTargetGoal } from "./goals/cash-target";
 import { fixedPercentileGoal } from "./goals/fixed-percentile";
@@ -184,7 +185,7 @@ export type RepricingTerminalBehavior =
 
 export type RepricingRuleCondition =
   | Readonly<{ type: "category"; categoryId: string }>
-  | Readonly<{ type: "item-grading"; grading: "graded" | "raw" }>
+  | Readonly<{ type: "item-grading"; grading: ItemGrading }>
   | Readonly<{ type: "quantity-at-least"; quantity: number }>
   | Readonly<{ type: "listing-age-at-least"; days: number }>
   | Readonly<{ type: "cost-basis-present" }>

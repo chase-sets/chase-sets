@@ -6,7 +6,7 @@ use crate::{
     Refusal, Result,
     curve::Curve,
     guardrails::Evidence,
-    input::{Ask, Condition, Directive, Document, Economics, Listing, PricingMode, Rule, Terms},
+    input::{Ask, Condition, Directive, Document, Economics, Grading, Listing, PricingMode, Rule, Terms},
     js,
     market::{InputState, Market, milliseconds, without_outliers},
     money, number,
@@ -33,10 +33,15 @@ pub(crate) struct Matched<'a> {
     pub evidence: OnceCell<Evidence<'a>>,
 }
 
+pub(crate) enum Selection<'a> {
+    IncompatibleCurrency,
+    NoWrapperRule,
+    Rule(Matched<'a>),
+}
+
 impl<'a> Subject<'a> {
-    /// The first rule whose conditions all hold, or the last rule. None when the
-    /// listing's currencies are missing or disagree.
-    pub(crate) fn matched(self) -> Result<Option<Matched<'a>>> {
+    /// The first matching rule, or the reason no rule can price this listing.
+    pub(crate) fn matched(self) -> Result<Selection<'a>> {
         let Self {
             listing, market, ..
         } = self;
@@ -53,7 +58,7 @@ impl<'a> Subject<'a> {
             || code(&listing.cost_basis_currency_code).as_ref() != of_cost
             || !listing.rules.iter().all(agrees)
         {
-            return Ok(None);
+            return Ok(Selection::IncompatibleCurrency);
         }
 
         let hard_asks = market
@@ -71,16 +76,25 @@ impl<'a> Subject<'a> {
             estimate,
             market.outlier_ratio,
         )?;
-        let mut rule_index = listing.rules.len().checked_sub(1).ok_or_else(|| {
-            Refusal::thrown("Repricing policy must include an unconditional default rule.")
-        })?;
+        // Only an explicit condition can opt a wrapped copy into a rule, never the default.
+        let wrapped = listing.grading == Some(Grading::SealedWrapper);
+        let mut matched = None;
         for (index, rule) in listing.rules.iter().enumerate() {
-            if self.meets(&rule.conditions, hard_asks.len())? {
-                rule_index = index;
+            let explicit = |c: &Condition| matches!(c, Condition::ItemGrading { .. });
+            if (!wrapped || rule.conditions.iter().any(explicit))
+                && self.meets(&rule.conditions, hard_asks.len())?
+            {
+                matched = Some(index);
                 break;
             }
         }
-        Ok(Some(Matched {
+        if wrapped && matched.is_none() {
+            return Ok(Selection::NoWrapperRule);
+        }
+        let rule_index = matched.or_else(|| listing.rules.len().checked_sub(1)).ok_or_else(|| {
+            Refusal::thrown("Repricing policy must include an unconditional default rule.")
+        })?;
+        Ok(Selection::Rule(Matched {
             subject: self,
             currency,
             rule_index,

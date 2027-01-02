@@ -322,7 +322,7 @@ export function generateRound(seed: number, at?: number): GeneratedRound {
   const condition = (): RepricingRuleCondition =>
     pick<() => RepricingRuleCondition>([
       () => ({ type: "category", categoryId: pick(categories) }),
-      () => ({ type: "item-grading", grading: pick(["graded", "raw"]) }),
+      () => ({ type: "item-grading", grading: pick(["graded", "raw", "sealed-wrapper"]) }),
       () => ({ type: "quantity-at-least", quantity: int(1, 9) }),
       () => ({ type: "listing-age-at-least", days: int(1, 90) }),
       () => ({ type: "cost-basis-present" }),
@@ -359,7 +359,7 @@ export function generateRound(seed: number, at?: number): GeneratedRound {
       listingStatus: "active",
       pauseReason: null,
       categoryIds: categories.filter(() => chance(0.4)),
-      grading: pick(["graded", "raw", null]),
+      grading: pick(["graded", "raw", "sealed-wrapper", null]),
       createdAt: chance(0.9) ? stamp(now - between(0, 120) * DAY) : pick([null, ""]),
       costBasisAmount: costed ? money(core * between(0.1, 0.9)) : null,
       costBasisCurrencyCode: chance(0.01) ? pick([null, "EUR"]) : costed ? pick(["USD", "usd"]) : null,

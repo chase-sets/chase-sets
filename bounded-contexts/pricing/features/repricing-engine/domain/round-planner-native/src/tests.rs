@@ -502,8 +502,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
                 include_str!("../../evaluate.ts"),
                 "export type RepricingInputState",
             ),
-            38332,
-            0x04cc_6bcd_0d09_98aa,
+            39017,
+            0x16f2_a66e_88d7_1be1,
         ),
         (
             "last sold",
@@ -530,8 +530,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
                 "export type RepricingRoundListing = ",
                 "type ListingRow = ",
             ),
-            1969,
-            0x9f36_ad8a_5733_9bb6,
+            1964,
+            0x870e_5f18_db44_1272,
         ),
         (
             "registries",
@@ -546,8 +546,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
                 "export type RepricingAnchor =",
                 "function normalizeAnchorChain(",
             ),
-            2837,
-            0x1545_3f4f_f3b7_abb0,
+            2832,
+            0xaea4_9c0a_b2d8_4df0,
         ),
         (
             "floor",

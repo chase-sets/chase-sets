@@ -88,6 +88,50 @@ function snapshot(overrides: Partial<RepricingMarketInputSnapshot> = {}): Repric
   };
 }
 
+describe("a card sealed in its original wrapper", () => {
+  const rule = (grading: "raw" | "sealed-wrapper"): RepricingRule => ({
+    conditions: [{ type: "item-grading", grading }],
+    directive,
+  });
+  const fallback = { conditions: [], directive };
+
+  it("keeps the price without an explicit matching rule, even when the default would change it", () => {
+    for (const rules of [
+      [fallback],
+      [rule("raw"), fallback],
+      [
+        {
+          ...rule("sealed-wrapper"),
+          conditions: [...rule("sealed-wrapper").conditions, { type: "quantity-at-least" as const, quantity: 3 }],
+        },
+        fallback,
+      ],
+    ]) {
+      expect(evaluateRepricingListing(listing({ grading: "sealed-wrapper", rules }), snapshot())).toMatchObject({
+        action: "hold",
+        targetPriceAmount: null,
+        skipReason: "no-wrapper-rule",
+      });
+    }
+  });
+
+  it("only uses the wrapper rule for a wrapped card", () => {
+    const rules = [rule("sealed-wrapper"), rule("raw"), fallback];
+    for (const [grading, ruleIndex] of [
+      ["sealed-wrapper", 0],
+      ["raw", 1],
+      ["graded", 2],
+      [null, 2],
+    ] as const) {
+      expect(evaluateRepricingListing(listing({ grading, rules }), snapshot())).toMatchObject({
+        action: "update-price",
+        ruleIndex,
+        targetPriceAmount: "10.99",
+      });
+    }
+  });
+});
+
 describe("any-ask band", () => {
   const anyAnchor: RepricingAnchor = {
     source: "lowest-competing-ask",

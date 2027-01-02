@@ -1,6 +1,7 @@
 import { assertConfigurationGrantVector } from "@chase-sets/event-core/configuration-epoch";
 import { moneyToCents } from "@chase-sets/primitives/money";
 import { z } from "zod";
+import { itemGradings } from "../../repricing-policies/domain/item-grading";
 import { assertEconomicsFacts, requireRfc3339Instant } from "../../economics/domain/contracts";
 import type { EconomicsResolution } from "../../economics/domain/resolution";
 import {
@@ -116,7 +117,7 @@ const listing = z
     listingStatus: z.literal("active"),
     pauseReason: z.null(),
     categoryIds: z.array(id),
-    grading: z.enum(["graded", "raw"]),
+    grading: z.enum(itemGradings),
     createdAt: timestamp,
     costBasisAmount: cents.nullable(),
     costBasisCurrencyCode: currency.nullable(),

@@ -89,6 +89,7 @@ const outcomes = [
   ...every<Exclude<RepricingListingEvaluation["skipReason"], "anchor-chain-exhausted" | null>>("skip", {
     "within-tolerance": true,
     "terminal-hold": true,
+    "no-wrapper-rule": true,
     "terminal-pause": true,
     "terminal-notify-only": true,
     "currency-input-incomplete-or-mismatched": true,

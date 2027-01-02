@@ -1,4 +1,5 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { productGrading, type ItemGrading } from "../../repricing-policies/domain/item-grading";
 import { centsToMoneyAmount, moneyToCents, tryMoneyToCents } from "@chase-sets/primitives/money";
 import type { EconomicsServices } from "../../economics/api/services";
 import { TermsNotRecordedError, type TermsWaitReason } from "../../economics/domain/recorded-terms";
@@ -21,7 +22,7 @@ export type UnlistedStock = Readonly<{
   inventoryItemId: string;
   catalogItemId: string;
   productId: string;
-  grading: "graded" | "raw" | null;
+  grading: ItemGrading | null;
   quantity: number;
 }>;
 
@@ -106,7 +107,7 @@ export function createOpeningPriceServices(
             listingStatus: "active",
             pauseReason: null,
             categoryIds,
-            grading: item.grading,
+            grading: productGrading(item.productId, item.grading),
             createdAt: capturedAt,
             costBasisAmount: cost?.amount ?? null,
             costBasisCurrencyCode: cost?.currencyCode ?? null,

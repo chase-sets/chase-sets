@@ -89,6 +89,7 @@ pub struct Listing {
 pub enum Grading {
     Graded,
     Raw,
+    SealedWrapper,
 }
 
 #[derive(Clone, Debug, Deserialize)]

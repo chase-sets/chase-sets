@@ -13,10 +13,11 @@ use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
 /// `RepricingEvaluationSkipReason`, each of which is a filter.
-const SKIPS: [&str; 15] = [
+const SKIPS: [&str; 16] = [
     "within-tolerance",
     "anchor-chain-exhausted",
     "terminal-hold",
+    "no-wrapper-rule",
     "terminal-pause",
     "terminal-notify-only",
     "currency-input-incomplete-or-mismatched",
