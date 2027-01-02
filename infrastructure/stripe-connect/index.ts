@@ -1534,8 +1534,9 @@ async function findOwnersAccount(
 ): Promise<Readonly<{ account: ProviderPayoutReadiness | null; complete: boolean }>> {
   const { references, complete } = await listOwnersAccounts(accountId, ownerSince, request);
   // A closed (v2) or deleted (v1) account can't be paid, so it is not the owner's account.
-  const accounts: readonly (StripeAccountResponse & Readonly<{ deleted?: boolean }>)[] =
-    await Promise.all(references.map((reference) => strategy.retrieveAccount(reference)));
+  const accounts: readonly (StripeAccountResponse & Readonly<{ deleted?: boolean }>)[] = await Promise.all(
+    references.map((reference) => strategy.retrieveAccount(reference)),
+  );
   const [account, ...others] = accounts.filter(({ closed, deleted }) => closed !== true && deleted !== true);
   if (others.length > 0) {
     throw new ProviderAccountOwnerError("provider_account_owner_unclear");
