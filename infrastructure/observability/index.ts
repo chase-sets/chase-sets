@@ -688,6 +688,23 @@ export function trackWaitingRefunds(): (ages: Readonly<{ reservedSeconds: number
   };
 }
 
+/**
+ * Publishes for how long the worker's latest timed job should have begun its next run. It is read at export and goes
+ * on rising while the jobs' rows cannot be read. Call once, after observability has started; the result takes each
+ * reading, 0 where no job is late.
+ */
+export function trackLateJobs(): (lateMs: number) => void {
+  const environment = runtime?.config.deploymentEnvironment ?? loadObservabilityConfig().deploymentEnvironment;
+  let since = Date.now();
+  metrics
+    .getMeter(OBSERVABILITY_SCOPE_NAME)
+    .createObservableGauge("chase_sets_worker_job_late_seconds")
+    .addCallback((result) => result.observe(Math.max(0, Date.now() - since) / 1_000, { environment }));
+  return (lateMs) => {
+    since = Date.now() - lateMs;
+  };
+}
+
 export function lazyCounter(name: string, options?: CounterOptions): Counter {
   let instrument: Counter | undefined;
   return {

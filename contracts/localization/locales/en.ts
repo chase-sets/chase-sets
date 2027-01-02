@@ -2960,7 +2960,7 @@ export const englishTranslations = {
   "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.edit.submit": "Save candidate edits",
   "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.edit.title": "Edit candidate",
   "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.edit.trigger": "Edit",
-  "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.empty.description": "Run or refresh a Catalog sync for this scope, then generate merge candidates from the resulting Source Observations.",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.empty.description": "Run or refresh a Catalog sync for this scope. It gathers the merge candidates from the resulting Source Observations.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.empty.title": "No merged candidates",
   "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.filter.scope": "Catalog scope",
   "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.filter.search": "Search",
