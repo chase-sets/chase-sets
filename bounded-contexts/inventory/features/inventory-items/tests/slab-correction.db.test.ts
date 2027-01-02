@@ -487,8 +487,8 @@ describeDb("correcting a graded card", () => {
     await drain();
     // A sale of the old item is still judged by when its card came into stock.
     expect(await count(old)).toEqual(before);
+    // At once, also while the ledger doesn't show it yet: a sale recorded by then is not asked about again.
     await recount(third);
-    await drain();
     expect(await count(old)).toEqual({ ...before!, correctedAt: await occurredAt(third, 2) });
     // A file that set the corrected item's quantity counted the card, and one that added to it did not.
     for (const [batch, mode, at] of [
