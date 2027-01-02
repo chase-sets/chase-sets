@@ -58,11 +58,6 @@ on:
           - none
           - staging
           - production
-      catalog_provider_send_window_enabled:
-        description: Opt staging API and worker into the supervised Catalog provider-send window. Requires force_deploy.
-        required: false
-        default: false
-        type: boolean
       force_restore_point:
         description: Force a precreated production database restore-point fork for this release.
         required: false
@@ -153,7 +148,7 @@ jobs:
           DISPATCH_SOURCE: ${{ inputs.dispatch_source }}
           RELEASE_REF: ${{ inputs.release_ref }}
           FORCE_DEPLOY: ${{ inputs.force_deploy == true && 'true' || 'false' }}
-          CONFLICTING_MODE: ${{ (inputs.force_restore_point == true || inputs.recovery_reason != '' || inputs.emergency_release == true || inputs.emergency_reference != '' || inputs.reconcile_marker_only == true || inputs.marker_source_run_id != '' || inputs.marker_source_attempt != '' || inputs.catalog_provider_send_window_enabled == true || inputs.agent_grant_revocation_activation != 'none') && 'true' || 'false' }}
+          CONFLICTING_MODE: ${{ (inputs.force_restore_point == true || inputs.recovery_reason != '' || inputs.emergency_release == true || inputs.emergency_reference != '' || inputs.reconcile_marker_only == true || inputs.marker_source_run_id != '' || inputs.marker_source_attempt != '' || inputs.agent_grant_revocation_activation != 'none') && 'true' || 'false' }}
         run: |
           set -euo pipefail
           if [[ "$STAGING_RECOVERY_ONLY" != true ||
@@ -171,17 +166,6 @@ jobs:
           IFS=, read -r platform admin marketplace public <<< "$RECOVERY_DIGESTS"
           printf 'platform_digest=%s\nadmin_digest=%s\nmarketplace_digest=%s\npublic_digest=%s\n' \
             "$platform" "$admin" "$marketplace" "$public" >> "$GITHUB_OUTPUT"
-
-      - name: Validate Catalog provider-send window opt-in
-        env:
-          CATALOG_PROVIDER_SEND_WINDOW_ENABLED: ${{ inputs.catalog_provider_send_window_enabled == true && 'true' || 'false' }}
-          FORCE_DEPLOY: ${{ inputs.force_deploy == true && 'true' || 'false' }}
-        run: |
-          set -euo pipefail
-          if [ "$CATALOG_PROVIDER_SEND_WINDOW_ENABLED" = "true" ] && [ "$FORCE_DEPLOY" != "true" ]; then
-            echo "Catalog provider-send window opt-in requires force_deploy=true." >&2
-            exit 1
-          fi
 
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -309,7 +293,6 @@ jobs:
           DISPATCH_ATTEMPT: ${{ inputs.dispatch_attempt }}
           FORCE_DEPLOY: ${{ inputs.force_deploy == true && 'true' || 'false' }}
           AGENT_GRANT_REVOCATION_ACTIVATION: ${{ inputs.agent_grant_revocation_activation }}
-          CATALOG_PROVIDER_SEND_WINDOW_ENABLED: ${{ inputs.catalog_provider_send_window_enabled == true && 'true' || 'false' }}
           FORCE_RESTORE_POINT: ${{ inputs.force_restore_point == true && 'true' || 'false' }}
           RECOVERY_REASON: ${{ inputs.recovery_reason }}
           EMERGENCY_RELEASE: ${{ inputs.emergency_release == true && 'true' || 'false' }}
@@ -321,7 +304,7 @@ jobs:
           [ "$DISPATCH_SOURCE" = recovery ] || { echo "marker-only recovery requires dispatch_source=recovery" >&2; exit 1; }
           [ "$RELEASE_REF" = main ] || { echo "marker-only recovery requires release_ref=main" >&2; exit 1; }
           [ -z "$DISPATCH_RUN_ID" ] && [ -z "$DISPATCH_ATTEMPT" ] || { echo "marker-only recovery rejects ordinary dispatch provenance" >&2; exit 1; }
-          [ "$FORCE_DEPLOY" = false ] && [ "$AGENT_GRANT_REVOCATION_ACTIVATION" = none ] && [ "$CATALOG_PROVIDER_SEND_WINDOW_ENABLED" = false ] || { echo "marker-only recovery rejects deploy activation inputs" >&2; exit 1; }
+          [ "$FORCE_DEPLOY" = false ] && [ "$AGENT_GRANT_REVOCATION_ACTIVATION" = none ] || { echo "marker-only recovery rejects deploy activation inputs" >&2; exit 1; }
           [ "$FORCE_RESTORE_POINT" = false ] && [ -z "$RECOVERY_REASON" ] && [ "$EMERGENCY_RELEASE" = false ] && [ -z "$EMERGENCY_REFERENCE" ] || { echo "marker-only recovery rejects rollout and emergency inputs" >&2; exit 1; }
           [ -n "$MARKER_RECOVERY_REASON" ] || { echo "marker-only recovery requires an audited reason" >&2; exit 1; }
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -1753,7 +1736,6 @@ jobs:
             --github-summary "$GITHUB_STEP_SUMMARY" \
             --image-pull-secret chase-sets \
             --runtime-env "DEPLOYMENT_ENVIRONMENT=staging" \
-            --runtime-env "CATALOG_PROVIDER_SEND_WINDOW_ENABLED=${{ inputs.catalog_provider_send_window_enabled == true && 'true' || 'false' }}" \
             --runtime-env "CHASE_SETS_RUNTIME_PROFILE=public" \
             --runtime-env "PLATFORM_DATA_PROFILES=critical-bootstrap,catalog-integration-bootstrap" \
             "${runtime_env[@]}" \
@@ -2028,6 +2010,7 @@ jobs:
           # Only a smoke that repeats a failed try reads this, so one of an older commit goes on warning.
           SMOKE_SELLER_CHANGES_STOP: "true"
           SMOKE_ACCOUNT_CHANGES: warn
+          SMOKE_LISTING_CHANGES: warn
           SMOKE_ORDER_IDS: ${{ vars.STAGING_SMOKE_ORDER_IDS || '' }}
           SMOKE_BALANCE_CREDIT_AMOUNT: ${{ vars.STAGING_SMOKE_BALANCE_CREDIT_AMOUNT || '' }}
           SMOKE_PAYMENT_METHOD_CATEGORY: ${{ vars.STAGING_SMOKE_PAYMENT_METHOD_CATEGORY || '' }}
@@ -2049,8 +2032,8 @@ jobs:
             pnpm run stripe:money-smoke -- --edge-check --seller-flow
 
       # Only the host that answers a request logs it. The smoke's seller sets the open order limit once and clears it
-      # once. Where that failed a second seller does the same. scripts/smoke-account-changes.mjs makes the other changes
-      # counted here.
+      # once. Where that failed a second seller does the same. scripts/smoke-account-changes.mjs and
+      # scripts/smoke-listing-changes.mjs make the other changes counted here.
       - name: Say which API host answered the staging seller changes
         if: ${{ !cancelled() && steps.staging_money_smoke.outputs.started_at != '' }}
         continue-on-error: true
@@ -2064,7 +2047,7 @@ jobs:
               -c "$1" --since-time="$SMOKE_STARTED_AT" --tail=-1 |
               { grep -F 'http.request.completed' || true; } |
               { grep -F "$2" || true; } |
-              { grep -cE 'method=(POST|DELETE)|"method":"(POST|DELETE)"' || true; }
+              { grep -cE 'method=(POST|PUT|DELETE)|"method":"(POST|PUT|DELETE)"' || true; }
           }
           tell() {
             native="$(answered platform-api-native "$3")"
@@ -2076,7 +2059,11 @@ jobs:
           tell "the open order limit" "2, or up to 4 after a second try," /api/marketplace/account/order-capacity
           tell "notification settings" 3 /api/notifications/preferences/
           tell "which notifications were read" 2 /api/notifications/center/
+          tell "the language and time zone" 3 /api/identity/preferences
           tell "saved lists" 6 /api/collections/
+          tell "whether the shop is away" 1 /api/marketplace/account/listing-availability/
+          tell "the listing" "9, or more where one was asked for again," /api/marketplace/account/listings
+          tell "its stock" "2, or more where one was asked for again," /api/inventory/items/
 
       - name: Promote staging Argo Rollouts
         if: env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
@@ -3426,37 +3413,7 @@ jobs:
           mkdir -p artifacts/release-health
           node ./scripts/production-release-marker.mjs publish --wait-for-api-limit
 
-      - name: Write promoted release handoff
-        if: steps.production_marker.outputs.marker_updated == 'true'
-        env:
-          RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
-          RELEASE_IMAGE: ${{ steps.image.outputs.image }}
-          RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
-        run: |
-          set -euo pipefail
-          tree_hash="$(git rev-parse "${RELEASE_COMMIT}^{tree}")"
-          node ./scripts/promoted-release.mjs create \
-            --out artifacts/release-health/promoted-release.json \
-            --producer-run-id "${{ github.run_id }}" \
-            --producer-run-attempt "${{ github.run_attempt }}" \
-            --environment production \
-            --release-commit "$RELEASE_COMMIT" \
-            --tree-hash "$tree_hash" \
-            --image-repository "$RELEASE_IMAGE" \
-            --image-digest "$RELEASE_IMAGE_DIGEST" \
-            --promotion-result promoted \
-            --promoted-at "$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-
-      - name: Upload promoted release handoff
-        if: steps.production_marker.outputs.marker_updated == 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: promoted-release
-          path: artifacts/release-health/promoted-release.json
-          if-no-files-found: error
-          retention-days: 30
-
-      # Activation follows abort, rollback, marker and handoff, so its refusal fails
+      # Activation follows abort, rollback and marker, so its refusal fails
       # the run without aborting or rolling back the promoted release.
       - name: Activate Agent Grant revocation in production
         id: agent_grant_revocation_activation
@@ -3680,32 +3637,6 @@ jobs:
           path: artifacts/release-health/served-marketplace-smoke.json
           if-no-files-found: error
           retention-days: 30
-
-  dispatch-ephemeral-verification:
-    name: Dispatch Ephemeral Verification
-    needs: deploy-production
-    if: >
-      always() &&
-      inputs.staging_recovery_only != true &&
-      needs.deploy-production.result == 'success' &&
-      vars.PLATFORM_EPHEMERAL_VERIFICATION_ENABLED == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    continue-on-error: true
-    permissions:
-      actions: write
-      contents: read
-    steps:
-      - name: Dispatch automatic ephemeral verification
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh workflow run platform-ephemeral-verification.yml \
-            --ref "${{ github.event.repository.default_branch }}" \
-            -f producer_run_id="${{ github.run_id }}" \
-            -f producer_run_attempt="${{ github.run_attempt }}" \
-            -f dispatch_source=automatic
 
   notify-production-deploy-incident:
     name: Notify Production Deploy Incident

@@ -29,6 +29,7 @@ const CALLED: &str = include_str!("../../../../../../../infrastructure/platform-
 const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const RECEIPTS: &str = include_str!("../../receipt-history.ts");
+const CORRECTION_ROUTES: &str = include_str!("../../slab-correction-route.ts");
 const INTAKE_ROUTES: &str = include_str!("../../stock-intake-route.ts");
 const INTAKE: &str = include_str!("../../stock-intake.ts");
 const INTAKE_BODIES: &str = include_str!("../../stock-intake-request.ts");
@@ -382,7 +383,7 @@ fn the_typescript_is_the_one_this_follows() {
             RECEIPTS,
             "export async function readReceiptHistory(",
             "\n}\n",
-            0xe2f2_51d3_9928_8ad2,
+            0xa2af_0850_d5fe_99f5,
         ),
         (
             INTAKE_ROUTES,
@@ -670,7 +671,7 @@ fn the_typescript_is_the_one_this_follows() {
             IMPORT_ROUTES,
             "const RESOLVE_ROW_KEYS = [",
             "\nexport function inventoryImportBatchRoutes(",
-            0x6aa1_6814_2f59_e800,
+            0x65ff_4346_ac01_adf4,
         ),
         (
             IMPORT_ROUTES,
@@ -711,7 +712,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             IMPORT_ROUTES,
             "function ebayProblem(",
-            "\nfunction errorMessage(",
+            "\n/** Whether the import itself was refused.",
             0x2b56_e9e8_9d16_d5f1,
         ),
         (
@@ -724,7 +725,7 @@ fn the_typescript_is_the_one_this_follows() {
             IMPORT_ROUTES,
             "app.post(\"/\", async (c) => {",
             "\n  });\n",
-            0x1012_5a35_13ad_9e98,
+            0xb877_9621_5524_b44a,
         ),
         (
             IMPORT_RUNTIME,
@@ -772,7 +773,7 @@ fn the_typescript_is_the_one_this_follows() {
             IMPORT_ROUTES,
             "app.post(\"/:id/commit\"",
             "\n  });\n",
-            0x0848_3583_7f5e_4c68,
+            0x1388_4ad4_ebf5_0e4f,
         ),
         (
             IMPORT_RUNTIME,
@@ -1283,7 +1284,7 @@ fn the_typescript_is_the_one_this_follows() {
             RECEIPTS,
             "export async function correctReceiptCost(",
             "\n}\n",
-            0x8842_f620_42b7_e62b,
+            0x8ba1_edf3_f7a1_3124,
         ),
         (
             COSTS,
@@ -1319,7 +1320,7 @@ fn the_typescript_is_the_one_this_follows() {
             COLLISIONS,
             "    reduceItem: async (params, context) => {",
             "\n    },\n",
-            0x3b5b_afba_c7a5_6af5,
+            0x4535_550b_671d_aa2c,
         ),
         (
             COLLISIONS,
@@ -1587,13 +1588,13 @@ fn the_typescript_is_the_one_this_follows() {
             ALLOCATION_RUNTIME,
             "  async function set(",
             "\n  return {\n",
-            0xc7c1_1111_db0f_146e,
+            0x6f55_2926_e1ee_07f8,
         ),
         (
             ALLOCATION_RUNTIME,
             "async function rehydrate(",
             "",
-            0x34f1_fbdd_9106_61c8,
+            0xcf94_71c3_eb07_c857,
         ),
         (
             ALLOCATION,
@@ -2187,13 +2188,14 @@ fn a_returned_card_is_spoken_of_in_the_same_words() {
 const BASE: &str = "/api/inventory";
 
 /// The function that registers the routes of each part, and the file that has it.
-const PARTS: [(&str, &str); 14] = [
+const PARTS: [(&str, &str); 15] = [
     ("inventoryCatalogItemRoutes", CARD_ROUTES),
     ("inventoryMutationReadRoutes", ATTEMPT_ROUTES),
     ("inventoryStorageLocationRoutes", LOCATION_ROUTES),
     ("inventoryImportBatchRoutes", IMPORT_ROUTES),
     ("ledgerRoutes", LEDGER_ROUTES),
     ("inventoryItemRoutes", ROUTES),
+    ("inventorySlabCorrectionRoutes", CORRECTION_ROUTES),
     ("inventoryStockIntakeRoutes", INTAKE_ROUTES),
     ("inventoryChannelStockAllocationRoutes", ALLOCATION_ROUTES),
     ("inventoryChannelSkuLinkRoutes", SKU_ROUTES),
@@ -2202,6 +2204,14 @@ const PARTS: [(&str, &str); 14] = [
     ("inventoryHoldRoutes", HOLD_ROUTES),
     ("inventoryTurnaroundRoutes", TURNAROUND_ROUTES),
     ("inventoryCheckoutReservationRoutes", HOLD_ROUTES),
+];
+
+/// The routes the TypeScript API keeps: correcting a card asks Channels where it is for sale, ends its
+/// listings and makes a new draft, all in that process.
+const LEFT: [&str; 3] = [
+    "GET /api/inventory/items/{id}/slab-correction",
+    "POST /api/inventory/items/{id}/slab-correction",
+    "POST /api/inventory/items/{id}/slab-correction/draft",
 ];
 
 /// The paths a function registers for a method, with its parameters as a rule writes them.
@@ -2254,13 +2264,27 @@ fn here(is_read: bool) -> impl Iterator<Item = &'static Rule> {
     rules.filter(move |rule| (rule.method == Method::GET) == is_read)
 }
 
-/// A read the TypeScript gains must be moved here.
+/// The same without those it keeps, each of which has to be one of them.
+fn expected(methods: &[&str]) -> Vec<String> {
+    let mut offered = offered(methods);
+    for left in LEFT {
+        let (method, _) = left.split_once(' ').unwrap();
+        if !methods.contains(&method.to_lowercase().as_str()) {
+            continue;
+        }
+        let at = offered.iter().position(|route| route == left);
+        offered.remove(at.unwrap_or_else(|| panic!("{left} is not there")));
+    }
+    offered
+}
+
+/// A read the TypeScript gains must be moved here, or named as one it keeps.
 #[test]
 fn every_read_is_here() {
     let paths = here(true).map(|rule| format!("GET {}", rule.path));
     let mut paths: Vec<String> = paths.collect();
     paths.sort_unstable();
-    assert_eq!(paths, offered(&["get"]));
+    assert_eq!(paths, expected(&["get"]));
 }
 
 /// The same of what changes something, which needs the permission the TypeScript asks for whatever
@@ -2281,7 +2305,7 @@ fn every_change_is_here() {
     });
     let mut named: Vec<String> = named.collect();
     named.sort_unstable();
-    assert_eq!(named, offered(&["post", "put", "patch", "delete"]));
+    assert_eq!(named, expected(&["post", "put", "patch", "delete"]));
 }
 
 #[test]
@@ -2574,6 +2598,7 @@ fn a_caller_reads_the_same_words() {
         (RUNTIME, adjustments::NO_CORRECTION),
         (RUNTIME, adjustments::ONLY_RECEIPTS),
         (RECEIPTS, adjustments::NOT_CURRENT),
+        (RECEIPTS, adjustments::CARD_CORRECTED),
         (COSTS, adjustments::NO_LOT),
         (ITEMS, adjustments::NO_CHANGE),
         (COLLISIONS, reductions::TOO_FEW),

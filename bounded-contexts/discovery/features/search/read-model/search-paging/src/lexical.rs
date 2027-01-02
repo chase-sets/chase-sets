@@ -282,12 +282,17 @@ impl LexicalPlan {
             let filter = filters::build(request, active_terms, None, filters::Scope::CategoryCounts);
             Statement {
                 kind: Some(StatementKind::CategoryCounts),
+                // An item lists a category's slug once: the projection drops
+                // repeated category ids, and a slug that is not blank belongs
+                // to one category. The blank slug of categories from before
+                // slugs existed can repeat, names no choice and is not counted.
                 sql: format!(
-                    "SELECT category_slug AS slug, COUNT(DISTINCT item.catalog_item_id)::integer AS count
+                    "SELECT category_slug AS slug, COUNT(*)::integer AS count
                      FROM {}
                      CROSS JOIN LATERAL jsonb_array_elements_text(item.category_slugs) AS category_slug
                      WHERE {}
                      GROUP BY category_slug
+                     HAVING category_slug <> ''
                      ORDER BY category_slug ASC",
                     filter.from,
                     filter.conditions.join(" AND "),

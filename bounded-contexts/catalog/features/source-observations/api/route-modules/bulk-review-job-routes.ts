@@ -12,6 +12,7 @@ import {
   isCatalogMergeCandidateBulkJobKind,
 } from "../source-observation-merge-candidate-bulk-job-runtime";
 import { isExplicitBulkJobScope } from "../source-observation-job-serialization";
+import { CatalogSetImportRunningError } from "../source-observation-set-imports";
 import {
   isIntegrationJobValidationError,
   isRecord,
@@ -315,12 +316,20 @@ export function bulkReviewJobRoutes(services: BulkReviewJobRouteServices) {
       );
     }
 
-    const job = await services.enqueueCatalogMergeCandidateBulkJob({
-      kind: body.kind,
-      scopeRecordId,
-      reason: typeof body.reason === "string" ? body.reason : null,
-      context: c.get("context"),
-    });
+    let job;
+    try {
+      job = await services.enqueueCatalogMergeCandidateBulkJob({
+        kind: body.kind,
+        scopeRecordId,
+        reason: typeof body.reason === "string" ? body.reason : null,
+        context: c.get("context"),
+      });
+    } catch (error) {
+      if (error instanceof CatalogSetImportRunningError) {
+        return c.json(setImportRunningResponse(error), 409);
+      }
+      throw error;
+    }
 
     return c.json(job, 202);
   });
@@ -588,10 +597,24 @@ async function admitPromotion(services: BulkReviewJobRouteServices, c: Context<C
     if (error instanceof CatalogIntegrationRolloutControlError) {
       return c.json(rolloutControlErrorResponse(error), 403);
     }
+    if (error instanceof CatalogSetImportRunningError) {
+      return c.json(setImportRunningResponse(error), 409);
+    }
     throw error;
   }
 
   return job ? c.json(job, 202) : c.json(stalePromotionPreviewResponse(), 409);
+}
+
+function setImportRunningResponse(error: CatalogSetImportRunningError) {
+  return {
+    error: {
+      code: "set_import_running",
+      message: t("catalog.features.sourceObservations.api.route.promotion.set.import.running", {
+        sets: error.setNames.join(", "),
+      }),
+    },
+  };
 }
 
 function stalePromotionPreviewResponse() {

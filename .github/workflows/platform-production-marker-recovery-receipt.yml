@@ -1,12 +1,10 @@
 name: Platform Production Marker Recovery Receipt
 
-# Automatic deploys are dispatched with GITHUB_TOKEN, so GitHub sends no completion event when they fail. A
-# finished merge group is the next event it does send: each pass reads the failed deploys of the last day and
-# publishes the receipts that are missing. The schedule covers a queue that has gone quiet.
+# Each pass reads the failed deploys of the last day and publishes the receipts that are missing. Platform Delivery
+# Failure Signatures calls it when it has something to record, such as a failed deploy. The schedule covers a queue
+# that has gone quiet.
 on:
-  workflow_run:
-    workflows: [Platform Deploy, Platform PR]
-    types: [completed]
+  workflow_call:
   schedule:
     - cron: "23 * * * *"
   workflow_dispatch:
@@ -18,24 +16,14 @@ on:
 
 permissions: {}
 
-# Automatic passes share one group. Ordinary pull request runs do nothing here, so each gets a group of its
-# own and cannot take the place of a pass that is waiting.
+# Automatic passes share one group, so that two of them cannot publish the same receipt.
 concurrency:
-  group: >-
-    platform-production-marker-recovery-receipt-${{
-    github.event_name == 'workflow_dispatch' && inputs.source_run_id ||
-    github.event_name == 'workflow_run' && github.event.workflow_run.name != 'Platform Deploy' &&
-    github.event.workflow_run.event != 'merge_group' && format('ignored-{0}', github.run_id) ||
-    'automatic' }}
+  group: platform-production-marker-recovery-receipt-${{ inputs.source_run_id || 'automatic' }}
   cancel-in-progress: false
 
 jobs:
   find:
     name: Find Deploys Without A Receipt
-    if: >-
-      github.event_name != 'workflow_run' ||
-      github.event.workflow_run.name == 'Platform Deploy' ||
-      github.event.workflow_run.event == 'merge_group'
     runs-on: ubuntu-latest
     # 5 minutes, and 30 that it waits at most for GitHub's API limit.
     timeout-minutes: 35

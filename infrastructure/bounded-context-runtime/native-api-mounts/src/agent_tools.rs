@@ -161,8 +161,8 @@ pub enum Stopped {
     Told(String),
     /// The caller is told that something failed here, and only the log says what.
     Failed(Failed),
-    /// Only the TypeScript API can answer, which is asked instead. This is for tools that change nothing: a change,
-    /// or a call that sent something that may be stored, has failed here.
+    /// Only the TypeScript API can answer, which is asked instead. This is for tools that change nothing, and for
+    /// [`Runs::admit`]: a change that has begun, or a call that sent something that may be stored, has failed here.
     Relayed,
     /// A provider failed. The caller is told these words, or that it did where there are none, and only the log says how.
     /// What is logged has none of the provider's own words, which can hold a secret or a buyer's details.
@@ -191,6 +191,9 @@ impl Stopped {
     /// What a route answers, for an agent, who is refused in the same words. What failed there failed here, and so did
     /// what may be stored although it was refused: a refusal is kept under the key of its call.
     pub fn of(answer: Answer) -> Result<Value, Self> {
+        if answer.is_relayed() {
+            return Err(Self::Relayed);
+        }
         if answer.status.is_success() {
             return Ok(answer.body);
         }
@@ -228,7 +231,13 @@ pub trait Runs: Send + Sync {
         Some(&[])
     }
 
-    /// Refuses a call before its key counts as used. It stores nothing and asks nobody but the databases.
+    /// Whether these tools may take longer than others, as [`crate::Answers::is_slow`] says it of routes.
+    fn is_slow(&self) -> bool {
+        false
+    }
+
+    /// Refuses a call before its key counts as used, or leaves it to the TypeScript API. It stores nothing and asks
+    /// nobody but the databases.
     fn admit<'a>(&'a self, _call: &'a ToolCall) -> Admitting<'a> {
         Box::pin(std::future::ready(Ok(())))
     }

@@ -170,10 +170,6 @@ const projectionFreshnessPendingCounter = lazyCounter("chase_sets_projection_fre
 const projectionFreshnessPendingLag = lazyHistogram("chase_sets_projection_freshness_pending_lag", {
   unit: "{global_position}",
 });
-const projectionFreshnessWakeRequestCounter = lazyCounter("chase_sets_projection_freshness_wake_requests_total");
-const projectionFreshnessWorkSignalErrorCounter = lazyCounter(
-  "chase_sets_projection_freshness_work_signal_errors_total",
-);
 const projectionInlineApplyOutcomeCounter = lazyCounter("chase_sets_projection_inline_apply_outcomes_total");
 const projectionInlineApplyDuration = lazyHistogram("chase_sets_projection_inline_apply_duration_ms", {
   unit: "ms",
@@ -376,8 +372,6 @@ export type ProjectionFreshnessAuditSignal = Readonly<{
     targetContextName: string;
     projectionName: string;
   }>[];
-  wakeRequestCount: number;
-  workSignalError: "present" | null;
   pending: readonly Readonly<{
     targetContextName: string;
     projectionName: string;
@@ -396,15 +390,6 @@ export type ProjectionFreshnessEvaluationMetric = Readonly<{
 export type ProjectionFreshnessPendingMetric = Readonly<{
   attributes: Attributes;
   globalPositionLag: number;
-}>;
-
-export type ProjectionFreshnessWakeRequestMetric = Readonly<{
-  attributes: Attributes;
-  wakeRequestCount: number;
-}>;
-
-export type ProjectionFreshnessWorkSignalErrorMetric = Readonly<{
-  attributes: Attributes;
 }>;
 
 export type ProjectionInlineApplyOutcomeSignal = Readonly<{
@@ -1531,8 +1516,6 @@ const MAX_RECEIPT_COUNT_LABEL = 3;
 export function projectionFreshnessAuditMetricRecords(event: ProjectionFreshnessAuditSignal): Readonly<{
   evaluations: readonly ProjectionFreshnessEvaluationMetric[];
   pending: readonly ProjectionFreshnessPendingMetric[];
-  wakeRequests: readonly ProjectionFreshnessWakeRequestMetric[];
-  workSignalErrors: readonly ProjectionFreshnessWorkSignalErrorMetric[];
 }> {
   const routePaths = event.routePaths.length > 0 ? event.routePaths : ["unmatched"];
   const targetContexts =
@@ -1551,10 +1534,6 @@ export function projectionFreshnessAuditMetricRecords(event: ProjectionFreshness
       ? "present_valid"
       : "present_invalid"
     : "missing";
-  const workSignalAttributes = {
-    outcome: boundedMetricLabel(event.outcome),
-    wait_mode: boundedMetricLabel(event.waitMode),
-  };
 
   return {
     evaluations: routePaths.flatMap((routePath) =>
@@ -1597,11 +1576,6 @@ export function projectionFreshnessAuditMetricRecords(event: ProjectionFreshness
         },
       })),
     ),
-    wakeRequests:
-      event.wakeRequestCount > 0
-        ? [{ wakeRequestCount: event.wakeRequestCount, attributes: workSignalAttributes }]
-        : [],
-    workSignalErrors: event.workSignalError === "present" ? [{ attributes: workSignalAttributes }] : [],
   };
 }
 
@@ -1614,12 +1588,6 @@ export function recordProjectionFreshnessAudit(event: ProjectionFreshnessAuditSi
   for (const pending of records.pending) {
     projectionFreshnessPendingCounter.add(1, pending.attributes);
     projectionFreshnessPendingLag.record(pending.globalPositionLag, pending.attributes);
-  }
-  for (const wakeRequest of records.wakeRequests) {
-    projectionFreshnessWakeRequestCounter.add(wakeRequest.wakeRequestCount, wakeRequest.attributes);
-  }
-  for (const workSignalError of records.workSignalErrors) {
-    projectionFreshnessWorkSignalErrorCounter.add(1, workSignalError.attributes);
   }
 }
 

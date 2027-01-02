@@ -1581,7 +1581,7 @@ function selectorViolations(document) {
 
 /**
  * Holds the run fixed and changes only the failing cause: an activation refusal
- * must keep the release, marker, handoff and terminal state; a real deploy
+ * must keep the release, marker and terminal state; a real deploy
  * failure must keep the floor-checked recovery.
  */
 function causeViolations(document) {
@@ -1595,7 +1595,7 @@ function causeViolations(document) {
       jobId: "deploy-production",
       cause: "refusal",
       failAt: [production],
-      expectRan: ["Mark production release", "Write promoted release handoff", production],
+      expectRan: ["Mark production release", production],
       expectSkipped: ["Abort production Argo Rollouts", "Roll back production Kubernetes release"],
       terminal: "promoted",
       rootCause: "agent-grant-revocation-activation-refused",

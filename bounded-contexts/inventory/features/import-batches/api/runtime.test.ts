@@ -1185,6 +1185,22 @@ describe("inventory import batch runtime", () => {
     },
   );
 
+  it("refuses a row number that isn't one or can't be stored", async () => {
+    const create = (rowNumber: number) =>
+      runtime(dbWithLocations()).createBatch(
+        {
+          accountId: "acc_1" as AccountId,
+          sourceKey: sources[0]!,
+          defaultStorageLocationId: "loc_active",
+          parsedRows: [{ rowNumber, values: sourceValues("complete") }],
+        },
+        context,
+      );
+    expect((await create(2_147_483_647)).rows).toHaveLength(1);
+    for (const rowNumber of [2_147_483_648, 1.5, { toString: 1 } as never])
+      await expect(create(rowNumber)).rejects.toThrow("Import source snapshot is invalid");
+  });
+
   it.each(
     sources.flatMap((sourceKey) => cases.filter((kind) => kind !== "complete").map((kind) => ({ sourceKey, kind }))),
   )(

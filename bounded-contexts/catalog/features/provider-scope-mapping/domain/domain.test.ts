@@ -154,6 +154,27 @@ describe("Provider Scope Mapping lifecycle", () => {
     expect(autoAccepted.state.reviewStatus).toBe("auto-accepted");
   });
 
+  it("leaves a rejected or revoked mapping as it is when only waiting ones are accepted", () => {
+    const accept = { type: "AcceptProviderScopeMapping", actor: "usr_3" } as const;
+    const proposed = apply(initialProviderScopeMappingState, {
+      type: "ProposeProviderScopeMapping",
+      candidate: mappingCandidate(),
+      actor: "usr_1",
+    }).state;
+    const rejected = apply(proposed, { type: "RejectProviderScopeMapping", actor: "usr_2", reason: "wrong" }).state;
+    const revoked = apply(apply(proposed, accept).state, {
+      type: "RevokeProviderScopeMapping",
+      actor: "usr_2",
+      reason: "wrong",
+    }).state;
+
+    for (const decided of [rejected, revoked]) {
+      expect(decideProviderScopeMapping(decided, { ...accept, waitingOnly: true })).toEqual([]);
+      expect(apply(decided, accept).state.reviewStatus).toBe("accepted");
+    }
+    expect(apply(proposed, { ...accept, waitingOnly: true }).state.reviewStatus).toBe("accepted");
+  });
+
   it("revokes an accepted mapping without losing provider coordinates or provenance", () => {
     const accepted = apply(
       apply(initialProviderScopeMappingState, {

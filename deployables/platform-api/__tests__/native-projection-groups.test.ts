@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { format } from "prettier";
 import { expect, it } from "vitest";
 import { listProjectionGroupStatuses } from "@chase-sets/bounded-context-runtime";
@@ -57,4 +58,24 @@ it("gives the native API host the projection groups of the TypeScript API", asyn
   } finally {
     await close();
   }
+});
+
+// A new revision or version has a group read its events again from the start. Every other page may lag behind until the
+// worker is through. Without some of these nobody can sign in, and the native bootstrap Job does not wait for them.
+it("raises no revision of a page that signing in reads", () => {
+  const groups = JSON.parse(readFileSync(new URL(file, import.meta.url), "utf8")) as {
+    context: string;
+    name: string;
+    revision: number;
+    subscriptions: { version: number }[];
+  }[];
+  const ofSigningIn = groups.filter(({ context }) => context === "auth" || context === "identity");
+  expect(new Set(ofSigningIn.map(({ context }) => context)).size).toBe(2);
+  const raised = ofSigningIn
+    .filter(({ revision, subscriptions }) => revision !== 1 || subscriptions.some(({ version }) => version !== 1))
+    .map(({ context, name }) => `${context}: ${name}`);
+  expect(
+    raised,
+    "Fill the changed page as a projection of a new name, in tables of its own, beside the old one. Read it a release later, once it has caught up, and drop the old one in a release after that.",
+  ).toEqual([]);
 });

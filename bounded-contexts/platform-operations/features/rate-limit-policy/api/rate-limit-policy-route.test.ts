@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import type { PlatformOperationsApiEnv } from "../../../api";
 import { createRateLimitPolicyRoutes } from "./rate-limit-policy-route";
 
@@ -208,4 +209,23 @@ describe("platform-operations rate-limit policy routes", () => {
       expect(response.status).toBe(status);
     },
   );
+
+  it.each([
+    ["createPolicyDocument", "POST", "/"],
+    ["revisePolicyDocument", "PUT", "/pol_1"],
+  ] as const)("does not call a change invalid that may be stored: %s", async (service, method, path) => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const failing = vi.fn().mockRejectedValue(await lostCommitAnswer());
+      const response = await createApp({ [service]: failing }, ["security.platform.manage"]).request(path, {
+        method,
+        body: JSON.stringify({ ...sampleValue, status: "active", effectiveFrom: "2026-05-03T00:00:00.000Z" }),
+        headers: { "Content-Type": "application/json" },
+      });
+      expect(failing).toHaveBeenCalledOnce();
+      expect(response.status).toBe(500);
+    } finally {
+      logged.mockRestore();
+    }
+  });
 });

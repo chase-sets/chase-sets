@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import type { TransportEvent } from "@chase-sets/event-core/transport";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -14,7 +14,8 @@ import { buildDiscoveryCategoryProjectionHandlers } from "../features/categories
 import { buildDiscoveryItemDetailProjectionHandlers } from "../features/item-detail/read-model/projection";
 import { buildProductAlertPageProjectionHandlers } from "../features/product-alerts/read-model/projection";
 import { buildDiscoverySearchItemProjectionHandlers } from "../features/search/read-model/projection";
-import { previewBulkAddSearchResults } from "../features/search/read-model/queries";
+import { queryVocabularyPolicy } from "../features/search/domain/query-vocabulary-policy";
+import { previewBulkAddSearchResults, searchDiscoveryItems } from "../features/search/read-model/queries";
 import { discoverySearchDimensionListKeySql } from "../features/search/read-model/schema";
 import { buildGoogleShoppingFeedRowProjectionHandlers } from "../features/google-shopping-operations/api/projection";
 import { buildDiscoveryMarketProjectionHandlers } from "../support/market-support/projection";
@@ -1266,6 +1267,180 @@ describeDb("discovery projection row identity", () => {
     expect(await read()).toEqual(guarded);
     await apply("dimension.option-revised", "dimension-grade", ten({ appliesWhen: [] }));
     expect(await read()).toEqual(before);
+  });
+
+  // Search counts an item once for each element of its field list and each slug of its category
+  // list, without checking that the item has not been counted already. That is right only while
+  // the projection, the lists' one writer, cannot repeat a field or a category in an item.
+  it("lists a field and a category once in an item whatever the events repeat, so search counts each item once", async () => {
+    const handlers = [buildDiscoverySearchItemProjectionHandlers(pool)];
+    const apply = (type: string, streamId: string, data: TransportEvent["data"]) =>
+      projectAll(handlers, event(`catalog.${type}`, `catalog.${streamId}`, data));
+    const behavior = { filterable: true, searchable: true, sortable: false };
+    const setField = (itemId: string, fieldId: string, value: unknown) =>
+      apply("catalog-item.field-value-set", `item-${itemId}`, { fieldId, value } as TransportEvent["data"]);
+
+    for (const [categoryId, name] of [
+      ["cat_singles", "Singles"],
+      ["cat_promos", "Promos"],
+    ] as const) {
+      await apply("category.created", `category-${categoryId}`, { categoryId, key: categoryId, name: text(name) });
+      await apply("category.published", `category-${categoryId}`, {});
+    }
+    await apply("field.created", "field-fld_rarity", {
+      fieldId: "fld_rarity",
+      name: text("Rarity"),
+      valueType: "text",
+      behavior,
+    });
+    await apply("field.created", "field-fld_year", {
+      fieldId: "fld_year",
+      name: text("Year"),
+      valueType: "number",
+      behavior,
+    });
+    await apply("field.created", "field-fld_set", {
+      fieldId: "fld_set",
+      name: text("Set"),
+      valueType: "reference",
+      behavior,
+    });
+    await apply("reference-record.created", "reference-record-ref_base", {
+      referenceRecordId: "ref_base",
+      typeKey: "set",
+      key: "base",
+      name: text("Base"),
+      attributes: {},
+      relationships: [],
+    });
+    await apply("reference-record.published", "reference-record-ref_base", {});
+    // Two categories from before categories had slugs: their rows have the blank one.
+    await pool.query(
+      `INSERT INTO discovery_search_catalog_categories (category_id, slug, name)
+       VALUES ('cat_old_sets', '', 'Old sets'), ('cat_old_promos', '', 'Old promos')`,
+    );
+    for (const itemId of ["item_1", "item_2", "item_3", "item_4"]) {
+      await apply("catalog-item.created", `item-${itemId}`, { itemId, title: text(`Card ${itemId}`) });
+      await apply("catalog-item.published", `item-${itemId}`, {});
+    }
+
+    // The same field set again and again, to the same value and to others, and around a clear.
+    await setField("item_1", "fld_rarity", "Rare");
+    await setField("item_1", "fld_rarity", "Rare");
+    await setField("item_1", "fld_rarity", "Common");
+    await setField("item_1", "fld_year", 1999);
+    await setField("item_1", "fld_rarity", "Rare");
+    await setField("item_1", "fld_set", { referenceId: "ref_base" });
+    await setField("item_1", "fld_set", { referenceId: "ref_base" });
+    await setField("item_2", "fld_rarity", "Rare");
+    await apply("catalog-item.field-value-cleared", "item-item_2", { fieldId: "fld_rarity" });
+    await setField("item_2", "fld_rarity", "Rare");
+    await setField("item_2", "fld_year", 1999);
+    await setField("item_2", "fld_year", 2000);
+    await setField("item_3", "fld_rarity", "Common");
+    await setField("item_3", "fld_rarity", "Common");
+    // A category assigned twice, removed and assigned again; two categories on one item.
+    for (const itemId of ["item_1", "item_2", "item_3"]) {
+      await apply("catalog-item.category-assigned", `item-${itemId}`, { categoryId: "cat_singles" });
+      await apply("catalog-item.category-assigned", `item-${itemId}`, { categoryId: "cat_singles" });
+    }
+    await apply("catalog-item.category-removed", "item-item_2", { categoryId: "cat_singles" });
+    await apply("catalog-item.category-assigned", "item-item_2", { categoryId: "cat_singles" });
+    await apply("catalog-item.category-assigned", "item-item_1", { categoryId: "cat_promos" });
+    for (const categoryId of ["cat_old_sets", "cat_old_promos"]) {
+      await apply("catalog-item.category-assigned", "item-item_3", { categoryId });
+      await apply("catalog-item.category-assigned", "item-item_4", { categoryId });
+    }
+    // A renamed field and category write every document that holds them again.
+    await apply("field.configured", "field-fld_rarity", {
+      name: text("Rarity"),
+      valueType: "text",
+      behavior,
+    });
+    await apply("category.revised", "category-cat_singles", { key: "cat_singles", name: text("Single cards") });
+
+    // A category's slug is its name, its id and a check of both.
+    const named = (slug: string) => slug.replace(/-cat-.*$/u, "");
+    const listed = await pool.query<{ id: string; fields: string[] | null; slugs: string[] }>(
+      `SELECT item.catalog_item_id AS id, item.category_slugs AS slugs,
+              (SELECT jsonb_agg(element->>'fieldId' ORDER BY element->>'fieldId')
+               FROM jsonb_array_elements(item.field_filter_values) AS held(element)) AS fields
+       FROM discovery_search_items AS item
+       ORDER BY item.catalog_item_id`,
+    );
+    expect(listed.rows.map(({ id, fields, slugs }) => [id, fields ?? [], slugs.map(named)])).toEqual([
+      ["item_1", ["fld_rarity", "fld_set", "fld_year"], ["single-cards", "promos"]],
+      ["item_2", ["fld_rarity", "fld_year"], ["single-cards"]],
+      // The blank slug is the one an item can list twice. Search leaves it out of the category counts.
+      ["item_3", ["fld_rarity"], ["single-cards", "", ""]],
+      ["item_4", [], ["", ""]],
+    ]);
+
+    // What search answers, beside a count of the distinct items that hold each value.
+    const counted = async (params: Parameters<typeof searchDiscoveryItems>[1]) => {
+      const coverage: Record<string, number> = {};
+      const recording = {
+        query: async (sql: string, values?: readonly unknown[]) => {
+          const result = await pool.query<Record<string, unknown>>(sql, values as unknown[]);
+          if (sql.includes("'field'::text AS kind")) {
+            for (const row of result.rows) coverage[`${String(row.kind)} ${String(row.id)}`] = Number(row.coverage);
+          }
+          return result;
+        },
+      } as PgQueryable;
+      const page = await searchDiscoveryItems(
+        recording,
+        { ...params, limit: 50, includeTotal: true },
+        { queryVocabulary: queryVocabularyPolicy.defaultValue, loadMarketSummaries: false },
+      );
+      return {
+        total: page.total,
+        coverage,
+        categories: Object.fromEntries(page.category_counts.map(({ slug, count }) => [named(slug), count])),
+        fields: Object.fromEntries(
+          page.facets
+            .filter((group) => group.kind === "field")
+            .map((group) => [group.id, Object.fromEntries(group.values.map(({ id, count }) => [id, count]))]),
+        ),
+      };
+    };
+    const distinctItems = async (fieldId: string, where = "TRUE") =>
+      Object.fromEntries(
+        (
+          await pool.query<{ value: string; count: number }>(
+            `SELECT element->>'value' AS value, COUNT(DISTINCT item.catalog_item_id)::integer AS count
+             FROM discovery_search_items AS item
+             CROSS JOIN LATERAL jsonb_array_elements(item.field_filter_values) AS element
+             WHERE item.status = 'active' AND element->>'fieldId' = $1 AND ${where}
+             GROUP BY 1`,
+            [fieldId],
+          )
+        ).rows.map(({ value, count }) => [value, count]),
+      );
+
+    const everything = await counted({});
+    expect(everything.total).toBe(4);
+    expect(everything.fields).toEqual({
+      fld_rarity: await distinctItems("fld_rarity"),
+      fld_year: await distinctItems("fld_year"),
+    });
+    expect(everything.fields).toEqual({ fld_rarity: { rare: 2, common: 1 }, fld_year: { "1999": 1, "2000": 1 } });
+    expect(everything.coverage).toMatchObject({ "field fld_rarity": 3, "field fld_year": 2 });
+    expect(everything.categories).toEqual({ "single-cards": 3, promos: 1 });
+
+    // With a field selected its values are read by their own statement, and the other field's
+    // values and the categories are counted among the selected items only.
+    const rare = await counted({ fieldFilters: [{ fieldId: "fld_rarity", value: "rare" }] });
+    expect(rare.total).toBe(2);
+    expect(rare.fields).toEqual({
+      fld_rarity: await distinctItems("fld_rarity"),
+      fld_year: await distinctItems(
+        "fld_year",
+        `item.field_filter_values @> '[{"fieldId": "fld_rarity", "value": "rare"}]'`,
+      ),
+    });
+    expect(rare.fields).toEqual({ fld_rarity: { rare: 2, common: 1 }, fld_year: { "1999": 1, "2000": 1 } });
+    expect(rare.categories).toEqual({ "single-cards": 2, promos: 1 });
   });
 });
 

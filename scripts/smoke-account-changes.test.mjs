@@ -15,6 +15,7 @@ const workflow = (name) => readFileSync(`.github/workflows/${name}`, "utf8");
 async function run({ env = {}, baseUrl = host, account = registered, refuse = () => null, product = true } = {}) {
   const asked = [];
   const settings = { web: true, "product-alerts": true };
+  const preferences = { colorMode: "system", locale: "en", timeZone: "UTC" };
   const done = new Map();
   let list = null;
   let shown = null;
@@ -41,6 +42,13 @@ async function run({ env = {}, baseUrl = host, account = registered, refuse = ()
     if (pathname.startsWith("/api/notifications/preferences/")) {
       settings[pathname.split("/").at(-1)] = body.enabled;
       return answer({});
+    }
+    if (pathname === "/api/identity/preferences") {
+      if (init.method === "GET") return answer(preferences);
+      const key = headers.get("Idempotency-Key");
+      const replayed = done.has(key);
+      if (!replayed) done.set(key, Object.assign(preferences, body, { locale: body.locale.replace("-gb", "-GB") }));
+      return answer({ replayed, preferences });
     }
     if (pathname.startsWith("/api/notifications/center/")) return answer({ status: "read" });
     if (pathname === "/api/marketplace/items") return answer({ items: [{ slug: "unlisted" }, { slug: "listed" }] });
@@ -77,16 +85,17 @@ async function run({ env = {}, baseUrl = host, account = registered, refuse = ()
   }).catch((error) => ({ error: error.message }));
   const warnings = warn.mock.calls.map(([line]) => line);
   warn.mockRestore();
-  return { result, asked, warnings, settings };
+  return { result, asked, warnings, settings, preferences };
 }
-const changes = (asked, prefix) => asked.filter((one) => one.method === "POST" && one.pathname.startsWith(prefix));
+const changes = (asked, prefix) => asked.filter((one) => one.method !== "GET" && one.pathname.startsWith(prefix));
 
 describe("account change probe", () => {
   it("makes each change, repeats it under the same ids and puts the setting back", async () => {
-    const { result, asked, warnings, settings } = await run();
+    const { result, asked, warnings, settings, preferences } = await run();
     expect(result).toEqual({
       status: "ok",
       notifications: { status: "ok" },
+      preferences: { status: "ok" },
       savedList: { status: "ok", readsUntilShown: 2 },
     });
     expect(warnings).toEqual([]);
@@ -94,6 +103,14 @@ describe("account change probe", () => {
 
     const turned = changes(asked, "/api/notifications/preferences/").map(({ body }) => body.enabled);
     expect(turned).toEqual([false, false, true]);
+
+    expect(preferences).toEqual({ colorMode: "system", locale: "en", timeZone: "UTC" });
+    const [told, repeated, back] = changes(asked, "/api/identity/preferences");
+    expect(told.body).toEqual({ locale: "cy-gb", timeZone: "Pacific/Chatham" });
+    expect(repeated.body).toEqual(told.body);
+    const keys = [told, repeated, back].map(({ headers }) => headers.get("Idempotency-Key"));
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
 
     const [made, again, more] = changes(asked, "/api/collections/account/list-additions").map(({ body }) => body);
     expect(again).toEqual(made);
@@ -127,7 +144,12 @@ describe("account change probe", () => {
   it("makes as many changes as the release expects to count", async () => {
     const { asked } = await run();
     const source = workflow("platform-production.yml");
-    for (const prefix of ["/api/notifications/preferences/", "/api/notifications/center/", "/api/collections/"]) {
+    for (const prefix of [
+      "/api/notifications/preferences/",
+      "/api/notifications/center/",
+      "/api/identity/preferences",
+      "/api/collections/",
+    ]) {
       const expected = new RegExp(`tell "[a-z ]+" (\\d+) ${prefix}\n`).exec(source)?.[1];
       expect(changes(asked, prefix)).toHaveLength(Number(expected));
     }
@@ -152,6 +174,22 @@ describe("account change probe", () => {
     const { result, warnings } = await run({ refuse, env: { SMOKE_ACCOUNT_CHANGES: "warn" } });
     expect(result).toEqual({ status: "failed", reason });
     expect(warnings).toEqual([`::warning title=Staging account changes::${reason}`]);
+  });
+
+  it("tries the others where one fails, and tells all failures at once", async () => {
+    const refuse = (path, method) =>
+      path === "/api/identity/preferences" && method === "PUT"
+        ? [400, "invalid_preferences"]
+        : path.endsWith("/claim") || path.endsWith("/read-all")
+          ? [500, "internal_error"]
+          : null;
+    const { result, asked } = await run({ refuse });
+    expect(result.error).toBe(
+      "Expected marking every notification as read to return 200, got 500 internal_error. " +
+        "Expected changing the language and time zone to return 200, got 400 invalid_preferences. " +
+        "Expected putting the guest's card on the list to return 200, got 500 internal_error.",
+    );
+    expect(changes(asked, "/api/collections/account/list-additions")).toHaveLength(3);
   });
 
   it("gives every request a time limit, and only warns when one is not answered", async () => {

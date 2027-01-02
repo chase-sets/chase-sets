@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { classifyDeploymentRootCause, redactDeployDiagnosticText } from "./platform-deploy-incident.mjs";
 import { readEnv, readOption } from "./lib/cli-options.mjs";
+import { failedDeployAttempts, receiptPublished } from "./production-marker-recovery-receipt.mjs";
 import {
   currentPlatformDeployJobs,
   platformDeployRunScope,
@@ -52,6 +53,9 @@ const READ_RETRY_DELAY_MS = 250;
 const DEPLOY_WORKFLOW_FILE = "platform-production.yml";
 const CIRCUIT_ISSUE_CREATOR = "github-actions[bot]";
 const CIRCUIT_ISSUE_PAGE_SIZE = 100;
+// An active circuit changes with every success of its lane, so it stays within this while the lane runs. The daily
+// pass reads older ones.
+const RECENT_CIRCUITS_MS = 3 * 24 * 60 * 60 * 1000;
 // Past this many pages the scan refuses instead of deciding from part of the list.
 const CIRCUIT_ISSUE_PAGE_LIMIT = 50;
 const MARKER_PATTERN = /<!--\s*delivery-failure-signature\/v1\s+([\s\S]*?)\s*-->/g;
@@ -67,6 +71,7 @@ export function parseMergeGroupFailureSignaturesArgs(argv, env = process.env) {
     windowDays: positiveInteger(readOption(argv, "--window-days"), DEFAULT_WINDOW_DAYS),
     sourceRunId: readOption(argv, "--source-run-id") ?? readEnv("SOURCE_WORKFLOW_RUN_ID", env),
     sourceWorkflow: readOption(argv, "--source-workflow") ?? readEnv("SOURCE_WORKFLOW_NAME", env),
+    sourceConclusion: readOption(argv, "--source-conclusion"),
     mutate: parseBoolean(readOption(argv, "--mutate") ?? "true"),
     maxRuns: positiveInteger(readOption(argv, "--max-runs"), DEFAULT_MAX_RUNS),
     recentDeploys: DEFAULT_RECENT_DEPLOYS,
@@ -75,6 +80,7 @@ export function parseMergeGroupFailureSignaturesArgs(argv, env = process.env) {
     outPath: readOption(argv, "--out") ?? readEnv("MERGE_GROUP_FAILURE_SIGNATURES_OUT", env),
     markdownOutPath: readOption(argv, "--markdown-out") ?? readEnv("MERGE_GROUP_FAILURE_SIGNATURES_MARKDOWN_OUT", env),
     githubSummaryPath: readOption(argv, "--github-summary") ?? readEnv("GITHUB_STEP_SUMMARY", env),
+    githubOutputPath: readEnv("GITHUB_OUTPUT", env),
     fetchImpl: globalThis.fetch,
     apiBaseUrl: "https://api.github.com",
   };
@@ -443,6 +449,66 @@ export function renderCircuitSummary(record) {
   ].join("\n");
 }
 
+/**
+ * Whether a pass after a successful merge group would change nothing. When in doubt, the answer is no and the whole pass
+ * runs. This takes two requests, one for each deploy that may have failed, and up to two for receipts.
+ */
+export async function nothingToRecord(options) {
+  validateOptions(options);
+  if (options.sourceWorkflow !== "Platform PR" || options.sourceConclusion !== "success") return false;
+  try {
+    const deploys = await fetchRecentDeployRuns(options);
+    const since = new Date(Date.parse(options.checkedAt) - RECENT_CIRCUITS_MS).toISOString();
+    const circuits = (await fetchCircuitIssues(options, { since }))
+      .map((issue) => ({ issue, record: parseCircuitMarker(issue.body) }))
+      .filter(({ record }) => record);
+    if (circuits.some((circuit) => circuitNeedsPass(circuit, circuits))) return false;
+    const records = circuits.map(({ record }) => record);
+    if (uncountedDeploySuccesses(deploys, records, []).length > 0) return false;
+    const recorded = recordedFailures(records);
+    for (const run of unsettledDeployRuns(deploys)) {
+      if (supersededWhileWaiting(run, deploys)) continue;
+      if ((await readFinishedDeploy(options, run, recorded)).failed.length > 0) return false;
+    }
+    // A receipt older than the newest two was looked for earlier. The hourly schedule looks for all of them.
+    for (const source of failedDeployAttempts(deploys, Date.parse(options.checkedAt)).slice(0, 2)) {
+      if (!(await receiptPublished(source, (path) => githubJson(options, `/${path}`)))) return false;
+    }
+    return true;
+  } catch (error) {
+    console.error(`Running the whole pass, because the short look failed: ${error.message}`);
+    return false;
+  }
+}
+
+/** Whether a whole pass would write to this circuit's issue after a successful merge group. */
+function circuitNeedsPass({ issue, record }, circuits) {
+  if (record.canonicalIssueNumber !== issue.number) return true;
+  if (!ACTIVE_CIRCUIT_STATES.includes(record.state)) return issue.state !== "closed";
+  const isNewestCopy = circuits.every(
+    ({ record: other }) =>
+      other === record ||
+      other.signature !== record.signature ||
+      Date.parse(other.lastObservedAt) < Date.parse(record.lastObservedAt),
+  );
+  return record.lane === "merge-group" || !isNewestCopy;
+}
+
+// GitHub keeps one waiting deploy and cancels it when a newer one queues. It never had jobs. Should one have failed
+// first and been cancelled in the same moment, a whole pass reads it until three later deploys have succeeded.
+function supersededWhileWaiting(run, runs) {
+  const createdAt = Date.parse(run.created_at);
+  return (
+    run.conclusion === "cancelled" &&
+    (run.run_attempt ?? 1) === 1 &&
+    runs.some(
+      (newer) =>
+        Date.parse(newer.created_at) > createdAt &&
+        Math.abs(Date.parse(run.updated_at) - Date.parse(newer.created_at)) <= 30_000,
+    )
+  );
+}
+
 export async function collectMergeGroupFailureSignatures(options) {
   validateOptions(options);
   // Read the runs first. A deploy files its incident before its attempt ends, so every finished
@@ -453,7 +519,7 @@ export async function collectMergeGroupFailureSignatures(options) {
   const deploys = options.recentDeploys ? await fetchRecentDeployRuns(options) : [];
   const issues = await fetchCircuitIssues(options);
   const records = issues.map((issue) => parseCircuitMarker(issue.body)).filter(Boolean);
-  const recorded = new Set(records.flatMap((record) => record.observations ?? []).map(failureKey));
+  const recorded = recordedFailures(records);
   const runs = new Map(
     [
       ...selectedRuns.slice(0, options.maxRuns ?? DEFAULT_MAX_RUNS),
@@ -614,13 +680,7 @@ async function analyzeRun(options, run, recorded) {
     return [await analyzeAttempt(options, run, jobs, explained ? causes : failed)];
   }
   const latest = run.run_attempt ?? 1;
-  // An attempt that is still running may not have filed its incident yet. The next pass reads it.
-  const finished = run.conclusion ? latest : latest - 1;
-  if (finished === 0) return [];
-  const jobs = (await fetchDeployJobs(options, run.id)).filter((job) => attemptOf(job) <= finished);
-  const failed = failedDeployJobs(jobs).filter(
-    (job) => !recorded.has(failureKey({ runId: run.id, runAttempt: attemptOf(job), jobId: job.id })),
-  );
+  const { finished, jobs, failed } = await readFinishedDeploy(options, run, recorded);
   const analyses = [];
   for (let attempt = 1; attempt <= finished; attempt += 1) {
     const attemptFailures = failed.filter((job) => attemptOf(job) === attempt);
@@ -636,6 +696,21 @@ async function analyzeRun(options, run, recorded) {
   }
   return analyses;
 }
+
+/** The jobs of a deploy's finished attempts, and those of them that failed and are not recorded yet. */
+async function readFinishedDeploy(options, run, recorded) {
+  const latest = run.run_attempt ?? 1;
+  // An attempt that is still running may not have filed its incident yet. The next pass reads it.
+  const finished = run.conclusion ? latest : latest - 1;
+  if (finished === 0) return { finished, jobs: [], failed: [] };
+  const jobs = (await fetchDeployJobs(options, run.id)).filter((job) => attemptOf(job) <= finished);
+  const failed = failedDeployJobs(jobs).filter(
+    (job) => !recorded.has(failureKey({ runId: run.id, runAttempt: attemptOf(job), jobId: job.id })),
+  );
+  return { finished, jobs, failed };
+}
+
+const recordedFailures = (records) => new Set(records.flatMap((record) => record.observations ?? []).map(failureKey));
 
 async function analyzeAttempt(options, run, jobs, failedJobs) {
   const workflow = run.name || options.sourceWorkflow;
@@ -888,7 +963,7 @@ async function fetchFailedStepLog(options, job, failedStep) {
 
 // Workflows create every circuit, so a circuit is an issue by CIRCUIT_ISSUE_CREATOR and no other issue counts. Anyone
 // can remove a label from an active circuit; nobody can change its creator.
-async function fetchCircuitIssues(options) {
+async function fetchCircuitIssues(options, { since } = {}) {
   const url = new URL(`${options.apiBaseUrl}/repos/${options.repository}/issues`);
   url.searchParams.set("state", "all");
   // Creation order is fixed, so an issue updated during the read cannot move to a page already read.
@@ -896,6 +971,7 @@ async function fetchCircuitIssues(options) {
   url.searchParams.set("direction", "asc");
   url.searchParams.set("per_page", String(CIRCUIT_ISSUE_PAGE_SIZE));
   url.searchParams.set("creator", CIRCUIT_ISSUE_CREATOR);
+  if (since) url.searchParams.set("since", since);
   const issues = [];
   let page = url;
   for (let count = 1; page; count += 1) {
@@ -1463,6 +1539,11 @@ async function writeOutputs(options, result) {
 export async function main(argv, env = process.env) {
   const options = parseMergeGroupFailureSignaturesArgs(argv, env);
   try {
+    if (await nothingToRecord(options)) {
+      console.log("This merge group passed, no circuit waits for it, and every finished deploy is counted.");
+      if (options.githubOutputPath) await appendFile(options.githubOutputPath, "idle=true\n");
+      return 0;
+    }
     const result = await collectMergeGroupFailureSignatures(options);
     await writeOutputs(options, result);
     if (!options.githubSummaryPath) console.log(result.markdown);

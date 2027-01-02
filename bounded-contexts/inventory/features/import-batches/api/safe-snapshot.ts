@@ -142,6 +142,9 @@ function verifyRowProof(
   if (step !== value.length || inventoryMutationFingerprint({ ...metadata, root: hash }) !== expected) invalid();
 }
 
+/** The largest row number the stored rows can hold. */
+const MAX_ROW_NUMBER = 2_147_483_647;
+
 function invalid(): never {
   throw new InventoryDomainError("Import source snapshot is invalid; reselect the source or reconcile this attempt.");
 }
@@ -415,8 +418,10 @@ export function prepareInventoryImportSnapshot(input: InventoryImportSnapshotInp
   for (const value of read) {
     // Only this file's own reader says that a row is refused.
     const row = object(value, input.parsedRows ? ["rowNumber", "values"] : ["rowNumber", "values", "refusal"]);
-    if (!Number.isSafeInteger(row.rowNumber) || Number(row.rowNumber) < 1 || seen.has(Number(row.rowNumber))) invalid();
-    seen.add(Number(row.rowNumber));
+    const { rowNumber } = row;
+    if (typeof rowNumber !== "number" || !Number.isSafeInteger(rowNumber)) invalid();
+    if (rowNumber < 1 || rowNumber > MAX_ROW_NUMBER || seen.has(rowNumber)) invalid();
+    seen.add(rowNumber);
     if (
       !row.values ||
       typeof row.values !== "object" ||

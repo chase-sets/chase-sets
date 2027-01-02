@@ -94,22 +94,7 @@ async function registryLorcanaUnitKeys() {
 }
 
 describe("render platform Helm values", () => {
-  it("declares the non-secret default-off Catalog send-window key once on both consumers only", () => {
-    const key = "CATALOG_PROVIDER_SEND_WINDOW_ENABLED";
-    const baseline = buildPlatformHelmValues({ repoRoot });
-    for (const [name, component] of Object.entries(baseline.components)) {
-      expect(component.env.filter((entry) => entry.name === key)).toEqual(
-        ["platform-api", "platform-worker"].includes(name) ? [{ name: key, value: "false" }] : [],
-      );
-    }
-    for (const values of [
-      baseline,
-      buildPlatformHelmStagingValues({ repoRoot }),
-      buildPlatformHelmProductionValues({ repoRoot }),
-    ]) {
-      expect(values.global?.envOverrides?.[key]).toBeUndefined();
-      for (const component of Object.values(values.components)) expect(component.envOverrides?.[key]).toBeUndefined();
-    }
+  it("lets a component's own override win over the one for all, and both over the declared value", () => {
     const [helper] = readChartFiles(["templates/_helpers.tpl"]);
     expect(helper).toContain("range .component.env");
     expect(helper.indexOf("hasKey $componentEnvOverrides .name")).toBeLessThan(
@@ -118,176 +103,6 @@ describe("render platform Helm values", () => {
     expect(helper.indexOf("hasKey $envOverrides .name")).toBeLessThan(
       helper.indexOf('value: {{ default "" .value | quote }}'),
     );
-  });
-
-  // Offline Helm v4.2.3 captures for #8477, projected from the actual Pod
-  // templates; not a JS imitation of Helm. Full YAML and exact command argv:
-  // .orchestrator/logs/8477-g1-render-{case}.yaml and
-  // .orchestrator/logs/8477-g1-render-commands.json (container root).
-  // Reproduce: helm template chase-sets-platform infrastructure/helm/platform
-  //   -f infrastructure/helm/platform/values.yaml --set doksIngress.enabled=true
-  // staging adds --values infrastructure/helm/platform/values.staging.yaml
-  //   --set-string global.envOverrides.DEPLOYMENT_ENVIRONMENT=staging
-  // on/off adds --set-string global.envOverrides.CATALOG_PROVIDER_SEND_WINDOW_ENABLED=true/false
-  // production substitutes values.production.yaml and environment=production.
-  // API-only/worker-only append -f JSON replacing the other component's env
-  // array with its real declared entries minus this key. test:scripts has no
-  // Helm binary, following the platform-helm-local-boot pinned-render convention.
-  it.each([
-    ["baseline", "Deployment/platform-api", "false", "false"],
-    ["staging-omitted", "Rollout/platform-api", "false", "false"],
-    ["staging-on", "Rollout/platform-api", "true", "true"],
-    ["staging-off", "Rollout/platform-api", "false", "false"],
-    ["production", "Deployment/platform-api", "false", "false"],
-    ["api-only", "Rollout/platform-api", "true", null],
-    ["worker-only", "Rollout/platform-api", null, "true"],
-  ])("pins the actual %s Helm Pod env capture", (name, apiKind, apiFlag, workerFlag) => {
-    const captures = {
-      baseline: {
-        "Deployment/admin-web": [],
-        "Deployment/marketplace": [],
-        "Deployment/platform-api": [
-          {
-            name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-            value: "false",
-          },
-        ],
-        "Deployment/platform-worker": [
-          {
-            name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-            value: "false",
-          },
-        ],
-        "Deployment/public-web": [],
-        "Job/platform-bootstrap": [],
-      },
-      "staging-omitted": {
-        "DaemonSet/otel-agent": [],
-        "Deployment/admin-web": [],
-        "Deployment/platform-worker": [
-          {
-            name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-            value: "false",
-          },
-        ],
-        "Deployment/otel-cluster": [],
-        "Deployment/kube-state-metrics": [],
-        "Rollout/marketplace": [],
-        "Rollout/platform-api": [
-          {
-            name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-            value: "false",
-          },
-        ],
-        "Rollout/public-web": [],
-        "Job/platform-bootstrap": [],
-      },
-      "staging-on": {
-        "DaemonSet/otel-agent": [],
-        "Deployment/admin-web": [],
-        "Deployment/platform-worker": [
-          {
-            name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-            value: "true",
-          },
-        ],
-        "Deployment/otel-cluster": [],
-        "Deployment/kube-state-metrics": [],
-        "Rollout/marketplace": [],
-        "Rollout/platform-api": [
-          {
-            name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-            value: "true",
-          },
-        ],
-        "Rollout/public-web": [],
-        "Job/platform-bootstrap": [],
-      },
-      "staging-off": {
-        "DaemonSet/otel-agent": [],
-        "Deployment/admin-web": [],
-        "Deployment/platform-worker": [
-          {
-            name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-            value: "false",
-          },
-        ],
-        "Deployment/otel-cluster": [],
-        "Deployment/kube-state-metrics": [],
-        "Rollout/marketplace": [],
-        "Rollout/platform-api": [
-          {
-            name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-            value: "false",
-          },
-        ],
-        "Rollout/public-web": [],
-        "Job/platform-bootstrap": [],
-      },
-      production: {
-        "DaemonSet/otel-agent": [],
-        "Deployment/admin-web": [],
-        "Deployment/marketplace": [],
-        "Deployment/platform-api": [
-          {
-            name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-            value: "false",
-          },
-        ],
-        "Deployment/platform-worker": [
-          {
-            name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-            value: "false",
-          },
-        ],
-        "Deployment/public-web": [],
-        "Deployment/otel-cluster": [],
-        "Deployment/kube-state-metrics": [],
-        "Job/platform-bootstrap": [],
-      },
-      "api-only": {
-        "DaemonSet/otel-agent": [],
-        "Deployment/admin-web": [],
-        "Deployment/platform-worker": [],
-        "Deployment/otel-cluster": [],
-        "Deployment/kube-state-metrics": [],
-        "Rollout/marketplace": [],
-        "Rollout/platform-api": [
-          {
-            name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-            value: "true",
-          },
-        ],
-        "Rollout/public-web": [],
-        "Job/platform-bootstrap": [],
-      },
-      "worker-only": {
-        "DaemonSet/otel-agent": [],
-        "Deployment/admin-web": [],
-        "Deployment/platform-worker": [
-          {
-            name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-            value: "true",
-          },
-        ],
-        "Deployment/otel-cluster": [],
-        "Deployment/kube-state-metrics": [],
-        "Rollout/marketplace": [],
-        "Rollout/platform-api": [],
-        "Rollout/public-web": [],
-        "Job/platform-bootstrap": [],
-      },
-    };
-    const capture = captures[name];
-    expect(capture[apiKind]).toEqual(
-      apiFlag === null ? [] : [{ name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED", value: apiFlag }],
-    );
-    expect(capture["Deployment/platform-worker"]).toEqual(
-      workerFlag === null ? [] : [{ name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED", value: workerFlag }],
-    );
-    for (const [workload, entries] of Object.entries(capture)) {
-      if (![apiKind, "Deployment/platform-worker"].includes(workload)) expect(entries).toEqual([]);
-    }
   });
 
   it("renders the retained channel keyring only as shared API/worker Secret references", () => {
@@ -894,6 +709,25 @@ describe("render platform Helm values", () => {
     expect(scaledObjectTemplate).toContain("toYaml $trigger.metadata");
   });
 
+  it("keeps the photos that staging's worker brings in in staging's own bucket, with the Catalog keys it has already", () => {
+    const named = (values, component) =>
+      (values.components[component].env ?? []).filter(({ name }) => name.startsWith("MARKETPLACE_LISTING_PHOTO_"));
+    const staging = buildPlatformHelmStagingValues();
+    const photos = named(staging, "platform-worker");
+    const worker = staging.components["platform-worker"].env;
+    const bucketOf = (text) => /^ {4}staging {4}= "([^"]+)"$/m.exec(text)?.[1];
+    const assets = readFileSync(path.join(repoRoot, "infrastructure/digitalocean/catalog-assets/locals.tf"), "utf8");
+
+    expect(photos.find(({ name }) => name.endsWith("_S3_BUCKET")).value).toBe(bucketOf(assets));
+    for (const { name, secret, secretKey } of photos.filter((entry) => entry.secret))
+      expect(worker, name).toContainEqual({ name: secretKey, secret, secretKey });
+    for (const environment of ["production", "preview", undefined])
+      expect(
+        named(buildPlatformHelmValues({ repoRoot, deploymentEnvironment: environment }), "platform-worker"),
+      ).toEqual([]);
+    expect(named(staging, "platform-api")).toEqual([]);
+  });
+
   it("renders the scaler value onto the staging worker only and the native category, search, picker and allocation hosts onto staging and production", () => {
     const baselineWorker = buildPlatformHelmValues({ repoRoot }).components["platform-worker"];
     const stagingWorker = buildPlatformHelmStagingValues().components["platform-worker"];
@@ -912,9 +746,24 @@ describe("render platform Helm values", () => {
       { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_SANDBOX_RUNAME" },
       { name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" },
     ];
+    const ownKey = (name) => ({
+      name: `MARKETPLACE_LISTING_PHOTO_S3_${name}`,
+      secret: true,
+      secretKey: `CATALOG_ASSET_S3_${name}`,
+    });
+    const stagingListingPhotoEnv = [
+      { name: "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND", value: "s3" },
+      { name: "MARKETPLACE_LISTING_PHOTO_S3_BUCKET", value: "chase-sets-staging-catalog-assets" },
+      { name: "MARKETPLACE_LISTING_PHOTO_S3_REGION", value: "nyc3" },
+      { name: "MARKETPLACE_LISTING_PHOTO_S3_ENDPOINT", value: "https://nyc3.digitaloceanspaces.com" },
+      { name: "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL", value: "https://assets.staging.chasesets.com" },
+      ownKey("ACCESS_KEY_ID"),
+      ownKey("SECRET_ACCESS_KEY"),
+    ];
     expect(stagingWorker.env).toEqual([
       ...baselineWorker.env.filter((entry) => !stagingEbayEnv.some(({ name }) => name === entry.name)),
       ...stagingEbayEnv,
+      ...stagingListingPhotoEnv,
       { name: "SETTLEMENT_PREPAID_BALANCE_ENABLED", value: "true" },
       { name: "MALLOC_ARENA_MAX", value: "2" },
       scalerEntry,
@@ -1933,9 +1782,9 @@ spec:
     expect(
       Object.fromEntries(Object.entries(values.components).map(([name, component]) => [name, component.env.length])),
     ).toEqual({
-      "platform-api": 134,
+      "platform-api": 133,
       "platform-bootstrap": 63,
-      "platform-worker": 134,
+      "platform-worker": 133,
     });
     const retiredNames = Object.values(values.components).flatMap((component) =>
       component.env.filter(
