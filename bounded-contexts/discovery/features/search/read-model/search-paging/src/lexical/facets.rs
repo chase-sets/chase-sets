@@ -390,6 +390,7 @@ fn market_dimension_values(
     let mut dimensions = grouped(request, FacetKind::Dimension);
     dimensions.retain(|(group, _)| group != id);
     let activity = facet_activity_source(&dimensions, selected_slot + 1);
+    let lists = items_by_dimension_list(&filter);
     let mut bindings = filter.bindings;
     bindings.extend([
         Binding::Text(id.into()),
@@ -440,13 +441,10 @@ fn market_dimension_values(
     } else {
         "\n         CASE WHEN COUNT(DISTINCT price_currency_code) = 1 THEN MIN(price_currency_code) ELSE NULL END AS lowest_price_currency_code,"
     };
+    // The options come from the distinct dimension lists, and an item's own list is read only
+    // for an item that has activity: neither unpacks the list of every item.
     let sql = format!(
-        "WITH catalog_options AS MATERIALIZED (
-           SELECT DISTINCT item.catalog_item_id, facet.value
-           FROM {}
-           CROSS JOIN LATERAL jsonb_array_elements(item.dimension_filter_values) AS facet(value)
-           WHERE {} AND facet.value->>'dimensionId' = ${group_slot}
-         ), facet_values AS (
+        "WITH facet_values AS (
            SELECT
              facet.value->>'optionId' AS option_id,
              MAX(facet.value->>'optionLabel') AS label,
@@ -454,7 +452,9 @@ fn market_dimension_values(
              MIN(NULLIF(facet.value->>'displayOrder', '')::integer) AS display_order,
              MAX(NULLIF(facet.value->>'numericValue', '')::numeric) AS numeric_value,
              BOOL_OR(facet.value->>'optionId' = ANY(${selected_slot}::text[])) AS selected
-           FROM catalog_options AS facet
+           FROM ({}) AS listed
+           CROSS JOIN LATERAL jsonb_array_elements(listed.elements) AS facet(value)
+           WHERE facet.value->>'dimensionId' = ${group_slot}
            GROUP BY facet.value->>'optionId'
          ),
          market_activity AS (
@@ -467,10 +467,16 @@ fn market_dimension_values(
              activity.activity_id, activity.price_amount, activity.price_currency_code, activity.visible_quantity
            FROM market_activity AS activity
            CROSS JOIN LATERAL jsonb_array_elements(activity.selected_options) AS selected_option(value)
-           INNER JOIN catalog_options AS option
-             ON option.catalog_item_id = activity.catalog_catalog_item_id
-            AND option.value->>'optionId' = selected_option.value->>'optionId'
            WHERE selected_option.value->>'dimensionId' = ${group_slot}
+             AND EXISTS (
+               SELECT 1
+               FROM {}
+               CROSS JOIN LATERAL jsonb_array_elements(item.dimension_filter_values) AS option(value)
+               WHERE {}
+                 AND item.catalog_item_id = activity.catalog_catalog_item_id
+                 AND option.value->>'dimensionId' = ${group_slot}
+                 AND option.value->>'optionId' = selected_option.value->>'optionId'
+             )
          ), option_market AS (
            SELECT catalog_catalog_item_id, option_id,
              COUNT(DISTINCT activity_id) FILTER (WHERE price_amount IS NOT NULL)::integer AS listing_count,
@@ -505,9 +511,10 @@ fn market_dimension_values(
          FROM ranked
          WHERE selected OR (count > 0 AND facet_rank <= {FACET_VALUE_LIMIT})
          ORDER BY selected DESC, {order}",
+        lists,
+        activity.sql,
         filter.from,
         filter.conditions.join(" AND "),
-        activity.sql,
     );
     Statement {
         kind: Some(super::StatementKind::MarketDimensionFacetValues),
