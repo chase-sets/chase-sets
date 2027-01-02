@@ -273,6 +273,13 @@ const editionVariantKeys: ReadonlySet<string> = new Set([
 /** What the ordinary print of such a card is called, without and with foil. */
 export const tcgdexUnlimitedPrintLabels = ["Unlimited", "Unlimited Foil"] as const;
 
+/** What an Item of that print is called that was made before, or null for any other variant. */
+export function formerPokemonCardVariantLabel(label: string | null | undefined): string | null {
+  const [unlimited, unlimitedFoil] = tcgdexUnlimitedPrintLabels;
+  if (label === unlimited) return "Standard Set";
+  return label === unlimitedFoil ? "Standard Set Foil" : null;
+}
+
 /**
  * Names the ordinary print of a card that has another edition by its own, `Unlimited`. It still says the foil,
  * which tells a seller's SKU of the same product apart. The variant's key stays, so an Item made before keeps to it.

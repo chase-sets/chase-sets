@@ -802,7 +802,7 @@ fn the_rules_are_the_incumbent_text() {
             "\n}\n",
             0x1086_2e3d_417f_907d,
         ),
-        (TCGDEX_VARIANTS, "", "the variants", 0x5619_5bb5_c18c_f712),
+        (TCGDEX_VARIANTS, "", "the variants", 0x8ecf_34d4_4e34_cf41),
         (REFERENCES, "", "the references", 0xc47c_6c98_68fe_23ad),
         (
             NAMES_TAKEN,
