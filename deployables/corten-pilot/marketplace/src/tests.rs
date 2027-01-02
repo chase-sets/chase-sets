@@ -3670,8 +3670,33 @@ fn bulk_cart(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
 
 /// A set's read, as the stand-in answers it: `base-set` (old slug `base`) with two of its three
 /// items, one listed; `crown-zenith` and its section `gallery`; `empty-set` with none; `down` failing; any other unknown.
-/// `base-set` was printed in two editions; the stand-in knows no other.
+/// `base-set` was printed in two editions and `blisters` has special prints. `blisters-mixed` has both and a
+/// section too, and counts more special prints than items, as a read between two writes can.
 fn set(slug: &str, edition: Option<&str>) -> Response {
+    if slug == "blisters-mixed" {
+        let part = |key: &str, name: &str, count: u32| json!({ "key": key, "name": name, "item_count": count, "field_id": "fld_variant", "field_values": [key] });
+        let editions = json!([
+            part("1st-edition", "1st Edition", 3),
+            part("unlimited", "Unlimited", 4),
+            part("special-prints", "Special Prints", 9)
+        ]);
+        return Json(json!({
+            "editions": editions, "edition": null, "sections": [{ "slug": "gallery", "name": "Gallery", "item_count": 1 }],
+            "reference_record_id": "ref_mixed", "type_key": "expansion", "key": slug, "slug": slug, "name": "Mixed", "item_count": 8,
+            "items": [], "updated_at": "2026-10-24T03:54:25.877Z",
+        }))
+        .into_response();
+    }
+    if slug == "blisters" {
+        let special = json!({ "key": "special-prints", "name": "Special Prints", "item_count": 2, "field_id": "fld_variant", "field_values": ["cosmos"] });
+        let own = edition.map(|_| special.clone());
+        let count = if own.is_some() { 2 } else { 230 };
+        return Json(json!({
+            "editions": [special], "edition": own, "reference_record_id": "ref_blisters", "type_key": "expansion",
+            "key": slug, "slug": slug, "name": "Blisters", "item_count": count, "items": [], "updated_at": "2026-10-24T03:54:25.877Z",
+        }))
+        .into_response();
+    }
     let card = |n: u32, listed: bool| {
         json!({
             "catalog_item_id": format!("cat_set_{n}"), "slug": format!("set-card-{n}"), "title": format!("Set Card {n}"),
@@ -11785,6 +11810,32 @@ async fn a_gallery_is_a_part_of_its_release_with_a_page_of_its_own() {
     );
     let (_, _, html) = pilot.send(get("/sets/base-set", None)).await;
     assert!(!html.contains("Whole set"), "{html}");
+}
+
+#[tokio::test]
+async fn a_set_counts_its_special_prints_by_themselves() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get("/sets/blisters", None)).await;
+    assert!(html.contains("Cataloged items: 228"), "{html}");
+    assert!(html.contains("Special prints: 2"), "{html}");
+    assert!(html.contains(r#"<a href="/sets/blisters" aria-current="page">Whole set</a>"#), "{html}");
+    assert!(html.contains(r#"<a href="/sets/blisters/special-prints">Special Prints (2)</a>"#), "{html}");
+    assert!(!html.contains("All editions") && !html.contains("is not confirmed"), "{html}");
+
+    let (status, _, html) = pilot.send(get("/sets/blisters/special-prints", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Cataloged items: 2") && !html.contains("Special prints: "), "{html}");
+    assert!(html.contains("Where a print with a special foil and no stamp is from is not confirmed."), "{html}");
+    let own = r#"<a href="/sets/blisters/special-prints" aria-current="page">Special Prints (2)</a>"#;
+    assert!(html.contains(own) && html.contains(r#"<a href="/sets/blisters">Whole set</a>"#), "{html}");
+
+    // Beside editions they come last there and not among the sections, and a count never falls below zero.
+    let (_, _, html) = pilot.send(get("/sets/blisters-mixed", None)).await;
+    assert!(html.contains("Cataloged items: 0") && html.contains("Special prints: 8"), "{html}");
+    assert_eq!(html.matches("/sets/blisters-mixed/special-prints").count(), 1, "{html}");
+    let places = ["Whole set", "Gallery (1)", "All editions", "1st Edition (3)", "Unlimited (4)", "Special Prints (9)"];
+    let places = places.map(|of| html.find(of).unwrap_or_else(|| panic!("{of}: {html}")));
+    assert!(places.is_sorted(), "{places:?}");
 }
 
 #[tokio::test]
