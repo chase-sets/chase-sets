@@ -17,6 +17,7 @@ mod local_files;
 mod native;
 mod observe;
 pub mod ownership;
+mod pages;
 pub mod policy_console;
 pub mod preview_databases;
 mod realtime;
