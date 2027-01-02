@@ -1013,8 +1013,13 @@ pub struct ReferenceRecord {
     pub type_key: String,
     pub key: String,
     pub name: String,
+    /// The name in every language it has (`LocalizedTextMap`), which `name` is one of.
+    #[serde(default)]
+    pub name_i18n: Value,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default)]
+    pub description_i18n: Value,
     #[serde(default)]
     pub attributes: Value,
     #[serde(default)]

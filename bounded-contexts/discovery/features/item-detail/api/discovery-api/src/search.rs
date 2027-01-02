@@ -22,8 +22,9 @@ use chase_sets_discovery_search_paging::{
 };
 use chase_sets_discovery_search_request::SearchRequest;
 use chase_sets_discovery_set_browse::{
-    GridResult, PrintingCount, ReferenceBatch, ReferenceRecord, SetBrowseError, SetBrowseReads,
-    SetGrid, SetGridError, SetLookup, SetPrintings, SetRecord, browse_set, read_set_grid,
+    GridResult, PrintingCount, ReferenceBatch, ReferenceRecord, SectionRow, SetBrowseError,
+    SetBrowseReads, SetGrid, SetGridError, SetLookup, SetPrintings, SetRecord, SetSections,
+    browse_set, read_set_grid,
 };
 use chase_sets_discovery_suggestions::{
     SERVED_SET_CODES, SUGGESTIONS, SuggestionRead, SuggestionRow, Vocabulary,
@@ -442,6 +443,11 @@ impl SetBrowseReads for Reads {
         let tokens = read.tokens();
         let tokens: Vec<&str> = tokens.iter().map(String::as_str).collect();
         typed(rows::all(&self.db, read.statement(), &[Bind::Texts(&tokens)]).await?)
+    }
+
+    async fn set_sections(&mut self, read: SetSections<'_>) -> Result<Vec<SectionRow>, Failed> {
+        let binds = [Bind::Text(read.release_id), Bind::Texts(read.type_keys())];
+        typed(rows::all(&self.db, read.statement(), &binds).await?)
     }
 
     async fn search_grid(&mut self, read: SetGrid<'_>) -> Result<GridResult<SearchRow>, Failed> {

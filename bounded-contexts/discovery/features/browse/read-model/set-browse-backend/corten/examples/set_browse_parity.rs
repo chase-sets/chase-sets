@@ -3,8 +3,8 @@ use chase_sets_discovery_search_paging::lexical::{
     LexicalQueryPort, ListRows, MarketSummaryRow, SearchRow, Statement,
 };
 use chase_sets_discovery_set_browse::{
-    GridResult, PrintingCount, ReferenceBatch, ReferenceRecord, SetBrowseReads, SetGrid, SetLookup,
-    SetPrintings, SetRecord, read_set_grid,
+    GridResult, PrintingCount, ReferenceBatch, ReferenceRecord, SectionRow, SetBrowseReads,
+    SetGrid, SetLookup, SetPrintings, SetRecord, SetSections, read_set_grid,
 };
 use chase_sets_discovery_set_browse_corten::set_browse_app;
 use corten::http::{Body, Request, header};
@@ -51,6 +51,14 @@ impl SetBrowseReads for Fixture {
             "kind": "printings",
             "sql": read.statement(),
             "params": [read.tokens()],
+        }))
+    }
+
+    async fn set_sections(&mut self, read: SetSections<'_>) -> Result<Vec<SectionRow>, ProbeError> {
+        exchange(json!({
+            "kind": "sections",
+            "sql": read.statement(),
+            "params": [read.release_id, read.type_keys()],
         }))
     }
 
