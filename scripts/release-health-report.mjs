@@ -87,7 +87,7 @@ export function parseReleaseHealthReportArgs(argv, env = process.env) {
  * payout/payment/listing route-matrix segments — and reports whether a CI
  * caller should fail closed. Coverage gaps (`blocked`/`skipped` routes) are
  * never a regression signal on their own; only actual breaches (missing
- * receipts, timeouts, error rates, SLO threshold misses, or a support-safe
+ * receipts, timeouts, SLO threshold misses, or a support-safe
  * redaction failure) block the gate. Kept separate from `buildReleaseHealthReport`
  * so callers that only want the report (no gating) are unaffected.
  */
