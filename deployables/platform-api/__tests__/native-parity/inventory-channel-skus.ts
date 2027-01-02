@@ -873,13 +873,14 @@ export async function startedOver(bench: Bench) {
   await again("a listing started over that was left out", 7910, 1, "needs-you");
   const isHeld = "needs-you confirm-raw-listings form";
   const isAskedPrinting = `needs-you choose-printing ${printing}`;
+  // Nobody has said of all listings what they are, which is asked before a printing.
   await stands(bench, "what was started over", {
     7901: isHeld,
     7902: isHeld,
-    7903: isAskedPrinting,
+    7903: isHeld,
     7904: "needs-you choose-printing printing",
     7905: "needs-you choose-form form",
-    7906: isAskedPrinting,
+    7906: isHeld,
     7908: "needs-you choose-printing printing",
     7909: "excluded not-in-catalog",
     7910: isHeld,
