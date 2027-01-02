@@ -49,7 +49,7 @@ const end = (bench: Bench, result: unknown, state: "complete" | "failed" = "comp
   );
 
 type Reserved = readonly [count: number, calls: number, secondsAgo: number, intent?: "scan" | "review" | "adopt"];
-/** Gives both sides the same checks of the last day, at the same moments. */
+/** Gives both sides the same checks of the last day, at the same moments. Tells when one of them was. */
 async function reserve(bench: Bench, of: "matched" | "another seller", ...all: readonly Reserved[]) {
   const whose = of === "matched" ? binding : "$1 || '-of-another'";
   await change(bench, `DELETE FROM channels_ebay_listing_census_reservations WHERE binding_id = ${whose}`, [
@@ -65,6 +65,7 @@ async function reserve(bench: Bench, of: "matched" | "another seller", ...all: r
           FROM generate_series(0, $5::integer - 1) n`,
       [connectionOf("matched"), intent, new Date(now - secondsAgo * 1000), calls, count],
     );
+  return (secondsAgo: number, n: number) => now - secondsAgo * 1000 + n * 1000 + 123;
 }
 
 const day = 86_400;
@@ -187,6 +188,32 @@ export async function listingMatches(bench: Bench) {
   await reserve(bench, "matched");
   await reserve(bench, "another seller", [20, 100, 7200]);
   await tells("a day of all sellers", look, '"deferred":"app-daily"', '"managementAvailable":false');
+
+  // Several limits at once: the first is named, with the time at which the last of them leaves room. 2,000 calls of
+  // others and 264 of the seller are 297 too many for one more check.
+  for (const [name, others, own, last] of [
+    ["the seller's", 80_000, 7200, "own"],
+    ["that of all sellers", 7200, 80_000, "others"],
+  ] as const) {
+    const of = {
+      others: await reserve(bench, "another seller", [20, 100, others]),
+      own: await reserve(bench, "matched", [24, 11, own, "review"]),
+    };
+    // To be managed one of the seller's checks has to go, and two before a move, which leaves one for later.
+    for (const [what, wish, word, goes] of [
+      ["managing", manage, "deferredAt", 0],
+      ["a move", {}, "at", 1],
+    ] as const) {
+      const from = last === "own" ? of.own(own, goes) : of.others(others, 0);
+      const time = `"${word}":"${new Date(from + day * 1000).toISOString()}"`;
+      await tells(`both days, ${name} ending last, ${what}`, wish, '"app-daily"', time);
+    }
+  }
+  await reserve(bench, "another seller", [20, 100, day - 90]);
+  const scanned = await reserve(bench, "matched", [1, 5, 5]);
+  const soon = `"deferredAt":"${new Date(scanned(5, 0) + 120_000).toISOString()}"`;
+  await tells("a day of all sellers that ends before a look is not too soon", look, '"app-daily"', soon);
+  await reserve(bench, "matched");
   await reserve(bench, "another seller");
 
   for (const [name, wish] of [
