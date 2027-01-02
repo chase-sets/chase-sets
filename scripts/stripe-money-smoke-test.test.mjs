@@ -1436,6 +1436,6 @@ describe("seller change probe", () => {
           source.lastIndexOf("STRIPE_MONEY_SMOKE_ENVIRONMENT: production", index),
       ]);
     });
-    expect(setting).toEqual([["platform-production.yml", "SMOKE_SELLER_CHANGES: warn", true]]);
+    expect(setting).toEqual([["platform-production.yml", 'SMOKE_SELLER_CHANGES: "true"', true]]);
   });
 });
