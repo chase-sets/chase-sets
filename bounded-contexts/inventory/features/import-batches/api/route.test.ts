@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import type { InventoryApiEnv } from "../../../api";
 import { inventoryImportBatchRoutes } from "./route";
 import { prepareInventoryImportSnapshot } from "./safe-snapshot";
@@ -31,7 +32,7 @@ describe("inventory import batch routes", () => {
     "retains the validation_failed envelope for commit refusal: %s",
     async (message) => {
       const enqueueCommitBatchJob = vi.fn<InventoryImportBatchServices["enqueueCommitBatchJob"]>(async () => {
-        throw new Error(message);
+        throw new InventoryDomainError(message);
       });
       const response = await privateApp({ enqueueCommitBatchJob }).request("/imb_synthetic/commit", {
         method: "POST",
@@ -327,5 +328,43 @@ describe("inventory import batch routes", () => {
     expect(hasInventoryMutationAttempt((resolveRow.mock.calls[0] as unknown as [unknown, EventStoreContext])[1])).toBe(
       true,
     );
+  });
+
+  const upload = (services: Partial<InventoryImportBatchServices>, body: unknown) =>
+    privateApp(services).request("/", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Inventory-Mutation-Attempt": "7d3d2c8f-963e-4e4b-b6d9-9c5092403b07",
+      },
+      body: JSON.stringify(body),
+    });
+  const databaseFaults = [
+    ["a statement that took too long", async () => Object.assign(new Error("canceling statement"), { code: "57014" })],
+    ["a lock that took too long", async () => Object.assign(new Error("canceling statement"), { code: "55P03" })],
+    ["a lost connection", async () => new Error("Connection terminated unexpectedly")],
+    ["a save without an answer", lostCommitAnswer],
+  ] as const;
+
+  it.each(databaseFaults)("does not call a file unreadable after %s", async (_, fault) => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const failing = vi.fn().mockRejectedValue(await fault());
+      const headers = { "Inventory-Mutation-Attempt": "7d3d2c8f-963e-4e4b-b6d9-9c5092403b07" };
+      expect((await upload({ enqueueCreateBatchJob: failing }, { csvText: "sku\n1" })).status).toBe(500);
+      const commit = privateApp({ enqueueCommitBatchJob: failing });
+      expect((await commit.request("/imb_synthetic/commit", { method: "POST", headers })).status).toBe(500);
+      expect(failing).toHaveBeenCalledTimes(2);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it("still refuses a source it doesn't know before anything is stored", async () => {
+    const enqueueCreateBatchJob = vi.fn();
+    const response = await upload({ enqueueCreateBatchJob }, { csvText: "sku\n1", sourceKey: "unknown" });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: "validation_failed" } });
+    expect(enqueueCreateBatchJob).not.toHaveBeenCalled();
   });
 });

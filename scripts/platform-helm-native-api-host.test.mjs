@@ -23,6 +23,7 @@ import {
   manualSyncRoutes,
   nativeApiStagingExcept,
   nativeApiStagingHost,
+  socialSignInRoutes,
   nativeApiStreamRoutes,
 } from "./render-platform-helm-values.mjs";
 
@@ -78,6 +79,7 @@ const crates = {
   auth: "bounded-contexts/auth/support/runtime-support/auth-api",
   catalog: "bounded-contexts/catalog/support/authoring-support/catalog-api",
   "catalog-promotions": "bounded-contexts/catalog/support/authoring-support/catalog-promotions-api",
+  "channel-connector": "bounded-contexts/channels/features/connections/api/channels-api",
   channels: "bounded-contexts/channels/features/connections/api/channels-api",
   checkout: "bounded-contexts/checkout/features/sessions/api/checkout-api",
   collections: "bounded-contexts/collections/features/saved-lists/api/collections-api",
@@ -102,20 +104,28 @@ const crates = {
 /** The file of a mount, where it is not the `routes.rs` of its crate. */
 const mountFiles = {
   "agent-tools": "agent_tools.rs",
+  "channel-connector": "connector.rs",
   "operator-session": "lib.rs",
   "policy-console": "policy_console.rs",
 };
+/** A mount of the host itself has one file and no crate. */
+const hostFiles = { authenticity: "deployables/platform-api/native/src/authenticity_cases.rs" };
 /** The sources of a mount without its tests. That of agents' tools is a part of the host itself. */
 const sourcesOf = (context) =>
-  globSync(
-    context === "agent-tools"
-      ? ["agent_tools.rs", "agent_tools/**/*.rs"].map((files) => `${crates[context]}/src/${files}`)
-      : `${crates[context]}/src/**/*.rs`,
-  ).filter((file) => !file.endsWith("tests.rs"));
+  context in hostFiles
+    ? [hostFiles[context]]
+    : globSync(
+        context === "agent-tools"
+          ? ["agent_tools.rs", "agent_tools/**/*.rs"].map((files) => `${crates[context]}/src/${files}`)
+          : `${crates[context]}/src/**/*.rs`,
+      ).filter((file) => !file.endsWith("tests.rs"));
+const mountFileOf = (context) => hostFiles[context] ?? `${crates[context]}/src/${mountFiles[context] ?? "routes.rs"}`;
 /** The context whose projections the reads of a mount that is no context wait for, or null where none waits. */
 const waited = {
   "agent-tools": null,
+  authenticity: null,
   "catalog-promotions": "catalog",
+  "channel-connector": "channels",
   "operator-session": "catalog",
   "platform-control": "platform-operations",
   "policy-console": "platform-operations",
@@ -256,6 +266,7 @@ describe("the platform API's native host in its pod", () => {
 
   it("makes the changes of these contexts alone in staging, and of all it answers in a preview", () => {
     const changed = [
+      "authenticity",
       "catalog",
       "catalog-promotions",
       "channels",
@@ -292,20 +303,31 @@ describe("the platform API's native host in its pod", () => {
     const confirm = "POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm";
     const stock = ["", "/batch"].map((path) => `POST /api/inventory/checkout-reservations${path}`);
     const payouts = ["", "/preview"].map((path) => `POST /api/settlement/payouts${path}`);
+    const signIn = [...socialSignInRoutes, "GET /api/auth/registration-consent"];
     const imports = ["catalog-sync-scope/runs", "integration-jobs"].map(
       (what) => `POST /api/catalog/source-observations/${what}`,
     );
-    const apart = [...photos, ...manualSyncRoutes, ...imports, ...connections, confirm, ...stock, ...payouts];
-    const except = ["GET /api/marketplace/items", ...apart, ...writes];
+    const kept = [...connections, confirm, ...stock, ...payouts, ...signIn];
+    const except = [
+      "GET /api/marketplace/items",
+      ...[...photos, ...manualSyncRoutes, ...imports],
+      ...[...kept, ...writes],
+    ];
     expect(nativeApiStagingExcept).toEqual(except);
     expect(nativeApiPreviewHost.nativeHost.env.PLATFORM_API_NATIVE_EXCEPT).toBe(nativeApiStreamRoutes.join(","));
   });
 
-  it("signs people in, registers them and answers agents' calls in previews only", () => {
-    const { auth, "agent-tools": tools, ...others } = nativeApiPreviewContexts;
-    expect(auth).toBeDefined();
+  it("answers agents' calls, pairs a seller's extension and gives it its work in previews only", () => {
+    const { "agent-tools": tools, "channel-connector": databases, ...others } = nativeApiPreviewContexts;
     expect(tools).toBeDefined();
+    expect(databases).toBeDefined();
     expect(others).toEqual(nativeApiContexts);
+  });
+
+  it("signs people in and registers them in previews only, and tells staging's who they are", () => {
+    const consent = "GET /api/auth/registration-consent";
+    for (const left of ["auth:writes", consent, ...socialSignInRoutes]) expect(nativeApiStagingExcept).toContain(left);
+    expect(nativeApiPreviewContexts).toHaveProperty("auth");
     expect(nativeApiProductionContexts).not.toHaveProperty("auth");
     expect(nativeApiProductionContexts).not.toHaveProperty("agent-tools");
   });
@@ -374,7 +396,7 @@ describe("the platform API's native host in its pod", () => {
         .map((file) => readFileSync(file, "utf8"))
         .join("\n");
       // A crate may have another mount beside its context's.
-      const mount = readFileSync(`${crates[context]}/src/${mountFiles[context] ?? "routes.rs"}`, "utf8");
+      const mount = readFileSync(mountFileOf(context), "utf8");
       const [, listed] =
         /^ {4}reads: &\[([^\]]*)\],$/mu.exec(mount) ??
         /^pub(?:\(crate\))? const (?:READS|OWNERS): &\[&str\] = &\[([^\]]*)\];$/mu.exec(mount);
@@ -384,6 +406,7 @@ describe("the platform API's native host in its pod", () => {
       const named = new Map([...constants].map(([, name, value]) => [name, value]));
       // The policy console calls the context of its crate by another name than its own.
       named.set("PLATFORM_OPERATIONS", "platform-operations");
+      if (context === "channel-connector") named.set("CHANNELS", "channels");
       const namesIn = (list) =>
         [...list.matchAll(/"([^"]+)"|([A-Z_]+)/gu)].map(([, text, name]) => text ?? named.get(name));
       expect(namesIn(listed)).toEqual(reads);
@@ -497,6 +520,7 @@ describe("the platform API's native host in its pod", () => {
   ])(
     "is given every setting it reads that the TypeScript API has in %s",
     (_environment, answered, build, some, except) => {
+      const crated = Object.keys(answered).filter((context) => !(context in hostFiles));
       const gallery = "bounded-contexts/marketplace/features/listings/domain/native-public-gallery";
       const usesGallery = (context) =>
         readFileSync(`${crates[context]}/Cargo.toml`, "utf8").includes(path.basename(gallery));
@@ -508,10 +532,8 @@ describe("the platform API's native host in its pod", () => {
         "deployables/platform-api/native/src/config.rs",
         "deployables/platform-api/native/src/wakes.rs",
         "infrastructure/observability/native/src/lib.rs",
-        ...(Object.keys(answered).some(usesGallery) ? [`${gallery}/src/lib.rs`] : []),
-        ...(Object.keys(answered).some(usesReviews)
-          ? globSync(`${reviews}/src/promotion/{rollout.rs,rollout/*.rs}`)
-          : []),
+        ...(crated.some(usesGallery) ? [`${gallery}/src/lib.rs`] : []),
+        ...(crated.some(usesReviews) ? globSync(`${reviews}/src/promotion/{rollout.rs,rollout/*.rs}`) : []),
         // Wherever its crate names one.
         ...Object.keys(answered).flatMap(sourcesOf),
       ].map((file) => readFileSync(file, "utf8").split("#[cfg(test)]\nmod tests")[0]);

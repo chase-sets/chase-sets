@@ -227,8 +227,8 @@ export async function away(
 }
 
 /**
- * The native host asks Channels before Auth replaces a code or a refresh token, and the TypeScript API after it. So
- * where Channels refused or failed, the native host has used nothing up. Once that is seen, both have the same again.
+ * For a refresh token both ask Channels before Auth replaces it. For a code the TypeScript API asks after Auth, so where
+ * Channels refused, the native host alone has not used the code up. Once that is seen, both have the same again.
  */
 export async function spared({ compare, databases }: Bench, name: string, connection: number, door: Door) {
   if (door !== "front") return;

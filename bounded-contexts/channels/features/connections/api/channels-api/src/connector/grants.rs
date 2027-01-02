@@ -125,7 +125,8 @@ impl Grant {
         Ok(column(&self.0, "revoked_at")?.is_null() && self.lasts("expires_at", now)?)
     }
 
-    fn revision(&self) -> Result<i32, Failed> {
+    /// Every change of a grant raises it, also new tokens.
+    pub fn revision(&self) -> Result<i32, Failed> {
         let revision = column(&self.0, "revision")?.as_i64();
         let revision = revision.and_then(|revision| i32::try_from(revision).ok());
         revision.ok_or_else(rows::unread)
