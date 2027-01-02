@@ -167,7 +167,7 @@ fn projections() -> impl Iterator<Item = String> {
 }
 
 /// The jobs the TypeScript worker runs with these settings, by the names of their native runners. Of the
-/// lanes beyond the first it names the second.
+/// lanes beyond the native ones it names the next.
 fn composed(worker: &Worker<'_>) -> BTreeSet<String> {
     let settings = worker.settings;
     // The platform API has a timer for these, and no worker in TypeScript does.
@@ -180,11 +180,11 @@ fn composed(worker: &Worker<'_>) -> BTreeSet<String> {
         .map(str::to_owned)
         .collect();
     for (variable, work) in LANES {
-        let count = settings.lanes.iter().find(|(name, _)| *name == variable);
-        if count.is_some_and(|(_, count)| *count >= 2.0)
-            && composed.contains(&format!("job:{work}.lane-1"))
-        {
-            composed.insert(format!("job:{work}.lane-2"));
+        let lane = |n: usize| format!("job:{work}.lane-{n}");
+        let is_native = |n: &usize| JOBS.iter().any(|job| job.name() == lane(*n));
+        let next = 1 + (1..).take_while(is_native).count();
+        if worker.lanes(variable) >= next as f64 && composed.contains(&lane(1)) {
+            composed.insert(lane(next));
         }
     }
     composed

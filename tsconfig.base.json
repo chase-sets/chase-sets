@@ -618,6 +618,9 @@
       "@chase-sets/platform-runtime/commit-outcome": [
         "./infrastructure/platform-runtime/commit-outcome.ts"
       ],
+      "@chase-sets/platform-runtime/commit-outcome-test-support": [
+        "./infrastructure/platform-runtime/commit-outcome-test-support.ts"
+      ],
       "@chase-sets/platform-runtime/config-schema": [
         "./infrastructure/platform-runtime/config-schema.ts"
       ],
@@ -938,6 +941,9 @@
       ],
       "@chase-sets/tcgplayer-market-observations/sku-facts": [
         "./contracts/tcgplayer-market-observations/sku-facts.ts"
+      ],
+      "@chase-sets/tcgplayer-market-observations/yugioh-single-editions": [
+        "./contracts/tcgplayer-market-observations/yugioh-single-editions.ts"
       ],
       "@chase-sets/twilio-messaging": [
         "./infrastructure/twilio-messaging/index.ts"

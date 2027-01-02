@@ -77,7 +77,7 @@ impl Selection {
         }
     }
 
-    fn value(&self) -> Value {
+    pub fn value(&self) -> Value {
         match self {
             Self::Ids(ids) => json!({ "mode": "ids", "scopeRecordIds": ids }),
             Self::Matching {
@@ -92,7 +92,7 @@ impl Selection {
     }
 
     /// The language that every scope of the batch is asked for in, where one was chosen.
-    fn language(&self) -> Option<&str> {
+    pub fn language(&self) -> Option<&str> {
         match self {
             Self::Ids(_) => None,
             Self::Matching { language, .. } => language.as_deref(),

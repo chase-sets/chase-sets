@@ -7,6 +7,7 @@ use std::{
     thread,
 };
 
+const YUGIPEDIA: &str = "https://ms.yugipedia.com//1/10/Card.png";
 const CARD: &str = "https://cards.scryfall.io/png/1.png";
 
 /// One request as it came: its first line, its headers and its body.
@@ -296,11 +297,46 @@ async fn a_picture_is_followed_only_to_addresses_of_its_provider() {
         assert_eq!(ask(&here, Way::Lorcana).await, Ok(None), "{to}");
         assert_eq!(here.lines(), [first]);
     }
-    // One that is asked within bounds is not followed at all.
+    // One that is asked within bounds is followed too, and says so where it is not.
     let here = moves("2.png");
     let made = ask(&here, Way::Bounded).await;
-    assert_eq!(made, Err("transport-failed".into()));
-    assert_eq!(here.lines(), [first]);
+    assert_eq!(made, Err(FAILED.into()));
+    assert_eq!(here.lines(), [first, "GET /images.scrydex.com/2.png"]);
+    let agent = format!("user-agent: {}", AGENT.to_lowercase());
+    for request in here.came.lock().unwrap().iter() {
+        assert!(request.head.contains("accept: image/*"));
+        assert!(request.head.contains(&agent));
+    }
+    for to in ["https://synthetic.invalid/2.png", "https://["] {
+        let here = moves(to);
+        let unmade = ask(&here, Way::Bounded).await.unwrap_err();
+        assert_eq!(unmade.words, ASTRAY, "{to}");
+        assert_eq!((unmade.cause, unmade.why), (None, Why::Redirected));
+        assert_eq!(here.lines(), [first]);
+    }
+}
+
+#[tokio::test]
+async fn yugipedia_s_second_host_is_asked_only_once_the_first_one_leads_to_it() {
+    let script = Script::new("yugipedia", "exit 1");
+    let here = Here::new(|line| match line.contains("/ms.") {
+        true => moved(
+            301,
+            &line["GET /ms".len()..].replacen('.', "https://img.", 1),
+        ),
+        false => answer("200 OK", "image/png", b"picture"),
+    });
+    let studio = studio(&here.base, &script);
+    for provider in ["ygojson", "ygoprodeck"] {
+        let address = "https://ms.yugipedia.com//1/10/Card.png";
+        let made = studio.make(&fetch(Way::Bounded, provider, address)).await;
+        assert_eq!(made, Err(FAILED.into()));
+        let address = "https://img.yugipedia.com//1/10/Card.png";
+        let made = studio.make(&fetch(Way::Bounded, provider, address)).await;
+        assert_eq!(made, Ok(None));
+    }
+    let asked = ["ms", "img"].map(|host| format!("GET /{host}.yugipedia.com//1/10/Card.png"));
+    assert_eq!(here.lines(), [asked.clone(), asked].concat());
 }
 
 #[tokio::test]
@@ -350,7 +386,9 @@ async fn an_answer_without_a_picture_fails_in_the_words_of_the_incumbent() {
         (Way::Bounded, "large", "response-too-large".into()),
         (Way::Bounded, "endless", "response-too-large".into()),
         (Way::Bounded, "cut", "transport-failed".into()),
-        (Way::Bounded, "moved", "transport-failed".into()),
+        (Way::Bounded, "moved", FAILED.into()),
+        (Way::Bounded, "nowhere", INVALID.into()),
+        (Way::Bounded, "round", ASTRAY.into()),
         (Way::Bounded, "png", FAILED.into()),
         (
             Way::Lorcana,
@@ -403,10 +441,22 @@ async fn an_answer_without_a_picture_fails_in_the_words_of_the_incumbent() {
             _ => None,
         };
         assert_eq!(unmade.cause, cause, "{way:?} {path}");
+        let why = match (way, path) {
+            (Way::Bounded, "404") => Why::Absent,
+            (Way::Bounded, "503") => Why::Answered(503),
+            (Way::Bounded, "204") => Why::Answered(204),
+            (Way::Bounded, "nowhere") => Why::Answered(302),
+            (Way::Bounded, "large" | "endless") => Why::TooLarge,
+            (Way::Bounded, "cut") | (Way::Tcgdex, "503") => Why::Unreached,
+            (Way::Bounded, "round") => Why::Redirected,
+            (Way::Tcgdex, "png") => Why::Answered(200),
+            _ => Why::Unmade,
+        };
+        assert_eq!(unmade.why, why, "{way:?} {path}");
     }
     let rounds = here.lines();
     let rounds = rounds.iter().filter(|line| line.ends_with("/round"));
-    assert_eq!(rounds.count(), REDIRECTS + 1);
+    assert_eq!(rounds.count(), 2 * (REDIRECTS + 1));
     let came = here.came.lock().unwrap();
     let agent = format!("user-agent: {}", AGENT.to_lowercase());
     assert!(came.iter().all(|request| request.head.contains(&agent)));
@@ -429,32 +479,33 @@ async fn only_tcgdex_is_asked_again_or_known_to_have_no_picture() {
     });
     let studio = studio(&here.base, &script);
     let at = "https://assets.tcgdex.net";
-    for (path, cause) in [
-        ("404", Some(Cause::NotFound)),
-        ("408", Some(Cause::Passing)),
-        ("429", Some(Cause::Passing)),
-        ("500", Some(Cause::Passing)),
-        ("503", Some(Cause::Passing)),
-        ("dropped", Some(Cause::Passing)),
-        ("cut", Some(Cause::Passing)),
-        ("400", Some(Cause::Invalid)),
-        ("403", Some(Cause::Invalid)),
-        ("410", Some(Cause::Invalid)),
-        ("page", Some(Cause::Invalid)),
-        ("large", None),
-        ("round", None),
-        ("webp", None),
+    for (path, cause, why) in [
+        ("404", Some(Cause::NotFound), Why::Absent),
+        ("408", Some(Cause::Passing), Why::Unreached),
+        ("429", Some(Cause::Passing), Why::Unreached),
+        ("500", Some(Cause::Passing), Why::Unreached),
+        ("503", Some(Cause::Passing), Why::Unreached),
+        ("dropped", Some(Cause::Passing), Why::Unreached),
+        ("cut", Some(Cause::Passing), Why::Unreached),
+        ("400", Some(Cause::Invalid), Why::Answered(400)),
+        ("403", Some(Cause::Invalid), Why::Answered(403)),
+        ("410", Some(Cause::Invalid), Why::Answered(410)),
+        ("page", Some(Cause::Invalid), Why::Answered(200)),
+        ("large", None, Why::TooLarge),
+        ("round", None, Why::Unmade),
+        ("webp", None, Why::Unmade),
     ] {
         let order = fetch(Way::Tcgdex, "tcgdex", &format!("{at}/{path}"));
         let unmade = studio.make(&order).await.unwrap_err();
-        assert_eq!(unmade.cause, cause, "{path}");
+        assert_eq!((unmade.cause, unmade.why), (cause, why), "{path}");
         let order = fetch(
             Way::Lorcana,
             "scrydex",
             &format!("https://images.scrydex.com/{path}"),
         );
         let unmade = studio.make(&order).await.unwrap_err();
-        assert_eq!(unmade.cause, None, "{path}");
+        let told = (unmade.cause, unmade.why);
+        assert_eq!(told, (None, Why::Unmade), "{path}");
     }
 }
 
@@ -486,7 +537,7 @@ async fn what_pokemon_tcg_data_does_not_send_is_no_picture() {
         ("404", refused("404")),
         ("429", refused("429")),
         ("503", refused("503")),
-        ("dropped", UNREACHED.into()),
+        ("dropped", UNREACHED.to_owned()),
         ("large", ENDLESS.into()),
         ("late", ABORTED.into()),
         (
@@ -500,6 +551,12 @@ async fn what_pokemon_tcg_data_does_not_send_is_no_picture() {
         let unmade = studio.make(&order).await.unwrap_err();
         let told = (unmade.words, unmade.cause);
         assert_eq!(told, (words, Some(Cause::Invalid)), "{path}");
+        let why = match path {
+            "webp" => Why::Answered(200),
+            "large" => Why::TooLarge,
+            status => status.parse().map_or(Why::NoPicture, Why::Answered),
+        };
+        assert_eq!(unmade.why, why, "{path}");
     }
     let order = fetch(Way::PokemonTcgData, "tcgdex", &format!("{at}/round"));
     assert_eq!(studio.make(&order).await.unwrap_err().cause, None);
@@ -512,23 +569,23 @@ async fn a_picture_has_one_limit_for_all_it_leads_to() {
         thread::sleep(Duration::from_millis(200));
         match line.ends_with("/last") {
             true => answer("200 OK", "image/webp", b"picture"),
+            false if line.contains("/ms.") => moved(301, "https://img.yugipedia.com/last"),
             false => moved(302, "./last"),
         }
     });
     let mut studio = studio(&here.base, &script);
-    for (way, provider, address, cause) in [
+    let scrydex = "https://images.scrydex.com/first";
+    for (way, provider, address, words, cause, why) in [
         (
             Way::Tcgdex,
             "tcgdex",
             "https://assets.tcgdex.net/first",
+            ABORTED,
             Some(Cause::Passing),
+            Why::Unreached,
         ),
-        (
-            Way::Lorcana,
-            "scrydex",
-            "https://images.scrydex.com/first",
-            None,
-        ),
+        (Way::Lorcana, "scrydex", scrydex, ABORTED, None, Why::Unmade),
+        (Way::Bounded, "ygojson", YUGIPEDIA, LATE, None, Why::Late),
     ] {
         let order = fetch(way, provider, address);
         studio.patience = DEADLINE;
@@ -536,7 +593,8 @@ async fn a_picture_has_one_limit_for_all_it_leads_to() {
         // Each of the two answers alone would be in time.
         studio.patience = Duration::from_millis(300);
         let unmade = studio.make(&order).await.unwrap_err();
-        assert_eq!((unmade.words.as_str(), unmade.cause), (ABORTED, cause));
+        assert_eq!((unmade.words.as_str(), unmade.cause), (words, cause));
+        assert_eq!(unmade.why, why);
     }
 }
 
@@ -717,6 +775,32 @@ async fn a_kept_source_is_cut_again_only_if_it_is_the_one_it_was() {
     );
 }
 
+/// The orders are for two lanes, which share what the host was set up with.
+#[tokio::test]
+async fn two_lanes_make_one_picture_at_a_time() {
+    let line = made("null");
+    let script = Script::new(
+        "turns",
+        &format!(
+            "cat > /dev/null\nmkdir \"$0.turn\" || exit 1\nsleep 0.3\nrmdir \"$0.turn\"\necho '{line}'\nprintf 123456\n"
+        ),
+    );
+    // Both pictures are here before either is made, so only the makers wait for each other.
+    let together = Barrier::new(2);
+    let here = Here::new(move |line| match line.starts_with("GET") {
+        true => {
+            together.wait();
+            answer("200 OK", "image/png", b"picture")
+        }
+        false => answer("200 OK", "", b""),
+    });
+    let studio = studio(&here.base, &script);
+    let order = fetch(Way::Bounded, "scryfall", CARD);
+    let (one, other) = tokio::join!(studio.make(&order), studio.make(&order));
+    assert!(one.unwrap().is_some());
+    assert!(other.unwrap().is_some());
+}
+
 #[tokio::test]
 async fn a_maker_that_breaks_or_hangs_costs_only_its_picture() {
     let here = Here::new(|_| answer("200 OK", "image/png", b"picture"));
@@ -740,4 +824,6 @@ async fn a_maker_that_breaks_or_hangs_costs_only_its_picture() {
     let made = studio.make(&order).await;
     assert_eq!(made, Err("deadline-exceeded".into()));
     assert!(began.elapsed() < Duration::from_secs(5));
+    // The next one has its turn all the same.
+    assert_eq!(studio.turn.available_permits(), 1);
 }

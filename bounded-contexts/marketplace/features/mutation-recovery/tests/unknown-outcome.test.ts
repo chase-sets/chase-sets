@@ -6,7 +6,7 @@ import { ZERO_GLOBAL_POSITION, type AppendToStreamInput } from "@chase-sets/even
 import { isPgCommitOutcomeUnknown } from "@chase-sets/event-core-postgres";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import type { MarketplaceApiEnv } from "../../../api";
-import { lostCommitAnswer, storeThatLosesAnswers } from "../../listings/tests/lost-commit-test-support";
+import { lostCommitAnswer, storeThatLosesAnswers } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import {
   activatePolicy,
   balance,
