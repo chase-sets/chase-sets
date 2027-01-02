@@ -967,7 +967,7 @@ it.skipIf(!config)(
 
         // One that waits for photos sells on its seller's channels. Units that come back have to fit beside the
         // item's others, whichever of them waits, and one that was sold out waits for stock where they do not.
-        const waits = async (...labels: string[]) => {
+        const unseen = async (...labels: string[]) => {
           for (const label of labels) await did(label, ["paused", { reason: "photos-missing" }]);
         };
         await alone("M1", 4, [lock(4)]);
@@ -975,15 +975,15 @@ it.skipIf(!config)(
         await beside("M4", 4, ["M4", 2], ["M5", 2]);
         await beside("M6", 6, ["M6", 3], ["M7", 3]);
         await beside("M8", 6, ["M8", 3], ["M9", 3]);
-        await waits("M1", "M2", "M4", "M6", "M8");
+        await unseen("M1", "M2", "M4", "M6", "M8");
         await sells("m1", ["M1", "M1", 1]);
         await sells("m2", ["M2", "M2", 2]);
         await sells("m3", ["M4", "M4", 2]);
         await sells("m4", ["M7", "M6", 2]);
         await sells("m5", ["M8", "M8", 2]);
         await both("m");
-        const waiting = ["M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "M9"];
-        expect(await shows(...waiting)).toEqual([
+        const shared = ["M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "M9"];
+        expect(await shows(...shared)).toEqual([
           "3@1 photos-missing",
           "2@1 quantity-sold over photos-missing",
           "2@1 on",
@@ -1004,7 +1004,7 @@ it.skipIf(!config)(
         ] as const)
           await cancels(order, stockLabel);
         await both("m-back");
-        expect(await shows(...waiting)).toEqual([
+        expect(await shows(...shared)).toEqual([
           "4@1 photos-missing",
           "2@1 photos-missing",
           "2@1 on",

@@ -268,8 +268,8 @@ export async function quantitiesSet(bench: Bench) {
         await refused(bench, by(`${one} takes too many without photos`), tooMany, put(one, body), { door: here });
     });
     await align(bench);
-    await changed(bench, by("two fewer of it"), 3, put(waiting, of(4)), done(waiting, 5, set), here);
-    await changed(bench, by("all it leaves"), 2, put(next, of(null)), done(next, 3, set), there);
+    await changed(bench, by("five fewer of it"), 2, put(waiting, of(1)), done(waiting, 5, set), here);
+    await changed(bench, by("all it leaves"), 3, put(next, of(null)), done(next, 3, set), there);
     // Fewer than were on sale need not all be there.
     const partly = await stocked(bench, 1, [onSale]);
     await changed(bench, by("fewer of one partly sold"), 3, put(partly, of(3)), done(partly, 3, set), there);

@@ -933,11 +933,11 @@ it.skipIf(!config)(
 
         // A listing that waits for photos offers its units on its seller's channels. It counts beside QB, a
         // shortage takes it off as it does any other, and it is not held back once it was one that stock kept off.
-        const waits: StoredFact = ["paused", { reason: "photos-missing" }];
-        await listed("QA", "QA", 2, {}, waits);
+        const unseen: StoredFact = ["paused", { reason: "photos-missing" }];
+        await listed("QA", "QA", 2, {}, unseen);
         await listed("QB", "QA", 2);
-        await listed("QC", "QA", 1, {}, waits);
-        await listed("QD", "QD", 3, {}, waits);
+        await listed("QC", "QA", 1, {}, unseen);
+        await listed("QD", "QD", 3, {}, unseen);
         await stocked("QA", 5);
         await stocked("QD", 3);
         await moved("QD", -2);

@@ -402,8 +402,8 @@ fn a_listing_that_waits_for_photos_is_offered_and_has_no_shortage() {
         (vec![paused(SELLER)], false),
         (vec![event("paused", none())], false),
     ] {
-        let listing = listed(none(), after.clone());
-        assert_eq!(listing.offered(), offered, "{after:?}");
+        let listing = listed(none(), after);
+        assert_eq!(listing.offered(), offered, "{listing:?}");
     }
     assert!(!listed(none(), vec![paused(PHOTOS)]).recovers());
     // A draft is offered nowhere.
