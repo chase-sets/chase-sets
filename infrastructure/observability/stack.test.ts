@@ -16,7 +16,13 @@ import {
   ProjectionRebuildBlockedError,
   startProjectionDispatchPump,
 } from "../platform-runtime/worker";
-import { recordMcpAuditRecord, recordProjectionStatus, trackProjectionPasses, trackScheduleWait } from "./index";
+import {
+  recordMcpAuditRecord,
+  recordProjectionStatus,
+  trackLateJobs,
+  trackProjectionPasses,
+  trackScheduleWait,
+} from "./index";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 
@@ -404,23 +410,27 @@ describe("durable projection stream alert proof", () => {
   });
 });
 
-describe("stalled native schedule alert proof", () => {
+// Both read one value that each worker tells in milliseconds and that rises while it tells nothing.
+describe.each([
+  ["projection-schedule-stalled", trackScheduleWait],
+  ["worker-job-late", trackLateJobs],
+] as const)("%s alert proof", (uid, track) => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     metrics.disable();
   });
 
-  // What each worker's host tells in a minute: how many minutes a group has waited, or nothing.
+  // What each worker tells in a minute: for how many minutes a group has waited or a job has been late, or nothing.
   // `null`: there is no such worker then.
   type Worker = (minute: number) => number | "silent" | null;
   const scenarios: Record<string, Readonly<{ workers: readonly Worker[]; fires?: readonly [number, number] }>> = {
     "nothing waits": { workers: [() => 0] },
-    "a group waits until minute 20": { workers: [(minute) => (minute < 20 ? minute : 0)], fires: [14, 19] },
+    "one waits until minute 20": { workers: [(minute) => (minute < 20 ? minute : 0)], fires: [14, 19] },
     // Last heard of at minute 5, so silent for over ten minutes at minute 16.
-    "a schedule that is lost": { workers: [(minute) => (minute <= 5 ? 0 : "silent")], fires: [19, 40] },
-    "one of two workers gives turns": { workers: [() => "silent", () => 0] },
-    "neither of two workers gives turns": { workers: [(minute) => minute, (minute) => minute], fires: [14, 40] },
+    "a worker that tells nothing more": { workers: [(minute) => (minute <= 5 ? 0 : "silent")], fires: [19, 40] },
+    "one of two workers goes on": { workers: [() => "silent", () => 0] },
+    "neither of two workers goes on": { workers: [(minute) => minute, (minute) => minute], fires: [14, 40] },
     "a worker replaced after nine minutes": {
       workers: [(minute) => (minute < 9 ? minute : null), (minute) => (minute < 9 ? null : 0)],
     },
@@ -430,11 +440,11 @@ describe("stalled native schedule alert proof", () => {
     const { groups } = parse(readStackFile("grafana/provisioning/alerting/platform-api-alerts.yml")) as {
       groups: Array<{ interval: string; rules: DurableAlertRule[] }>;
     };
-    const group = groups.find(({ rules }) => rules.some(({ uid }) => uid === "projection-schedule-stalled"))!;
-    const rule = group.rules.find(({ uid }) => uid === "projection-schedule-stalled")!;
+    const group = groups.find(({ rules }) => rules.some((rule) => rule.uid === uid))!;
+    const rule = group.rules.find((rule) => rule.uid === uid)!;
     const threshold = rule.data.find((item) => item.refId === "C")!.model.conditions![0]!.evaluator;
     expect(threshold.type).toBe("gt");
-    // A worker that polls its groups itself publishes nothing.
+    // Where no worker publishes it, other alerts tell of that.
     expect(rule.noDataState).toBe("OK");
     vi.stubEnv("DEPLOYMENT_ENVIRONMENT", "production");
     const now = vi.spyOn(Date, "now");
@@ -446,7 +456,7 @@ describe("stalled native schedule alert proof", () => {
       });
       metrics.disable();
       metrics.setGlobalMeterProvider(provider);
-      let report: ReturnType<typeof trackScheduleWait> | undefined;
+      let report: ReturnType<typeof track> | undefined;
       for (let minute = 0; minute <= 40; minute += 1) {
         now.mockReturnValue(minute * 60_000);
         const waited = told(minute);
@@ -454,7 +464,7 @@ describe("stalled native schedule alert proof", () => {
           if (report) for (const [name, values] of series) if (name.includes(`"worker-${index}"`)) values.push("stale");
           continue;
         }
-        report ??= trackScheduleWait();
+        report ??= track();
         if (waited !== "silent") report(waited * 60_000);
         await provider.forceFlush();
         addExportedSamples(series, exporter, minute, { k8s_pod_name: `worker-${index}` });

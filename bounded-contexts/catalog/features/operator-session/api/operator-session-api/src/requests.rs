@@ -74,6 +74,7 @@ impl OperatorSession {
 
 /// A request that nobody answered, for who runs the platform.
 pub fn tell(closed: &Closed) {
+    let shape = closed.detail.shape.as_ref().map(ToString::to_string);
     tracing::warn!(
         operation = "catalog.extension-child.failed",
         jobId = closed.job,
@@ -81,6 +82,8 @@ pub fn tell(closed: &Closed) {
         unitKey = closed.unit,
         failureCode = closed.code,
         reason = closed.origin,
+        endpointCode = closed.detail.endpoint,
+        responseShape = shape,
         "A request for the operators' extension was closed without an answer."
     );
 }

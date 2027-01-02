@@ -11,7 +11,7 @@ use crate::{
         UNLINKED, UNSUPPORTED, marks, remedy_id, return_id,
     },
 };
-use chase_sets_easypost::{EasyPost, Error as Carrier, Order, RefundStatus, Unsold};
+use chase_sets_easypost::{EasyPost, Error as Carrier, OTHER_MODE, Order, RefundStatus, Unsold};
 use chase_sets_projection_runner::postgres::{
     Audit, Endpoint, Error, Handler,
     append::{Context, Decided, now},
@@ -521,6 +521,7 @@ pub(crate) fn unsold(error: &Unsold) -> Option<(&'static str, String)> {
             UNSUPPORTED,
             "USPS does not offer this service for the return's package.".into(),
         )),
+        Carrier::OtherMode => Some((REJECTED, OTHER_MODE.into())),
         // 408 says only that the request took too long.
         Carrier::Refused(status @ 400..=499) if status != 408 => Some((
             PROVIDER_ERROR,

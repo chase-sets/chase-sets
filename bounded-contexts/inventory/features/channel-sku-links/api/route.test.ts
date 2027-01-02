@@ -49,6 +49,26 @@ describe("channel SKU review HTTP route", () => {
     expect(await ignored.json()).toEqual({ kind: "saved", ignored: true, revision: 7 });
   });
 
+  it("starts a listing over at the revision sent, and refuses a stale or malformed request", async () => {
+    const startOver = vi.fn(async ({ revision }: { revision: number }) =>
+      revision === 3
+        ? { kind: "answered" as const, state: "matched" as const, revision: 4 }
+        : { kind: "refused" as const, reason: "changed" as const },
+    );
+    const routes = app({ startOver } as never);
+    const path = "/channel-skus/tcgplayer/7001002/start-over";
+    const started = await routes.request(path, post({ revision: 3 }));
+    expect(started.status).toBe(200);
+    expect(await started.json()).toEqual({ kind: "answered", state: "matched", revision: 4 });
+    expect(startOver).toHaveBeenCalledWith({ accountId: "account-synthetic", skuId: "7001002", revision: 3 });
+    const stale = await routes.request(path, post({ revision: 2 }));
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toEqual({ error: { code: "channel_sku_refused" }, reason: "changed" });
+    for (const wrong of [null, {}, { revision: "3" }])
+      expect((await routes.request(path, post(wrong))).status).toBe(400);
+    expect(startOver).toHaveBeenCalledTimes(2);
+  });
+
   it("says what became of each listing in one answer for many, and refuses a malformed one", async () => {
     const told = {
       kind: "confirmed" as const,

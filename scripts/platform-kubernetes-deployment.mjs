@@ -5,6 +5,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import process from "node:process";
 import { isDeepStrictEqual } from "node:util";
 import { parse as parseYaml } from "yaml";
+import { assertFloorAdmitsImage, floorArgs } from "./agent-grant-revocation-release.mjs";
 import {
   buildDoksIngressValues,
   buildPlatformHelmValues,
@@ -474,7 +475,19 @@ export function platformValuesPathForEnvironment(environmentName) {
   return null;
 }
 
-/** A preview whose API pod has the native host and nothing behind it. The host then says itself how the API is. */
+// What the host asks Stripe with, by its own name and by the component's. It refuses a live key outside production.
+const nativeApiStripeSettings = {
+  NATIVE_STRIPE_API_BASE_URL: "STRIPE_API_BASE_URL",
+  NATIVE_STRIPE_SECRET_KEY: "STRIPE_SECRET_KEY",
+  STRIPE_CONNECT_ACCOUNTS_API: "STRIPE_CONNECT_ACCOUNTS_API",
+  STRIPE_CONNECT_WEBHOOK_SECRET: "STRIPE_CONNECT_WEBHOOK_SECRET",
+  STRIPE_WEBHOOK_SECRET: "STRIPE_WEBHOOK_SECRET",
+};
+
+/**
+ * A preview whose API pod has the native host and nothing behind it. The host then says itself how the API is, and
+ * asks Stripe with the sandbox key that the component has.
+ */
 function buildNativeApiAloneHelmSetArgs(deploymentEnvironment) {
   if (deploymentEnvironment !== "preview") throw new Error("--native-api-alone is for previews only.");
   const contexts = [...Object.keys(nativeApiPreviewContexts), "platform-health"].sort().join(",");
@@ -484,6 +497,10 @@ function buildNativeApiAloneHelmSetArgs(deploymentEnvironment) {
     `${host}.alone=true`,
     "--set-string",
     `${host}.env.PLATFORM_API_NATIVE_CONTEXTS=${escapeHelmSetStringValue(contexts)}`,
+    ...Object.entries(nativeApiStripeSettings).flatMap(([as, setting]) => [
+      "--set-string",
+      `${host}.componentEnvAs.${as}=${setting}`,
+    ]),
   ];
 }
 
@@ -1816,6 +1833,28 @@ export function assertManagedPostgresCaMountFloor(values, label) {
       throw new Error(`${label} does not mount the managed Postgres CA into database-bearing component '${name}'.`);
     }
   }
+}
+
+// Every Helm rollback passes here: a deploy's recovery, the staging workflows and an operator's command. A policy that
+// cannot be read refuses it, and one that does not exist allows it.
+async function assertAgentGrantFloor(options, imageDigest, label) {
+  const read = () =>
+    runProcess({
+      command: options.kubectlPath ?? "kubectl",
+      args: floorArgs(requiredOption(options.namespace ?? defaultNamespace, "namespace")),
+      spawn: options.spawn,
+      captureOutput: true,
+    });
+  const policy = await read()
+    .catch(async () => {
+      // One failed answer of the cluster's API must not stop a deploy's recovery.
+      await (options.sleep ?? ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))))(2_000);
+      return read();
+    })
+    .catch(() => {
+      throw new Error("revocation_status_unavailable: the Agent Grant admission policy could not be read.");
+    });
+  assertFloorAdmitsImage(policy.stdout, imageDigest, label);
 }
 
 export async function captureKubernetesRollbackTarget(options = {}) {
@@ -3434,6 +3473,7 @@ export async function rollbackPlatformOnKubernetes(options = {}) {
     const sourceIdentity = platformImageIdentityFromValues(sourceValues);
     const expected = rollbackExpectation(options.rollbackTarget, sourceRevision, sourceIdentity);
     assertPlatformImageIdentity(sourceIdentity, expected.imageIdentity, `Helm revision ${sourceRevision}`);
+    await assertAgentGrantFloor({ ...options, kubectlPath }, sourceIdentity.digest, `Helm revision ${sourceRevision}`);
     const stablePreRollbackHistory = await readHelmHistory({ ...options, helmPath });
     assertHelmHistoryUnchanged(initialHistory, stablePreRollbackHistory, "pre-rollback validation");
 

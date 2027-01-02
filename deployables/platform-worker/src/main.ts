@@ -143,6 +143,7 @@ import { attributeProjectionHotLag } from "@chase-sets/platform-runtime/projecti
 import {
   bootstrapPlatformControlPlane,
   createDueScheduledRunnersRead,
+  createLateScheduledRunnersRead,
   createNullEvidenceWindowCorrelation,
   createPostgresEvidenceWindowProviderWrite,
   createPostgresPlatformControlPlane,
@@ -166,6 +167,7 @@ import {
   recordProjectionWakeIntentOutcome,
   recordProjectionWakeRelayCatchUp,
   recordProjectionWakeRelayFanOut,
+  trackLateJobs,
   trackProjectionPasses,
   trackScheduleWait,
   trackWaitingRefunds,
@@ -206,7 +208,7 @@ import {
 import { createDueListingSendersRead } from "./listing-senders";
 
 import { runStartupRetry } from "./startup-retry";
-import { watchWaitingRefunds } from "./waiting-refunds";
+import { timedByTheirRow, watchEveryMinute } from "./minute-watch";
 
 const observability = getObservabilityRuntime();
 const logger = observability.logger;
@@ -214,6 +216,8 @@ const config = loadConfig();
 const workerKind = PLATFORM_WORKER_KIND;
 const platformWorkerGroupsEnabled = config.runtimeProfile !== "landing";
 const NATIVE_JOBS_RUNNER_GROUP = "native-jobs";
+// Where the alert `worker-job-late` begins.
+const LATE_JOB_SECONDS = 600;
 const APART_NATIVE_JOBS_RUNNER_GROUP = "native-jobs-apart";
 // Within the two minutes the alert takes a failed pass for a try that goes on.
 const STANDING_GROUP_REPORT_INTERVAL_MS = 60_000;
@@ -1338,13 +1342,32 @@ const heartbeatTimer = setInterval(
 heartbeatTimer.unref?.();
 const paymentsPool = pools.payments;
 const stopWaitingRefundWatch = paymentsPool
-  ? watchWaitingRefunds({
+  ? watchEveryMinute({
       read: () => readWaitingRefundAges(paymentsPool),
       report: trackWaitingRefunds(),
       onError: (error) =>
         logger.warn("Waiting refunds could not be read.", { type: "platform-worker.waiting-refunds.unread", error }),
     })
   : undefined;
+const reportLateJobs = trackLateJobs();
+const stopLateJobWatch = watchEveryMinute({
+  read: createLateScheduledRunnersRead(
+    pools.control,
+    runnerLoops.flatMap(({ runners }) => timedByTheirRow(runners, isHosted).map(({ name }) => name)),
+  ),
+  report: (late) => {
+    reportLateJobs((late[0]?.seconds ?? 0) * 1_000);
+    const named = late.filter(({ seconds }) => seconds > LATE_JOB_SECONDS);
+    if (named.length > 0)
+      logger.warn("Timed jobs have not begun their next run.", {
+        type: "platform-worker.jobs.late",
+        count: named.length,
+        jobs: named.slice(0, 8).map(({ name, seconds }) => `${name} ${Math.round(seconds)} s`),
+      });
+  },
+  onError: (error) =>
+    logger.warn("How late the jobs are could not be read.", { type: "platform-worker.jobs.late_unread", error }),
+});
 for (const runnerLoop of runnerLoops) {
   runnerLoop.loop.start();
 }
@@ -1573,6 +1596,7 @@ startGracefulHttpServer({
     async () => {
       clearInterval(heartbeatTimer);
       stopWaitingRefundWatch?.();
+      stopLateJobWatch();
       await stopRunnerLoops(runnerLoops.map((runnerLoop) => runnerLoop.loop));
     },
     // After the wake loops stop admitting: drain the dispatchers, then the host.

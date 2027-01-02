@@ -60,6 +60,7 @@ const SKU_FORM: &str = "/api/inventory/channel-skus/tcgplayer/form";
 const SKU_PRINTINGS: &str = "/api/inventory/channel-skus/tcgplayer/confirm-printings";
 const SKU_ANSWER: &str = "/api/inventory/channel-skus/tcgplayer/{skuId}/answer";
 const SKU_IGNORE: &str = "/api/inventory/channel-skus/tcgplayer/{skuId}/ignore";
+const SKU_START_OVER: &str = "/api/inventory/channel-skus/tcgplayer/{skuId}/start-over";
 const TURNAROUND: &str = "/api/inventory/turnaround";
 
 pub(crate) const MARKETPLACE: &str = "marketplace";
@@ -183,6 +184,7 @@ pub static CONTEXT: Context = Context {
             change(Method::POST, SKU_PRINTINGS, STOCK_CHANGES),
             change(Method::POST, SKU_ANSWER, STOCK_CHANGES),
             change(Method::POST, SKU_IGNORE, STOCK_CHANGES),
+            change(Method::POST, SKU_START_OVER, STOCK_CHANGES),
             change(Method::POST, IMPORTS, STOCK_CHANGES),
             change(Method::POST, IMPORT_ROW, STOCK_CHANGES),
             change(Method::POST, IMPORT_COMMIT, STOCK_CHANGES),
@@ -344,6 +346,9 @@ impl Routes {
             (&Method::POST, SKU_PRINTINGS) => printings::confirm(&self.db, call).await,
             (&Method::POST, SKU_ANSWER) => channel_sku_changes::answer(&self.db, call, &sku).await,
             (&Method::POST, SKU_IGNORE) => channel_sku_changes::ignore(&self.db, call, &sku).await,
+            (&Method::POST, SKU_START_OVER) => {
+                channel_sku_changes::start_over(&self.db, call, &sku).await
+            }
             (&Method::POST, IMPORTS) => import_creates::create(dbs, call).await,
             (&Method::POST, IMPORT_ROW) => import_rows::resolve(dbs, call).await,
             (&Method::POST, IMPORT_COMMIT) => import_commits::commit(dbs, call, &id).await,
@@ -436,6 +441,7 @@ mod tests {
             SKU_PRINTINGS,
             SKU_ANSWER,
             SKU_IGNORE,
+            SKU_START_OVER,
             IMPORTS,
             IMPORT_ROW,
             IMPORT_COMMIT,
@@ -619,6 +625,8 @@ mod tests {
             ),
             (SKU_IGNORE, r#"{"ignored":"yes","revision":1}"#, 400, None),
             (SKU_IGNORE, r#"{"ignored":true}"#, 400, None),
+            (SKU_START_OVER, r#"{"revision":"1"}"#, 400, None),
+            (SKU_START_OVER, r#"{"revision":1.5}"#, 409, Some("changed")),
         ] {
             let refused = sent(rule(path), "", holding(body), None).await.unwrap();
             assert_eq!(refused.status.as_u16(), status, "{path} {body}");
@@ -631,6 +639,7 @@ mod tests {
             (SKU_PRINTINGS, printings),
             (SKU_ANSWER, answer),
             (SKU_IGNORE, ignore),
+            (SKU_START_OVER, r#"{"revision":1}"#),
         ] {
             let made = sent(rule(path), "", holding(body), None).await;
             assert!(made.is_err_and(|failed| failed != unhandled()), "{path}");

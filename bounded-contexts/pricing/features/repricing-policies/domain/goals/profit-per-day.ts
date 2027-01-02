@@ -21,16 +21,23 @@ export const profitPerDayGoal = definePricingGoal({
     const points = curve.bySellTime;
     if (points.length === 0) return { kind: "unavailable", reason: "curve-feature-missing:medianSellDays" };
     const hurdle = economics.dailyReturnHurdle.effectiveValue;
-    const discountedNet = (sellDays: number): number => {
-      const net = netProceedsAtPrice(pointAtSellTime(points, sellDays).price, economics);
+    const discountedNet = (price: number, sellDays: number): number => {
+      const net = netProceedsAtPrice(price, economics);
       return net > 0 ? net * Math.exp(-hurdle * sellDays) : net;
     };
     const best = maximizeOverCandidates(
       logSpacedHorizons(points[0]!.medianSellDays, points.at(-1)!.medianSellDays, BEST_RETURN_SAMPLE_COUNT),
-      discountedNet,
+      (sellDays) => discountedNet(pointAtSellTime(points, sellDays).price, sellDays),
     );
     if (best === undefined) throw new Error("Profit per day needs finite Net Proceeds and Daily Return Hurdle.");
-    return pointAtSellTime(points, best.argument);
+    // A price whose competitors were not all read may be the best one. It is not when it earns less even without them.
+    const unreadMayWin = curve.byPrice.some(
+      ({ price, medianSellDaysAtLeast }) =>
+        medianSellDaysAtLeast !== null && discountedNet(price, medianSellDaysAtLeast) > best.value,
+    );
+    return unreadMayWin
+      ? { kind: "unavailable", reason: "curve-feature-missing:storeWinShare" }
+      : pointAtSellTime(points, best.argument);
   },
   drivers: ({ rationale }) => ({
     dailyReturnHurdle: rationale.dailyReturnHurdle,

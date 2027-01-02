@@ -390,3 +390,22 @@ fn another_type_passes_by_and_a_payload_that_is_no_object_stalls() {
         assert_eq!(command(&fact(COLLECTIONS_OPENED, payload)), Err(Stop::Data));
     }
 }
+
+/// The worker's host keeps an object's members as written, and so do these tests.
+#[test]
+fn a_hash_does_not_depend_on_the_order_its_members_are_written_in() {
+    let request = json!({
+        "status": "unavailable",
+        "reasonCategory": REASON,
+        "availableAgainOn": null,
+        "availableAgainAt": null,
+    });
+    assert!(request.to_string().starts_with(r#"{"status""#));
+    assert_eq!(sha256(&request), request_hash());
+    let key = sha256(&json!(["negative-balance", "evt_1", "acc_seller"]));
+    let target = json!({ "kind": "seller", "id": "acc_seller" });
+    assert_eq!(
+        sha256(&json!(["acc_seller", KIND, target, key])),
+        "1c263bd1a343b1018bb2448b96c4d2f36ee41b0c8ea0a155602af1a80f02d542"
+    );
+}
