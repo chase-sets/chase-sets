@@ -1,7 +1,7 @@
 //! With a stand-in for Kubernetes on this machine, and real commands.
 #![cfg(unix)]
 
-use super::*;
+use super::{cluster::WITHIN, *};
 use reqwest::Url;
 use serde_json::{Value, json};
 use std::{
@@ -31,6 +31,14 @@ struct State {
     is_stuck: bool,
     /// So many changes are answered with 503 from now on, and not made.
     failing: usize,
+    /// So many questions that change nothing are answered with 503 from now on.
+    busy: usize,
+    /// So many questions that change nothing get no answer from now on.
+    silent: usize,
+    /// Whether those wait for one until they give up. Otherwise the connection is closed.
+    hangs: bool,
+    /// Every question is refused with this status.
+    refuses: Option<u16>,
     asked: Vec<String>,
 }
 
@@ -79,6 +87,13 @@ impl State {
             parts[if parts[0] == "api" { 4 } else { 5 }..].join("/")
         ));
         let secret = json!({"message": "secret words"});
+        if let Some(status) = self.refuses {
+            return (status, secret);
+        }
+        if method == "GET" && self.busy > 0 {
+            self.busy -= 1;
+            return (503, secret);
+        }
         if method == "PATCH" && self.failing > 0 {
             self.failing -= 1;
             return (503, secret);
@@ -205,6 +220,21 @@ impl Kubernetes {
         let mut words = head.split(' ');
         let (method, path) = (words.next().unwrap(), words.next().unwrap());
         let kind = header(&head, "content-type");
+        let (is_silent, hangs) = {
+            let mut state = self.state();
+            let is_silent = method == "GET" && state.silent > 0;
+            if is_silent {
+                state.silent -= 1;
+                state.asked.push("GET without an answer".into());
+            }
+            (is_silent, state.hangs)
+        };
+        if is_silent {
+            if hangs {
+                let _ = stream.read(&mut [0]).await;
+            }
+            return;
+        }
         let (status, answer) = self.state().answer(method, path, &kind, &body);
         let answer = answer.to_string();
         let answer = format!(
@@ -226,7 +256,12 @@ impl Kubernetes {
             }
         });
         let base = Url::parse(&base).unwrap();
-        Cluster::at(base, "here".into(), "hidden".into(), Vec::new()).unwrap()
+        let within = if self.state().hangs {
+            Duration::from_millis(250)
+        } else {
+            WITHIN
+        };
+        Cluster::at(base, "here".into(), "hidden".into(), Vec::new(), within).unwrap()
     }
 }
 
@@ -610,6 +645,124 @@ async fn it_asks_again_before_it_leaves_a_worker_stopped() {
     }
 }
 
+#[tokio::test]
+async fn a_question_without_an_answer_is_asked_again() {
+    for (hangs, how) in [(false, "the connection was lost"), (true, "it took too long")] {
+        let kubernetes = Kubernetes::with(2, true);
+        {
+            let mut state = kubernetes.state();
+            (state.silent, state.hangs) = (2, hangs);
+        }
+        let mut options = options("true");
+        options.patience = Duration::from_secs(10);
+        let (code, said) = ran(&kubernetes, &options, None).await;
+        assert_eq!(code, 0, "{said}");
+        let again = format!("was not answered ({how}), and is asked again");
+        assert_eq!(said.matches(&again).count(), 2, "{said}");
+        let state = kubernetes.state();
+        let worker = format!("GET deployments/{WORKER}");
+        // Nothing is changed before the first answer.
+        assert_eq!(
+            state.asked[..4],
+            [
+                "GET without an answer".to_owned(),
+                "GET without an answer".to_owned(),
+                worker,
+                format!("PATCH scaledobjects/{WORKER}"),
+            ]
+        );
+        let changes = state.asked.iter().filter(|one| one.starts_with("PATCH"));
+        assert_eq!(changes.count(), 3);
+    }
+}
+
+#[tokio::test]
+async fn a_kubernetes_that_is_busy_is_asked_again() {
+    let kubernetes = Kubernetes::with(2, true);
+    kubernetes.state().busy = 2;
+    let mut options = options("true");
+    options.patience = Duration::from_secs(10);
+    let (code, said) = ran(&kubernetes, &options, None).await;
+    assert_eq!(code, 0, "{said}");
+    let again = "answered 503, and is asked again";
+    assert_eq!(said.matches(again).count(), 2, "{said}");
+}
+
+#[tokio::test]
+async fn looks_at_a_worker_that_goes_are_asked_again_too() {
+    let kubernetes = Kubernetes::with(2, true);
+    kubernetes.state().is_stuck = true;
+    let mut options = options("true");
+    options.patience = Duration::from_secs(10);
+    let goes = async {
+        until(|| kubernetes.state().asked.len() > 4).await;
+        let mut state = kubernetes.state();
+        (state.silent, state.is_stuck) = (2, false);
+    };
+    let ((code, said), ()) = tokio::join!(ran(&kubernetes, &options, None), goes);
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(said.matches("is asked again").count(), 2, "{said}");
+}
+
+#[tokio::test]
+async fn nothing_is_changed_while_kubernetes_never_answers() {
+    let ran_at = file("never");
+    let kubernetes = Kubernetes::with(2, false);
+    kubernetes.state().silent = usize::MAX;
+    let begun = Instant::now();
+    let (code, said) = ran(&kubernetes, &options(&format!("touch {ran_at:?}")), None).await;
+    assert_eq!(code, 1, "{said}");
+    assert!(said.contains("failed: Kubernetes GET") && !ran_at.exists());
+    assert!(begun.elapsed() < Duration::from_secs(8));
+    let state = kubernetes.state();
+    assert!(state.asked.len() > 2);
+    assert!(state.asked.iter().all(|one| one == "GET without an answer"));
+}
+
+#[tokio::test]
+async fn a_stop_ends_the_questions_too() {
+    let kubernetes = Kubernetes::with(2, false);
+    {
+        let mut state = kubernetes.state();
+        (state.silent, state.hangs) = (usize::MAX, true);
+    }
+    let mut options = options("true");
+    options.patience = Duration::from_secs(60);
+    let (tell, told) = watch::channel(false);
+    let stops = async {
+        until(|| kubernetes.state().asked.len() > 1).await;
+        tell.send(true).unwrap();
+    };
+    let ((code, _), ()) = tokio::join!(ran(&kubernetes, &options, Some(told)), stops);
+    assert_eq!(code, STOPPED);
+}
+
+#[tokio::test]
+async fn a_refusal_is_not_asked_again() {
+    for status in [401, 403, 404] {
+        let kubernetes = Kubernetes::with(2, false);
+        kubernetes.state().refuses = Some(status);
+        let mut options = options("true");
+        options.may_lack = false;
+        let (code, said) = ran(&kubernetes, &options, None).await;
+        assert_eq!(code, 1, "{said}");
+        assert_eq!(kubernetes.state().asked.len(), 1, "{said}");
+    }
+}
+
+#[test]
+fn a_long_wait_before_the_command_shortens_it() {
+    let mut options = options("true");
+    options.patience = Duration::from_secs(45);
+    options.longest = Some(Duration::from_secs(780));
+    for (before, longest) in [(5, 780), (45, 780), (85, 740), (900, 0)] {
+        let after = options.longest_after(Duration::from_secs(before));
+        assert_eq!(after, Some(Duration::from_secs(longest)));
+    }
+    options.longest = None;
+    assert_eq!(options.longest_after(Duration::from_secs(900)), None);
+}
+
 #[test]
 fn a_setting_it_cannot_follow_is_refused() {
     let command: Vec<_> = ["--", "true"].map(str::to_owned).to_vec();
@@ -668,7 +821,14 @@ async fn it_trusts_the_authority_of_the_service_account_alone() {
         "https://127.0.0.1:{}",
         std::env::var("KUBERNETES_SERVICE_PORT").unwrap()
     ));
-    let stranger = Cluster::at(base.unwrap(), "here".into(), "hidden".into(), Vec::new()).unwrap();
+    let stranger = Cluster::at(
+        base.unwrap(),
+        "here".into(),
+        "hidden".into(),
+        Vec::new(),
+        WITHIN,
+    )
+    .unwrap();
     let refused = stranger.deployment("nobody").await.err().unwrap();
     assert!(refused.to_string().contains("was not answered"));
 }

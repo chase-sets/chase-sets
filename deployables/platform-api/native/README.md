@@ -732,6 +732,10 @@ It differs from the script in these points:
 5. It tries three times to let the worker come back. When that fails after a command that worked, it ends with 1.
 6. It starts the command itself and not through a shell, and waits 10 seconds at most for an answer of Kubernetes. Its lines
    hold no answer of it. A setting that is no whole number is refused.
+7. A look at a deployment or its pods that gets no answer, a 429 or a 5xx is repeated, with the usual pause between the tries, for at most
+   `CHASE_SETS_QUIESCE_TIMEOUT_SECONDS`: a node that has just begun may not reach Kubernetes at once. Any other refusal
+   stands, and a change is not repeated, apart from those that let the worker come back (point 5). What the steps before the
+   command take beyond that time is taken from the command's, so the Job still ends within its deadline.
 
 It needs no more rights than the script: of KEDA's objects it may only change one, so it reads none.
 
