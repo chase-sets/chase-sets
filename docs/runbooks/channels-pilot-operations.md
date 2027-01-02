@@ -852,7 +852,8 @@ The worker keeps these photos in its environment's Catalog bucket, under `market
 does so without a setting. Staging's is told to by `stagingWorkerListingPhotoEnv` in the same `runtime-values.json`:
 staging's own bucket, with the Catalog keys the worker has anyway. Staging's API has no such setting, keeps uploaded
 photos as files in its pod and shows no listing photos. Give it the same one before photos are tried in staging; the
-sample listings then need their photos in the bucket, or they show broken images.
+sample listings then need their photos in the bucket, or they show broken images. That also moves the evidence files of
+returns and support cases to the bucket, and files left in a pod are no longer found.
 
 To turn it off, set the value to `"false"` in `infrastructure/helm/platform/runtime-values.json`, under
 `productionEbayEnv` for production and `stagingEbayEnv` for staging. Then run

@@ -907,7 +907,9 @@ describe("render platform Helm values", () => {
     for (const { name, secret, secretKey } of photos.filter((entry) => entry.secret))
       expect(worker, name).toContainEqual({ name: secretKey, secret, secretKey });
     for (const environment of ["production", "preview", undefined])
-      expect(named(buildPlatformHelmValues({ repoRoot, deploymentEnvironment: environment }), "platform-worker")).toEqual([]);
+      expect(
+        named(buildPlatformHelmValues({ repoRoot, deploymentEnvironment: environment }), "platform-worker"),
+      ).toEqual([]);
     expect(named(staging, "platform-api")).toEqual([]);
   });
 
