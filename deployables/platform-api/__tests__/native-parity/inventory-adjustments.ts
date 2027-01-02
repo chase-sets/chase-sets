@@ -307,8 +307,7 @@ export const shown = async (bench: Bench, name: string, n: number, total: number
 export async function correctedCards(bench: Bench) {
   await stockUp(bench);
   const { compare } = bench;
-  const costs = async (n: number, at: number) => {
-    const attempt = next();
+  const costs = async (n: number, at: number, attempt = next()) => {
     const [typescript, native] = await Promise.all(sides.map((side) => eventAt(bench, side, stockEvents(n), at)));
     const entries = { typescript: typescript!, native: native! };
     const body = { quantityDelta: 0, reason, reasonCode: "correction", receiptCost: actual("3") };
@@ -330,9 +329,11 @@ export async function correctedCards(bench: Bench) {
     ["the cost of the item it is now", stock.slabNow, 1],
     ["the cost of two, of which one is another item", stock.slabOfTwo, 3],
   ] as const) {
-    const ask = await costs(n, 1);
+    const attempt = next();
+    const ask = await costs(n, 1, attempt);
     const answers = await changedTo(bench, name, ask, version, { status: "receipt-cost-corrected" });
     await again(bench, name, 200, ask, answers);
+    await pairReceipts(bench, attempt);
   }
 }
 
