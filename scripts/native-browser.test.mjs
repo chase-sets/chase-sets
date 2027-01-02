@@ -34,6 +34,7 @@ describe("browser suites with the API's native host in front", () => {
     const colored = line(relayed, said).replaceAll(/(\w+)=/gu, "\u001b[3m$1\u001b[0m\u001b[2m=\u001b[0m");
     expect(handoverIn(colored)).toEqual(wanted);
     expect(handoverIn(line("platform-api.native.failed", said))).toBeUndefined();
+    expect(handoverIn(line(relayed, said.replace("/api/lists/:id", "/api/health/ready")))).toBeUndefined();
     expect(handoverIn("[platform-api] GET /api/lists 200")).toBeUndefined();
   });
 

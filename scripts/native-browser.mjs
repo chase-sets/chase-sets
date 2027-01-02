@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
-import { appendFileSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
@@ -27,6 +29,9 @@ const kinds = new Map([
   ["platform-api.native.relay-refused", "refused"],
 ]);
 
+/** Probes of a host's health are not for the API. */
+const isProbe = (route) => /^(?:\/api)?\/health(?:\/|$)/u.test(route);
+
 /** What a line of the host's log says of a request it did not answer itself. */
 export function handoverIn(line) {
   const text = stripVTControlCharacters(line);
@@ -34,10 +39,10 @@ export function handoverIn(line) {
   const kind = kinds.get(field("type"));
   if (!kind) return undefined;
   const [method, route, reason] = ["method", "route", "reason"].map(field);
-  return method && route && reason ? { kind, method, route, reason } : undefined;
+  return method && route && reason && !isProbe(route) ? { kind, method, route, reason } : undefined;
 }
 
-/** A request that one of the two completed, by the pattern of its route. Probes of their health are not for the API. */
+/** A request that one of the two completed, by the pattern of its route. */
 export function answerIn(line) {
   const text = stripVTControlCharacters(line);
   const of = text.includes("[platform-api-native] ")
@@ -49,7 +54,7 @@ export function answerIn(line) {
   const field = (name) => new RegExp(`\\b${name}"?[=:]"?([^",\\s]+)"?`, "u").exec(text)?.[1];
   if (field("type") !== "http.request.completed") return undefined;
   const [method, route] = ["method", "route"].map(field);
-  return method && route && !/^(?:\/api)?\/health(?:\/|$)/u.test(route) ? { of, method, route } : undefined;
+  return method && route && !isProbe(route) ? { of, method, route } : undefined;
 }
 
 const percent = (part, whole) => `${((100 * part) / whole).toFixed(1)} %`;
@@ -118,8 +123,12 @@ function peakMemory(binary) {
 
 async function main(suite) {
   const { run, system } = suiteCommand(readFileSync(requiredChecks, "utf8"), suite);
+  // The specs know a run for one pull request and one for the merge queue. This one is for no pull request either.
+  const given = mkdtempSync(path.join(tmpdir(), "native-browser-"));
+  const event = path.join(given, "event.json");
+  writeFileSync(event, JSON.stringify({ merge_group: {} }));
   const child = spawn("bash", ["-c", run], {
-    env: { ...process.env, CHASE_SETS_BROWSER_E2E_SYSTEM: system },
+    env: { ...process.env, CHASE_SETS_BROWSER_E2E_SYSTEM: system, GITHUB_EVENT_PATH: event },
     stdio: ["ignore", "pipe", "inherit"],
   });
   const handovers = [];
@@ -144,6 +153,7 @@ async function main(suite) {
   }
   const code = await ended;
   clearInterval(watch);
+  rmSync(given, { recursive: true, force: true });
   const minutes = (performance.now() - started) / 60_000;
   const report = handoverReport(suite, { handovers, answers, minutes, memory });
   console.log(report);

@@ -1435,6 +1435,7 @@ describe("shared CI gate plan", () => {
     }
     expect(restores.sort()).toEqual([
       ".github/actions/corten-pilot-check/action.yml",
+      ...Array(2).fill(".github/workflows/native-browser.yml"),
       ".github/workflows/native-discovery-host-cache.yml",
       ...Array(6).fill(".github/workflows/platform-pr.yml"),
       ".github/workflows/release-route-pictures.yml",
