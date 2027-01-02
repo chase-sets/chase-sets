@@ -1,4 +1,4 @@
-import { withPgTransaction } from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgPoolClient, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
 import { all } from "./bulk-review-jobs-native-runner-parity.test-support";
 import {
@@ -85,7 +85,9 @@ const box = (id: string, name: string, given: JsonObject = {}): JsonObject => ({
 
 /** Sets of both games of Scrydex, whose requests are paid for. */
 export async function setsOfScrydex(bench: Bench) {
-  const { native, inc, provider, note, copy, gone, project, placed, state, outcomes, facts, start } = bench;
+  const native: PgTransactionalPool = bench.native;
+  const inc: PgTransactionalPool = bench.inc;
+  const { provider, note, copy, gone, project, placed, state, outcomes, facts, start } = bench;
   type More = Parameters<Bench["imported"]>[1];
   const asked = (game: string, form: string) => (given?: JsonObject, more?: More) => {
     const set =
@@ -232,6 +234,7 @@ export async function setsOfScrydex(bench: Bench) {
 
   // What Scrydex refuses, and what it sends that is no set.
   const [CARDS, counted] = [cardsOf("OP01"), { page: 1, page_size: 2, total_count: 3 }];
+  const noCredit = "No credit left.";
   const two = [pirate(1), pirate(2)];
   const endlessly = (at: (page: number) => string, says: (page: number) => object): World =>
     Object.fromEntries(Array.from({ length: 45 }, (_, i) => [at(i + 1), answer({ data: two, ...says(i + 1) })]));
@@ -240,7 +243,7 @@ export async function setsOfScrydex(bench: Bench) {
     "no-credits": { [CARDS]: { status: 402, body: "{}" } },
     denied: { [CARDS]: { status: 403, body: "{}" } },
     "not-found": {},
-    "credits-in-words": { [CARDS]: { status: 404, body: '{"error":"No credit left."}' } },
+    "credits-in-words": { [CARDS]: { ...answer({ error: noCredit }), status: 404 } },
     busy: { [CARDS]: { status: 429, body: "{}", retryAfter: "7" } },
     broken: { [CARDS]: { status: 503, body: "{}" } },
     moved: { [CARDS]: { status: 302, body: "{}", to: "https://elsewhere.test/cards" } },
@@ -333,7 +336,7 @@ export async function setsOfScrydex(bench: Bench) {
   );
   const blocked = async () => {
     await wait(36_000);
-    void withPgTransaction(native, async (db) => {
+    void withPgTransaction(native, async (db: PgPoolClient) => {
       await db.query("LOCK TABLE event_store_events IN SHARE ROW EXCLUSIVE MODE");
       await wait(10_000);
     });
@@ -398,12 +401,12 @@ export async function setsOfScrydex(bench: Bench) {
     );
     await inc.query(
       `INSERT INTO catalog_scope_sync_batches (batch_id,selection,budget,plan_fingerprint,preview,status,event_context,created_at)
-        VALUES ('batch_paid','{}','{}','plan','{}',$1,'{}',now()-interval '1 hour')`,
+        VALUES ('batch_paid','{}','{}','plan','{}',$1,'{}',now()-interval '10 minutes')`,
       [status],
     );
     await inc.query(
       `INSERT INTO catalog_scope_sync_batch_units (batch_id,scope_record_id,ordinal,plan,state,sync_run_id,claimed_until)
-        VALUES ('batch_paid','scope_op01',0,$1::text::jsonb,'running',$2,now()+interval '1 day')`,
+        VALUES ('batch_paid','scope_op01',0,$1::text::jsonb,'running',$2,now()+interval '30 minutes')`,
       [
         JSON.stringify({ participationPreview: { units: [{ unitKey: single, selected }] } }),
         linked ? "run_paid" : null,
@@ -415,7 +418,10 @@ export async function setsOfScrydex(bench: Bench) {
   /** The batch is cancelled while the first page is on its way: for the one lane, and then for the other. */
   const cancels = () => {
     const lanes = [native, inc];
-    const held = () => lanes.shift()!.query("UPDATE catalog_scope_sync_batches SET status='cancelled'");
+    const held = () => {
+      const lane: PgTransactionalPool = lanes.shift()!;
+      return lane.query("UPDATE catalog_scope_sync_batches SET status='cancelled'");
+    };
     return { ...four, [CARDS]: { ...four[CARDS]!, held } };
   };
   const ends: Readonly<Record<string, readonly [World, string, Parameters<typeof batched>[1]?]>> = {
