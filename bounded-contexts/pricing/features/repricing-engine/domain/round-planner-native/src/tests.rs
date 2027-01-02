@@ -418,8 +418,20 @@ fn a_window_past_midnight_names_both_of_its_days() {
     assert!(!open("2026-12-25 02:00:00+00", &[thursday, friday]));
 }
 
-/// The TypeScript answers from some of these forms. The port refuses them all
-/// rather than guess.
+fn last_sold_rule_directive() -> Value {
+    json!({
+        "currencyCode": "USD",
+        "anchorChain": [{ "source": "last-sold" }],
+        "offset": { "mode": "percent", "percent": 0 },
+        "floor": { "mode": "absolute", "amount": "1.00" },
+        "ceiling": null,
+        "tolerance": { "mode": "percent", "percent": 0 },
+        "rounding": { "mode": "none" },
+        "maxMovePercent": null,
+        "terminal": { "kind": "hold" },
+    })
+}
+
 #[test]
 fn an_unknown_stored_grading_is_never_a_listing_form() {
     for value in [json!("other"), json!(null), json!({ "raw": null })] {
@@ -431,6 +443,31 @@ fn an_unknown_stored_grading_is_never_a_listing_form() {
     }
 }
 
+#[test]
+fn an_unknown_grading_skips_to_the_default_for_a_listing_without_a_grading() {
+    let directive = last_sold_rule_directive();
+    let round: Round = serde_json::from_value(json!({
+        "listings": [{
+            "listingId": "lst_a", "sellerAccountId": "acc_a", "priceAmount": "4.00",
+            "priceCurrencyCode": "USD", "quantityCap": 1, "listingVersion": 1,
+            "categoryIds": [], "grading": null, "policyId": "rpp_a",
+            "rules": [
+                { "conditions": [{ "type": "item-grading", "grading": "legacy" }], "directive": directive },
+                { "conditions": [], "directive": directive }
+            ]
+        }],
+        "competingAsks": [], "recentSales": []
+    }))
+    .unwrap();
+    let policy = Policy {
+        hard_ask_outlier_price_ratio: 5.0,
+    };
+    let planned = plan_round(&round, "2026-12-24T12:00:00Z", &policy).unwrap();
+    assert_eq!(planned.evaluations[0].rule_index, 1);
+}
+
+/// The TypeScript answers from some of these forms. The port refuses them all
+/// rather than guess.
 #[test]
 fn a_form_the_port_does_not_know_is_refused() {
     let unread = |refusal| matches!(refusal, Err(Refusal::Unread(_)));
@@ -444,17 +481,7 @@ fn a_form_the_port_does_not_know_is_refused() {
     point["weight"] = json!(1);
     assert!(CurvePoint::deserialize(&point).is_err());
 
-    let directive = json!({
-        "currencyCode": "USD",
-        "anchorChain": [{ "source": "last-sold" }],
-        "offset": { "mode": "percent", "percent": 0 },
-        "floor": { "mode": "absolute", "amount": "1.00" },
-        "ceiling": null,
-        "tolerance": { "mode": "percent", "percent": 0 },
-        "rounding": { "mode": "none" },
-        "maxMovePercent": null,
-        "terminal": { "kind": "hold" },
-    });
+    let directive = last_sold_rule_directive();
     assert!(Directive::deserialize(&directive).is_ok());
     for absent in ["ceiling", "maxMovePercent"] {
         let mut directive = directive.clone();
