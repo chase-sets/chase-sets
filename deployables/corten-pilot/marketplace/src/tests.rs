@@ -24575,11 +24575,16 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
     let path = percent_encoding::percent_decode_str(uri.path()).decode_utf8().ok()?;
     let rest = path.strip_prefix(REPRICING_API)?;
     let run = |id: &str, body: Value, status: &str| {
+        // Drafts are counted apart; a run without any has no such counts.
+        let drafts = (id == "repricing-dry-run:new").then(|| {
+            json!({ "flags": { "max-move-binding": 1 }, "outcomes": { "changed": 2 }, "skipReasons": {},
+                    "deltaBuckets": { "3": 2 }, "withinTolerance": 1, "listingsEvaluated": 3 })
+        });
         json!({
             "dryRunId": id, "body": body, "status": status,
             "requestedAt": "2026-10-27 22:01:22.251019+00", "completedAt": "2026-10-27 22:01:22.836702+00", "consumedAt": null,
             "summary": { "flags": { "max-move-binding": 1 }, "outcomes": { "changed": 7, "skipped": 2 }, "skipReasons": { "terminal-hold": 2 },
-                         "deltaBuckets": { "1": 4, "2": 2, "3": 1 }, "withinTolerance": 0, "listingsEvaluated": 9 },
+                         "deltaBuckets": { "1": 4, "2": 2, "3": 1 }, "withinTolerance": 0, "listingsEvaluated": 9, "drafts": drafts },
             "updatedAt": "2026-10-27 22:01:22.836702+00",
         })
     };
@@ -24673,7 +24678,7 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
         ("GET", "/dry-runs/repricing-dry-run:new/traces") => Json(json!([
             { "listingId": "lst_1", "ruleIndex": 0, "outcome": "changed", "skipReason": null, "anchor": { "source": "lowest-competing-ask", "stratum": "hard-ask" },
               "exhaustedAnchors": [], "flags": [], "clamps": { "floor": false, "ceiling": false, "maxMove": true, "evidenceFloor": false },
-              "targetPriceAmount": "9.80", "currentPriceAmount": "10.00" },
+              "targetPriceAmount": "9.80", "unlimitedTargetAmount": "8.75", "draft": true, "currentPriceAmount": "10.00" },
             { "listingId": "lst_2", "ruleIndex": 0, "outcome": "skipped", "skipReason": "terminal-hold", "anchor": null,
               "exhaustedAnchors": [{ "source": "lowest-competing-ask" }], "flags": [], "clamps": {},
               "targetPriceAmount": null, "currentPriceAmount": "4.00" },
@@ -26641,6 +26646,27 @@ async fn a_refused_preview_is_the_editor_again_with_pricings_details() {
     assert!(html.contains(NEEDS_MINIMUM) && !html.contains("Enter the currency"), "{html}");
     let sent = pricing_calls(&pilot);
     assert!(!sent[before..].iter().any(|(m, p, _)| *m == Method::POST && p.ends_with("/dry-runs")));
+}
+
+/// Drafts are priced in a preview, and a price held back by the largest change says what it would be without that limit.
+#[tokio::test]
+async fn a_preview_counts_its_drafts_and_shows_a_limited_price_without_its_limit() {
+    let pilot = Pilot::new().await;
+    let (_, headers, _) = pilot.send(post(REPRICING_SCREEN, "pricer", &format!("intent=preview&{BEAT}"), false)).await;
+    let to = headers[header::LOCATION].to_str().unwrap().to_owned();
+    let (_, _, html) = pilot.send(get(&to, Some("pricer"))).await;
+    let shown = text(&html).split_whitespace().collect::<Vec<_>>().join(" ").replace("&#39;", "'");
+    for words in [
+        "over 12 listings",
+        "Drafts among them 3",
+        "Drafts are priced in this preview only. The policy changes a listing's price once it is on sale.",
+        "lst_1 Draft",
+        "$9.80 Without the limit per change: $8.75",
+    ] {
+        assert!(shown.contains(words), "{words}: {shown}");
+    }
+    assert!(html.contains(r#"data-repricing-changed="true">9<"#), "the counts include the drafts: {html}");
+    assert_eq!(html.matches("data-repricing-without-limit=").count(), 1, "only the limited price has another one: {html}");
 }
 
 #[tokio::test]

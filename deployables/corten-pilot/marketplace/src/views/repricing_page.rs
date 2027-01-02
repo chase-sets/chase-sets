@@ -556,7 +556,7 @@ fn DryRunsPart<'a>(t: RepricingMsg, clock: Clock, runs: &'a [RepricingDryRun]) -
                                     </span>
                                 </td>
                                 <td class={Number} data-label={t.list_dry_runs_column_evaluated()}>
-                                    {run.summary.as_ref().map_or_else(|| t.list_dry_runs_not_finished().to_owned(), |s| count(t, s.listings_evaluated))}
+                                    {run.summary.as_ref().map_or_else(|| t.list_dry_runs_not_finished().to_owned(), |s| count(t, s.listings()))}
                                 </td>
                             </tr>
                         }
@@ -1017,10 +1017,10 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
     let run = &view.run;
     let summary = run.summary.as_ref().filter(|_| run.status == "completed");
     let w = WriteForm::FIELDS;
-    let flag = move |key: &str| summary.and_then(|s| s.flags.get(key)).copied().unwrap_or_default();
-    let outcome = move |key: &str| summary.and_then(|s| s.outcomes.get(key)).copied().unwrap_or_default();
-    let skipped = move |key: &str| summary.and_then(|s| s.skip_reasons.get(key)).copied().unwrap_or_default();
-    let bucket = move |i: usize| summary.and_then(|s| s.delta_buckets.get(&i.to_string())).copied().unwrap_or_default();
+    let flag = move |key: &str| summary.map_or(0, |s| s.total(|counts| counts.flags.get(key).copied()));
+    let outcome = move |key: &str| summary.map_or(0, |s| s.total(|counts| counts.outcomes.get(key).copied()));
+    let skipped = move |key: &str| summary.map_or(0, |s| s.total(|counts| counts.skip_reasons.get(key).copied()));
+    let bucket = move |i: usize| summary.map_or(0, |s| s.total(|counts| counts.delta_buckets.get(&i.to_string()).copied()));
     // A posted editor (a policy's, or the create editor opened up) reads its next samples and the run
     // again by posting its form; the create editor's address holds them.
     let pf = PolicyForm::FIELDS;
@@ -1044,10 +1044,13 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
                 </div>
             } else if let Some(summary) = summary {
                 <p class={Muted}>
-                    {t.editor_preview_completed(crate::text::repricing_msg::EditorPreviewCompleted { time: &clock.moment(run.completed_at.as_deref().unwrap_or(&run.updated_at)), count: summary.listings_evaluated })}
+                    {t.editor_preview_completed(crate::text::repricing_msg::EditorPreviewCompleted { time: &clock.moment(run.completed_at.as_deref().unwrap_or(&run.updated_at)), count: summary.listings() })}
                 </p>
-                if summary.listings_evaluated == 0 {
+                if summary.listings() == 0 {
                     <div class={Callout::INFO}><p>{t.editor_preview_empty()}</p></div>
+                }
+                if summary.drafts.is_some() {
+                    <p class={Muted}>{t.editor_preview_drafts_help()}</p>
                 }
                 if !view.current {
                     <div class={Callout::WARNING} role="status" data-repricing-stale="true">
@@ -1057,7 +1060,7 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
                 <dl class={KitStats { surface: StatsSurface::Plain }}>
                     <Stat
                         label={t.editor_preview_evaluated()}
-                        value={count(t, summary.listings_evaluated)}
+                        value={count(t, summary.listings())}
                         note=""
                         tone={StatTone::Neutral}
                     />
@@ -1069,12 +1072,18 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
                     />
                     <Stat
                         label={t.editor_preview_tolerance()}
-                        value={count(t, summary.within_tolerance)}
+                        value={count(t, summary.total(|counts| Some(counts.within_tolerance)))}
                         note=""
                         tone={StatTone::Neutral}
                     />
                 </dl>
                 <dl class={Facts}>
+                    if let Some(drafts) = summary.drafts.as_deref() {
+                        <div>
+                            <dt>{t.editor_preview_drafts()}</dt>
+                            <dd data-repricing-drafts="true">{count(t, drafts.listings_evaluated)}</dd>
+                        </div>
+                    }
                     <div>
                         <dt>{t.activity_clamp_floor()}</dt>
                         <dd>{count(t, flag("floor-binding"))}</dd>
@@ -1154,7 +1163,12 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
                         <tbody>
                             for trace in traces {
                                 <tr>
-                                    <th scope="row" class={Code} data-label={t.editor_preview_listing()}>{&trace.listing_id}</th>
+                                    <th scope="row" class={Code} data-label={t.editor_preview_listing()}>
+                                        {&trace.listing_id}
+                                        if trace.draft {
+                                            <span class={Hint}>{t.editor_preview_draft()}</span>
+                                        }
+                                    </th>
                                     <td data-label={t.editor_preview_result()}>{result(t, trace)}</td>
                                     <td data-label={t.editor_anchor()}>
                                         <StartingPrice
@@ -1168,6 +1182,11 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
                                         <NumericValue
                                             value={&money(t, trace.target_price_amount.as_deref().unwrap_or(&trace.current_price_amount), rule_currency(run, trace.rule_index))}
                                         />
+                                        if let Some(amount) = trace.unlimited_target_amount.as_deref() {
+                                            <span class={Hint} data-repricing-without-limit="true">
+                                                {t.editor_preview_without_limit(&money(t, amount, rule_currency(run, trace.rule_index))).to_string()}
+                                            </span>
+                                        }
                                         if let Some(reason) = shipping_benefit(t, trace, rule_currency(run, trace.rule_index)) {
                                             <span class={Hint}>{reason}</span>
                                         }

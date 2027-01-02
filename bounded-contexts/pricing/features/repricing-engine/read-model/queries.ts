@@ -66,7 +66,8 @@ export type RepricingRoundListing = Readonly<{
   priceCurrencyCode: string | null;
   quantityCap: number;
   listingVersion: number;
-  listingStatus: "active" | "paused";
+  /** A draft is only ever read for a dry run's candidate policy. */
+  listingStatus: "active" | "paused" | "draft";
   pauseReason: string | null;
   categoryIds: readonly string[];
   grading: "graded" | "raw" | null;
@@ -117,7 +118,7 @@ type ListingRow = Readonly<{
   price_currency_code: string | null;
   quantity_cap: number;
   last_stream_version: number;
-  status: "active" | "paused";
+  status: "active" | "paused" | "draft";
   pause_reason: string | null;
   grading: "graded" | "raw" | null;
   created_at: string | null;
@@ -159,6 +160,8 @@ const productKeysCte = `products AS (
 )`;
 const eligibleListingSql = `(listing.status = 'active'
   OR (listing.status = 'paused' AND listing.pause_reason = 'policy-input-missing'))`;
+/** A dry run also prices drafts, so a seller sees what a policy would do before anything is on sale. */
+const candidateListingSql = `(listing.status = 'draft' OR ${eligibleListingSql})`;
 
 type ProductRow = { catalog_catalog_item_id: string; product_id: string };
 
@@ -253,9 +256,8 @@ export async function loadRepricingRoundInputsPage(
        LEFT JOIN pricing_repricing_policy_assignments AS assignment
          ON candidate.seller_account_id IS NULL AND assignment.listing_id = listing.listing_id
        LEFT JOIN pricing_repricing_policies AS policy ON policy.policy_id = assignment.policy_id
-       WHERE ${eligibleListingSql}
-         AND ((candidate.seller_account_id IS NULL AND policy.status = 'active')
-           OR (${candidateAssignmentSql}))
+       WHERE ((candidate.seller_account_id IS NULL AND policy.status = 'active' AND ${eligibleListingSql})
+         OR (${candidateListingSql} AND (${candidateAssignmentSql})))
        ORDER BY policy_id, listing.listing_id`,
             [...keys, input.candidate ? JSON.stringify(input.candidate) : null],
           ),
@@ -690,7 +692,7 @@ export async function listCandidateRepricingProducts(
      FROM pricing_market_listing_inputs AS listing
      CROSS JOIN candidate
      LEFT JOIN pricing_catalog_item_inputs AS catalog_item ON catalog_item.catalog_item_id = listing.catalog_catalog_item_id
-     WHERE ${eligibleListingSql} AND (${candidateAssignmentSql})
+     WHERE ${candidateListingSql} AND (${candidateAssignmentSql})
        AND ($1::text IS NULL OR (listing.catalog_catalog_item_id, listing.product_id) > ($1::text, $2::text))
      ORDER BY listing.catalog_catalog_item_id, listing.product_id LIMIT 500`,
     [after?.catalogItemId ?? null, after?.productId ?? null, JSON.stringify(candidate)],
