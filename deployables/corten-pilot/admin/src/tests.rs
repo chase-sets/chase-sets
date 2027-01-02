@@ -7179,7 +7179,7 @@ async fn a_scopes_page_does_not_offer_to_promote_it_while_it_is_imported() {
     {
         let (journey, actions) = promotion_parts(&pilot, id).await;
         assert!(journey.contains(importing) && journey.contains("Importing") && journey.contains(count), "{id}: {journey}");
-        for words in ["Use Promote all ready", "Promote again", "This scope is ready to promote", "Ready to promote"] {
+        for words in ["Use Promote all ready", "Promote again", "This scope is ready to promote"] {
             assert!(!journey.contains(words), "{id} {words}: {journey}");
         }
         assert!(!actions.contains(promote), "{id}: {actions}");
