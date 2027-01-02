@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  graderFits,
   matchEbayListings,
   type EbayOffer,
   type MatchScope,
@@ -136,6 +137,7 @@ export function judgeListingLabels(
         copy.graded === (item!.certificate !== null) &&
         copy.quantity === item!.quantity &&
         copy.condition !== null &&
+        graderFits(copy, listing.title) &&
         (item!.condition === null ? !copy.condition.startsWith("[") : copy.condition === item!.condition),
     );
     const itemIds = new Set(fits.map((copy) => copy.itemId));

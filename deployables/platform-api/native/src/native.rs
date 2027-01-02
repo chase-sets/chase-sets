@@ -110,7 +110,8 @@ impl Native {
             Streams::new(control, config.databases.limits, names)
         });
         let hosted = pool(PLATFORM_OPERATIONS).map(|policies| {
-            let limits = Arc::new(Limits::new(policies));
+            let limits =
+                Arc::new(Limits::new(policies).telling_stale(crate::observe::stale_limits));
             let hosted = Hosted::new(pools.clone(), config.settings.clone(), limits)
                 .with_patience(config.patience);
             // Before any handler asks for it.
