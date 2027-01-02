@@ -11582,6 +11582,7 @@ export const englishTranslations = {
   "pricing.features.repricingPolicies.ui.editor.preview.start": "Preview policy",
   "pricing.features.repricingPolicies.ui.editor.preview.starting": "Starting preview",
   "pricing.features.repricingPolicies.ui.editor.preview.tolerance": "Changes too small to make",
+  "pricing.features.repricingPolicies.ui.editor.preview.wrapped": "Sealed cards with no matching rule",
   "pricing.features.repricingPolicies.ui.editor.promise.beat": "Sit just under the lowest listing priced by hand. If there isn't one, use the market estimate.",
   "pricing.features.repricingPolicies.ui.editor.promise.premium": "Stay above most listings priced by hand, never below your floor.",
   "pricing.features.repricingPolicies.ui.editor.promise.slow": "Discount older stock and follow the market for the rest.",

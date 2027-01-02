@@ -469,6 +469,9 @@ fn RuleFields<'a>(
     }
 }
 
+// Enable after the wrapped-card Blueprint is published and all Pricing workers understand it.
+const OFFER_SEALED_WRAPPER_RULES: bool = false;
+
 /// A rule's condition (`PolicyConditionFields`): its type, the controls the type has, and Remove.
 #[component(css = super::repricing_page::RepricingPage)]
 fn ConditionFields<'a>(
@@ -523,10 +526,12 @@ fn ConditionFields<'a>(
                         <input type="radio" name={row.grading} value="graded" checked={grading == "graded"}>
                         <span>{t.editor_grading_graded()}</span>
                     </label>
-                    <label class={Check}>
-                        <input type="radio" name={row.grading} value="sealed-wrapper" checked={grading == "sealed-wrapper"}>
-                        <span>{t.editor_grading_wrapped()}</span>
-                    </label>
+                    if OFFER_SEALED_WRAPPER_RULES || grading == "sealed-wrapper" {
+                        <label class={Check}>
+                            <input type="radio" name={row.grading} value="sealed-wrapper" checked={grading == "sealed-wrapper"}>
+                            <span>{t.editor_grading_wrapped()}</span>
+                        </label>
+                    }
                 </fieldset>
             }
             if let Some(number) = &number {

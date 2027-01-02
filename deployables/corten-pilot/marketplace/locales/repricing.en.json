@@ -366,6 +366,7 @@
   "editor.preview.paused": "Listings that would pause",
   "editor.preview.notified": "Listings you'd need to check",
   "editor.preview.held": "Prices kept with no starting price",
+  "editor.preview.wrapped": "Sealed cards with no matching rule",
   "editor.preview.buckets": "How prices would change",
   "editor.preview.delta": "Price change (%)",
   "editor.preview.count": "Listings",

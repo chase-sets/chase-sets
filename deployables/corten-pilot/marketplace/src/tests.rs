@@ -24578,8 +24578,9 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
         json!({
             "dryRunId": id, "body": body, "status": status,
             "requestedAt": "2026-10-27 22:01:22.251019+00", "completedAt": "2026-10-27 22:01:22.836702+00", "consumedAt": null,
-            "summary": { "flags": { "max-move-binding": 1 }, "outcomes": { "changed": 7, "skipped": 2 }, "skipReasons": { "terminal-hold": 2 },
-                         "deltaBuckets": { "1": 4, "2": 2, "3": 1 }, "withinTolerance": 0, "listingsEvaluated": 9 },
+            "summary": { "flags": { "max-move-binding": 1 }, "outcomes": { "changed": 7, "skipped": 5 },
+                         "skipReasons": { "terminal-hold": 2, "no-wrapper-rule": 3 },
+                         "deltaBuckets": { "1": 4, "2": 2, "3": 1 }, "withinTolerance": 0, "listingsEvaluated": 12 },
             "updatedAt": "2026-10-27 22:01:22.836702+00",
         })
     };
@@ -24695,6 +24696,12 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
         }
         ("GET", "/budget") => Json(json!({ "day": "2026-10-29", "changesUsed": 3 })).into_response(),
         ("GET", "/pol_1") => Json(repricing_policy_stand()).into_response(),
+        ("GET", "/pol_wrapped") => {
+            let mut policy = repricing_policy_stand();
+            policy["policyId"] = json!("pol_wrapped");
+            policy["rules"][0]["conditions"][0]["grading"] = json!("sealed-wrapper");
+            Json(policy).into_response()
+        }
         ("GET", "/pol_4") => Json(repricing_preset_stand()).into_response(),
         ("GET", "/pol_5") => Json(repricing_suggested_stand()).into_response(),
         ("GET", "/pol_6") => Json(repricing_category_stand()).into_response(),
@@ -26336,6 +26343,7 @@ async fn a_policys_advanced_editor_changes_its_rules_and_previews_them_in_place(
     let pilot = Pilot::new().await;
     let page = "/account/desk/repricing/pol_1";
     let (_, _, html) = pilot.send(get(&format!("{page}?edit=open"), Some("pricer"))).await;
+    assert!(!html.contains(r#"value="sealed-wrapper""#), "{html}");
     let body = drawn_body(&html).to_string();
     let with = |extra: &[(&'static str, &'static str)]| {
         let mut fields = vec![("tier", "advanced"), ("body", body.as_str())];
@@ -26357,8 +26365,18 @@ async fn a_policys_advanced_editor_changes_its_rules_and_previews_them_in_place(
     let (_, _, html) = pilot.send(post(page, "pricer", &with(&[("op", "remove-rule:1")]), false)).await;
     assert_eq!(drawn_body(&html)["rules"].as_array().unwrap().len(), 2, "the default rule stays");
 
-    let wrapped = [("intent", "apply"), ("rules[0].conditions[0].grading", "sealed-wrapper")];
-    let (_, _, html) = pilot.send(post(page, "pricer", &with(&wrapped), false)).await;
+    // During rollout a previously saved wrapped condition still opens with its choice selected.
+    let wrapped_page = "/account/desk/repricing/pol_wrapped";
+    let (_, _, html) = pilot.send(get(&format!("{wrapped_page}?edit=open"), Some("pricer"))).await;
+    assert!(html.contains(r#"value="sealed-wrapper" checked"#), "{html}");
+    let wrapped = drawn_body(&html).to_string();
+    let fields = [
+        ("intent", "apply"),
+        ("tier", "advanced"),
+        ("body", wrapped.as_str()),
+        ("rules[0].conditions[0].grading", "sealed-wrapper"),
+    ];
+    let (_, _, html) = pilot.send(post(wrapped_page, "pricer", &encoded(&fields), false)).await;
     assert_eq!(drawn_body(&html)["rules"][0]["conditions"][0]["grading"], json!("sealed-wrapper"));
     assert!(text(&html).contains("Sealed in original wrapper"), "{html}");
     assert!(html.contains(r#"value="sealed-wrapper" checked"#), "{html}");
@@ -26598,6 +26616,11 @@ async fn the_create_editor_opens_up_a_complete_preset_previews_its_body_and_acti
     let calls = pricing_calls(&pilot);
     let (_, _, sent) = calls.iter().rfind(|(m, p, _)| *m == Method::POST && p.ends_with("/dry-runs")).expect("the dry run");
     let sent: Value = serde_json::from_str(sent).unwrap();
+    assert_eq!(sent["rules"].as_array().unwrap().len(), 1);
+    assert_eq!(sent["rules"][0]["conditions"], json!([]));
+    let summary = text(&html);
+    assert!(summary.contains("Prices kept with no starting price 2"), "{summary}");
+    assert!(summary.contains("Sealed cards with no matching rule 3"), "{summary}");
     assert_eq!(sent["rules"][0]["directive"]["offset"]["percent"], json!(-5));
     assert!(sent.get("replacingPolicyId").is_none(), "{sent}");
     assert!(html.contains(r#"name="dryRun" value="repricing-dry-run:new""#), "{html}");

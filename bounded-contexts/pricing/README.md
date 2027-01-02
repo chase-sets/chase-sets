@@ -310,6 +310,10 @@ deploy, do not save a wrapped rule until the old workers have drained. Older nat
 cannot read that enum value, and an older projector would call the listing raw. Once a wrapped
 listing or rule exists, do not roll back to an image older than this change.
 
+After publishing the wrapped-card Blueprint, set `OFFER_SEALED_WRAPPER_RULES` in the marketplace's
+`repricing_editor.rs` to `true`. Until then, the editor shows the choice only on a condition that
+already uses it. This hides the option in the editor, not in the API.
+
 ## Incoming Dependencies
 
 - Catalog for canonical item identity, product resolution, and selected-option facts

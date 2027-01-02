@@ -413,6 +413,7 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.editor.preview.paused": "Listings that would pause",
   "pricing.features.repricingPolicies.ui.editor.preview.notified": "Listings you'd need to check",
   "pricing.features.repricingPolicies.ui.editor.preview.held": "Prices kept with no starting price",
+  "pricing.features.repricingPolicies.ui.editor.preview.wrapped": "Sealed cards with no matching rule",
   "pricing.features.repricingPolicies.ui.editor.preview.buckets": "How prices would change",
   "pricing.features.repricingPolicies.ui.editor.preview.delta": "Price change (%)",
   "pricing.features.repricingPolicies.ui.editor.preview.count": "Listings",
