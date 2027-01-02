@@ -910,7 +910,7 @@ it.skipIf(!config)(
         const [site] = await cursors(native);
         expect(site).toMatchObject({ completed: false });
         const some = await optioned("Gem 2");
-        expect(some).toBeGreaterThanOrEqual(150);
+        expect(some).toBeGreaterThanOrEqual(100);
         expect(some).toBeLessThan(493);
         await native.query("DROP TRIGGER slow_list ON discovery_search_items");
         await drained(String(cut), native, control);

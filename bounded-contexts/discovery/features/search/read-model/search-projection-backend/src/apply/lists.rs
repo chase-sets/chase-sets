@@ -11,8 +11,9 @@ use std::{
 /// Rows one of the budget's items stands for, and those one statement writes.
 const ROWS: usize = 10;
 const CHUNK: usize = 50;
-/// A pass writes no further chunk after this long.
-const TIME: Duration = Duration::from_secs(10);
+/// A pass writes no further chunk after this long. Its rows stay locked until it ends, and whoever
+/// writes a price or a vector waits for one no longer than 5 seconds.
+const TIME: Duration = Duration::from_secs(4);
 
 named_row! {
     pub struct Listed {

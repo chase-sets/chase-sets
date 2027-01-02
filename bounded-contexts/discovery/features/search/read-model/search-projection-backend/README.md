@@ -57,7 +57,7 @@ An item's document takes a Blueprint's name and, as its list of Dimension option
 
 - A revised Blueprint that keeps the stored name refreshes nothing, under the rule for an unchanged Category. With a new name its items are refreshed in full.
 - New rules, a created or revised Dimension, an option that shows something new and a new order of options change that list only (`apply/lists.rs`). Each Blueprint's list is built once in a transaction. The rows take it 50 a statement, and only where it differs. No other column is named, so an embedding, a price or a term written meanwhile stands, and no market lock is taken.
-- Ten such rows count as one item of the budget, so one call takes up to 5,000, and it begins no further statement after ten seconds. Site, cursor and order are those of the full refresh, so whoever refreshes in full goes on from the cursor, and the other way round.
+- Ten such rows count as one item of the budget, so one call takes up to 5,000, and it begins no further statement after four seconds: the rows stay locked until the transaction ends, and the market and embedding writers wait five. Site, cursor and order are those of the full refresh, so whoever refreshes in full goes on from the cursor, and the other way round.
 - `Turn::passes_on` says that a later event which is stored refreshes the same items. The event's write is done and its site saved as completed.
 
 Such an event repairs nothing else, which the incumbent's full refresh does in passing. A row that is missing stays so. An item applied before its Blueprint was created, which takes a quarantine and an operator's retry, has no Blueprint name in its row until its own next event, a new name or a rebuild.
