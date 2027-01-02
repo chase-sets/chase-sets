@@ -509,9 +509,10 @@ export async function troubled(bench: Bench) {
     () => all("while its connection is locked", [["a refresh", held.byRefresh(client, refresh)]]),
     context,
   );
-  await shows(bench, connection, "paired");
   // None of the refreshes that failed has used up the token, or ended the access.
   await compare.same("a claim after all that", 200, claims(access, connection));
+  // Only now both have seen the extension.
+  await shows(bench, connection, "paired");
   await given(bench, held.byRefresh(client, refresh));
 }
 
