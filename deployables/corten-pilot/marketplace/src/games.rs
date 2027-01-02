@@ -41,7 +41,7 @@ pub struct GameTile {
     pub key: String,
     pub name: String,
     pub sets: usize,
-    items: u64,
+    pub items: u64,
 }
 
 /// The games that have a set, the one with the most items first.

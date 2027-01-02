@@ -792,6 +792,10 @@ async function categoryNames(page, js, theme) {
     };
     await visit(page, "/");
     await at("category-home");
+    await visit(page, "/categories/singles-x1");
+    await expect(page.getByRole("heading", { name: "Newest sets" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "For sale now" })).toBeVisible();
+    await at("category-opened");
     await visit(page, "/categories/singles-magic");
     await expect(page.locator("main h1")).toHaveText("Search results in Magic: The Gathering Singles");
     await at("category-page");
