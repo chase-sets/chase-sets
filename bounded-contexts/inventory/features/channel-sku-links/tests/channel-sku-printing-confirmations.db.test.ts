@@ -322,6 +322,35 @@ describeDb("confirming which printing a card's TCGplayer SKUs are (#15377)", () 
     expect(await answer("7001", "1st Edition")).toMatchObject({ kind: "answered" });
   });
 
+  it("counts a SKU that is being read for the card however its listing writes the number", async () => {
+    await ask([{ skuId: "7001", card: "cat_dragon", printing: "1st Edition" }]);
+    const link = (number: string) => ({
+      accountId,
+      connectionId: "conn_1",
+      listings: [
+        {
+          skuId: "7002",
+          listing: {
+            productLine: "YuGiOh",
+            setName: "Another Name For The Set",
+            productName: "Card",
+            number,
+            condition: "Near Mint Unlimited",
+          },
+        },
+      ],
+    });
+    // Another collector prefix is another card, until the product being read for the SKU is this card's.
+    await links().noteListedSkus(link("OTH-001"));
+    const claimed = await links().claimProductReadWork({ accountId, limit: 20, leaseSeconds: 120 });
+    expect(claimed.map(({ skuId, productId }) => [skuId, productId])).toEqual([["7002", "610001"]]);
+    expect((await confirm(await asked())).skus).toEqual([{ skuId: "7001", outcome: "still-matching" }]);
+    await links().noteListedSkus(link("TST-001"));
+    expect((await confirm(await asked())).skus).toEqual([{ skuId: "7001", outcome: "still-matching" }]);
+    await links().noteListedSkus(link("OTH-001"));
+    expect((await confirm(await asked())).skus).toEqual([{ skuId: "7001", outcome: "confirmed" }]);
+  });
+
   it("leaves a card with stock that no TCGplayer SKU accounts for to a single answer", async () => {
     await ask([
       { skuId: "7001", card: "cat_dragon", printing: "1st Edition" },
@@ -340,6 +369,68 @@ describeDb("confirming which printing a card's TCGplayer SKUs are (#15377)", () 
       { skuId: "7004", outcome: "confirmed" },
     ]);
     expect(await answer("7001", "1st Edition")).toMatchObject({ kind: "answered", state: "matched" });
+  });
+
+  it("keeps a printing confirmed for another card off this one when Catalog moves the SKU", async () => {
+    const withForm = {
+      canonicalDimensionOrder: [{ dimensionId: "dim_form", dimensionName: "Form" }, ...schema.canonicalDimensionOrder],
+      dimensions: [
+        {
+          dimensionId: "dim_form",
+          dimensionName: "Form",
+          required: true,
+          appliesWhen: [],
+          allowedOptions: [
+            { optionId: "opt_raw", code: "raw", label: "Raw" },
+            { optionId: "opt_graded", code: "graded", label: "Graded" },
+          ],
+        },
+        ...schema.dimensions,
+      ],
+    };
+    // TCGplayer lists both printings under the dragon's product; the wizard is the 1st Edition's own card.
+    await pools.inventory.query(
+      `UPDATE inventory_catalog_items SET product_schema = $1::jsonb, card_number = 'TST-EN001'
+       WHERE catalog_item_id IN ('cat_dragon', 'cat_wizard')`,
+      [JSON.stringify(withForm)],
+    );
+    await pools.inventory.query(
+      `INSERT INTO inventory_catalog_external_catalog_item_references (provider_key, external_key, catalog_item_id)
+       VALUES ('tcgplayer', 'product:610001:1st-edition', 'cat_wizard')`,
+    );
+    const form = async (assertion: "all-raw" | null) => {
+      const { revision } = (await links().readReview({ accountId })).form;
+      await links().setFormAssertion({ accountId, actorId: "usr_1", assertion, revision });
+    };
+    await form("all-raw");
+    await ask([
+      { skuId: "7001", card: "cat_dragon", printing: "1st Edition" },
+      { skuId: "7002", card: "cat_dragon", printing: "Unlimited" },
+    ]);
+    expect(await answer("7001", "1st Edition")).toMatchObject({ kind: "answered", state: "matched" });
+    expect(await answer("7002", "Unlimited")).toMatchObject({ kind: "answered", state: "matched" });
+    await form(null);
+    await pools.inventory.query(
+      "DELETE FROM inventory_catalog_external_catalog_item_references WHERE catalog_item_id = 'cat_wizard'",
+    );
+    const held = await links().readReviewItems({ accountId, group: "awaiting-form" });
+    const first = held.items.find((item) => item.skuId === "7001")!;
+    const raw = { accountId, skuId: "7001", revision: first.revision, optionId: "opt_raw" };
+    expect(await links().answer(raw)).toEqual({ kind: "refused", reason: "another-printing" });
+    expect((await states()).map(([, state]) => state)).toEqual(["needs-you", "needs-you"]);
+  });
+
+  it("counts a listing Catalog can no longer place as changed, not confirmed", async () => {
+    await ask([
+      { skuId: "7001", card: "cat_dragon", printing: "1st Edition" },
+      { skuId: "7002", card: "cat_wizard", printing: "1st Edition" },
+    ]);
+    const shown = await asked();
+    await pools.inventory.query(
+      "DELETE FROM inventory_catalog_external_catalog_item_references WHERE catalog_item_id = 'cat_dragon'",
+    );
+    expect(await confirm(shown)).toMatchObject({ confirmed: 1, changed: 1, needsLook: 0 });
+    expect((await states()).map(([, state]) => state)).toEqual(["excluded", "matched"]);
   });
 
   it("looks only at the seller's own SKUs", async () => {

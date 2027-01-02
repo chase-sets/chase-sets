@@ -182,7 +182,7 @@ async fn show(
 ) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, None);
     // A page that cannot be read after an answer says that the answer may stand.
-    let after_write = notice.filter(|notice| notice.wrote()).map(|_| req.t::<Pilot>().sku_review_unknown());
+    let after_write = notice.filter(|notice| notice.wrote()).map(|_| req.t::<Pilot>().sku_review_unread());
     let review = match caller.channel_sku_review().await {
         Ok(review) => review,
         Err(error) => return read_failed(req, Some(viewer), error, after_write),

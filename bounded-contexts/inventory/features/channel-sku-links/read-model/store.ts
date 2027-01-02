@@ -10,6 +10,7 @@ import {
   channelSkuPrintingConfirmationDimensionId,
   channelSkuPrintingConfirmationOptionId,
   provesOnlyEdition,
+  sameCardNumber,
   type ChannelSkuFormAssertion,
   type ChannelSkuFormEvidence,
   type ChannelSkuRawCandidate,
@@ -755,45 +756,62 @@ export type ChannelSkuPrintingRefusal = "another-printing" | "still-matching" | 
  */
 async function printingRefusal(
   db: PgQueryable,
-  input: Readonly<{ accountId: string; catalogItemId: string; skuId: string; printing: string; alone: boolean }>,
+  input: Readonly<{
+    accountId: string;
+    catalogItemId: string;
+    cardNumber: string | null;
+    skuId: string;
+    printing: string;
+    alone: boolean;
+  }>,
 ): Promise<ChannelSkuPrintingRefusal | null> {
   const asked = channelSkuPrintingConfirmationOptionId(input.printing);
   const sku = [input.accountId, input.catalogItemId, input.skuId] as const;
+  // One that asks about its printing again confirmed it for another card.
+  const confirmed = "(state = 'matched' OR (seller_selection @> $4::jsonb AND dimension_id IS DISTINCT FROM $5))";
   const placed = await db.query<{ printing: string | null; confirmed: boolean }>(
     `SELECT facts->>'printing' AS printing,
-       (state = 'matched' OR seller_selection @> $4::jsonb) AS confirmed
+       ${confirmed} AS confirmed
      FROM inventory_channel_sku_links
      WHERE account_id = $1 AND provider_key = 'tcgplayer' AND catalog_item_id = $2 AND sku_id <> $3
        AND state IN ('matched', 'needs-you')
-       AND (NOT ignored OR state = 'matched' OR seller_selection @> $4::jsonb)`,
-    [...sku, JSON.stringify([{ dimensionId: channelSkuPrintingConfirmationDimensionId }])],
+       AND (NOT ignored OR ${confirmed})`,
+    [
+      ...sku,
+      JSON.stringify([{ dimensionId: channelSkuPrintingConfirmationDimensionId }]),
+      channelSkuPrintingConfirmationDimensionId,
+    ],
   );
   const differs = (row: Readonly<{ printing: string | null }>) =>
     row.printing !== null && channelSkuPrintingConfirmationOptionId(row.printing) !== asked;
   if (placed.rows.some((row) => differs(row) && (row.confirmed || input.alone))) return "another-printing";
   if (!input.alone) return null;
-  // The SKUs still being matched that Catalog, their own facts or their name and number tie to the card.
-  // What names the card is read once, not for each of what can be thousands of links.
-  const matching = await db.query<{ printing: string | null }>(
-    `SELECT DISTINCT link.facts->>'printing' AS printing
-     FROM inventory_channel_sku_links AS link
-     WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.state = 'matching'
-       AND link.sku_id <> $3 AND NOT link.ignored
-       AND ('sku:' || link.sku_id IN (SELECT own.external_key FROM inventory_catalog_external_product_references AS own
-           WHERE own.provider_key = 'tcgplayer' AND own.catalog_item_id = $2)
-         OR link.facts->>'productId' IN (SELECT split_part(product.external_key, ':', 2)
-           FROM inventory_catalog_external_catalog_item_references AS product
-           WHERE product.provider_key = 'tcgplayer' AND product.catalog_item_id = $2
-             AND product.external_key LIKE 'product:%')
-         OR (link.facts IS NULL
-           AND link.card_key = (SELECT ${cardKeySql("item.title", "item.card_number")} FROM inventory_catalog_items AS item
-             WHERE item.catalog_item_id = $2)
-           AND EXISTS (SELECT 1 ${candidatesSql("link")} AND card.catalog_item_id = $2
-             AND (card.card_number = link.listing->>'number' OR ${sameSetSql("link")}))))`,
+  // The SKUs still being matched that may be this card: Catalog, their own facts or the product being
+  // read for them says so, or their name does and their number could be the card's. What names the card
+  // is read once, not for each of what can be thousands of links.
+  const open = await db.query<{ printing: string | null; named: boolean; number: string | null }>(
+    `WITH product AS MATERIALIZED (
+       SELECT split_part(external_key, ':', 2) AS id FROM inventory_catalog_external_catalog_item_references
+       WHERE provider_key = 'tcgplayer' AND catalog_item_id = $2 AND external_key LIKE 'product:%'
+     ), open AS (
+       SELECT link.*, ('sku:' || link.sku_id IN (SELECT external_key FROM inventory_catalog_external_product_references
+             WHERE provider_key = 'tcgplayer' AND catalog_item_id = $2)
+           OR coalesce(link.facts->>'productId', link.candidate_product_id, '') IN (SELECT id FROM product)) AS named
+       FROM inventory_channel_sku_links AS link
+       WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.state = 'matching'
+         AND link.sku_id <> $3 AND NOT link.ignored
+     )
+     SELECT DISTINCT link.facts->>'printing' AS printing, link.named, link.listing->>'number' AS number
+     FROM open AS link
+     WHERE link.named OR (link.facts IS NULL
+       AND link.card_key = (SELECT ${cardKeySql("item.title", "item.card_number")} FROM inventory_catalog_items AS item
+         WHERE item.catalog_item_id = $2)
+       AND EXISTS (SELECT 1 ${candidatesSql("link")} AND card.catalog_item_id = $2))`,
     [...sku],
   );
-  if (matching.rows.some(differs)) return "another-printing";
-  if (matching.rows.some((row) => row.printing === null)) return "still-matching";
+  const matching = open.rows.filter((row) => row.named || sameCardNumber(row.number, input.cardNumber));
+  if (matching.some(differs)) return "another-printing";
+  if (matching.some((row) => row.printing === null)) return "still-matching";
   const stock = await db.query<{ held: boolean }>(
     `SELECT EXISTS (
        SELECT 1 FROM inventory_items AS item
@@ -824,7 +842,7 @@ export async function writeChannelSkuResolutionUnderAssertion(
     Readonly<{
       assertionRevision: number;
       catalogEvidence?: ChannelSkuCatalogEvidence | null;
-      /** The printing the seller confirms with this write, and whether the card may have no other at all. */
+      /** The printing the seller confirms with this write or did before, and whether the card may have no other at all. */
       printingConfirmation?: Readonly<{ printing: string; alone: boolean }>;
     }>,
 ): Promise<
@@ -872,6 +890,7 @@ export async function writeChannelSkuResolutionUnderAssertion(
       const refusal = await printingRefusal(db, {
         accountId: input.accountId,
         catalogItemId: write.catalogItemId,
+        cardNumber: input.catalogEvidence?.cardNumber ?? null,
         skuId: input.skuId,
         ...confirmation,
       });

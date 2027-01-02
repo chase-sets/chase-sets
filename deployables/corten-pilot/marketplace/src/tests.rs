@@ -679,7 +679,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "seller" => actor(&["inventory.view", "inventory.manage"]),
             "shop_floor" => actor(&["fulfillment.view", "inventory.view", "listings.view", "orders.view"]),
             // A seller who said some TCGplayer listings are graded slabs and is marking them.
-            "slab_seller" | "unlinked_seller" | "printing_seller" | "printing_mixed" | "printing_lost" => actor(&["inventory.view", "inventory.manage"]),
+            "slab_seller" | "unlinked_seller" | "printing_seller" | "printing_mixed" | "printing_lost" | "printing_gone" => actor(&["inventory.view", "inventory.manage"]),
             // A seller who brings the slabs they list on eBay into their inventory.
             // `slab_shelves` keeps them in more than one place.
             // `gone_cards`' eBay listings of some are gone, `gone_none`'s of none, and `gone_dark`'s can't be read.
@@ -4942,7 +4942,8 @@ async fn guest_theme_is_resolved_on_the_first_paint_without_an_identity_lookup()
 /// An answer sent with revision 99 is stale, and "the rest are raw" from any other look is refused.
 /// None of `unlinked_seller`'s 412 listings is in the catalog. The `printing_` sellers have two
 /// listings that only ask whether they are the card: `printing_mixed` has another printing of them,
-/// and `printing_lost`'s answers fail without saying whether they were saved.
+/// `printing_lost`'s answers fail without saying whether they were saved, and `printing_gone`'s are
+/// saved but the review cannot be read.
 fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let path = uri.path().strip_prefix("/api/inventory/channel-skus")?;
     let item = |sku: &str, name: &str, reason: &str, action: Value| {
@@ -4956,6 +4957,9 @@ fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
         json!({"kind": "choose-option", "dimensionId": "dim", "dimensionName": name, "options": options})
     };
     let printing = choose("Printing", &[("opt_holo", "Holofoil"), ("opt_reverse", "Reverse Holofoil")]);
+    if session == "printing_gone" && *method == Method::GET {
+        return Some(refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", ""));
+    }
     if session.starts_with("printing_") && path.is_empty() {
         let first = choose("", &[("printing:1stedition", "1st Edition")]);
         return Some(
@@ -5692,6 +5696,10 @@ async fn tcgplayer_listing_review_tells_another_printing_and_an_unknown_answer_f
             assert!(!page.contains("save that answer") && page.contains("Kuriboh"), "{page}");
         }
     }
+    // Saved, but the page cannot be drawn: nothing says what is listed below.
+    let (status, _, page) = pilot.send(post(SKU_REVIEW, "printing_gone", "intent=printings&skus=7004001%3A3", true)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(page.contains("Your answer may have been saved") && !page.contains("listed here"), "{page}");
 }
 
 #[tokio::test]

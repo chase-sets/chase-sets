@@ -360,10 +360,12 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
     const formQuestion = row.reason === "confirm-raw-listings" || row.reason === "choose-form";
     const chosen = dimension?.allowedOptions.find((option) => option.optionId === input.optionId);
     const markSlab = formQuestion && !confirmation && chosen?.code.trim().toLowerCase() !== "raw";
+    // A printing confirmed earlier counts as well: Catalog can have moved the SKU to another card since.
+    const confirms = selection.some((entry) => entry.dimensionId === channelSkuPrintingConfirmationDimensionId);
     const resolution = await resolveAndWrite(row, row.facts, {
       sellerSelection: selection,
       markSlab,
-      ...(confirmation ? { printingConfirmation: { printing: row.facts.printing, alone } } : {}),
+      ...(confirms ? { printingConfirmation: { printing: row.facts.printing, alone } } : {}),
     });
     if (!resolution) return { kind: "refused", reason: "changed" } as const;
     if (resolution.kind === "refused") return resolution;
@@ -738,10 +740,11 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         const optionId = row?.questionOptions[0];
         const asked = row?.dimensionId === channelSkuPrintingConfirmationDimensionId && !row.ignored && optionId;
         const answer = asked ? await answerQuestion(row, { revision, optionId }, true) : null;
+        // One that Catalog can no longer place is held out now: its question is gone, not answered.
         const outcome =
-          answer?.kind === "answered"
+          answer?.kind === "answered" && answer.state !== "excluded"
             ? "confirmed"
-            : !answer || answer.reason === "not-asked" || answer.reason === "option-not-allowed"
+            : answer?.kind !== "refused" || answer.reason === "not-asked" || answer.reason === "option-not-allowed"
               ? "changed"
               : answer.reason;
         skus.push({ skuId, outcome });
