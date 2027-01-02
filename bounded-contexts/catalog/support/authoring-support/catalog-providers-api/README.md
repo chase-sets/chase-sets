@@ -57,8 +57,6 @@ Catalog's paid requests are admitted, once for each request that was made.
 3. What became of the profile versions and the imports, newest first.
 
 `audience=daily` leaves out the third, for which nothing is read then, and tells ten imports of each unit.
-`provider-send-window=true` asks only whether requests to a provider need a window. Where these routes are
-native they do not, so that is `disabled`, and nobody is asked for it.
 
 **What waits for an operator.** The attention queue counts and lists seven kinds of work:
 
@@ -276,8 +274,7 @@ Every other route is handed over whole, and nothing is asked here, unless all of
 
 1. `SCRYDEX_API_KEY` and `SCRYDEX_TEAM_ID` are set and can be sent.
 2. `DEPLOYMENT_ENVIRONMENT` is `staging`. The native writer of the ledger takes no other environment.
-3. `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` is `false` or unset. With a window, a request needs a permit.
-4. Every setting of the rollout controls means something.
+3. Every setting of the rollout controls means something.
 
 `NATIVE_SCRYDEX_ACCOUNT_BASE_URL` is for tests: a plain HTTP address on this machine that is asked instead of Scrydex.
 `NATIVE_TCGDEX_API_BASE_URL` is the same for TCGdex, where proposed sets are looked up. For a refresh it is

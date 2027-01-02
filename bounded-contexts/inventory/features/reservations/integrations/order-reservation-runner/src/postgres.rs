@@ -474,15 +474,63 @@ impl Stock {
 
 /// `loadAuthoritativeInventoryStockSnapshot`: the item's stock as its own stream
 /// and its holds' record it for the tenant, or none when the seller has no such
-/// item. The channel sale recorder reads it too.
+/// item. A file import reads it too.
 pub async fn snapshot(
     handler: &Handler<'_>,
     tenant: &str,
     seller: &str,
     item: &str,
 ) -> Result<Option<Stock>, Error> {
-    let events = histories(handler, tenant, &[format!("inventory.item-{item}")]).await?;
-    let Some(found) = stock::item(&events, item, seller).map_err(stopped)? else {
+    let events = item_history(handler, tenant, item).await?;
+    stock_of(handler, tenant, seller, item, &events).await
+}
+
+/// Where a card is that a sale names by the item it was.
+pub enum Followed {
+    /// The item it is now, with its stock, or none when the seller has no such item.
+    Here(String, Option<Stock>),
+    /// It was corrected too often to follow.
+    TooFar,
+}
+
+/// `loadReducedItem` of a channel sale: the item named or, where that is empty since
+/// its card's details were corrected, the one the card became. The stock is of the same
+/// read that says so, so a correction in between is a conflict for whoever stores next.
+pub async fn followed(
+    handler: &Handler<'_>,
+    tenant: &str,
+    seller: &str,
+    item: &str,
+) -> Result<Followed, Error> {
+    let mut item = item.to_owned();
+    for _ in 0..=stock::MOST_CORRECTED {
+        let events = item_history(handler, tenant, &item).await?;
+        let Some(later) = stock::corrected_to(&events) else {
+            let stock = stock_of(handler, tenant, seller, &item, &events).await?;
+            return Ok(Followed::Here(item, stock));
+        };
+        item = later.to_owned();
+    }
+    Ok(Followed::TooFar)
+}
+
+async fn item_history(
+    handler: &Handler<'_>,
+    tenant: &str,
+    item: &str,
+) -> Result<Vec<Stored>, Error> {
+    histories(handler, tenant, &[format!("inventory.item-{item}")]).await
+}
+
+/// An item's stock as these events of its own and its holds' streams say.
+async fn stock_of(
+    handler: &Handler<'_>,
+    tenant: &str,
+    seller: &str,
+    item: &str,
+    events: &[Stored],
+) -> Result<Option<Stock>, Error> {
+    let Some(found) = stock::item(events, item, seller).map_err(stopped)? else {
         return Ok(None);
     };
     let streams = rows(handler, CANDIDATES, &[&tenant, &seller, &item]).await?;

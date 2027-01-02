@@ -655,15 +655,24 @@ describeDb("external-channel-sale real event-store authority", () => {
     expect(await read("acc_other")).toBeNull();
     expect(await read("acc_seller", "inv_other")).toBeNull();
 
-    let entry = 0;
-    const ledger = (hour: number, reasonCode: string | null, reason: string, kind = "adjusted") =>
-      pool.query(
-        `INSERT INTO inventory_item_ledger (ledger_entry_id,item_id,account_id,occurred_at,kind,quantity_delta,reason,
-          reason_code,actor,event_type,stream_id,stream_version,recorded_at)
-         VALUES ($1,'inv_external','acc_seller',$2,$3,-1,$4,$5,'usr_seller','inventory.item.adjusted',
-          'inventory.item-inv_external',$6,$2)`,
-        [`entry_${++entry}`, at(hour), kind, reason, reasonCode, entry],
-      );
+    const adjusted = async (
+      hour: number,
+      reasonCode: string | null,
+      reason: string,
+      eventType = "inventory.item.adjusted",
+    ) =>
+      eventStore.appendToStream({
+        streamId: "inventory.item-inv_external",
+        expectedVersion: (await eventStore.readStream({ streamId: "inventory.item-inv_external" })).length,
+        events: [
+          {
+            eventType,
+            payload: { itemId: "inv_external", quantityDelta: -1, reason, ...(reasonCode ? { reasonCode } : {}) },
+            occurredAt: at(hour) as never,
+          },
+        ],
+        context,
+      });
     const imported = async (hour: number, mode: "add" | "replace", accountId = "acc_seller") => {
       const batch = `batch_${accountId}_${hour}`;
       await pool.query(
@@ -688,16 +697,16 @@ describeDb("external-channel-sale real event-store authority", () => {
     await imported(13, "replace");
     await imported(20, "replace", "acc_other");
     // What the imports, sales and other reasons did to the quantity is not the seller correcting it.
-    await ledger(14, "correction", "Import exact quantity");
-    await ledger(14, "correction", "Import quantity adjustment");
-    await ledger(14, "sold-external-channel", "External channel sale");
-    await ledger(14, "damaged", "Bent corner");
-    await ledger(14, null, "Offline sale", "offline-sale");
+    await adjusted(14, "correction", "Import exact quantity");
+    await adjusted(14, "correction", "Import quantity adjustment");
+    await adjusted(14, "sold-external-channel", "External channel sale");
+    await adjusted(14, "damaged", "Bent corner");
+    await adjusted(14, null, "Offline sale", "inventory.item.offline-sale-recorded");
     expect(await read()).toEqual({ countedAt: at(13), correctedAt: null });
-    await ledger(15, "correction", "Recounted");
+    await adjusted(15, "correction", "Recounted");
     expect(await read()).toEqual({ countedAt: at(13), correctedAt: at(15) });
     // Adjustments from before reasons were asked for were corrections.
-    await ledger(16, null, "Fix");
+    await adjusted(16, null, "Fix");
     expect(await read()).toEqual({ countedAt: at(13), correctedAt: at(16) });
   });
 

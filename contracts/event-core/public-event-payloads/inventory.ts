@@ -231,6 +231,8 @@ export type InventoryItemAdjustedPayload = Readonly<{
   receipt?: InventoryReceiptFact;
   /** Present only when a channel sold the units and its recorder knew the Listing. */
   channelSale?: InventoryChannelSaleSource;
+  /** The item this graded card became when its seller corrected its company, grade or certification number. */
+  correctedToItemId?: string;
 }>;
 
 export type InventoryItemStockAuthorityClaimedPayload = Readonly<{
