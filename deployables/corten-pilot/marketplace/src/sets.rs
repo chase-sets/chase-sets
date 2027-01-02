@@ -101,10 +101,13 @@ async fn show(
     })
 }
 
-/// Marketplace, Browse, the set and its edition when the page is of one, as a schema.org BreadcrumbList (`buildBreadcrumbListJsonLd`).
+/// Marketplace, Browse, the release when the set is a section of one, the set and its edition when the page is of one, as a schema.org BreadcrumbList (`buildBreadcrumbListJsonLd`).
 fn breadcrumb(t: SearchMsg, set: &SetPage, canonical: &str) -> Value {
     let origin = marketplace_origin();
     let mut trail = vec![(t.set_marketplace(), format!("{origin}/")), (t.set_browse(), format!("{origin}/search"))];
+    if let Some(release) = &set.release {
+        trail.push((release.name.as_str(), format!("{origin}{}", address(&release.slug, None))));
+    }
     if let Some(edition) = &set.edition {
         trail.push((set.name.as_str(), format!("{origin}{}", address(&set.slug, None))));
         trail.push((edition.name.as_str(), canonical.to_owned()));

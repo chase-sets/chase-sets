@@ -1,0 +1,18 @@
+{
+  "name": "native bootstrap that failed before it had the lock",
+  "input": {
+    "phase": "staging-deploy",
+    "diagnostics": [
+      {
+        "namespace": "chase-sets-platform",
+        "reason": "[bootstrap] failed after 12 ms: DATABASE_URL_AUTH is not set."
+      }
+    ]
+  },
+  "expected": {
+    "rootCauseCode": "doks-bootstrap-or-migration",
+    "affectedComponent": "platform-bootstrap",
+    "phase": "doks-bootstrap-or-migration",
+    "blocking": true
+  }
+}

@@ -2862,14 +2862,16 @@ export async function deployPlatformToKubernetes(options = {}) {
 
 const nativeSchemaLookMark = "[native-schema-look] ";
 const nativeSeedMark = "[native-seed] ";
-const nativeSchemaMarks = [nativeSchemaLookMark, "[native-schema-apply] ", nativeSeedMark];
+const nativeBootstrapMark = "[bootstrap] ";
+const nativeSchemaMarks = [nativeSchemaLookMark, "[native-schema-apply] ", nativeSeedMark, nativeBootstrapMark];
 const nativeSchemaLookMaxLines = 100;
 const nativeSchemaLookMaxLineLength = 500;
 
 /**
  * Says what the native schema bootstrap found beside the TypeScript one, and what it applied before it where a setting
  * asks for that (native-schema-look.ts in platform-api), and what the native seed still missed after it
- * (native-seed.ts). The Job's log is all there is of it, and the log is public, so only its own lines are repeated.
+ * (native-seed.ts). Where the Job runs without TypeScript, there is nothing to compare, and it says what it did.
+ * The Job's log is all there is of it, and the log is public, so only its own lines are repeated.
  * Nothing that goes wrong here is a reason to fail a release that is already serving.
  */
 export async function tellNativeSchemaLook(options = {}) {
@@ -2888,6 +2890,12 @@ export async function tellNativeSchemaLook(options = {}) {
     .filter((line) => nativeSchemaMarks.some((mark) => line.startsWith(mark)))
     .map((line) => line.slice(0, nativeSchemaLookMaxLineLength));
   for (const line of lines.slice(0, nativeSchemaLookMaxLines)) say(line);
+  const whole = lines.filter((line) => line.startsWith(nativeBootstrapMark)).at(-1);
+  if (whole) {
+    if (!/^\[bootstrap\] done after \d+ ms\.$/u.test(whole))
+      warn(`the log of ${job} does not say that it ended well. ${whole}`);
+    return;
+  }
   const seeds = lines.filter((line) => line.startsWith(nativeSeedMark));
   const problems = lines.filter((line) => / problem: /.test(line) && !seeds.includes(line));
   const unfinished = ["before", "after"].filter(

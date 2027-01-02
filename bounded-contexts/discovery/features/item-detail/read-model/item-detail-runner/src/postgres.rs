@@ -169,18 +169,13 @@ async fn referencing(db: &mut Db<'_, '_>, id: &str) -> Result<Vec<String>, Error
 async fn affected(db: &mut Db<'_, '_>, scope: &Refresh) -> Result<Vec<String>, Error> {
     let json = |v: serde_json::Value| Bind::Text(chase_sets_projection_runner::js::stringify(&v));
     let rows = match scope {
-        Refresh::Blueprint(id) => db.run(sql::BY_BLUEPRINT, &[plan::text(id)]).await?,
         Refresh::Category(id) => db.run(sql::BY_CATEGORY, &[json(json!([id]))]).await?,
         Refresh::Field(id) => {
             db.run(sql::BY_FIELD, &[json(json!([{ "fieldId": id }]))])
                 .await?
         }
-        Refresh::Dimension(id) => {
-            db.run(sql::BY_DIMENSION, &[json(json!([id])), plan::text(id)])
-                .await?
-        }
         Refresh::Reference(id) => return referencing(db, id).await,
-        Refresh::None | Refresh::Item(_) | Refresh::Option(_) => return Err(Error::State),
+        _ => return Err(Error::State),
     };
     ids(&rows)
 }
@@ -241,19 +236,21 @@ async fn cascade(db: &mut Db<'_, '_>, ids: Vec<String>) -> Result<(), Error> {
     db.handler.save_cursor(saved, count).await
 }
 
-/// Product schemas one of the budget's items stands for, and those one statement writes.
-const SCHEMAS: usize = 10;
-const SCHEMA_CHUNK: usize = 100;
-/// A pass writes no further chunk of product schemas after this long.
-const SCHEMA_TIME: Duration = Duration::from_secs(10);
+/// Pages one of the budget's items stands for where a page takes only what it shows of
+/// its Blueprint, and those one statement writes.
+const PAGES: usize = 10;
+const PAGE_CHUNK: usize = 100;
+/// A pass writes no further chunk of them after this long.
+const PAGE_TIME: Duration = Duration::from_secs(10);
 
 /// Whether an event that follows this one in its stream refreshes every item this one
 /// would. Those events are stored, in order and sound, so each is applied after this one
-/// by whichever runtime comes to it. A Blueprint that changes before then refreshes its
-/// own items.
+/// by whichever runtime comes to it. An item that gets another Blueprint before then, or a
+/// Blueprint that changes after an option, refreshes by its own event.
 async fn is_left_to_later(
     db: &mut Db<'_, '_>,
     row: &Fact,
+    scope: &Refresh,
     blueprints: &[String],
 ) -> Result<bool, Error> {
     let stream = match db.handler.source_stream().await {
@@ -262,11 +259,13 @@ async fn is_left_to_later(
         Err(Error::Handler) => return Ok(false),
         Err(error) => return Err(error),
     };
-    let later: Vec<&str> = stream
-        .iter()
-        .filter(|fact| fact.version > row.version)
-        .map_while(plan::stored_option)
-        .collect();
+    let mut following = stream.iter().filter(|fact| fact.version > row.version);
+    if matches!(scope, Refresh::Blueprint(_)) {
+        return Ok(following
+            .find(|fact| REPLAY.event_types.contains(&fact.kind.as_str()))
+            .is_some_and(plan::refreshes_blueprint));
+    }
+    let later: Vec<&str> = following.map_while(plan::stored_option).collect();
     if later.is_empty() {
         return Ok(false);
     }
@@ -277,12 +276,27 @@ async fn is_left_to_later(
     Ok(!covering.is_empty())
 }
 
-/// What items show of one option: nothing where no Blueprint allows it, and otherwise
-/// their product schema alone. It keeps the one cursor site and the order of `cascade`,
-/// so either runtime goes on from the other's cursor.
-async fn option(db: &mut Db<'_, '_>, row: &Fact, id: &str) -> Result<(), Error> {
-    let allowed = Json(json!([{ "allowedOptionIds": [id] }]));
-    let blueprints = ids(&db.query(sql::ALLOWING, &[&allowed]).await?)?;
+/// The Blueprints that show a Blueprint's, a Dimension's or an option's event.
+async fn showing(db: &mut Db<'_, '_>, scope: &Refresh) -> Result<Vec<String>, Error> {
+    match scope {
+        Refresh::Blueprint(id) => Ok(vec![id.clone()]),
+        Refresh::Dimension(id) => {
+            let ordered = Json(json!([id]));
+            ids(&db.query(sql::BY_DIMENSION, &[&ordered, id]).await?)
+        }
+        Refresh::Option(id) => {
+            let allowed = Json(json!([{ "allowedOptionIds": [id] }]));
+            ids(&db.query(sql::ALLOWING, &[&allowed]).await?)
+        }
+        _ => Err(Error::State),
+    }
+}
+
+/// Gives the items of these Blueprints what their pages show of them, which is all that
+/// such an event changes. It keeps the one cursor site and the order of `cascade`, so
+/// either runtime goes on from the other's cursor.
+async fn blueprints(db: &mut Db<'_, '_>, row: &Fact, scope: &Refresh) -> Result<(), Error> {
+    let blueprints = showing(db, scope).await?;
     let is_bounded = db.handler.remaining().is_some();
     let mut done = None;
     if is_bounded {
@@ -291,7 +305,10 @@ async fn option(db: &mut Db<'_, '_>, row: &Fact, id: &str) -> Result<(), Error> 
             return Ok(());
         }
         done = cursor.id;
-        if blueprints.is_empty() || is_left_to_later(db, row, &blueprints).await? {
+        let has_later = !matches!(scope, Refresh::Dimension(_));
+        if blueprints.is_empty()
+            || has_later && is_left_to_later(db, row, scope, &blueprints).await?
+        {
             let done = Cursor {
                 id: done,
                 completed: true,
@@ -312,17 +329,17 @@ async fn option(db: &mut Db<'_, '_>, row: &Fact, id: &str) -> Result<(), Error> 
     }
     items.sort_by(|(a, _), (b, _)| plan::js_cmp(a, b));
     let room = match is_bounded {
-        true => db.handler.allowance().unwrap_or(0) as usize * SCHEMAS,
+        true => db.handler.allowance().unwrap_or(0) as usize * PAGES,
         false => items.len(),
     };
     let began = Instant::now();
-    let mut schemas = HashMap::new();
+    let mut shown = HashMap::new();
     let mut written = 0;
-    for chunk in items[..room.min(items.len())].chunks(SCHEMA_CHUNK) {
-        if is_bounded && began.elapsed() >= SCHEMA_TIME {
+    for chunk in items[..room.min(items.len())].chunks(PAGE_CHUNK) {
+        if is_bounded && began.elapsed() >= PAGE_TIME {
             break;
         }
-        page::reschema(db, chunk, &mut schemas).await?;
+        page::show_blueprints(db, chunk, &mut shown).await?;
         written += chunk.len();
         done = chunk.last().map(|(id, _)| id.clone());
     }
@@ -333,7 +350,7 @@ async fn option(db: &mut Db<'_, '_>, row: &Fact, id: &str) -> Result<(), Error> 
         id: done,
         completed: written == items.len(),
     };
-    let count = u32::try_from(written.div_ceil(SCHEMAS)).map_err(|_| Error::State)?;
+    let count = u32::try_from(written.div_ceil(PAGES)).map_err(|_| Error::State)?;
     db.handler.save_cursor(saved, count).await
 }
 
@@ -417,7 +434,9 @@ async fn write(handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         Refresh::Item(id) => {
             page::refresh(&mut db, std::slice::from_ref(id), &mut Schemas::new()).await
         }
-        Refresh::Option(id) => option(&mut db, row, id).await,
+        scope @ (Refresh::Blueprint(_) | Refresh::Dimension(_) | Refresh::Option(_)) => {
+            blueprints(&mut db, row, scope).await
+        }
         scope => {
             let ids = affected(&mut db, scope).await?;
             cascade(&mut db, ids).await

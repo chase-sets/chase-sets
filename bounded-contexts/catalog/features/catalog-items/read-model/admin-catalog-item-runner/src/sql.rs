@@ -332,6 +332,16 @@ pub const ENQUEUE_SQL: &str = r#"INSERT INTO catalog_item_display_identity_recom
 /// `enqueueAllCatalogItemDisplayIdentityRecomputeWork`'s items.
 pub const ALL_ITEMS_SQL: &str =
     r#"SELECT catalog_item_id FROM catalog_items ORDER BY catalog_item_id ASC"#;
+/// `enqueueDisplayTemplateTargetRecomputeWork`'s items, of some Blueprints.
+pub const ITEMS_OF_BLUEPRINTS_SQL: &str = r#"SELECT catalog_item_id FROM catalog_items WHERE blueprint_id = ANY($1::text[]) ORDER BY catalog_item_id ASC"#;
+/// `enqueueDisplayTemplateEventRecomputeWork`'s targets, the latest first.
+pub const TEMPLATE_TARGETS_SQL: &str = r#"SELECT payload->'target'->>'kind' AS target_kind, payload->'target'->>'id' AS target_id
+     FROM event_store_events
+     WHERE stream_id = $1
+       AND stream_version <= $2
+       AND event_type IN ('catalog.display-template.created', 'catalog.display-template.revised')
+     ORDER BY stream_version DESC
+     LIMIT $3"#;
 /// `persistDisplayIdentities`.
 pub const PERSIST_IDENTITIES_SQL: &str = r#"INSERT INTO catalog_item_display_identities (
        catalog_item_id,

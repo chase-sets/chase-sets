@@ -1645,6 +1645,14 @@ describe("platform Kubernetes deployment", () => {
       `${warning}1 problems. The first: ${stopped}`,
     ]);
 
+    const made = ["[bootstrap] cards: 1 migration applied.", "[native-seed] done: 2 missing, there now."];
+    const ended = "[bootstrap] done after 2400 ms.";
+    expect(await told({ stdout: ["[release-start] x", ...made, ended].join("\n") })).toEqual([...made, ended]);
+    expect(await told({ stdout: made.join("\n") })).toEqual([
+      ...made,
+      `${warning}the log of proof-chase-sets-platform-platform-bootstrap does not say that it ended well. ${made[0]}`,
+    ]);
+
     const looks = [done("before"), done("after")];
     for (const differs of ["done: 2 missing, there now.", "problem: no answer.", "1 first product measures made"]) {
       const lines = [...looks, `[native-seed] ${differs}`];
@@ -7314,7 +7322,7 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
     }
   });
 
-  it("prepares a preview's release without Node, and every other one with it", () => {
+  it("prepares the releases of previews and staging without Node, and production's with it", () => {
     const jobOf = (args) =>
       documents(helmTemplate(templateArgs(args))).find(
         (item) => item.kind === "Job" && item.metadata.labels["app.kubernetes.io/component"] === "platform-bootstrap",
@@ -7329,16 +7337,17 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
     expect(native.containers[0].volumeMounts).toEqual([
       { name: "preview-postgres-ca", mountPath: "/var/run/secrets/chase-sets/preview-postgres", readOnly: true },
     ]);
+    const staging = jobOf(deployArgs("staging", "chase-sets-platform"));
+    expect(staging.containers[0].args).toEqual(native.containers[0].args);
+    expect(staging.terminationGracePeriodSeconds).toBe(90);
     const script = "node ./infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs -- node ";
-    for (const environment of ["staging", "production"]) {
-      const job = jobOf(deployArgs(environment, "chase-sets-platform"));
-      expect(job.containers[0].args[0].startsWith(script), environment).toBe(true);
-      expect(job).not.toHaveProperty("terminationGracePeriodSeconds");
-    }
+    const production = jobOf(deployArgs("production", "chase-sets-platform"));
+    expect(production.containers[0].args[0].startsWith(script)).toBe(true);
+    expect(production).not.toHaveProperty("terminationGracePeriodSeconds");
     expect(() =>
       helmTemplate(
         templateArgs([
-          ...deployArgs("staging", "chase-sets-platform"),
+          ...deployArgs("production", "chase-sets-platform"),
           "--set",
           "components.platform-bootstrap.job.nativeCommand=anything",
         ]),

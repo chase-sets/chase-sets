@@ -645,7 +645,6 @@ it.skipIf(!config)(
         const behavior = { filterable: true, searchable: true };
         for (const [stream, type, payload, last] of [
           ["blueprint-print", "blueprint.revised", { name: "Reprint" }, 1],
-          ["dimension-grade", "dimension.option-revised", { optionId: "mint", label: "Gem", numericValue: 10 }, 1],
           ["field-set", "field.configured", { key: "set", name: "Edition", valueType: "reference", behavior }, 1],
           ["reference-record-game", "reference-record.revised", reference, 1],
           ["category-series", "category.revised", { name: "Renamed" }, 1],
@@ -658,6 +657,34 @@ it.skipIf(!config)(
           expect(await cursors(native)).toEqual([]);
         }
         expect(await shown()).toBe(507);
+
+        const drained = async (last: string, db = inc, c = otherControl) => {
+          for (let i = 0; i < 30; i++) {
+            const { lastGlobalPosition } = await leased(c, (ctx) =>
+              runner(db, source).runOnce({ ...ctx, settleIdleCheckpoints: true }),
+            );
+            if (String(lastGlobalPosition) === last) return;
+          }
+          throw new Error("the incumbent did not finish");
+        };
+        const versions = async () =>
+          (await native.query("SELECT catalog_item_id,xmin::text FROM discovery_search_items ORDER BY 1")).rows;
+        // What changes only an item's list of options: the native runner writes the rows whose
+        // list changes, and the incumbent every row again.
+        type Event = readonly [stream: string, type: string, payload: JsonObject];
+        const relisted = async (events: readonly Event[]) => {
+          const before = new Map((await versions()).map((row) => [row.catalog_item_id, row.xmin]));
+          let last = "";
+          for (const event of events) last = String((await append(...event)).globalPosition);
+          expect(await probe(Number(last), events.length)).toBe("matched");
+          const written = (await versions()).filter((row) => before.get(row.catalog_item_id) !== row.xmin).length;
+          await drained(last);
+          await same();
+          expect(await cursors(native)).toEqual([]);
+          return written;
+        };
+        const gold = { optionId: "mint", label: "Gem", numericValue: 10 };
+        expect(await relisted([["dimension-grade", "dimension.option-revised", gold]])).toBe(502);
         // One currency has a lowest price, two have only a quantity.
         for (const priced of ["IS NULL", "IS NOT NULL"])
           expect(
@@ -720,22 +747,12 @@ it.skipIf(!config)(
 
         // Nothing an item shows changes: the native pass finishes the event at once, where
         // the incumbent writes every row again as it is.
-        const drained = async (last: string) => {
-          for (let i = 0; i < 9; i++) {
-            const { lastGlobalPosition } = await leased(otherControl, (ctx) =>
-              runner(inc, source).runOnce({ ...ctx, settleIdleCheckpoints: true }),
-            );
-            if (String(lastGlobalPosition) === last) return;
-          }
-          throw new Error("the incumbent did not finish");
-        };
-        const versions = async () =>
-          (await native.query("SELECT catalog_item_id,xmin::text FROM discovery_search_items ORDER BY 1")).rows;
         const gem = { optionId: "mint", label: "Gem", numericValue: 10 };
         const clauses = [{ dimensionId: "finish", optionIds: ["foil"] }];
         for (const [stream, type, payload] of [
           ["category-series", "category.revised", { name: "Halved", description: "Only this" }],
           ["category-series", "category.published", {}],
+          ["blueprint-print", "blueprint.revised", { name: "Reprint", description: "Only this" }],
           // An option that stays as it is shown, and one that no Blueprint allows.
           ["dimension-grade", "dimension.option-revised", { ...gem, appliesWhen: clauses }],
           ["dimension-grade", "dimension.option-revised", { ...gem, code: "gem" }],
@@ -784,8 +801,7 @@ it.skipIf(!config)(
         const begun = await versions();
         const later = { ...gem, label: "Gem 2", appliesWhen: clauses };
         const then = Number((await append("dimension-grade", "dimension.option-revised", later)).globalPosition);
-        expect(await probe(then - 1, 501)).toBe("matched");
-        expect(await probe(then, 1)).toBe("matched");
+        expect(await probe(then, 2)).toBe("matched");
         expect(await versions()).not.toEqual(begun);
         await drained(String(then));
         await same();
@@ -808,10 +824,99 @@ it.skipIf(!config)(
         await pass();
         expect(await optioned("Poor")).toBeGreaterThan(0);
         // And from then on a change of it refreshes every item of the Dimension again.
-        await append("dimension-grade", "dimension.option-revised", { optionId: "poor", code: "poor", label: "Worn" });
-        expect(await pass()).toBe(500);
-        await pass();
+        const worn = { optionId: "poor", code: "poor", label: "Worn" };
+        expect(await relisted([["dimension-grade", "dimension.option-revised", worn]])).toBe(10);
         expect([await optioned("Poor"), await optioned("Worn")]).toEqual([0, 10]);
+
+        // A Blueprint's rules, and what else changes only lists. 492 rows are of one
+        // Blueprint, 10 of the other and 5 of none.
+        const rules = (blueprint: string, ...allowedOptionIds: string[]) =>
+          [
+            "blueprint-" + blueprint,
+            "blueprint.dimensions-set",
+            { dimensionRules: [{ dimensionId: "grade", allowedOptionIds }] },
+          ] as const;
+        const grades = { name: "Grades", valueKind: "ordered" };
+        expect(await relisted([rules("print", "good")])).toBe(492);
+        expect(await relisted([rules("print", "good")])).toBe(0);
+        expect(await relisted([["dimension-grade", "dimension.revised", grades]])).toBe(502);
+        // Two Blueprints in turn: what the first event of each would show is never written.
+        const turns = [rules("print", "fair"), rules("case", "fair"), rules("print", "mint"), rules("case", "good")];
+        expect(await relisted(turns)).toBe(502);
+        expect([await optioned("Fair 2"), await optioned("Gem 2"), await optioned("Good")]).toEqual([0, 492, 10]);
+        // Items that get or lose the Blueprint between two of its events.
+        const moved = (id: string, blueprintId: string) =>
+          ["item-many-" + id, "catalog-item.blueprint-assigned", { blueprintId }] as const;
+        const moves = [moved("100", "case"), moved("510", "print"), moved("516", "print")];
+        expect(await relisted([rules("print", "fair"), ...moves, rules("print", "good", "mint")])).toBe(494);
+        expect([await optioned("Fair 2"), await optioned("Gem 2")]).toEqual([0, 493]);
+
+        // A new name beside new rules: the name refreshes the items in full, in either order,
+        // and no later event of that kind takes a refresh over.
+        const print = async (name: string) =>
+          (
+            await native.query<{ n: number }>(
+              "SELECT count(*)::int AS n FROM discovery_search_items WHERE blueprint_name=$1",
+              [name],
+            )
+          ).rows[0]!.n;
+        const renamed = (name: string) => ["blueprint-print", "blueprint.revised", { name }] as const;
+        const finish = async (last: string) => {
+          for (let i = 0; i < 9 && (await checkpoint(native))!.pos !== last; i++)
+            expect(await probe(0, 0)).toBe("mismatch");
+          await drained(last);
+          await same();
+          expect(await cursors(native)).toEqual([]);
+        };
+        let n = 0;
+        const together: readonly (readonly Event[])[] = [
+          [rules("print", "fair"), renamed("Name 0")],
+          [renamed("Name 1"), rules("print", "mint")],
+          [rules("print", "fair"), renamed("Name 2"), renamed("Name 2"), rules("print", "good")],
+        ];
+        for (const events of together) {
+          let last = "";
+          for (const event of events) last = String((await append(...event)).globalPosition);
+          await finish(last);
+          expect(await print("Name " + n++)).toBe(493);
+        }
+        expect([await optioned("Fair 2"), await optioned("Good")]).toEqual([0, 503]);
+
+        // The pass ends after an event that left its rows to the next: whoever goes on comes to
+        // that one.
+        for (const goOn of [(last: string) => drained(last, native, control), finish]) {
+          for (let i = 0; i < 99; i++) await append("item-many-100", "catalog-item.tags-set", { tags: ["tag " + i] });
+          const left = Number((await append(...rules("print", "fair"))).globalPosition);
+          const last = String((await append(...rules("print", "mint"))).globalPosition);
+          expect(await probe(left, 100)).toBe("matched");
+          expect(await optioned("Fair 2")).toBe(0);
+          await goOn(last);
+          await finish(last);
+          expect([await optioned("Fair 2"), await optioned("Gem 2")]).toEqual([0, 493]);
+        }
+
+        // Each side goes on from a cursor of the other. The native pass is cut by its time.
+        // The Blueprint's 500th item is many-501, because many-100 has another one now.
+        await append(...rules("print", "good"));
+        await leased(control, (ctx) => runner(native, source).runOnce({ ...ctx, settleIdleCheckpoints: true }));
+        expect(await cursors(native)).toMatchObject([{ cursor_id: "many-501", completed: false }]);
+        await finish(String((await append(...renamed("Name 2"))).globalPosition));
+        expect(await optioned("Good")).toBe(503);
+        await native.query(`CREATE FUNCTION slow_list() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN PERFORM pg_sleep(0.06); RETURN NEW; END $$;
+          CREATE TRIGGER slow_list BEFORE UPDATE ON discovery_search_items FOR EACH ROW EXECUTE FUNCTION slow_list()`);
+        const cut = Number((await append(...rules("print", "mint"))).globalPosition);
+        expect(await probe(cut, 0)).toBe("mismatch");
+        const [site] = await cursors(native);
+        expect(site).toMatchObject({ completed: false });
+        const some = await optioned("Gem 2");
+        expect(some).toBeGreaterThan(40);
+        expect(some).toBeLessThan(493);
+        await native.query("DROP TRIGGER slow_list ON discovery_search_items");
+        await drained(String(cut), native, control);
+        await finish(String(cut));
+        expect(await optioned("Gem 2")).toBe(493);
+        console.info("b: a Blueprint's rules write the lists that show them, once for several events");
       });
     } finally {
       await closeMultiContextTestPools(pools);
