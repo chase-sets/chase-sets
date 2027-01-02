@@ -97,3 +97,27 @@ fn a_file_that_is_none_says_so() {
     let refused = file.payloads(file.cards[0]);
     assert_eq!(refused, Err("MTGJSON card payload cannot be read.".into()));
 }
+
+#[test]
+fn finishes_are_read_from_a_list_or_a_text() {
+    let keys = |listed: Value| {
+        let finishes = finishes(Some(&listed))?.into_iter();
+        Some(finishes.map(|of| of.map(|of| of.key)).collect::<Vec<_>>())
+    };
+    for listed in [
+        json!(null),
+        json!([]),
+        json!(""),
+        json!([5, null]),
+        json!("Foil"),
+    ] {
+        assert_eq!(keys(listed), Some(vec![None]));
+    }
+    assert_eq!(keys(json!([5, "foil"])), Some(vec![Some("foil")]));
+    assert_eq!(keys(json!("etched")), Some(vec![Some("etched")]));
+    // A foil stands in this text too.
+    assert_eq!(keys(json!("nonfoil")), Some(vec![None, Some("foil")]));
+    for unread in [json!(5), json!(false), json!({ "foil": true })] {
+        assert_eq!(keys(unread), None);
+    }
+}

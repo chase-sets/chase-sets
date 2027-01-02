@@ -749,6 +749,7 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
         ["Premium Parallel Set - Poke Ball", ["Holofoil", "Reverse Holofoil"]],
         ["Premium Parallel Set - Dusk Ball", ["Reverse Holofoil"]],
         ["Premium Parallel Set - Master Ball", ["Holofoil"]],
+        ["Special Print - Snowflake Stamp", ["Normal", "Holofoil", "Reverse Holofoil", "Unlimited"]],
       ] as const) {
         for (const printing of printings) {
           expect(resolveChannelSku(sku(printing), variantTarget(cardVariant))).toEqual(heldOnForm(nearMint));
