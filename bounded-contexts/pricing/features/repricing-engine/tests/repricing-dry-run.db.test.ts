@@ -16,6 +16,7 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as pricingModule } from "../../../index";
 import { createRepricingEngineRuntime } from "../api/runtime";
+import { readComparisonFacts } from "../../pricing-health/read-model/queries";
 import { pricingRepricingDryRunSchemaMigrations } from "../read-model/migrations";
 import { loadRepricingRoundInputsPage } from "../read-model/queries";
 import { dryRunBody, dryRunContext, seedDryRunListings } from "./dry-run-fixture";
@@ -131,7 +132,7 @@ describeDb("repricing durable dry runs", () => {
     180_000,
   );
 
-  it("prices drafts in a dry run only, and says where a price held back by its movement limit would end", async () => {
+  it("prices drafts in a dry run only, and says what a price held back by its movement limit would be without it", async () => {
     await seedDryRunListings(pools.pricing, 4, 4);
     await pools.pricing.query(
       `UPDATE pricing_market_listing_inputs SET
@@ -144,17 +145,27 @@ describeDb("repricing durable dry runs", () => {
     const run = await services.enqueueDryRun({ sellerAccountId: "acc_7910", body }, dryRunContext);
     await expect(services.processNextDryRunJob(claim("drafts"))).resolves.toBe(1);
     expect((await services.getDryRun("acc_7910", run!.dryRunId))?.summary).toMatchObject({
-      listingsEvaluated: 3,
-      drafts: 2,
-      outcomes: { changed: 3 },
+      listingsEvaluated: 1,
+      outcomes: { changed: 1 },
+      flags: { "max-move-binding": 1 },
+      drafts: { listingsEvaluated: 2, outcomes: { changed: 2 }, flags: { "max-move-binding": 1 } },
     });
+    // Pricing Health reads the same runs, so a draft is in none of its figures.
+    expect((await services.getDryRun("acc_7910", run!.dryRunId))?.health?.population.listingCount).toBe(1);
+    await expect(
+      readComparisonFacts(pools.pricing, {
+        accountId: "acc_7910",
+        dryRunId: run!.dryRunId,
+        now: new Date().toISOString(),
+      }),
+    ).resolves.toMatchObject({ raised: 0, lowered: 1, evidenceCurrent: true });
     const [active, limited, near] = await services.listDryRunTraces("acc_7910", run!.dryRunId);
     // Every rule ends at its fallback of 15.00: two steps of 10% from 20.00 don't reach it, one from 16.00 does.
-    expect(active).toMatchObject({ targetPriceAmount: "18.00", settledPriceAmount: "15.00" });
+    expect(active).toMatchObject({ targetPriceAmount: "18.00", unlimitedTargetAmount: "15.00" });
     expect(active).not.toHaveProperty("draft");
-    expect(limited).toMatchObject({ targetPriceAmount: "18.00", settledPriceAmount: "15.00", draft: true });
+    expect(limited).toMatchObject({ targetPriceAmount: "18.00", unlimitedTargetAmount: "15.00", draft: true });
     expect(near).toMatchObject({ targetPriceAmount: "15.00", draft: true });
-    expect(near).not.toHaveProperty("settledPriceAmount");
+    expect(near).not.toHaveProperty("unlimitedTargetAmount");
     // The same rules as a live policy reach only the listing that is on sale.
     await pools.pricing.query(
       `INSERT INTO pricing_repricing_policies (policy_id, seller_account_id, name, status, scope_kind, rules,

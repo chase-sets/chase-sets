@@ -411,7 +411,7 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.editor.preview.draft": "Draft",
   "pricing.features.repricingPolicies.ui.editor.preview.draftsHelp":
     "Drafts are priced in this preview only. The policy changes a listing's price once it is on sale.",
-  "pricing.features.repricingPolicies.ui.editor.preview.settled": "Later checks take it to {amount}",
+  "pricing.features.repricingPolicies.ui.editor.preview.withoutLimit": "Without the limit per change: {amount}",
   "pricing.features.repricingPolicies.ui.editor.preview.changed": "Prices that would change",
   "pricing.features.repricingPolicies.ui.editor.preview.tolerance": "Changes too small to make",
   "pricing.features.repricingPolicies.ui.editor.preview.paused": "Listings that would pause",

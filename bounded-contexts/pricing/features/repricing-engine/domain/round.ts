@@ -178,10 +178,10 @@ export function readsDemandCurve(rules: readonly RepricingRule[]): boolean {
 }
 
 /**
- * Where each price held back by its movement limit would end if the inputs stayed as they are: the same round without
- * that limit. For a preview, so a card that needs several rounds is visible; a live round never uses it.
+ * The target each price held back by its movement limit would have without that limit: the same round again. For a
+ * preview, so a card that is far from its target is visible; a live round never uses it.
  */
-export function planSettledPrices(
+export function planUnlimitedTargets(
   round: RepricingRoundInputs,
   evaluations: readonly RepricingListingEvaluation[],
   capturedAt: string,

@@ -10,7 +10,7 @@ import { createId, parseTypedId } from "@chase-sets/primitives/typed-ids";
 import { moneyToCents, normalizeMoneyAmount } from "@chase-sets/primitives/money";
 import type { EconomicsServices } from "../../economics/api/services";
 import { decideRepricingPolicy, initialRepricingPolicyState } from "../../repricing-policies/domain/domain";
-import { planRepricingRound, planSettledPrices, readsDemandCurve, traceFromEvaluation } from "../domain/round";
+import { planRepricingRound, planUnlimitedTargets, readsDemandCurve, traceFromEvaluation } from "../domain/round";
 import type { RepricingEnginePolicyValue } from "../domain/policy";
 import type { RepricingPolicyListingTrace } from "../domain/fact";
 import {
@@ -36,16 +36,37 @@ import {
 } from "./health-summary";
 
 export type RepricingDryRunBody = RepricingCandidate["body"];
-export type RepricingDryRunSummary = Readonly<{
+type RepricingDryRunCounts = Readonly<{
   listingsEvaluated: number;
-  /** How many of them are drafts; absent from runs made before drafts were priced. */
-  drafts?: number;
   outcomes: Readonly<Record<string, number>>;
   skipReasons: Readonly<Record<string, number>>;
   flags: Readonly<Record<string, number>>;
   deltaBuckets: Readonly<Record<string, number>>;
   withinTolerance: number;
 }>;
+/** The counts are of listings on sale. Drafts are counted apart; a run without any has no such member. */
+export type RepricingDryRunSummary = RepricingDryRunCounts & Readonly<{ drafts?: RepricingDryRunCounts }>;
+/** One set of counts over the traces in `items`, as a JSON object. */
+const countsSql = (items: string) => `jsonb_build_object(
+  'listingsEvaluated', (SELECT count(*) FROM ${items} AS items),
+  'withinTolerance', (SELECT count(*) FROM ${items} AS items WHERE items.skip_reason = 'within-tolerance'),
+  'outcomes', COALESCE((SELECT jsonb_object_agg(counts.key, counts.n) FROM
+    (SELECT items.outcome AS key, count(*) AS n FROM ${items} AS items GROUP BY items.outcome) AS counts), '{}'::jsonb),
+  'skipReasons', COALESCE((SELECT jsonb_object_agg(counts.key, counts.n) FROM
+    (SELECT items.skip_reason AS key, count(*) AS n FROM ${items} AS items WHERE items.skip_reason IS NOT NULL
+      GROUP BY items.skip_reason) AS counts), '{}'::jsonb),
+  'flags', COALESCE((SELECT jsonb_object_agg(counts.key, counts.n) FROM
+    (SELECT flag.key, count(*) AS n FROM ${items} AS items CROSS JOIN LATERAL unnest(items.flags) AS flag(key)
+      GROUP BY flag.key) AS counts), '{}'::jsonb),
+  'deltaBuckets', COALESCE((SELECT jsonb_object_agg(counts.key, counts.n) FROM
+    (SELECT CASE
+        -- A rise from zero has no percentage; it counts with the largest rises.
+        WHEN items.current_price_amount::numeric = 0 THEN 8
+        ELSE width_bucket(items.delta_cents::numeric / items.current_price_amount::numeric,
+          ARRAY[-20,-10,-5,-1,1,5,10,20]::numeric[])
+      END AS key, count(*) AS n
+      FROM ${items} AS items WHERE items.outcome = 'changed' GROUP BY key) AS counts), '{}'::jsonb)
+)`;
 export type RepricingDryRun = Readonly<{
   dryRunId: string;
   body: RepricingDryRunBody;
@@ -356,13 +377,13 @@ export function createRepricingDryRunServices(
           }
           for (const round of rounds.values()) {
             const evaluations = planRepricingRound(round, capturedAt, policy);
-            const settledPrices = planSettledPrices(round, evaluations, capturedAt, policy);
+            const unlimitedTargets = planUnlimitedTargets(round, evaluations, capturedAt, policy);
             const drafts = new Set(
               round.listings.flatMap(({ listingId, listingStatus }) => (listingStatus === "draft" ? [listingId] : [])),
             );
             const roundTraces: RepricingPolicyListingTrace[] = [];
             for (const evaluation of evaluations) {
-              const settledPriceAmount = settledPrices.get(evaluation.listingId);
+              const unlimitedTargetAmount = unlimitedTargets.get(evaluation.listingId);
               const outcome =
                 evaluation.action === "update-price"
                   ? "changed"
@@ -386,13 +407,13 @@ export function createRepricingDryRunServices(
                         : undefined
                     : undefined,
                 ),
-                ...(settledPriceAmount === undefined ? {} : { settledPriceAmount }),
+                ...(unlimitedTargetAmount === undefined ? {} : { unlimitedTargetAmount }),
                 ...(drafts.has(evaluation.listingId) ? { draft: true as const } : {}),
               });
             }
             traces.push(...roundTraces);
             const contributions = await buildHealthContributions(
-              round.listings,
+              round.listings.filter(({ listingId }) => !drafts.has(listingId)),
               roundTraces,
               new Map(
                 round.healthDemandCurve
@@ -483,10 +504,12 @@ export function createRepricingDryRunServices(
         }
         checkLease();
         const healthRows = await db.query<{ health: RepricingHealthContribution | null; missing_count: string }>(
+          // A draft has no health: nobody can buy it yet.
           `SELECT item.health, count(*) FILTER (WHERE item.health IS NULL) OVER ()::text AS missing_count
            FROM pricing_repricing_dry_run_traces AS item
            JOIN pricing_repricing_dry_runs AS run USING (dry_run_id, seller_account_id)
            WHERE run.seller_account_id = $1 AND run.dry_run_id = $2 AND run.updated_at = $3::timestamptz
+             AND NOT item.trace ? 'draft'
              AND run.status = 'running' AND ${claimSql} ORDER BY item.listing_id`,
           [sellerAccountId, dryRunId, run.updatedAt, input.claimOwnerId, claimed.attemptCount],
         );
@@ -500,27 +523,10 @@ export function createRepricingDryRunServices(
                item.trace->>'currentPriceAmount' AS current_price_amount, item.trace ? 'draft' AS draft
              FROM pricing_repricing_dry_run_traces AS item
              WHERE item.seller_account_id = $1 AND item.dry_run_id = $2
-           ), summary AS (SELECT jsonb_build_object(
-             'listingsEvaluated', (SELECT count(*) FROM items),
-             'drafts', (SELECT count(*) FROM items WHERE items.draft),
-             'withinTolerance', (SELECT count(*) FROM items WHERE items.skip_reason = 'within-tolerance'),
-             'outcomes', COALESCE((SELECT jsonb_object_agg(counts.key, counts.n) FROM
-               (SELECT items.outcome AS key, count(*) AS n FROM items GROUP BY items.outcome) AS counts), '{}'::jsonb),
-             'skipReasons', COALESCE((SELECT jsonb_object_agg(counts.key, counts.n) FROM
-               (SELECT items.skip_reason AS key, count(*) AS n FROM items WHERE items.skip_reason IS NOT NULL
-                 GROUP BY items.skip_reason) AS counts), '{}'::jsonb),
-             'flags', COALESCE((SELECT jsonb_object_agg(counts.key, counts.n) FROM
-               (SELECT flag.key, count(*) AS n FROM items CROSS JOIN LATERAL unnest(items.flags) AS flag(key)
-                 GROUP BY flag.key) AS counts), '{}'::jsonb),
-             'deltaBuckets', COALESCE((SELECT jsonb_object_agg(counts.key, counts.n) FROM
-               (SELECT CASE
-                   -- A rise from zero has no percentage; it counts with the largest rises.
-                   WHEN items.current_price_amount::numeric = 0 THEN 8
-                   ELSE width_bucket(items.delta_cents::numeric / items.current_price_amount::numeric,
-                     ARRAY[-20,-10,-5,-1,1,5,10,20]::numeric[])
-                 END AS key, count(*) AS n
-                 FROM items WHERE items.outcome = 'changed' GROUP BY key) AS counts), '{}'::jsonb)
-           ) AS value)
+           ), on_sale AS (SELECT * FROM items WHERE NOT items.draft
+           ), drafts AS (SELECT * FROM items WHERE items.draft
+           ), summary AS (SELECT ${countsSql("on_sale")} || CASE WHEN EXISTS (SELECT 1 FROM drafts)
+             THEN jsonb_build_object('drafts', ${countsSql("drafts")}) ELSE '{}'::jsonb END AS value)
            UPDATE pricing_repricing_dry_runs AS run
            SET status = 'completed', completed_at = clock_timestamp(), summary = summary.value, health = $6::jsonb,
              updated_at = clock_timestamp()
