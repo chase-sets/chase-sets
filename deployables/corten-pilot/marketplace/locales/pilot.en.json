@@ -1696,6 +1696,7 @@
     "for_sale": "For sale now",
     "see_for_sale": "See everything for sale ({count})",
     "all_sets": "All sets ({count})",
+    "see_all_sets": "See all sets ({count})",
     "matching_sets": "Matching sets",
     "find": "Find a set",
     "find_hint": "Name or code",

@@ -3497,6 +3497,8 @@ fn search(uri: &Uri, illustrated: bool) -> Option<Response> {
         "related-prints" => 2,
         // Little of this game is for sale, and nobody has an offer for anything of it.
         _ if sent.get("reference.product-line").map(String::as_str) == Some("ref_yugioh") => 2,
+        // Most of a game's items are in its singles.
+        _ if illustrated && words.is_empty() && sent.get("category").map(String::as_str) == Some("singles-x1") => 2046,
         _ => 30,
     };
     let shown = limit.min((total + 1usize).saturating_sub(from));
@@ -3549,6 +3551,15 @@ fn search(uri: &Uri, illustrated: bool) -> Option<Response> {
             .map(|n| json!({ "id": format!("set_{n}"), "label": format!("Set {n}"), "count": n, "selected": chosen == Some(&format!("set_{n}")) }))
             .collect();
         facets.as_array_mut().unwrap().push(json!({ "id": "dim_set", "kind": "dimension", "label": "Set", "values": values }));
+    }
+    // A category of one game says so in its only value of the game's facet.
+    if let Some(game) = match sent.get("category").map(String::as_str) {
+        Some("singles-x1") => Some("ref_pokemon"),
+        Some("singles-yugioh") => Some("ref_yugioh"),
+        _ => None,
+    } {
+        let values = json!([{ "id": game, "label": "A game", "count": total, "selected": false }]);
+        facets.as_array_mut().unwrap().push(json!({ "id": "product-line", "kind": "reference", "label": "Game", "values": values }));
     }
     let counts = if illustrated {
         categories.iter().map(|c| json!({ "slug": c["slug"], "count": c["item_count"] })).collect()
@@ -11784,6 +11795,51 @@ async fn a_game_opens_on_its_sets_and_what_is_for_sale() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(html.matches(r#"href="/sets/phantom""#).count(), 1, "{html}");
     assert!(!html.contains("game-for-sale") && !html.contains("Find a set") && !html.contains("Other sets"), "{html}");
+}
+
+#[tokio::test]
+async fn a_category_opens_on_its_games_sets_and_what_is_for_sale_until_something_is_asked() {
+    let (stand, config) = Pilot::fixture(Stand { illustrated_catalog: true, ..Stand::default() }).await;
+    let pilot = Pilot { router: app(config).router(), stand };
+    let (status, _, html) = pilot.send(get("/categories/singles-x1", None)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    // The newest whole sets that are out, and the way to all of them.
+    let sets = part(&html, "category-sets-heading");
+    assert!(text(sets).contains("Newest sets See all sets (14) Crown Zenith"), "{sets}");
+    assert_eq!(links_to(sets)[..2], ["/games/pokemon", "/sets/crown"], "{sets}");
+    // What is for sale in this category alone, read beside its results.
+    let offered = part(&html, "category-for-sale-heading");
+    assert_eq!(links_to(offered)[0], "/categories/singles-x1?marketActivity=listings&amp;sort=newest", "{offered}");
+    let reads = search_reads(&pilot);
+    assert_eq!(reads.len(), 2, "{reads:?}");
+    assert!(reads.iter().all(|read| read.get("category").map(String::as_str) == Some("singles-x1")), "{reads:?}");
+    // Both stand above the results, which are all of the category: no order but the title's, and nobody buys it whole.
+    let at = |words: &str| html.find(words).unwrap_or_else(|| panic!("{words}: {html}"));
+    assert!(at("category-sets-heading") < at("category-for-sale-heading"));
+    assert!(at("category-for-sale-heading") < at(r#"id="search-results-heading""#));
+    assert!(html.contains(r#"<option value="relevance" selected>Title A-Z</option>"#), "{html}");
+    assert!(!html.contains(">Relevance<") && !html.contains(r#"action="/search/cart""#), "{html}");
+
+    // Once something is asked, only the results answer it, and words make them more or less relevant.
+    for asked in ["q=pika", "inStock=true", "sort=newest", "sort=title_asc", "dimension.dim_grade=chc_10"] {
+        let (_, _, html) = pilot.send(get(&format!("/categories/singles-x1?{asked}"), None)).await;
+        assert!(!html.contains("category-sets-heading") && !html.contains("category-for-sale-heading"), "{asked}: {html}");
+        assert!(html.contains(r#"action="/search/cart""#), "{asked}: {html}");
+        assert_eq!(html.contains(">Relevance<"), asked == "q=pika", "{asked}: {html}");
+        assert_eq!(html.matches(">Title A-Z<").count(), 1, "{asked}: {html}");
+    }
+    let (_, _, html) = pilot.send(get("/categories/singles-x1?more=24", None)).await;
+    assert!(!html.contains("category-sets-heading"), "more of the results are asked for: {html}");
+
+    // A category with the smaller part of its game's items says only what is for sale in it.
+    let (_, _, html) = pilot.send(get("/categories/singles-yugioh", None)).await;
+    assert!(!html.contains("category-sets-heading") && html.contains("category-for-sale-heading"), "{html}");
+    // So does one whose sets cannot be read.
+    let (stand, config) = Pilot::fixture(Stand { illustrated_catalog: true, no_sets: true, ..Stand::default() }).await;
+    let pilot = Pilot { router: app(config).router(), stand };
+    let (status, _, html) = pilot.send(get("/categories/singles-x1", None)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(!html.contains("category-sets-heading") && html.contains("category-for-sale-heading"), "{html}");
 }
 
 #[tokio::test]

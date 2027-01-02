@@ -117,10 +117,10 @@ impl<'a> PublicReads<'a> {
         Ok(sets)
     }
 
-    /// The items `terms` finds for a shelf of the home page, or none when there are too few of them, or
-    /// when they cannot be read.
-    async fn shelf(&self, terms: &Terms) -> Vec<SearchItem> {
-        match self.search(&terms.api_query("", games::SHELF)).await {
+    /// The items `terms` finds in `category` (empty for all of them) for a shelf, or none when there are
+    /// too few of them, or when they cannot be read.
+    async fn shelf(&self, category: &str, terms: &Terms) -> Vec<SearchItem> {
+        match self.search(&terms.api_query(category, games::SHELF)).await {
             Ok(found) if found.items.len() >= games::WORTH_A_SHELF => found.items,
             Ok(_) => Vec::new(),
             Err(error) => {
@@ -425,7 +425,12 @@ impl Terms {
     /// Whether the page shows results for something (`hasFocusedResults`); otherwise it is the
     /// marketplace's search landing.
     pub fn focused(&self, category: &str) -> bool {
-        !self.q.trim().is_empty() || !category.is_empty() || self.narrowed()
+        !category.is_empty() || self.asks()
+    }
+
+    /// Whether it asks for more than all of a category: words, a filter or a sort.
+    pub fn asks(&self) -> bool {
+        !self.q.trim().is_empty() || self.narrowed()
     }
 
     /// Whether a filter or a sort is applied (`hasActiveFilters`, without the category).
@@ -872,7 +877,7 @@ impl HomeShelf {
     async fn read(reads: &PublicReads<'_>, categories: &[NamedCategory]) -> Self {
         let wanted = Terms { activity: Activity::Offers, sort: NEWEST.to_owned(), ..Terms::default() };
         let for_sale = games::for_sale(Vec::new());
-        let (sets, for_sale, wanted) = tokio::join!(reads.sets(), reads.shelf(&for_sale), reads.shelf(&wanted));
+        let (sets, for_sale, wanted) = tokio::join!(reads.sets(), reads.shelf("", &for_sale), reads.shelf("", &wanted));
         let sets = sets.unwrap_or_else(|error| {
             tracing::warn!("the sets' read failed: {error}");
             Arc::default()
@@ -886,7 +891,7 @@ impl HomeShelf {
         let pictured = match releases.first().filter(|_| for_sale.is_empty()) {
             Some(set) => {
                 let filter = Filter { kind: Kind::Reference, id: set.type_key.clone(), value: set.reference_record_id.clone() };
-                reads.shelf(&Terms { filters: vec![filter], ..Terms::default() }).await
+                reads.shelf("", &Terms { filters: vec![filter], ..Terms::default() }).await
             }
             None => for_sale.clone(),
         };
@@ -899,6 +904,36 @@ impl HomeShelf {
             && self.for_sale.is_empty()
             && self.releases.is_empty()
             && self.wanted.is_empty()
+    }
+}
+
+/// What a category opens on, above its results, while nothing narrows it: nobody looks for a card
+/// by paging through all of them from A to Z.
+pub struct CategoryLead {
+    /// The game's key and number of whole sets, when its sets are shown.
+    pub game: Option<(String, usize)>,
+    pub newest: Vec<SetSummary>,
+    pub for_sale: Vec<SearchItem>,
+}
+
+impl CategoryLead {
+    /// Of a category with `results`. Its game's sets lead only where most of the game's items are: a
+    /// set's page is no answer to somebody who opened the game's sealed products.
+    fn of(sets: &[SetSummary], results: &SearchResults, for_sale: Vec<SearchItem>) -> Option<Self> {
+        let game = results.only_reference(games::GAME_FILTER).and_then(|id| {
+            let sets: Vec<SetSummary> =
+                sets.iter().filter(|set| set.game.as_ref().is_some_and(|game| game.id == id)).cloned().collect();
+            let game = games::games(&sets).pop()?;
+            (results.total? * 2 >= game.items).then_some((game, sets))
+        });
+        let (game, newest) = match game {
+            Some((game, sets)) => {
+                let newest = games::released(&sets, &games::today(), games::NEWEST_SETS).into_iter().cloned().collect();
+                (Some((game.key, game.sets)), newest)
+            }
+            None => (None, Vec::new()),
+        };
+        (!newest.is_empty() || !for_sale.is_empty()).then_some(CategoryLead { game, newest, for_sale })
     }
 }
 
@@ -919,6 +954,8 @@ pub struct SearchScreen {
     pub results: Option<SearchResults>,
     /// With nothing asked, when there is something to show.
     pub shelf: Option<HomeShelf>,
+    /// What a category that nothing narrows opens on.
+    pub lead: Option<CategoryLead>,
     pub home: bool,
     /// Add matching products to Buy Cart's sheet, open (without JavaScript); `None` draws it empty
     /// for a script to fill.
@@ -1091,9 +1128,21 @@ async fn show(
     let landing = !terms.focused(&category);
     let limit = PAGE_SIZE + terms.more.min(MOST_SHOWN - PAGE_SIZE);
     let query = terms.api_query(&category, limit);
-    let (results, shelf) = tokio::join!(reads.search(&query), async {
-        if landing { Some(HomeShelf::read(&reads, &categories).await) } else { None }
-    });
+    // A category opened, and neither searched, narrowed nor loaded further.
+    let opened = slug.is_some() && !landing && !terms.asks() && terms.more == 0;
+    let (results, shelf, lead) = tokio::join!(
+        reads.search(&query),
+        async { if landing { Some(HomeShelf::read(&reads, &categories).await) } else { None } },
+        async {
+            if !opened {
+                return None;
+            }
+            let for_sale = games::for_sale(Vec::new());
+            let (sets, for_sale) = tokio::join!(reads.sets(), reads.shelf(&category, &for_sale));
+            let sets = sets.inspect_err(|error| tracing::warn!("the sets' read failed: {error}")).unwrap_or_default();
+            Some((sets, for_sale))
+        }
+    );
     let shelf = shelf.filter(|shelf| !shelf.is_empty());
     let results = match results {
         Ok(results) => Some(results),
@@ -1102,6 +1151,7 @@ async fn show(
             None
         }
     };
+    let lead = lead.zip(results.as_ref()).and_then(|((sets, for_sale), results)| CategoryLead::of(&sets, results, for_sale));
     // Filters the API read from the words: the address with them applied, which is not read again.
     if let Some(interpretation) = results.as_ref().and_then(|r| r.interpretation.as_ref())
         && terms.interpreted.is_none()
@@ -1120,7 +1170,7 @@ async fn show(
     let failed = results.is_none();
     // A category the path names that does not exist shows no results, as marketplace's does.
     let category = if slug.is_some() { category } else { String::new() };
-    let screen = SearchScreen { terms, category, categories, results, shelf, home, bulk: None, kept };
+    let screen = SearchScreen { terms, category, categories, results, shelf, lead, home, bulk: None, kept };
     let status = if failed { StatusCode::BAD_GATEWAY } else { StatusCode::OK };
     render(&req, viewer, &screen, failed, status)
 }
@@ -1148,7 +1198,7 @@ pub(crate) async fn with_sheet(
     }));
     let failed = results.is_none();
     let status = if failed { StatusCode::BAD_GATEWAY } else { status };
-    let screen = SearchScreen { terms, category, categories, results, shelf: None, home, bulk: Some(sheet), kept: None };
+    let screen = SearchScreen { terms, category, categories, results, shelf: None, lead: None, home, bulk: Some(sheet), kept: None };
     render(req, session.and_then(Session::viewer), &screen, failed, status)
 }
 

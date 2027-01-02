@@ -40,11 +40,11 @@ use crate::{
     app::url,
     bulk_cart::Asked,
     category_names::{Game, NamedCategory, by_game},
-    games::for_sale,
+    games::{Find, for_sale},
     items::{Address, Market},
     saving,
     search::{
-        Activity, CURSOR, Filter, HomeShelf, Kind, MOST_SHOWN, NEWEST, PAGE_SIZE, Place, RELEVANCE, SearchScreen, Terms,
+        Activity, CURSOR, CategoryLead, Filter, HomeShelf, Kind, MOST_SHOWN, NEWEST, PAGE_SIZE, Place, RELEVANCE, SearchScreen, Terms,
         TermsQuery, category_destination, category_href,
     },
     text::{ItemMsg, Pilot, SearchMsg},
@@ -152,16 +152,22 @@ static NO_RESULTS: SearchResults = SearchResults {
     result_set_key: None,
 };
 
-/// The sorts the page offers, by value.
-fn sorts(t: SearchMsg) -> [(&'static str, &'static str); 6] {
-    [
-        (RELEVANCE, t.page_relevance()),
-        ("title_asc", t.page_title_a_z()),
+/// The sorts the page offers, by value. Without words nothing is more relevant than the rest and the API
+/// lists by title, so that is what the order is called.
+fn sorts(t: SearchMsg, terms: &Terms) -> Vec<(&'static str, &'static str)> {
+    const TITLE: &str = "title_asc";
+    let first = match (terms.q.trim().is_empty(), terms.sort == TITLE) {
+        (false, _) => vec![(RELEVANCE, t.page_relevance()), (TITLE, t.page_title_a_z())],
+        (true, false) => vec![(RELEVANCE, t.page_title_a_z())],
+        (true, true) => vec![(TITLE, t.page_title_a_z())],
+    };
+    let rest = [
         ("title_desc", t.page_title_z_a()),
         ("newest", t.page_newest()),
         ("price_asc", t.page_price_low_to_high()),
         ("price_desc", t.page_price_high_to_low()),
-    ]
+    ];
+    first.into_iter().chain(rest).collect()
 }
 
 fn languages(t: SearchMsg) -> [(&'static str, &'static str); 2] {
@@ -327,8 +333,8 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
     let fallback = ElementId::of(&SearchSubmitId);
     let f = TermsQuery::FIELDS;
     // Add matching products to Buy Cart, once the search asks for something and has results
-    // (`bulkCanPreview`), with the search's parameters.
-    let bulk = focused && !failed && !results.items.is_empty() && screen.shelf.is_none();
+    // (`bulkCanPreview`), with the search's parameters. All of a category is no purchase.
+    let bulk = terms.asks() && !failed && !results.items.is_empty() && screen.shelf.is_none();
     let bulk_pairs = Asked { terms: terms.clone(), category: screen.category.clone(), home: screen.home }.pairs();
     html! {
         <div class={(Page, Motion { effect: Effect::Controls })} data-catalog-search on:change={handlers::apply(event, form_id)}>
@@ -370,7 +376,7 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
                             form={form}
                             on:change={handlers::sortPlace(target, screen.category.is_empty(), RELEVANCE, fallback.clone())}
                         >
-                            for (value, label) in sorts(t) {
+                            for (value, label) in sorts(t, terms) {
                                 <option value={value} selected={terms.sort == value}>{label}</option>
                             }
                         </select>
@@ -438,6 +444,9 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
                     }
                     if focused {
                         <ChooseCategory p={p} screen={screen} />
+                    }
+                    if let Some(lead) = &screen.lead {
+                        <Lead t={t} p={p} lead={lead} category={&screen.category} />
                     }
                     if let Some(shelf) = &screen.shelf {
                         <Shelf t={t} p={p} shelf={shelf} />
@@ -1228,6 +1237,36 @@ fn Shelf<'a>(t: SearchMsg, p: Pilot, shelf: &'a HomeShelf) -> impl Render {
         }
         <DiscoveryOrientation t={t} />
         <p class={Everything}><a class={outline()} href={&everything}>{p.home_see_everything()}</a></p>
+    }
+}
+
+/// What a category opens on above its results: its game's newest sets, and what is for sale in it.
+#[component(css = SearchPage)]
+fn Lead<'a>(t: SearchMsg, p: Pilot, lead: &'a CategoryLead, category: &'a str) -> impl Render {
+    let offered = url::Category { slug: category, terms: for_sale(Vec::new()) };
+    html! {
+        if let Some((key, sets)) = lead.game.as_ref().filter(|_| !lead.newest.is_empty()) {
+            <section class={ShelfSection} aria-labelledby="category-sets-heading">
+                <ShelfHeading
+                    id="category-sets-heading"
+                    title={p.game_newest()}
+                    href={&url::Game { key, find: Find::default() }.href()}
+                    action={&p.game_see_all_sets(*sets as u64).to_string()}
+                />
+                <SetTiles p={p} sets={lead.newest.iter().collect()} game={false} />
+            </section>
+        }
+        if !lead.for_sale.is_empty() {
+            <section class={ShelfSection} aria-labelledby="category-for-sale-heading">
+                <ShelfHeading
+                    id="category-for-sale-heading"
+                    title={p.game_for_sale()}
+                    href={&offered.href()}
+                    action={p.home_see_for_sale()}
+                />
+                <ItemCards t={t} items={&lead.for_sale} shelf={true} from={Some(t.home_from())} market={Market::Buy} />
+            </section>
+        }
     }
 }
 
