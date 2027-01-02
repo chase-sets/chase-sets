@@ -65,7 +65,7 @@ export async function assertUsageLedgerParityDatabase(db: PgQueryable, token: st
 }
 
 export type UsageLedgerRequest = Readonly<{
-  environment: "staging" | "production";
+  environment: "staging" | "production" | "preview";
   revision: string;
   eventId: string;
   nowMs: number;
@@ -252,8 +252,8 @@ export async function runUsageLedgerParity(
         if (!(await next.next()).done || (await closed) !== 0) throw refusal();
         return { outcome: command.outcome, frames };
       }
-      // The production control must not acquire a pool connection or accept a transaction frame.
-      if (request.environment !== "staging") throw refusal();
+      // The refused control must not acquire a pool connection or accept a transaction frame.
+      if (request.environment === "preview") throw refusal();
       frames.push(command.kind);
       switch (command.kind) {
         case "lock":

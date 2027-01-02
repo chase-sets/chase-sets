@@ -91,7 +91,6 @@ pub fn command(row: &Fact) -> Result<Option<Command>, Stop> {
         .filter(|account| identity(account))
         .ok_or(Stop::Poison)?;
     let key = sha256(&json!(["negative-balance", row.id, account]));
-    // `hashMarketplaceRequest`, whose objects are in key order as this one is.
     let target = json!({ "id": account, "kind": "seller" });
     Ok(Some(Command {
         account: account.to_owned(),
@@ -209,8 +208,9 @@ fn request_hash() -> String {
     }))
 }
 
+/// As `canonicalMarketplaceRequest` writes it: each object's members in key order.
 fn sha256(value: &Value) -> String {
-    Sha256::digest(js::stringify(value).as_bytes())
+    Sha256::digest(js::identity(value).as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()

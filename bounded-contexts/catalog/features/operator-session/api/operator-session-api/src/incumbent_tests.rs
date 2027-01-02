@@ -1,7 +1,11 @@
 //! The TypeScript this crate follows. When one of the pinned parts changes, carry the change over, or
 //! see that nothing here depends on it, and then take the hash the failure names.
 
-use crate::{CONTEXT, grants, observer, requests, set_names, turn};
+use crate::{
+    CONTEXT, grants, observer, requests, set_names,
+    set_products::{self, contract},
+    turn,
+};
 use chase_sets_catalog_provider_scope_refresh_runner::postgres::extension::LINES;
 use chase_sets_catalog_scope_sync_batch_runner::postgres::answered;
 
@@ -15,6 +19,24 @@ const CONTRACT: &str = include_str!("../../../domain/extension/set-names/contrac
 const ASKED: &str = include_str!("../../../domain/extension/set-names/request.ts");
 const ANSWERS: &str =
     include_str!("../../../../source-observations/api/source-observation-set-name-requests.ts");
+const PRODUCTS: &str = include_str!("../../sealed-product-observations.ts");
+const PRODUCT: &str = include_str!("../../../domain/extension/sealed-products/contract.ts");
+const ANSWER: &str = include_str!("../../../domain/extension/sealed-products/answer-contract.ts");
+const SHAPE: &str = include_str!("../../../domain/extension/sealed-products/response-shape.ts");
+const CARD: &str = include_str!("../../../domain/extension/card-products/contract.ts");
+const ADMITTED: &str =
+    include_str!("../../../../source-observations/api/source-observation-sealed-request-answer.ts");
+const LINKS: &str =
+    include_str!("../../../../source-observations/api/extension-tcgplayer-card-products.ts");
+const MATCHING: &str = include_str!(
+    "../../../../source-observations/api/providers/tcgplayer/card-product-matching.ts"
+);
+const POKEMON: &str = include_str!(
+    "../../../../source-observations/api/providers/tcgplayer/pokemon-card-product-matching.ts"
+);
+const VOCABULARY: &str = include_str!(
+    "../../../../../../../contracts/tcgplayer-market-observations/option-vocabulary.ts"
+);
 const DISCOVERY: &str = include_str!("../../../../provider-scope-discovery/api/runtime.ts");
 const SEALED: &str =
     include_str!("../../../../source-observations/api/providers/tcgplayer/adapter.ts");
@@ -24,10 +46,6 @@ const API: &str = include_str!("../../../../../support/authoring-support/api.ts"
 const PERMISSIONS: &str =
     include_str!("../../../../../support/request-support/permission-middleware.ts");
 const APP: &str = include_str!("../../../../../../../deployables/platform-api/src/app.ts");
-
-/// What the extension sends with its grant, which the TypeScript API still answers.
-const LEFT: [&str; 1] =
-    ["POST /api/public/catalog/operator-session/catalog-observations/tcgplayer-sealed-products"];
 
 /// From the one place where a source says `from` to where it next says `to`.
 fn part(source: &str, from: &str, to: &str) -> String {
@@ -143,6 +161,110 @@ fn the_typescript_is_the_one_this_follows() {
                 "  async function settleSealed(",
             ),
             0x0e00_de81_88a4_ac02,
+        ),
+        (
+            part(ANSWERS, "  async function settleSealed(", "\n  }\n"),
+            0xe133_cc8c_0799_b0ea,
+        ),
+        (
+            part(
+                PRODUCTS,
+                "export function createTcgplayerSealedProductObservationPost(",
+                "\n}\n",
+            ),
+            0xc10c_d6f0_f675_b67c,
+        ),
+        (
+            part(
+                PRODUCT,
+                "export const sealedProductLines =",
+                "export type TcgplayerSealedProductDetail",
+            ),
+            0x96a6_7797_d339_8378,
+        ),
+        (
+            part(
+                ANSWER,
+                "export const sealedPartHeader =",
+                "export type SealedAnswer =",
+            ),
+            0x2402_8b1e_593a_8326,
+        ),
+        (
+            part(
+                SHAPE,
+                "export const sealedShapeStages =",
+                "function listedPath(",
+            ),
+            0x3d99_bc48_9c10_637f,
+        ),
+        (
+            part(
+                CARD,
+                "export const tcgplayerCardProductObservationLimits =",
+                "export type TcgplayerCardProduct =",
+            ),
+            0xbfb6_e7d4_54c8_41b5,
+        ),
+        (
+            part(
+                ADMITTED,
+                "const conflict =",
+                "\n  return { kind: \"complete\"",
+            ),
+            0xb619_10c0_4fb0_e5d5,
+        ),
+        (
+            part(
+                LINKS,
+                "const providerKey = \"tcgplayer\";",
+                "/**\n * Gives the Items of one scope",
+            ),
+            0xc44e_26d2_9dd8_a57e,
+        ),
+        (
+            part(LINKS, "function matchByVersion(", "\n}\n"),
+            0x0f24_4918_eabc_8411,
+        ),
+        (
+            part(
+                POKEMON,
+                "const sharedFinishes:",
+                "\n  return { matches, exclusions };",
+            ),
+            0x571f_0ecf_573b_4853,
+        ),
+        (
+            part(
+                VOCABULARY,
+                "export const tcgplayerSharedPrintings = [",
+                "\n] as const",
+            ),
+            0xe9ac_9528_4f34_3ed1,
+        ),
+        (
+            part(
+                VOCABULARY,
+                "export function tcgplayerSharedProductKey(",
+                "\n}\n",
+            ),
+            0x56b6_77a1_f915_d47e,
+        ),
+        (
+            part(
+                LINKS,
+                "export async function linkTcgplayerCardProducts(",
+                "\n}\n",
+            ),
+            0x7c4f_b894_9433_cb6e,
+        ),
+        (
+            part(
+                MATCHING,
+                "// Marketplace names carry marks",
+                "\n  return { matches: matches.filter(sole)",
+            ),
+            0x13e9_050f_0eaa_60ef,
         ),
         (
             part(
@@ -267,6 +389,57 @@ fn what_the_extension_sends_is_the_same() {
     assert_eq!(games.len(), sealed.count());
 }
 
+/// What may be said of a page that could not be used, and where.
+#[test]
+fn what_is_said_of_an_unusable_page_is_the_same() {
+    let header = part(ANSWER, "export const sealedPartHeader = \"", "\";");
+    assert!(header.to_lowercase().ends_with(set_products::PART));
+    let theirs = |from: &str, source: &str| {
+        let list = part(source, from, "]");
+        let names = list.split('"').skip(1).step_by(2).map(str::to_owned);
+        names.collect::<Vec<_>>()
+    };
+    for (from, source, ours) in [
+        (
+            "sealedAnswerEndpointCodes = [",
+            ANSWER,
+            &contract::ENDPOINTS[..],
+        ),
+        ("    code: z.enum([", ANSWER, &contract::CODES),
+        ("sealedShapeStages = [", SHAPE, &contract::STAGES),
+        ("sealedShapeKinds = [", SHAPE, &contract::KINDS),
+        ("sealedShapeIssueCodes = [", SHAPE, &contract::ISSUES),
+    ] {
+        assert_eq!(theirs(from, source), ours, "{from}");
+    }
+    let of = |from: &str, prefix: &str, stage: &str| {
+        let list = part(SHAPE, from, "\n]");
+        // A name that is no place ends with what calls it.
+        let names = list.split('"').skip(1).step_by(2);
+        let names = names.filter(|name| !name.is_empty() && *name != ".");
+        let names: Vec<&str> = names.collect();
+        for name in &names {
+            let is_whole =
+                *name == "$" || name.starts_with("results") || name.starts_with("errors");
+            let path = match is_whole {
+                true => (*name).to_owned(),
+                false => format!("{prefix}{name}"),
+            };
+            assert!(contract::is_path(stage, &path), "{stage} {path}");
+        }
+        names.len()
+    };
+    // None that they do not have. Their list names one of them by a constant.
+    let searched = contract::SEARCH.len() - 1 + contract::OF_SUMMARY.len();
+    let detailed = 1 + contract::DETAIL.len();
+    assert_eq!(
+        of("const searchPaths = [", "results[].results[].", "search"),
+        searched
+    );
+    assert_eq!(of("const detailPaths = [", "", "detail"), detailed);
+    assert_eq!(of("const detailPaths = [", "products[].", "post"), detailed);
+}
+
 /// The routes a function registers itself.
 fn registered(function: &str, mount: &str) -> Vec<String> {
     let code = part(ROUTE, &format!("export function {function}("), "\n}\n");
@@ -306,7 +479,6 @@ fn every_route_is_here_but_the_ones_that_are_left() {
     let rules = CONTEXT.mount.rules.iter();
     let mut ours: Vec<String> = rules
         .map(|rule| format!("{} {}", rule.method, rule.path))
-        .chain(LEFT.map(str::to_owned))
         .collect();
     ours.sort_unstable();
     theirs.sort_unstable();
