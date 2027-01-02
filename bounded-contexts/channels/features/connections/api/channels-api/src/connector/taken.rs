@@ -379,7 +379,9 @@ async fn export(db: &mut Session, of: &Reservation<'_>) -> Result<Option<Value>,
         return Ok(None);
     };
     if !live_export::is_as_asked(row) {
-        return Err(unavailable("an export that waits is not as it was asked for"));
+        return Err(unavailable(
+            "an export that waits is not as it was asked for",
+        ));
     }
     if !live_export::fits_lease(of.wanted.lease_ms) {
         return Ok(None);
@@ -460,7 +462,9 @@ async fn shipped(
     ]
     .map(Said::from);
     if db.query(TAKE_SHIPPED, &Said::all(&params)).await?.len() != 1 {
-        return Err(unavailable("how an order is sent changed while it was taken"));
+        return Err(unavailable(
+            "how an order is sent changed while it was taken",
+        ));
     }
     Ok(Some(json!({
         "operationId": operation,
@@ -729,7 +733,9 @@ async fn taken(
     .map(Said::from);
     let claimed = read_on(db, TAKE, &Said::all(&params)).await?;
     if claimed.len() != sent.len() {
-        return Err(unavailable("a change of a listing changed while it was taken"));
+        return Err(unavailable(
+            "a change of a listing changed while it was taken",
+        ));
     }
     let mut told = Vec::with_capacity(claimed.len());
     for mut row in claimed {
