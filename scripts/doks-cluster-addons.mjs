@@ -441,22 +441,17 @@ function parseArgs(argv) {
       options.existingIngressOnly = true;
     } else if (arg === "--ingress-apply-id") {
       options.ingressApplyId = argv[++index] ?? "";
-    } else if (arg === "--skip-unchanged") {
-      options.skipUnchanged = true;
     } else if (arg === "--dry-run") {
       options.dryRun = true;
     } else {
       throw new Error(
-        "Usage: node ./scripts/doks-cluster-addons.mjs [--environment staging|production] [--component ingress-nginx] [--existing-ingress-only] [--ingress-apply-id <id>] [--install-timeout <duration>] [--issuer-timeout <duration>] [--skip-unchanged] [--dry-run]",
+        "Usage: node ./scripts/doks-cluster-addons.mjs [--environment staging|production] [--component ingress-nginx] [--existing-ingress-only] [--ingress-apply-id <id>] [--install-timeout <duration>] [--issuer-timeout <duration>] [--dry-run]",
       );
     }
   }
 
   if (!supportedEnvironments.has(options.environment)) {
     throw new Error(`--environment must be one of ${[...supportedEnvironments].join(", ")}.`);
-  }
-  if (options.skipUnchanged && options.existingIngressOnly) {
-    throw new Error("--skip-unchanged cannot be combined with --existing-ingress-only.");
   }
 
   return options;
@@ -563,16 +558,19 @@ export async function runClusterAddons(argv, { spawn: spawnImpl = spawn, env = p
       ? await assertExistingProductionArgoRollouts(run)
       : undefined;
 
+  // A release asks through its environment, not with an argument: the workflow can run an older commit's copy of
+  // this script, which would refuse an argument it does not know and ignores a variable.
+  const skipUnchanged = env.DOKS_ADDONS_SKIP_UNCHANGED === "true" && options.existingIngressOnly !== true;
   const upgrades = steps.filter(({ command }) => command[1] === "upgrade");
-  const reason = options.skipUnchanged ? await addonInstallReason(upgrades, run, productionContext, now()) : "asked";
-  if (options.skipUnchanged) console.log(`==> ${reason ? `installing: ${reason}` : "every add-on is as installed"}`);
+  const reason = skipUnchanged ? await addonInstallReason(upgrades, run, productionContext, now()) : "asked";
+  if (skipUnchanged) console.log(`==> ${reason ? `installing: ${reason}` : "every add-on is as installed"}`);
 
   for (const step of steps) {
     if (reason) {
       console.log(`==> ${step.name}`);
       const command = [...step.command];
       if (upgrades.includes(step)) {
-        if (options.skipUnchanged) command.push("--description", addonInputsDescription(step.command));
+        if (skipUnchanged) command.push("--description", addonInputsDescription(step.command));
         if (productionContext) command.push("--kube-context", productionContext);
       }
       await run({ ...step, command });
@@ -581,7 +579,8 @@ export async function runClusterAddons(argv, { spawn: spawnImpl = spawn, env = p
     // The environment-scoped DNS-01 solver reads this Secret, so it must
     // exist before the next step installs the ClusterIssuer that references
     // it. The token is piped over stdin and never appears in argv or output.
-    // It is applied even when nothing is installed, so that a rotated token reaches the cluster.
+    // It is applied even when nothing is installed, so that a rotated token reaches the cluster. Only the full
+    // plan has this step: staging's release installs one component, and a workflow step of its own applies its token.
     if (step.name === "install cert-manager") {
       console.log(`==> apply ${options.environment} DNS-01 token secret`);
       const applied = await applyDoksDnsTokenSecret({

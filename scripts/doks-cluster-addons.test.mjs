@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -840,8 +841,11 @@ describe("a release that finds its add-ons as installed", () => {
   const asInstalled = (options) =>
     Object.fromEntries(upgradesOf(options).map(({ command }) => [releaseOf(command), [0, history(command)]]));
 
-  /** Runs the script against a cluster whose Helm history answers `histories[release]` as [exit code, output]. */
-  function release(argv, histories) {
+  /**
+   * Runs the script as a release does, which asks through its environment, against a cluster whose Helm history
+   * answers `histories[release]` as [exit code, output].
+   */
+  function release(argv, histories, asks = { DOKS_ADDONS_SKIP_UNCHANGED: "true" }) {
     const calls = [];
     const signals = [];
     const spawn = (command, args, { stdio, signal }) => {
@@ -866,7 +870,7 @@ describe("a release that finds its add-ons as installed", () => {
     };
     const result = runClusterAddons(argv, {
       spawn,
-      env: { DIGITALOCEAN_ACCESS_TOKEN: "synthetic-skip-test-token" },
+      env: { DIGITALOCEAN_ACCESS_TOKEN: "synthetic-skip-test-token", ...asks },
       now: () => now,
     });
     return { calls, signals, result };
@@ -876,7 +880,7 @@ describe("a release that finds its add-ons as installed", () => {
 
   it("installs nothing in staging when the ingress revision carries these inputs, and only reads", async () => {
     const options = { environment: "staging", component: "ingress-nginx" };
-    const argv = ["--environment", "staging", "--component", "ingress-nginx", "--skip-unchanged"];
+    const argv = ["--environment", "staging", "--component", "ingress-nginx"];
     const { calls, signals, result } = release(argv, asInstalled(options));
     await expect(result).resolves.toBe(0);
     expect(calls).toEqual([
@@ -886,10 +890,7 @@ describe("a release that finds its add-ons as installed", () => {
   });
 
   it("installs nothing in production when all four revisions carry these inputs, and still applies the DNS token", async () => {
-    const { calls, result } = release(
-      ["--environment", "production", "--skip-unchanged"],
-      asInstalled({ environment: "production" }),
-    );
+    const { calls, result } = release(["--environment", "production"], asInstalled({ environment: "production" }));
     await expect(result).resolves.toBe(0);
     const reads = calls.filter(([, verb]) => verb === "history");
     expect(reads.map((call) => call[2])).toEqual([
@@ -936,7 +937,7 @@ describe("a release that finds its add-ons as installed", () => {
     const histories = asInstalled(options);
     const certManager = upgradesOf(options).find(({ command }) => releaseOf(command) === "cert-manager");
     histories["cert-manager"] = [0, history(certManager.command, changes)];
-    const { calls, result } = release(["--environment", "production", "--skip-unchanged"], histories);
+    const { calls, result } = release(["--environment", "production"], histories);
     await expect(result).resolves.toBe(0);
     expect(writes(calls)).toEqual(fullPlan(options, context));
   });
@@ -959,10 +960,9 @@ describe("a release that finds its add-ons as installed", () => {
       two: [0, JSON.stringify([...JSON.parse(good), ...JSON.parse(good)])],
       bare: [0, JSON.stringify(JSON.parse(good)[0])],
     };
-    const { calls, result } = release(
-      ["--environment", "staging", "--component", "ingress-nginx", "--skip-unchanged"],
-      { "ingress-nginx": answers[answer] ?? answer },
-    );
+    const { calls, result } = release(["--environment", "staging", "--component", "ingress-nginx"], {
+      "ingress-nginx": answers[answer] ?? answer,
+    });
     await expect(result).resolves.toBe(0);
     expect(calls.slice(1)).toEqual(fullPlan(options));
     expect(calls.slice(1)).toHaveLength(1);
@@ -971,7 +971,7 @@ describe("a release that finds its add-ons as installed", () => {
   it("keeps the last 24 hours, to the millisecond", async () => {
     const options = { environment: "staging", component: "ingress-nginx" };
     const [{ command }] = upgradesOf(options);
-    const argv = ["--environment", "staging", "--component", "ingress-nginx", "--skip-unchanged"];
+    const argv = ["--environment", "staging", "--component", "ingress-nginx"];
     const at = (updated) => release(argv, { "ingress-nginx": [0, history(command, { updated })] });
     const inside = at("2027-01-01T01:30:00.001Z");
     await inside.result;
@@ -981,25 +981,35 @@ describe("a release that finds its add-ons as installed", () => {
     expect(writes(outside.calls)).toHaveLength(1);
   });
 
-  it("neither reads the history nor marks the revision when a run does not ask to skip", async () => {
-    const { calls, result } = release(["--environment", "production"], asInstalled({ environment: "production" }));
+  it.each([
+    ["sets nothing", {}],
+    ["is forced", { DOKS_ADDONS_SKIP_UNCHANGED: "false" }],
+    ["sets it empty", { DOKS_ADDONS_SKIP_UNCHANGED: "" }],
+    ["sets another word", { DOKS_ADDONS_SKIP_UNCHANGED: "1" }],
+  ])("neither reads the history nor marks the revision when a run %s", async (_name, asks) => {
+    const { calls, result } = release(
+      ["--environment", "production"],
+      asInstalled({ environment: "production" }),
+      asks,
+    );
     await expect(result).resolves.toBe(0);
     expect(calls.some(([, verb]) => verb === "history")).toBe(false);
     expect(calls.flat()).not.toContain("--description");
     expect(writes(calls).filter(([, verb]) => verb === "upgrade")).toHaveLength(4);
   });
 
-  it("refuses to skip a maintenance upgrade of the existing staging ingress", async () => {
-    await expect(
-      runClusterAddons([
-        "--environment",
-        "staging",
-        "--component",
-        "ingress-nginx",
-        "--existing-ingress-only",
-        "--skip-unchanged",
-      ]),
-    ).rejects.toThrow("--skip-unchanged cannot be combined with --existing-ingress-only.");
+  it("never skips a maintenance upgrade of the existing staging ingress, even when asked", async () => {
+    const options = { environment: "staging", component: "ingress-nginx", existingIngressOnly: true };
+    const { calls, result } = release(
+      ["--environment", "staging", "--component", "ingress-nginx", "--existing-ingress-only"],
+      asInstalled(options),
+    );
+    await expect(result).resolves.toBe(0);
+    expect(calls).toEqual(planClusterAddons(options).map(({ command }) => command));
+  });
+
+  it("refuses the earlier argument form, which an older copy of the script would refuse too", async () => {
+    await expect(runClusterAddons(["--environment", "staging", "--skip-unchanged"])).rejects.toThrow("Usage:");
   });
 
   it("names the inputs by their bytes, wherever the checkout is", () => {
@@ -1080,20 +1090,33 @@ describe("a release that finds its add-ons as installed", () => {
     expect(new Set(names).size).toBe(5);
   });
 
-  it("asks to skip in both release steps unless the release is forced, and nowhere else", () => {
-    const flag = " ${{ inputs.force_deploy != true && '--skip-unchanged' || '' }}";
+  it("asks to skip in both release steps unless the release is forced, by environment and nowhere else", () => {
+    const asks = "DOKS_ADDONS_SKIP_UNCHANGED: ${{ inputs.force_deploy != true && 'true' || 'false' }}";
+    const workflow = (name) => readFileSync(resolve(".github", "workflows", name), "utf8");
     const invocations = (name) =>
-      readFileSync(resolve(".github", "workflows", name), "utf8")
+      workflow(name)
         .split("\n")
         .filter((line) => line.includes("doks-cluster-addons.mjs") && !line.trimStart().startsWith("#"))
         .map((line) => line.trim());
     expect(invocations("platform-production.yml")).toEqual([
-      `node ./scripts/doks-cluster-addons.mjs --environment staging --component ingress-nginx${flag}`,
-      `node ./scripts/doks-cluster-addons.mjs --environment production${flag}`,
+      "node ./scripts/doks-cluster-addons.mjs --environment staging --component ingress-nginx",
+      "node ./scripts/doks-cluster-addons.mjs --environment production",
     ]);
+    const { jobs } = parseYaml(workflow("platform-production.yml"));
+    const steps = Object.values(jobs)
+      .flatMap((job) => job.steps ?? [])
+      .filter((step) => step.env?.DOKS_ADDONS_SKIP_UNCHANGED !== undefined);
+    expect(steps.map((step) => [step.name, step.env.DOKS_ADDONS_SKIP_UNCHANGED])).toEqual([
+      ["Apply staging ingress-nginx forwarded-header policy", asks.slice(asks.indexOf("${{"))],
+      ["Install production DOKS ingress and certificate add-ons", asks.slice(asks.indexOf("${{"))],
+    ]);
+    for (const step of steps) expect(step.run).toContain("node ./scripts/doks-cluster-addons.mjs");
+    expect(workflow("platform-production.yml").split("DOKS_ADDONS_SKIP_UNCHANGED")).toHaveLength(3);
+    for (const name of readdirSync(resolve(".github", "workflows"))) {
+      if (name !== "platform-production.yml") expect(workflow(name)).not.toContain("DOKS_ADDONS_SKIP_UNCHANGED");
+    }
     for (const name of ["platform-staging-cluster-addons.yml", "platform-pr.yml"]) {
       expect(invocations(name).length).toBeGreaterThan(0);
-      expect(invocations(name).join("\n")).not.toContain("--skip-unchanged");
     }
   });
 });
