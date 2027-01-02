@@ -147,6 +147,8 @@ describe("a card eBay does not have yet", () => {
     const mint = [raw[0]!, choose(condition.dimensionId, condition.optionIds.mint)];
     const { title } = ready(facts({ selectedOptions: mint, itemTitle: text("A".repeat(90)) }));
     expect(title).toBe(`Mint condition ${"A".repeat(65)}`);
+    const split = facts({ selectedOptions: mint, itemTitle: text(`${"A".repeat(64)}\u{1F409}AAA`) });
+    expect(ready(split).title).toBe(`Mint condition ${"A".repeat(64)}`);
   });
 
   it("states no condition eBay already shows", () => {

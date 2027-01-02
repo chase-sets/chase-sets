@@ -218,7 +218,8 @@ function shorten(parts: readonly (string | null)[], maximum: number) {
   if (text.length <= maximum) return text;
   const cut = text.slice(0, maximum + 1);
   const end = cut.lastIndexOf(" ");
-  return (end > 0 ? cut.slice(0, end) : text.slice(0, maximum)).trimEnd();
+  // A word cut by length may end in half a character.
+  return (end > 0 ? cut.slice(0, end) : text.slice(0, maximum).replace(/\p{Cs}$/u, "")).trimEnd();
 }
 
 function escapeHtml(value: string) {
