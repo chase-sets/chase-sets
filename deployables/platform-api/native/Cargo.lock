@@ -1862,8 +1862,10 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chase-sets-api-mounts",
+ "chase-sets-catalog-bulk-review-jobs-runner",
  "chase-sets-catalog-provider-scope-refresh-runner",
  "chase-sets-catalog-scope-sync-batch-runner",
+ "chase-sets-catalog-sync-scope-planner",
  "chase-sets-event-store",
  "chase-sets-identity-api",
  "chase-sets-projection-runner",
@@ -1874,6 +1876,8 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "tracing",
+ "unicode-normalization",
+ "unicode-properties",
 ]
 
 [[package]]

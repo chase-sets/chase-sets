@@ -907,7 +907,8 @@ mod tests {
         let needed = ["auth", "identity", "notifications", "platform-operations"];
         assert_eq!(databases, needed);
         let twilio = ("MOBILE_MESSAGING_PROVIDER", "twilio");
-        let token = ("TWILIO_AUTH_TOKEN", "sealed");
+        // No rule may have this text in its path: the settings are shown with their contexts.
+        let token = ("TWILIO_AUTH_TOKEN", "never-to-be-shown");
         let told = started(&[twilio, token]).unwrap();
         assert_eq!(told.settings[token.0], token.1);
         let said = format!("{told:?}");

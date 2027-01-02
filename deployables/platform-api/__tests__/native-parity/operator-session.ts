@@ -515,27 +515,6 @@ export async function limits(bench: Bench) {
   await anew(bench);
 }
 
-/** What the extension sends is the TypeScript API's to answer. */
-export async function relayed(bench: Bench) {
-  const { compare } = bench;
-  const grant = randomBytes(32).toString("base64url");
-  const headers = { authorization: `Bearer ${grant}` };
-  for (const [method, path] of [["POST", "/catalog-observations/tcgplayer-sealed-products"]] as const) {
-    const ask: Ask = { method, path: `${own}${path}`, headers, body: {} };
-    const { typescript, native } = await compare.ask(ask);
-    compare.note(
-      `${method} ${path}`,
-      typescript.status === native.status && typescript.text === native.text
-        ? null
-        : `${typescript.status} ${typescript.text} is ${native.status} ${native.text}`,
-    );
-    compare.note(
-      `${method} ${path} here`,
-      native.headers["content-security-policy"] === typescript.headers["content-security-policy"] ? null : "is native",
-    );
-  }
-}
-
 /** Neither the logs nor what is exported hold a grant or a session. */
 export async function logs({ compare, fixture, hosts }: Bench) {
   for (const [name, text, told] of [

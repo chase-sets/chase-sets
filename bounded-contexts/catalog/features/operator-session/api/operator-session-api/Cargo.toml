@@ -7,8 +7,10 @@ publish = false
 [dependencies]
 base64 = "0.22"
 chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-context-runtime/native-api-mounts" }
+chase-sets-catalog-bulk-review-jobs-runner = { path = "../../../source-observations/api/bulk-review-jobs-runner" }
 chase-sets-catalog-provider-scope-refresh-runner = { path = "../../../provider-scope-discovery/api/provider-scope-refresh-runner", features = ["native-postgres"] }
 chase-sets-catalog-scope-sync-batch-runner = { path = "../../../scope-sync-batches/api/batch-runner", features = ["native-postgres"] }
+chase-sets-catalog-sync-scope-planner = { path = "../../../source-observations/api/providers/sync-scope-planner-native" }
 chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
 chase-sets-identity-api = { path = "../../../../../identity/features/accounts/api/identity-api" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
@@ -19,6 +21,8 @@ sha2 = "0.11"
 tokio = { version = "1", features = ["sync", "time"] }
 tokio-postgres = { version = "0.7", default-features = false }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
+unicode-normalization = "=0.1.25"
+unicode-properties = "0.1.4"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }
