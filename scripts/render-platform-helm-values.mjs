@@ -871,8 +871,9 @@ export const socialSignInRoutes = [
 ];
 
 /**
- * The changes that ask Stripe, which an environment leaves with the TypeScript API until they were tried there. Once the
- * host has the key it answers the reads that ask Stripe and takes in what Stripe reports.
+ * The changes that somebody asks for and that ask Stripe, which an environment leaves with the TypeScript API until they
+ * were tried there. Once the host has the key it answers the reads that ask Stripe and takes in what Stripe reports. Some
+ * of those reports make it ask Stripe too: to bring a transfer back, to refund a payment and to detach a card.
  */
 export const nativeApiStripeChanges = [
   // Cards and bank accounts that accounts keep.

@@ -108,7 +108,8 @@ groups:
           severity: warning
           context: payments-settlement
           signal: dead-letter-growth
-      # A series that is new has no increase yet, so one that was not there six hours ago counts too.
+      # A series that is new has no increase yet, so one that was not there six hours ago counts too, also where its pod
+      # is gone by now.
       - uid: stripe-webhook-unreadable-json
         title: Stripe report that the native API cannot read
         condition: C
@@ -119,7 +120,7 @@ groups:
               from: 21600
               to: 0
             model:
-              expr: sum by (deployment_environment, endpoint) (chase_sets_stripe_webhook_ingestion_total{deployment_environment=~"production|staging",invariant_code="unreadable_json"} unless chase_sets_stripe_webhook_ingestion_total{deployment_environment=~"production|staging",invariant_code="unreadable_json"} offset 6h) or sum by (deployment_environment, endpoint) (increase(chase_sets_stripe_webhook_ingestion_total{deployment_environment=~"production|staging",invariant_code="unreadable_json"}[6h]))
+              expr: sum by (deployment_environment, endpoint) (max_over_time(chase_sets_stripe_webhook_ingestion_total{deployment_environment=~"production|staging",invariant_code="unreadable_json"}[6h]) unless chase_sets_stripe_webhook_ingestion_total{deployment_environment=~"production|staging",invariant_code="unreadable_json"} offset 6h) or sum by (deployment_environment, endpoint) (increase(chase_sets_stripe_webhook_ingestion_total{deployment_environment=~"production|staging",invariant_code="unreadable_json"}[6h]))
               instant: true
               refId: A
           - refId: C
@@ -142,7 +143,7 @@ groups:
         noDataState: OK
         annotations:
           summary: The native API cannot read a report from Stripe
-          description: Its signature is right, but its JSON holds something the native API cannot hold, so it is refused and Stripe sends it again for up to three days. Take that webhook back to the TypeScript API before then. See Money Operations, Native Webhooks.
+          description: Its signature is right, but its JSON holds something the native API cannot hold, so it is refused. Stripe sends it again for up to three days in live mode and only for a few hours in a sandbox. Take that webhook back to the TypeScript API, then resend the event in Stripe. The alert ends by itself after six hours, whether or not the report was recorded. See Money Operations, Native Webhooks.
         labels:
           severity: critical
           context: payments-settlement

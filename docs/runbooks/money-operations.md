@@ -911,14 +911,13 @@ response body, structured logs, and
   On the native host `cause_code=payment_webhook_unreadable_json` means a
   correctly signed report whose JSON that host cannot hold. Nothing was stored
   and Stripe sends it again, so look the event up in Stripe before it gives up.
+  The metric says so as `invariant_code="unreadable_json"`; see
+  [Native webhooks](#native-webhooks).
   One case is acknowledged with 200 instead: `outcome=ignored` with
   `cause_code=payment_webhook_reference_mismatch` means a refund, dispute, fraud
   review or fraud warning named a payment of ours but a payment intent that is
   not that payment's. Nothing was recorded. Compare the event with the payment
   in Stripe by its provider event id.
-  On the native host the metric also says so, as
-  `invariant_code="unreadable_json"`; see
-  [Native webhooks](#native-webhooks).
 - `inbox-conflict`: the provider event was already recorded or won an insert
   race. The endpoint acknowledges it with 200 and no effect is replayed.
 
@@ -968,7 +967,11 @@ reconciliation path after the underlying issue is fixed.
 
 Staging's native API host takes in what Stripe reports of payments and of
 Connect accounts. It reads what the TypeScript API read, keeps the same inbox
-and answers alike, so either of them takes up where the other stopped.
+and answers alike, so either of them takes up where the other stopped. Some
+reports make it ask Stripe for something, as the TypeScript API does: to bring a
+transfer back after a failed payout, to refund a payment and to detach a card.
+Each of these goes out under the key on record, so a repeated report asks for
+nothing twice.
 
 After a release that changes which of the two answers, look at these for an hour:
 
@@ -979,15 +982,25 @@ After a release that changes which of the two answers, look at these for an hour
    or refunded, and the deliveries in Stripe are answered with 200.
 
 The alert **Stripe report that the native API cannot read** means that a
-correctly signed report holds JSON that this host cannot hold. Stripe sends it
-again for up to three days. Give the webhook back to the TypeScript API before
-then: add `POST /api/payments/provider/webhooks` or
-`POST /api/settlement/provider/money-movement/webhooks` to
-`nativeApiStagingExcept`, render the values and release. Then resend the event in
-Stripe and check that it was recorded.
+correctly signed report holds JSON that this host cannot hold. Stripe sends such a
+report again for up to three days in live mode, but in a sandbox, which staging
+uses, only three times within a few hours. So don't wait for it:
+
+1. Give the webhook back to the TypeScript API: add
+   `POST /api/payments/provider/webhooks` or
+   `POST /api/settlement/provider/money-movement/webhooks` to
+   `nativeApiStagingExcept`, render the values, take the route out of `CHANGES`
+   in `deployables/platform-api/native/tests/environments.rs`, and release.
+2. Resend the event in Stripe's Dashboard, which works for 15 days after the
+   event, and check that it was recorded.
+
+The alert ends by itself after six hours. That does not mean that the report was
+recorded.
 
 To give back all that the host asks Stripe, take `asksStripe` away from
-`nativeApiStagingHost`.
+`nativeApiStagingHost`. The tests that hold what staging does then change too:
+`CHANGES` and `only_staging_asks_stripe` in `environments.rs`, and
+`scripts/platform-helm-native-api-host.test.mjs`.
 
 ## Failed Payout
 
