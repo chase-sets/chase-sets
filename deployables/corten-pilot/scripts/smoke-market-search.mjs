@@ -7,9 +7,8 @@
 //   change; a category in the rail is its own path.
 // - At 390 px: Filters opens the filters as a modal dialog, a choice there waits for Show results,
 //   nothing scrolls sideways and every control is at least 40 px tall.
-// - The home page (`/`): the featured categories (four columns at 1280 px) and the three newest
-//   items (two columns) in place of the results; words searched there stay at `/`; at 390 px one
-//   column, nothing sideways and 40 px controls.
+// - The home page (`/`): the games, and no list of every item; words searched there stay at `/`;
+//   at 390 px nothing scrolls sideways and every control is at least 40 px tall.
 // Load more needs more than 24 results, which the sandbox's seed does not have; the router tests
 // cover it. The first search after a quiet minute fails in the sandbox,
 // so the smoke reads once before it starts.
