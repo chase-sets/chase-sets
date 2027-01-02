@@ -14,6 +14,8 @@ export const marketplace: Subject = {
     "payments",
     // And what a seller is charged is read there.
     "commercial-terms",
+    // And whether an item may still sell in a listing outside.
+    "channels",
   ],
   grants: {
     // Whether every worker reads what becomes of an offer.
@@ -21,6 +23,7 @@ export const marketplace: Subject = {
     "commercial-terms": ["SELECT ON commercial_terms_account_pages, platform_policy_documents"],
     identity: ["SELECT ON event_store_events"],
     pricing: ["SELECT ON pricing_market_price_estimates"],
+    channels: ["SELECT ON channels_ebay_card_origins, channels_ebay_sale_links"],
     // What of an item is there, before Marketplace has heard of it.
     inventory: ["SELECT ON event_store_events, event_store_streams"],
     // Where the order of an accepted offer takes its place.

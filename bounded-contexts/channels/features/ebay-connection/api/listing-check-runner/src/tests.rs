@@ -14,6 +14,7 @@ mod job;
 mod judging;
 mod links;
 mod moving;
+mod origins;
 mod outside;
 mod pages;
 
@@ -30,12 +31,12 @@ const RULES: [(&str, &str, &str); 11] = [
     (
         "condition.ts",
         include_str!("../../../domain/condition.ts"),
-        "79327d73221feb56b3bb42f2b6d4dfa0ef57db94db4b871a32fd078367d0910f",
+        "3609d09f7293eb0af612b162258d440ad33cff716cedcc7488a44c9773a08679",
     ),
     (
         "listing-matches.ts",
         include_str!("../../../domain/listing-matches.ts"),
-        "9f9250ce0bf479c9531e99168c9b5abb381f12d29801839486a2b0712407c62d",
+        "acd3532ae438436014d8bf9838287af95cb1780db5675bb0ff5701927aa5a9b6",
     ),
     (
         "offer-details.ts",
@@ -80,7 +81,7 @@ const RULES: [(&str, &str, &str); 11] = [
     (
         "api/listing-matches.ts",
         include_str!("../../listing-matches.ts"),
-        "3a48cf11639a1a316da19476208f6cc3a28b17925bf3c9d97f3f54ee356ea62a",
+        "f8167f399964394bbd56233afc8dbdd73ffa6ccacecac0222c59603af682d623",
     ),
 ];
 

@@ -108,10 +108,11 @@ fn copy(row: &Row, connection: &str, buffer: Buffer) -> Result<Stock, Error> {
         units: [get(row, "cap")?, get(row, "withhold")?],
         buffer,
     };
+    let options: Value = get(row, "options")?;
+    let options = condition::chosen(&options);
     let own = || {
-        let options: Value = get(row, "options")?;
-        let known = condition::of(&condition::chosen(&options), graded);
-        Ok::<_, Error>(known.map(|known| condition::key(&known.condition, &known.descriptors)))
+        let known = condition::of(&options, graded)?;
+        Some(condition::key(&known.condition, &known.descriptors))
     };
     Ok(Stock {
         listing_id: get(row, "listingId")?,
@@ -133,10 +134,10 @@ fn copy(row: &Row, connection: &str, buffer: Buffer) -> Result<Stock, Error> {
         },
         title: get(row, "title")?,
         subtitle: get(row, "subtitle")?,
-        condition: match target {
-            Some(target) => Some(condition::mapped_key(target)),
-            None => own()?,
-        },
+        unnamed_grader: graded
+            .then(|| condition::unnamed_grader(&options))
+            .flatten(),
+        condition: target.map(condition::mapped_key).or_else(own),
         publish_quantity: match offered.quantity() {
             Quantity::Units(units) => units,
             Quantity::Withheld | Quantity::Unavailable => 0,

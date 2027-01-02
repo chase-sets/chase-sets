@@ -1,10 +1,10 @@
 use serde_json::{Value, json};
 
 use crate::import::{Asked, Planned, plan as import};
-use crate::mapping::Mapping;
+use crate::mapping::{Coordinates, Listed, Mapping};
 use crate::profile::Profile;
 use crate::scrydex::{Count, Counts, Kind, counts};
-use crate::{game, plan as planned_with};
+use crate::{game, plan as planned_with, plan_for_page};
 
 mod text;
 
@@ -113,6 +113,148 @@ fn a_mapping_of_another_language_gives_no_coordinates() {
     assert_eq!(planned["status"], "blocked");
 }
 
+const CARDS: &str = "tcgplayer:one-piece:single-card:source-observation-import";
+const CHOSEN: &str = "scrydex:one-piece:sealed-product:source-observation-import";
+
+/// The units of a plan for a set of which one unit was chosen, with what the scope needs them for.
+fn beside_the_chosen(is_page: bool, language: &str, excluded: &[&str], own: Mapping) -> Value {
+    let mut scope = scope("expansion");
+    scope["productDomain"] = json!("one-piece");
+    scope["languageCode"] = json!(language);
+    scope["providerParticipation"] =
+        json!({ "selectedUnitKeys": [CHOSEN], "excludedUnitKeys": excluded });
+    let others = "scrydex:one-piece:single-card:source-observation-import";
+    let profiles = [CHOSEN, others, CARDS].map(|unit| profile(unit, &["expansion"]));
+    let mappings = [mapping(CHOSEN), mapping(others), own];
+    let plan = if is_page { plan_for_page } else { planned_with };
+    let plan = plan(&scope, &mappings, &profiles, &Counts::new()).unwrap();
+    let units = plan["units"].as_array().unwrap().iter();
+    units
+        .map(|unit| json!([unit["unitKey"], unit["requirement"]]))
+        .collect()
+}
+
+/// As the mapping of a set the marketplace lists is read.
+fn listed() -> Mapping {
+    Mapping {
+        set_id: None,
+        set_name: Some("Romance Dawn".into()),
+        language_code: Some("en".into()),
+        sealed_coordinates: Some(Coordinates {
+            product_line_id: 68,
+            set_name_id: 3188,
+            search_name: "Romance Dawn".into(),
+        }),
+        ..mapping(CARDS)
+    }
+}
+
+#[test]
+fn a_set_s_own_page_has_the_unit_for_its_cards_beside_the_chosen_one() {
+    assert_eq!(
+        beside_the_chosen(true, "en", &[], listed()),
+        json!([[CHOSEN, "required"], [CARDS, "optional"]])
+    );
+    let alone = json!([[CHOSEN, "required"]]);
+    let without_a_set = Mapping {
+        sealed_coordinates: None,
+        ..listed()
+    };
+    for (why, units) in [
+        ("no page", beside_the_chosen(false, "en", &[], listed())),
+        (
+            "excluded",
+            beside_the_chosen(true, "en", &[CARDS], listed()),
+        ),
+        ("no set", beside_the_chosen(true, "en", &[], without_a_set)),
+        ("language", beside_the_chosen(true, "ja", &[], listed())),
+    ] {
+        assert_eq!(units, alone, "{why}");
+    }
+}
+
+#[test]
+fn a_set_asks_for_products_only_where_the_mapping_is_of_its_language() {
+    let sealed = "tcgplayer:pokemon:sealed-product:source-observation-import";
+    let profiles = [TCGDEX, sealed].map(|unit| profile(unit, &["expansion"]));
+    let of = |language: &str, chosen: &[&str]| {
+        let own = Mapping {
+            language_code: Some(language.into()),
+            ..mapping(TCGDEX)
+        };
+        let coordinates = Coordinates {
+            product_line_id: 3,
+            set_name_id: 604,
+            search_name: "Base Set".into(),
+        };
+        let mapped = Mapping {
+            sealed_coordinates: Some(coordinates),
+            ..Mapping {
+                unit_key: sealed.into(),
+                provider_key: "tcgplayer".into(),
+                ..listed()
+            }
+        };
+        let mut scope = scope("set");
+        scope["languageCode"] = json!(language);
+        if !chosen.is_empty() {
+            scope["providerParticipation"] = json!({ "selectedUnitKeys": chosen });
+        }
+        let plan = plan(&scope, &[own, mapped], &profiles).unwrap();
+        let units = plan["units"].as_array().unwrap().iter();
+        let units: Vec<_> = units.map(|unit| unit["unitKey"].clone()).collect();
+        (json!(units), plan["startAllowed"] == true)
+    };
+    assert_eq!(of("en", &[]), (json!([TCGDEX, sealed]), true));
+    assert_eq!(of("ja", &[]), (json!([TCGDEX]), true));
+    // Who names the unit is told why it cannot be asked.
+    assert_eq!(of("ja", &[sealed]), (json!([sealed]), false));
+}
+
+#[test]
+fn units_of_two_forms_start_together_where_the_scope_names_none() {
+    let others = "scrydex:one-piece:single-card:source-observation-import";
+    let chosen = [CHOSEN, others];
+    let profiles = [CHOSEN, others, CARDS].map(|unit| profile(unit, &["expansion"]));
+    let mappings = [mapping(CHOSEN), mapping(others), listed()];
+    let of = |form: Option<&str>| {
+        let mut scope = scope("set");
+        scope["productDomain"] = json!("one-piece");
+        scope["languageCode"] = json!("en");
+        scope["productForm"] = json!(form);
+        scope["providerParticipation"] = json!({ "selectedUnitKeys": chosen });
+        let plan = plan_for_page(&scope, &mappings, &profiles, &Counts::new()).unwrap();
+        let units = plan["units"].as_array().unwrap();
+        let eligible = units
+            .iter()
+            .filter(|unit| unit["eligibility"] == "eligible");
+        (units.len(), eligible.count(), plan["startAllowed"] == true)
+    };
+    assert_eq!(of(None), (3, 3, true));
+    assert_eq!(of(Some("sealed-product")), (2, 1, false));
+}
+
+#[test]
+fn a_mapping_without_a_product_line_is_of_the_game_of_its_unit() {
+    let sets = [Listed {
+        unit: CARDS.into(),
+        clean: "Romance Dawn".into(),
+        label: "OP01: Romance Dawn".into(),
+        line: Some("68".into()),
+        id: Some("3188".into()),
+    }];
+    let of = |line: Option<&str>| Mapping {
+        product_line_id: line.map(str::to_owned),
+        ..listed()
+    };
+    for line in [None, Some(""), Some("68")] {
+        assert!(of(line).names_a_set_of(68), "{line:?}");
+        let found = of(line).found(68, &sets).unwrap();
+        assert_eq!((found.product_line_id, found.set_name_id), (68, 3188));
+    }
+    assert!(!of(Some("3")).names_a_set_of(68));
+}
+
 #[test]
 fn a_set_name_is_no_code() {
     let asked = |provider: &str, unit: &str, set: &str| {
@@ -146,4 +288,6 @@ fn a_unit_key_names_its_game_and_what_it_asks() {
     assert_eq!(game::set_names_line(sets), Some(1));
     assert_eq!(game::sealed_line(sealed), Some(1));
     assert_eq!(game::cards_line(sets), None);
+    let cards = "tcgplayer:pokemon:single-card:source-observation-import";
+    assert_eq!(game::cards_line(cards), Some(3));
 }

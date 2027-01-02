@@ -32,6 +32,14 @@ No transaction is open while eBay is asked.
    once. Each is drafted, read here again, and published only if nothing about it changed. All
    that eBay took are then linked in one transaction.
 
+A finished check also says of each card that was added from an eBay listing whether that listing
+is still for sale. One with nothing left, or that is nowhere, has sold or ended, unless it is
+managed here. A listing without a readable quantity, an inactive one and one that eBay was asked
+to move say nothing, and neither does a check that could not read every listing. What was added
+or confirmed by the seller after the check began stays as it is, and a listing seen within an
+hour of its sale is not taken for one that is for sale again. Once a complete reading that began
+later is kept, a check says nothing of these cards.
+
 A graded card whose certificate the last check saw for sale on eBay is not listed again,
 whatever the seller answered about that listing and whenever the card was added here. Listings
 that ended or have no stock left do not count. Without a list of a check, and while one is
@@ -71,10 +79,12 @@ as completed.
   here stays managed.
 - A listing that can't be managed keeps the first reason why in the scan, as `blocker`.
 - A listing without a title, or with one that can't be shown, is shown with the title that the
-  listing search of the same check has for it, if that search finished. Only what the seller sees
-  depends on it.
+  listing search of the same check has for it, if that search finished. What is linked depends on
+  it only for a slab whose grading company eBay has no name for.
 - A slab eBay names by its certificate is that one card, wherever eBay says that it ships
   from. Everything else about it still has to agree.
+- eBay calls AGS and FCG only "Other". A slab of theirs is linked, moved or labelled only when
+  the listing's title names that company and not the other (`condition::title_names_grader`).
 - A listing has moved when it has an offer id beside a success. It was refused when it has
   none beside a status from 400 to 499. What an answer does not settle stays unclear, and what
   it says of the other listings counts. A limit that was reached, with any body or none, moved
@@ -157,13 +167,14 @@ The Channels role needs:
 
 - SELECT on every table of Channels;
 - UPDATE on `platform_policy_documents`, `channel_connections`,
-  `channels_ebay_seller_bindings`, `channels_inventory_item_facts` and
-  `channels_listing_publication_facts`, which are only locked;
-- UPDATE on `channels_ebay_listing_checks` and `channels_ebay_listing_census_reservations`;
+  `channels_inventory_item_facts` and `channels_listing_publication_facts`, which are only
+  locked;
+- UPDATE on `channels_ebay_seller_bindings`, `channels_ebay_listing_checks` and
+  `channels_ebay_listing_census_reservations`;
 - UPDATE and DELETE on `channels_ebay_new_listings`;
 - INSERT and UPDATE on `channel_connection_health`, `channel_connection_attention`,
-  `channels_ebay_order_reads`, `channels_ebay_sale_links`, `channel_order_attention` and
-  `event_store_streams`;
+  `channels_ebay_order_reads`, `channels_ebay_sale_links`, `channels_ebay_card_origins`,
+  `channel_order_attention` and `event_store_streams`;
 - DELETE on `channels_ebay_order_lines`;
 - INSERT on `event_store_events`, and USAGE on `event_store_events_global_position_seq`.
 

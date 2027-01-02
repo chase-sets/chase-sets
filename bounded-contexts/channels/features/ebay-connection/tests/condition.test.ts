@@ -50,6 +50,16 @@ describe("the eBay condition a product is sold in", () => {
       ["27502", "275020"],
     ]);
   });
+  it("names RCG and BCCG as eBay does, and calls AGS and FCG another company", () => {
+    const grader = (company: string) => ebayCondition(slab(company, grade.optionIds.number75), true)?.descriptors;
+    expect(grader(gradingCompany.optionIds.rcg)).toEqual([
+      ["27501", "2750117"],
+      ["27502", "275025"],
+    ]);
+    expect(grader(gradingCompany.optionIds.bccg)?.[0]).toEqual(["27501", "275011"]);
+    for (const company of [gradingCompany.optionIds.ags, gradingCompany.optionIds.fcg])
+      expect(grader(company)?.[0]).toEqual(["27501", "2750123"]);
+  });
   it("sells a product with nothing to choose as new, and claims nothing it does not know", () => {
     expect(ebayCondition([], false)).toEqual({ condition: "NEW", descriptors: [] });
     expect(ebayCondition(raw("another-scale"), false)).toBeNull();

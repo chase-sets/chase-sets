@@ -118,6 +118,11 @@ only a write that has to wait may take some of those. A small answer therefore d
    sale earnings do for the labels they ask for. A row counts once it is there, so a statement that makes
    one large row of many holds it for a moment without room. What a context keeps from one request to the next is
    not counted either: Discovery keeps up to 200 filter counts and what 1,000 searches mean.
+   What a route asks of another one in this process counts while that one works, and then only for what it
+   answered (`room::aside`). Checkout's `POST /account/checkout-sessions/{sessionId}/confirm` goes through a whole
+   checkout in many steps. So it takes room for the checkout itself, several times over, before it stores anything, and
+   each step counts only until it is done. A checkout there is no room for is left to the TypeScript API at that point,
+   and not halfway.
 8. What is made after the head was sent, such as the next chunk of a file, can neither be run again nor
    left to the TypeScript API. It takes room of a fixed size before it begins (`Room::part`), counts
    nothing, and keeps what its chunk needs. A chunk of a file takes 4 MiB while it is made, so up to four are made
@@ -190,6 +195,41 @@ There is no data to convert. A name that is not known stops the process at its s
 misspelled hand-back cannot pass for one. An exception for a context that is not named does the same, so
 a context taken out takes its exceptions with it.
 
+### What is left to the TypeScript API
+
+`chase_sets_api_relayed_requests_total` counts every request that goes on to the TypeScript API, with `method`, `route`
+and `reason`. What this host answers itself is counted by `chase_sets_http_server_requests_total`, so the two together are
+all requests but those for its own health. The list `api-relays` of the
+[Prometheus Questions](../../../docs/runbooks/observability.md) workflow asks an environment for both. The log names a
+route once for each method and reason (`platform-api.native.relayed`).
+
+| `reason`       | Why                                                                                      |
+| -------------- | ---------------------------------------------------------------------------------------- |
+| `no-rule`      | No context of this build has a rule for it                                               |
+| `not-enabled`  | Its context is not in `PLATFORM_API_NATIVE_CONTEXTS`                                     |
+| `excepted`     | `PLATFORM_API_NATIVE_EXCEPT` names the route, or all writes of its context               |
+| `setting`      | Another setting, or the lack of one, leaves the route there                              |
+| `asked`        | The context answers the route, but not what this request asks (`Mount::relayed`)         |
+| `handler`      | The handler left it (`Answer::relayed`)                                                  |
+| `no-room`      | It needs more memory than one request may have here                                      |
+| `unclear-path` | Its path could be read in two ways                                                       |
+
+`route` is the template this build lists, with `:id` for each parameter, and never the path that was asked for. Where the
+build lists none it is `none`. The TypeScript API's own count then has the route.
+
+The two counts differ from what callers saw in three ways:
+
+1. A request too large to answer here that waits in vain for its turn to be relayed is answered 503, and counts as
+   answered here. With `PLATFORM_API_RELAYS=refused` it waits for that turn too, so it may get 503 and not 501.
+2. A relayed request counts when it begins, one answered here when it ends, so a caller who leaves early is counted only
+   in the first case.
+3. A build from before this count tells its answers and not what it relays. For an hour after the release that brings it,
+   the share answered here reads too high.
+
+With `PLATFORM_API_RELAYS=refused` the host asks the TypeScript API nothing. What it would relay is answered 501
+`not_native`, with nothing done, and the log names each of them (`platform-api.native.relay-refused`). That is for a stack
+that is to show what is still missing. No environment sets it.
+
 ## Configuration
 
 1. `PLATFORM_API_UPSTREAM`: the TypeScript API, `http://host:port`. Required.
@@ -207,7 +247,9 @@ a context taken out takes its exceptions with it.
    Payments, and `channel-connector`, which has those of Channels, Auth and Inventory, are no contexts either, nor is
    [`seller-desk`](../../../bounded-contexts/marketplace/features/seller-desk/api/seller-desk-api/README.md), which
    reads those of eight contexts, nor `ebay-account-deletion`, which has that of Channels, and `ebay-sellers`, which has
-   those of Channels, Inventory and Marketplace. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
+   those of Channels, Inventory and Marketplace. `authenticity` needs none of its own: no role grants the permissions of its
+   cases, so the host refuses whoever asks and reads nothing of Authenticity's (`src/authenticity_cases.rs`). It would leave
+   a caller who had one to the TypeScript API. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
    `preview`, an address the TypeScript API uses in plaintext is reached over TLS, with the authority the
    chart mounts for that release.
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
@@ -272,7 +314,7 @@ a context taken out takes its exceptions with it.
     turned off and there is no key, or a number that cannot be read, and so do an agent's search and `/ucp/mcp`. The TypeScript API without a key only
     compares words.
 14. `CHASE_SETS_MARKETPLACE_ORIGIN`, `UCP_OAUTH_*_TTL_MS` and `CHASE_SETS_RATE_LIMIT_AUTH_UCP_OAUTH_*`: the TypeScript API's
-    settings of the same names, for `agent-authorizations`. Its
+    settings of the same names, for `agent-authorizations`. An agent's read of a payment uses the first too. Its
     [README](../../../bounded-contexts/auth/support/ucp-support/agent-authorizations-api/README.md) lists them.
     `channel-connector`, which pairs a seller's extension, reads the three of `UCP_OAUTH_*_TTL_MS` too:
     [README](../../../bounded-contexts/channels/features/connections/api/channels-api/README.md#pairing-the-sellers-extension).
@@ -301,12 +343,20 @@ a context taken out takes its exceptions with it.
    API, those it shows and those it takes. Without the program it leaves those it takes. Giving it the bucket turns on
    `GET /api/marketplace/support-requests/{id}/attachments/{attachmentId}` wherever `platform-operations` is answered,
    in production too, and `GET /api/marketplace/operations/return-intake/evidence/{attachmentId}` wherever
-   `fulfillment` is, unless they are handed back.
+   `fulfillment` is, unless they are handed back. With the bucket and the program a new listing that comes with its
+   photos is answered here wherever `marketplace`'s writes are, also where the photo routes are left to the TypeScript
+   API by name.
 19. The settings of the mounts `ebay-account-deletion`
    ([README](../../../bounded-contexts/channels/features/ebay-account-deletion/api/ebay-deletion-api/README.md#settings))
    and `ebay-sellers`
    ([README](../../../bounded-contexts/channels/features/ebay-connection/api/ebay-seller-api/README.md#settings)).
-20. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+20. `CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256`, a secret: with it the host does not start where
+   `DEPLOYMENT_ENVIRONMENT` is not `staging`, whichever contexts it answers, nor in staging where it answers the sign-in
+   of the connector's drill and the setting is no digest. Without it that sign-in stays with the TypeScript API
+   ([README](../../../bounded-contexts/auth/support/runtime-support/auth-api/README.md#the-sign-in-of-the-connectors-drill)).
+21. `PLATFORM_API_RELAYS`: `refused`, or not set ([above](#what-is-left-to-the-typescript-api)). `PLATFORM_API_UPSTREAM`
+   is required with it too.
+22. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 A route of an enabled context that point 7 or 13 leaves to the TypeScript API is named in a warning at the
@@ -350,6 +400,13 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
 | `POST /mcp`: `tools/call` of `catalog.detach-promotion-target-reference`, for operators, where `catalog-promotions` is named | [Which references an item no longer has](../../../bounded-contexts/catalog/support/authoring-support/catalog-promotions-api/README.md) |
 | `POST /mcp`: `tools/call` of `catalog.create-scopes-from-proposals`, for operators, where `catalog-providers` is named | [Scope Records of proposed sets](../../../bounded-contexts/catalog/support/authoring-support/catalog-providers-api/README.md) |
 | `POST /mcp`: `tools/call` of 13 tools of the Catalog on shipping measures, contents of products, refreshes, mappings of sets, and batches and jobs that are stopped or repeated, for operators | What the Catalog's routes for them tell |
+| `POST /mcp`: `tools/call` of `settlement.get-wallet`, `settlement.list-ledger-entries`, `settlement.list-payouts` and `settlement.get-payout` | The account's wallet and payouts |
+| `POST /mcp`: `tools/call` of `settlement.list-prepaid-attention` and `settlement.list-support-holds` | What the operators' routes for them tell |
+| `POST /mcp`: `tools/call` of `settlement.set-aside-kept-funding-fact`, `settlement.return-kept-funding-facts` and `settlement.release-support-hold` | What became of it |
+| `POST /mcp`: `tools/call` of `settlement.request-payout`, `settlement.refresh-readiness` and `settlement.create-payout-onboarding-link` | The payout, how the payout account is, or Stripe's page for it |
+| `POST /mcp`: `tools/call` of `payments.get-payment` and `payments.get-refund-status` | A payment of the account, and what happened to it |
+| `POST /mcp`: `tools/call` of `payments.start-payment-method-setup` and `payments.confirm-payment-method-setup` | Stripe's page for another way to pay, and what came of it |
+| `POST /mcp`: `resources/read` of a wallet, a payout and a payment | The same of one of them |
 | `POST /mcp`: `tools/call` of the tools that [Marketplace](../../../bounded-contexts/marketplace/features/listings/api/marketplace-api/README.md#what-agents-read) reads for, and of `pricing.recommend-price` | An account's listings, offers, reviews and unlisted stock, the evidence policy for operators, and what to ask for a card |
 | `POST /mcp`: `tools/call` of 17 tools of [Marketplace](../../../bounded-contexts/marketplace/features/listings/api/marketplace-api/README.md#what-agents-change) that change something: listings, offers, unlisted stock, and for operators the evidence policy | What came of the change |
 | `POST /mcp`: `tools/call` of the five tools of [Ordering](../../../bounded-contexts/ordering/features/orders/api/ordering-api/README.md#what-agents-change) that change a postage policy, for operators | What came of the change |
@@ -428,7 +485,8 @@ The other tools and resources and the rules for `Origin` have to be written befo
 `native-agent-identity-parity.test.ts`, `native-agent-identity-changes-parity.test.ts`,
 `native-agent-kept-keys-parity.test.ts`, `native-agent-catalog-parity.test.ts`,
 `native-agent-catalog-changes-parity.test.ts`, `native-agent-catalog-bulk-parity.test.ts`,
-`native-agent-catalog-upkeep-parity.test.ts`, `native-agent-catalog-references-parity.test.ts`, `native-agent-marketplace-parity.test.ts`,
+`native-agent-catalog-upkeep-parity.test.ts`, `native-agent-catalog-references-parity.test.ts`,
+`native-agent-marketplace-parity.test.ts`,
 `native-agent-marketplace-changes-parity.test.ts`,
 `native-agent-pricing-parity.test.ts`, `native-agent-ordering-parity.test.ts`,
 `native-agent-ordering-changes-parity.test.ts`,
@@ -436,7 +494,10 @@ The other tools and resources and the rules for `Origin` have to be written befo
 `native-agent-fulfillment-parity.test.ts`, `native-agent-fulfillment-changes-parity.test.ts`,
 `native-agent-shipment-changes-parity.test.ts`,
 `native-agent-channels-parity.test.ts`, `native-agent-support-parity.test.ts`,
-`native-agent-economics-parity.test.ts` and `native-agent-seller-attention-parity.test.ts` compare both hosts.
+`native-agent-economics-parity.test.ts`, `native-agent-seller-attention-parity.test.ts`,
+`native-agent-wallets-parity.test.ts`, `native-agent-money-changes-parity.test.ts`,
+`native-agent-money-at-stripe-parity.test.ts`, `native-agent-payments-parity.test.ts` and
+`native-agent-payment-methods-parity.test.ts` compare both hosts.
 
 ## What agents that shop read
 
@@ -488,7 +549,7 @@ next section, and `/ucp/mcp` in the one after it. No environment names it, so th
 
 Before an environment names it, this host needs `UCP_BUSINESS_SIGNING_PUBLIC_JWKS`, the two addresses of
 pictures, `CHASE_SETS_CHECKOUT_CLOSED`, the databases of Discovery, Checkout, Ordering, Commercial Terms, Inventory, Marketplace,
-Pricing, Fulfillment, Settlement and Identity, and the grants below. If `CHASE_SETS_RATE_LIMIT_UCP_PROFILE_FETCH_IP_*`,
+Pricing, Fulfillment, Settlement, Channels and Identity, and the grants below. If `CHASE_SETS_RATE_LIMIT_UCP_PROFILE_FETCH_IP_*`,
 `AGENT_GRANT_WRITE_RATE_LIMIT_*`, `MCP_MAX_CONCURRENT_*` or `UCP_SIGNATURE_CREATED_FRESHNESS_WINDOW_MS` are set, both hosts need the same. The
 three `POST` routes of the catalog only read, but `agent-commerce:writes` leaves them to the TypeScript API, as it does every route that is no `GET`.
 
@@ -575,13 +636,18 @@ changes nothing and ends, with 1 when there is a problem. The bootstrap Job runs
 [the native schema bootstrap](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#looking-only).
 
 `chase-sets-platform-api schema-apply <file>` brings every database to that schema and ends, with 1 when one is not. The
-bootstrap Job runs it only where a setting asks for it, and no environment does. See
+bootstrap Job runs it where a setting asks for it, as in staging. See
 [going first](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#going-first).
 
 ## What every bootstrap makes sure of
 
 `chase-sets-platform-api seed` is no host either. It does these parts of the TypeScript bootstrap, in this order, and
-ends, with 1 when a step fails. Nothing runs it yet.
+ends, with 1 when a step fails.
+
+Where `CHASE_SETS_NATIVE_SEED` is `true`, the TypeScript bootstrap runs it after its own seeds, under the same lock.
+Staging sets it. Then nothing should be missing, and its last line says so; anything else means that the two
+disagree, and the deploy step warns. What every run stores again (the provider profile versions, the content types, the
+inclusion policies and the password) does not count as missing. Whatever becomes of it, the bootstrap goes on.
 
 1. It makes the policies that Commercial Terms (2), Settlement (3) and Public Presence (1) begin with, each where no
    event of that policy is stored. What its pages show does not count: they can be behind. One that was taken out of
@@ -693,7 +759,12 @@ runs it yet.
 A failure ends with 1 and two lines on the error output: its code and a diagnostic, which name no address. One thing
 differs: a connection that cannot be made or that ends is told as a refused login or a failed connection, without the class
 of its SQLSTATE, also where the TypeScript command calls it a failed read.
-`native-grant-revocation-parity.test.ts` compares both.
+
+`chase-sets-platform-api report-session-generation-capability <file>` tells what the script's receipt for sign-ins that end
+together asks of every pod: the version this build keeps to, its commit and release, and Auth's migrations in their order.
+The line is the TypeScript command's. It asks no database and takes the migrations from the schema file of the image
+(`/usr/local/share/chase-sets/schema.json`), which the TypeScript command doesn't need to be told. Nothing runs it yet.
+`native-grant-revocation-parity.test.ts` compares both commands with TypeScript's.
 
 ## Before the TypeScript API goes
 

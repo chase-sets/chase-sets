@@ -28,9 +28,9 @@ const PLATFORM_API_DEFAULT_POOL = {
 };
 
 /**
- * The LISTEN sessions one API process can hold on the direct PLATFORM_WORK_SIGNAL_DATABASE_URL:
- * the control plane's projection-operation waiter and, when readiness notifications are on, the
- * work-signal store's checkpoint-readiness waiter. LISTEN cannot ride a PgBouncer transaction
+ * The LISTEN sessions one API process can hold on the direct PLATFORM_WORK_SIGNAL_DATABASE_URL.
+ * Its one listener is the control plane's projection-operation waiter, so the second session stays
+ * unopened; the connection budget still counts two. LISTEN cannot ride a PgBouncer transaction
  * pool. The store's own queries are single statements or short transactions with
  * transaction-local settings, so they run on the pooled control pool.
  */

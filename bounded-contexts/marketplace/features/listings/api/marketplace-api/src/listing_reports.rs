@@ -188,10 +188,11 @@ async fn unlisted(
         };
         match listing_changes::closing(db, listing, &[append]).await {
             Ok(stored) => return Ok((is_unlisted || is_for_this, stored)),
-            Err(listing_changes::Stop::Overtaken | listing_changes::Stop::Awaited(_))
-                if passes > 0 => {}
+            Err(stop) if passes > 0 && stop.is_passing() => {}
             Err(listing_changes::Stop::Awaited(why)) => return Err(Failed(why.into()).into()),
-            Err(listing_changes::Stop::Failed(failed)) => return Err(failed.into()),
+            Err(
+                listing_changes::Stop::Unanswered(failed) | listing_changes::Stop::Failed(failed),
+            ) => return Err(failed.into()),
             Err(_) => return Err(Stop::Overtaken),
         }
     }

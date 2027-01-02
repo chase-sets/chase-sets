@@ -26,13 +26,14 @@ const CARDS: usize = 25;
 /// (`decidedAgainOnConflict`).
 const TRIES: u32 = 5;
 
-pub const ROWS: &str = r#"SELECT listing_id AS "listingId",status,reason,brought,missed,left_out AS "leftOut"
+pub const ROWS: &str = r#"SELECT listing_id AS "listingId",draft_id AS "draftId",status,reason,brought,missed,left_out AS "leftOut"
      FROM channels_ebay_listing_photos WHERE connection_id=$1 AND account_id=$2 AND listing_id=ANY($3::text[])"#;
-pub const ASK: &str = r#"WITH card AS (SELECT listing_id FROM channels_ebay_listing_stock
-       WHERE connection_id=$1 AND account_id=$2 AND status='added' AND listing_id=ANY($3::text[])),
-     wanted AS (SELECT listing_id,NULL::text AS draft_id FROM card
-       UNION ALL SELECT "listingId","draftId" FROM jsonb_to_recordset($5::jsonb) AS matched("listingId" text,"draftId" text)
-         WHERE "listingId"=ANY($3::text[]) AND "listingId" NOT IN (SELECT listing_id FROM card)),
+pub const ASK: &str = r#"WITH matched AS (SELECT "listingId" AS listing_id,"draftId" AS draft_id
+       FROM jsonb_to_recordset($5::jsonb) AS slab("listingId" text,"draftId" text) WHERE "listingId"=ANY($3::text[])),
+     wanted AS (SELECT listing_id,draft_id FROM matched
+       UNION ALL SELECT listing_id,NULL FROM channels_ebay_listing_stock
+         WHERE connection_id=$1 AND account_id=$2 AND status='added' AND listing_id=ANY($3::text[])
+           AND listing_id NOT IN (SELECT listing_id FROM matched)),
      asked AS (INSERT INTO channels_ebay_listing_photos AS photos(connection_id,listing_id,account_id,authority,status,due_at,draft_id)
        SELECT $1,listing_id,$2,$4,'waiting',now(),draft_id FROM wanted
        ON CONFLICT(connection_id,listing_id) DO UPDATE SET account_id=EXCLUDED.account_id,authority=EXCLUDED.authority,status='waiting',reason=NULL,missed='[]',
@@ -120,9 +121,11 @@ struct Card {
     draft: String,
     /// It was found in a list too old to ask for photos from.
     is_old: bool,
+    /// The draft was found by the slab, and is not the one the list gave its card.
+    is_matched: bool,
 }
 
-/// `matchedCards`: those that came into stock without the list, and what the list itself added.
+/// `matchedCards`: those whose draft was found by their slab, and what the list itself added.
 struct Matched {
     cards: Vec<Card>,
     rows: Vec<stock::Row>,
@@ -133,16 +136,14 @@ async fn matched(handler: &Handler<'_>, of: &Of) -> Result<Matched, Error> {
     let rows = stock::rows(handler, of).await?;
     let found = slabs::read(handler, (&of.account, &of.connection)).await?;
     let is_old = run.as_ref().is_some_and(stock::Run::is_old);
-    let choices = run.as_ref().and_then(|run| run.list["choices"].as_array());
-    let cards = choices.into_iter().flatten().filter_map(|choice| {
-        let listing = choice["listingId"].as_str()?;
-        Some(Card {
-            draft: found.get(listing)?.clone(),
-            listing: listing.to_owned(),
-            title: choice["title"].clone(),
-            certificate: choice["certificate"].clone(),
-            is_old,
-        })
+    let cards = found.into_iter().map(|slab| Card {
+        listing: slab.listing_id,
+        title: slab.title,
+        certificate: slab.certificate.into(),
+        draft: slab.draft_id,
+        // A card the list added before is known from the day it was added.
+        is_old: is_old && !slab.again,
+        is_matched: true,
     });
     Ok(Matched {
         cards: cards.collect(),
@@ -157,7 +158,9 @@ async fn added(of: &Sellers, which: &Of) -> Result<Vec<Card>, Stop> {
         matched(handler, &which).await.map(Ok)
     });
     let Matched { mut cards, rows } = matched.await?;
-    let rows = rows.into_iter().filter(|row| row.status == "added");
+    let shown: HashSet<_> = cards.iter().map(|card| card.listing.clone()).collect();
+    let rows = rows.into_iter();
+    let rows = rows.filter(|row| row.status == "added" && !shown.contains(&row.listing_id));
     cards.extend(rows.filter_map(|mut row| {
         let draft = row.draft.as_str().filter(|draft| !draft.is_empty())?;
         Some(Card {
@@ -166,6 +169,7 @@ async fn added(of: &Sellers, which: &Of) -> Result<Vec<Card>, Stop> {
             title: row.listing["title"].take(),
             certificate: row.listing["certificate"].take(),
             is_old: false,
+            is_matched: false,
         })
     }));
     Ok(cards)
@@ -346,7 +350,13 @@ async fn view(
     });
     let found = found.await?;
     let cards = shown.iter().map(|card| {
+        // What was asked for another draft of the same card says nothing about this one.
+        let draft = match card.is_matched {
+            true => card.draft.as_str().into(),
+            false => Value::Null,
+        };
         let row = rows.get(&card.listing);
+        let row = row.filter(|row| row["draftId"] == draft);
         let said = |name: &str, none: Value| row.map_or(none, |row| row[name].clone());
         json!({
             "listingId": card.listing,

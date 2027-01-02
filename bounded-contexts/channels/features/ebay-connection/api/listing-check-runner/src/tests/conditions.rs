@@ -1,6 +1,7 @@
 use super::IDS_TS;
 use crate::condition::{
     Condition, card_key, certificate, identifying, key, mapped_key, of, of_no_game,
+    title_names_grader, unnamed_grader,
 };
 
 /// The options Catalog offers whose ids start with `prefix`.
@@ -59,7 +60,7 @@ fn raw_cards_are_on_the_four_steps_ebay_has() {
 fn every_grader_and_grade_of_the_catalog_has_a_descriptor() {
     let companies = offered("chc_seed_grading_company_");
     let grades = offered("chc_seed_grade_");
-    assert_eq!((companies.len(), grades.len()), (6, 13));
+    assert_eq!((companies.len(), grades.len()), (10, 34));
     for company in companies {
         for grade in &grades {
             let known = of(&slab(company, grade), true).unwrap();
@@ -78,6 +79,70 @@ fn every_grader_and_grade_of_the_catalog_has_a_descriptor() {
         known.unwrap().descriptors,
         options(&[("27501", "275010"), ("27502", "275020")])
     );
+}
+
+#[test]
+fn a_company_ebay_has_no_name_for_is_another_one() {
+    let described = |company: &str| {
+        let company = format!("chc_seed_grading_company_{company}");
+        let options = slab(&company, "chc_seed_grade_7_5");
+        (
+            of(&options, true).unwrap().descriptors,
+            unnamed_grader(&options),
+        )
+    };
+    for (company, grader) in [("rcg", "2750117"), ("bccg", "275011")] {
+        let stated = options(&[("27501", grader), ("27502", "275025")]);
+        assert_eq!(described(company), (stated, None), "{company}");
+    }
+    for company in ["ags", "fcg"] {
+        let (stated, unnamed) = described(company);
+        assert_eq!(stated[0], ("27501".into(), "2750123".into()));
+        assert_eq!(
+            unnamed,
+            Some(format!("chc_seed_grading_company_{company}").as_str())
+        );
+    }
+    assert_eq!(unnamed_grader(&raw("chc_seed_condition_mint")), None);
+}
+
+#[test]
+fn a_title_names_a_company_only_where_it_is_the_only_one() {
+    let named = |title: &str| {
+        let of = |company: &str| {
+            title_names_grader(Some(title), &format!("chc_seed_grading_company_{company}"))
+        };
+        [of("ags"), of("fcg")]
+    };
+    for title in [
+        "Dragonite AGS 9",
+        "Dragonite ags9 holo",
+        "AGS-9",
+        "x (Automated Grading Systems)",
+        // As a pattern without regard to case has it, a long s is an s.
+        "ag\u{17f} 9",
+        "bags AGS 9",
+    ] {
+        assert_eq!(named(title), [true, false], "{title}");
+    }
+    for title in ["FCG-9 Dragonite", "Dragonite Forensic Card Grading 9"] {
+        assert_eq!(named(title), [false, true], "{title}");
+    }
+    for title in [
+        "Dragonite 9",
+        "Dragonite bags 9",
+        "Dragonite AGSX 9",
+        "Dragonite 9AGS",
+        "Dragonite AGS FCG 9",
+        "",
+    ] {
+        assert_eq!(named(title), [false, false], "{title}");
+    }
+    assert!(!title_names_grader(None, "chc_seed_grading_company_ags"));
+    assert!(!title_names_grader(
+        Some("PSA 9"),
+        "chc_seed_grading_company_psa"
+    ));
 }
 
 #[test]

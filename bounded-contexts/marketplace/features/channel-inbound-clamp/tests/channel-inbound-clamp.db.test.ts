@@ -255,6 +255,31 @@ describeDb("manual-sync-dark-inbound-clamp and recovery", () => {
     });
     expect((await services.listings.loadListingState("lst_sibling")).status).toBe("active");
   });
+  it("asks whether the item sells elsewhere when its seller puts it on sale, and not to put back what it paused", async () => {
+    const mayGoOnSale = vi.fn(async () => false);
+    const services = createMarketplaceServices(pools.marketplace, { outsideListingAuthority: { mayGoOnSale } });
+    await seedActiveListing(pools.marketplace, services, "lst_requested", "itm_shared");
+    await services.channelInboundClamp.engage(rebuildRun, context);
+    const paused = await streamVersion(pools.marketplace, "lst_requested");
+    const publish = () =>
+      services.listings.publishListing(
+        listingTestCommand("listing.publish", { accountId: "acc_seller", listingId: "lst_requested" }),
+        context,
+      );
+
+    await expect(publish()).rejects.toMatchObject({ code: "listed-elsewhere" });
+    expect(mayGoOnSale).toHaveBeenCalledExactlyOnceWith({ accountId: "acc_seller", inventoryItemId: "itm_shared" });
+    // Without an answer it stays off sale too.
+    mayGoOnSale.mockRejectedValueOnce(new Error("secret"));
+    await expect(publish()).rejects.toMatchObject({ name: "OutsideListingUnavailableError" });
+    expect(await streamVersion(pools.marketplace, "lst_requested")).toBe(paused);
+
+    mayGoOnSale.mockClear();
+    await services.channelInboundClamp.recover(rebuildRun, context);
+    expect((await services.listings.loadListingState("lst_requested")).status).toBe("active");
+    expect(mayGoOnSale).not.toHaveBeenCalled();
+  });
+
   it("retains a newer seller pause as recovery and repeated recovery is inert", async () => {
     const services = createMarketplaceServices(pools.marketplace);
     await seedActiveListing(pools.marketplace, services, "lst_requested", "itm_one");

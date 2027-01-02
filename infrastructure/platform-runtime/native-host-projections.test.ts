@@ -74,6 +74,33 @@ describe("native Discovery host projection ownership", () => {
     });
   });
 
+  it("takes a group by its own declaration, without a list", () => {
+    const key = { targetContextName: "authenticity", projectionName: "cases" };
+    expect(isNativeHostProjectionGroup(key)).toBe(false);
+    expect(isNativeHostProjectionGroup({ ...key, subscriptionRunners: [{}, { nativeHost: false }] })).toBe(false);
+    expect(isNativeHostProjectionGroup({ ...key, subscriptionRunners: [{}, { nativeHost: true }] })).toBe(true);
+
+    const handled = { targetContextName: "authenticity", projectionName: "notes", subscriptionRunners: [{}] };
+    const runtime = {
+      projectionGroups: [{ ...key, subscriptionRunners: [{ nativeHost: true }] }, handled],
+      subscriptionRunners: [
+        { ...key, nativeHost: true },
+        { targetContextName: "authenticity", projectionName: "notes" },
+      ],
+      mountedContexts: [
+        {
+          contextName: "authenticity",
+          projectionHandlerSets: [{ projectionName: "cases", nativeHost: true }, { projectionName: "notes" }],
+        },
+      ],
+    };
+    expect(withoutNativeHostProjections(runtime)).toEqual({
+      projectionGroups: [handled],
+      subscriptionRunners: [{ targetContextName: "authenticity", projectionName: "notes" }],
+      mountedContexts: [{ contextName: "authenticity", projectionHandlerSets: [{ projectionName: "notes" }] }],
+    });
+  });
+
   it("returns a runtime that mounts none of the host's groups unchanged, even without handler sets", () => {
     const runtime = {
       projectionGroups: [{ targetContextName: "catalog", projectionName: "catalog-item-projection" }],

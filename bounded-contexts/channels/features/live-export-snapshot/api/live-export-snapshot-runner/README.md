@@ -118,6 +118,7 @@ contexts, and the schedule rows, and the receipts at its end name what each turn
 covers:
 
 - connections that may and may not read SKUs, first, later, repeated and older exports,
+  SKUs in stock that go ahead of sold-out ones, and those that stay where they are,
   expired and unreadable ones, foils that wait for their Item, checks that ended, and the
   operator's limits
 - linking, following a row to another condition, letting go of one, handing one over, and
@@ -144,10 +145,12 @@ publication apart, so what a rival sees between them is not one state to compare
 The unit tests pin the incumbent's statements, schedule and decisions, and compare the
 pure rules with answers taken from the incumbent.
 
-Cutover needs the three databases' bindings and the grants above. While it reads an export
-of 65,000 rows, about the largest that the default policy admits, a pass holds half a
-gigabyte of memory. A slower database needs more passes for it: Inventory keeps the
-rows a pass staged, and its check begins once all are there. The statements that store an
-export here and queue its check are single ones and have 15 seconds each. A store that is
+Cutover needs the three databases' bindings and the grants above. A pass holds one export
+at a time as the text the database sends, and reads each row from it when the row is
+needed; it stores them 1,000 to a statement, in one transaction. Its process held at most
+47 MiB for an export of 28,060 rows, and 115 MiB for 65,000 (a release build on PostgreSQL
+16, 2027-01-01). A slower database
+needs more passes for it: Inventory keeps the rows a pass staged, and its check begins once
+all are there. The statement that queues its check is a single one and has 15 seconds. A store that is
 named with `snapshots.<connection>:record-unavailable` in pass after pass needs the job
 handed back.

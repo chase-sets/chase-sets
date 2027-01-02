@@ -57,8 +57,12 @@ impl Changes {
         let (db, headers, body) = (&self.db, &HeaderMap::new(), &Value::from(body));
         let made = match tool {
             PUT_ON_SALE => {
-                let (terms, step) = (&self.terms, listing_stock::Step::Publish);
-                listing_stock::made(db, terms, maker, step, id, headers, body).await
+                let of = listing_stock::Sources {
+                    terms: &self.terms,
+                    outside: &self.outside,
+                };
+                let step = listing_stock::Step::Publish;
+                listing_stock::made(db, of, maker, step, id, headers, body).await
             }
             _ => {
                 let step = match tool {
@@ -194,7 +198,7 @@ fn refused(stop: Stop) -> Stopped {
         Stop::Because(_, why) => return Stopped::Told(why.into_owned()),
         Stop::Overtaken => BEHIND,
         Stop::Awaited(why) => why,
-        Stop::Failed(failed) => return failed.into(),
+        Stop::Unanswered(failed) | Stop::Failed(failed) => return failed.into(),
         Stop::Told(answer) if answer.body["error"]["code"] == "listing_evidence_incomplete" => {
             NOT_READY
         }
@@ -307,7 +311,9 @@ mod tests {
             panic!("it is told")
         };
         assert!(words.starts_with(STILL_LOADING) && words.ends_with(ASK_ANEW));
-        let failed = refused(Stop::Failed(Failed("a connection was lost".into())));
-        assert!(matches!(failed, Stopped::Failed(_)));
+        for unknown in [Stop::Failed, Stop::Unanswered] {
+            let failed = refused(unknown(Failed("a connection was lost".into())));
+            assert!(matches!(failed, Stopped::Failed(_)));
+        }
     }
 }

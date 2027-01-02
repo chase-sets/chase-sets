@@ -27,7 +27,8 @@ every page it keeps. Every change of a run asks that this pass still holds it.
 3. It keeps one choice for each single card whose company, grade, certificate, price and
    quantity say what the item would be, and why each other listing was left out. A choice's key and
    the list's proof are digests of its exact text, so a confirmation from either runtime's list
-   means the same in the API.
+   means the same in the API. A company has only the grades it awards. One that eBay calls
+   "Other" is the one the title names, and a title that names none or two leaves the listing out.
 
 `due` counts the list taken up, `ran` one that no database failure stopped, and `acted` one the
 seller can now choose from. A pass in which one failed is not recorded as completed.

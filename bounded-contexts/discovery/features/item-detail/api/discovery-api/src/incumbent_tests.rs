@@ -265,7 +265,7 @@ fn the_typescript_is_the_one_this_follows() {
             INTERPRETATION,
             "export type SearchInterpretationOption = ",
             "",
-            0x9f0a_3243_98a1_fb88,
+            0xfd93_73f9_571a_4030,
         ),
         (
             SET_NUMBERS,

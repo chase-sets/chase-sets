@@ -27,7 +27,10 @@ Every change of a card asks that this pass still holds it.
    A slab that came into inventory on its own, not from the seller's list, has the draft that was
    found by its certificate when its photos were asked for. That is looked at again (`slabs.rs`):
    the last list still names its company, certificate and grade, and one listing here has the
-   same, which is that draft. How old the list is does not count. Otherwise the card waits too.
+   same, which is that draft. A listing here that was withdrawn can have eBay's grade instead of
+   the draft. How old the list is does not count. Otherwise the card waits too.
+   A card from the list finds a new draft the same way once its first was withdrawn, whatever the
+   new one's grade. A draft belongs to one card, and a card on the last list comes first.
 2. It sets aside one call and asks eBay once for the photos of every card that is left. A seller's
    listings are read for this at most 20 times in 24 hours, apart from the checks they ask for.
 3. For each photo a draft does not have yet it asks eBay's picture servers, without a token: the
@@ -35,7 +38,8 @@ Every change of a card asks that this pass still holds it.
    to a public address, follows no redirect and stops at the most bytes an upload may have.
 4. `chase-sets-marketplace-listing-photos` makes the photo's sizes, keeps them in the bucket and
    records them in the draft. The draft is read again when the photo is recorded. If it can no
-   longer take the photo, the files are removed. What came in is noted with the card after each
+   longer take the photo, the files are removed. A draft that was found by its slab must still
+   have that company and certificate in Marketplace both times, or the card waits for its next try. What came in is noted with the card after each
    photo, so a later try asks only for the others.
 
 `due` counts the seller whose cards were taken up or gone on with, `ran` one that no database
@@ -50,7 +54,7 @@ recorded as completed.
 - A worker that dies loses that, and its cards are taken up again once their 180 seconds are over.
   Until then the question finds them, and the passes in between do nothing.
 - A card is tried four times, 60, 300 and 1,200 seconds apart, when eBay was busy, its draft was
-  not there yet, or a photo could not be made or kept. Where the seller's access, eBay's answer or
+  not there yet or is of another slab, or a photo could not be made or kept. Where the seller's access, eBay's answer or
   the day's calls stop it, it ends with that reason.
 
 ## What differs from the incumbent

@@ -1208,6 +1208,26 @@ describe("committed existing offer links", () => {
       },
     ]);
     expect(await find([{ product: null, variation: "", certificate: "1234" }])).toEqual([]);
+    // eBay calls this company only "Other", so its stock says which one it is.
+    await add(
+      "ags",
+      {
+        [form.dimensionId]: form.optionIds.graded,
+        [gradingCompany.dimensionId]: gradingCompany.optionIds.ags,
+        [grade.dimensionId]: grade.optionIds.number9,
+      },
+      { gradingCompany: "AGS", grade: "9", certificationNumber: "555", conditionDescriptors: [] },
+    );
+    expect(await find([{ product: null, variation: "", certificate: "555" }])).toMatchObject([
+      {
+        itemId: "ags",
+        unnamedGrader: gradingCompany.optionIds.ags,
+        condition: JSON.stringify(["LIKE_NEW", ["27501", "2750123"], ["27502", "275022"]]),
+      },
+    ]);
+    expect((await find([{ product: null, variation: "", certificate: "001234" }]))[0]).not.toHaveProperty(
+      "unnamedGrader",
+    );
     // A mapping the seller accepted still decides.
     await db.query(
       `INSERT INTO channels_channel_mappings

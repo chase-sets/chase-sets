@@ -69,7 +69,7 @@ pub const CURRENT_REPLAY: Replay = replay(
     "projection-group:identity.identity-consent-current-state-projection",
 );
 
-/// The consent projection's recording upsert.
+/// The consent projection's recording upsert. Of a row that is there already it keeps whether the consent was withdrawn.
 pub const CONSENT_RECORDED_SQL: &str = r#"INSERT INTO identity_consents (
            consent_id,
            subject_type,
@@ -89,10 +89,8 @@ pub const CONSENT_RECORDED_SQL: &str = r#"INSERT INTO identity_consents (
              account_id = $4,
              policy_key = $5,
              policy_version = $6,
-             status = 'recorded',
              recorded_at = $7,
-             withdrawn_at = NULL,
-             updated_at = $8"#;
+             updated_at = GREATEST(identity_consents.updated_at, $8)"#;
 /// The consent projection's withdrawal.
 pub const CONSENT_WITHDRAWN_SQL: &str = r#"UPDATE identity_consents
          SET status = 'withdrawn',

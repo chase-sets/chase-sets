@@ -65,8 +65,8 @@ const migrationIds = [
 // their kept-fact store to index.ts, with Payments' answer on a failed refund passed to those handlers, three
 // additive wallet read-model columns with boot expansions and a migration,
 // the prepaid items and kept funding facts tables, a retention exemption for the items, and Prepaid Balance in the
-// liability sum. The shared durable job work units gain an index of each job's open units, and their claim finds each
-// job's oldest units in a step of its own, with no schema statement changed. The shared bootstrap runs the event
+// liability sum. The shared durable job work units gain an index of each job's open units, and their claim finds the
+// oldest units of the first jobs in a step of its own, with no schema statement changed. The shared bootstrap runs the event
 // store's old table upgrades once from the ledger, drops its redundant indexes and repairs an interrupted index
 // build; no Settlement statement or its order changes.
 // An operator's release of a hold adds its tool handlers to index.ts and one unlogged table.
@@ -110,7 +110,7 @@ const composedSources = {
   "infrastructure/platform-runtime/durable-job-store.ts":
     "4a517a65c40ccb3efeab77fbeb6a466d314eaede5e903cac28ee26720c54ab74",
   "infrastructure/platform-runtime/durable-job-work-units.ts":
-    "2735c6c4fcb0a25624aab21cbdac8569872f7543194faa5f1e57de21893324c1",
+    "4dd9bd78afa436559b711de7aea0743573a3ad164121a3ce832db493b6cbf5e4",
   "infrastructure/bounded-context-runtime/schema.ts":
     "06816203a754d28d776f905e1e649a7da3f31c451cfee5db332ba021b9b2e08e",
 } as const;

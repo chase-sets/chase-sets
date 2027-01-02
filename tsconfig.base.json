@@ -615,6 +615,9 @@
       "@chase-sets/platform-runtime/bulk-append-lane": [
         "./infrastructure/platform-runtime/bulk-append-lane.ts"
       ],
+      "@chase-sets/platform-runtime/commit-outcome": [
+        "./infrastructure/platform-runtime/commit-outcome.ts"
+      ],
       "@chase-sets/platform-runtime/config-schema": [
         "./infrastructure/platform-runtime/config-schema.ts"
       ],

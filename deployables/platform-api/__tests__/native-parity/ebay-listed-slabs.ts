@@ -8,12 +8,14 @@ import {
   atEbay,
   bySlab,
   cardsAdded,
+  certificate,
   digit,
   draftOf,
   drafts,
   grades,
   places,
   proof,
+  replaced,
   seenByCheck,
   slabs,
   stockList,
@@ -258,6 +260,12 @@ export async function failingStock(bench: Bench) {
     },
   );
 
+  const origins = "channels_ebay_card_origins";
+  await failing("channels", { table: origins, on: `BEFORE INSERT ON ${origins}`, when: "true" }, () =>
+    became("a card whose listing cannot be noted", add([pick(last + 8)]), { [last + 8]: "nothing" }, 1),
+  );
+  await became("the same once it can be noted", finish, { [last + 8]: "added" });
+
   const ask = at(stockOf("slabs"), "owner", add([pick(last + 4)], { photos: true }));
   await atOnce(bench, "one card at once", [200], [ask, ask, ask, ask]);
   await compare.alone("the same for the TypeScript API", "typescript", ask, "front", 200);
@@ -299,6 +307,7 @@ const sidesOf = (n: number, front: string = photoId(1), back: string = photoId(3
   front,
   back,
 });
+type Row = Readonly<Record<string, unknown>>;
 const confirm = (...cards: readonly unknown[]) => sends({ intent: "confirm", cards });
 const brings = (...numbers: readonly number[]) => sends({ intent: "bring", listingIds: numbers.map(words) });
 
@@ -394,6 +403,9 @@ export async function listingPhotos(bench: Bench) {
     door: "back",
   });
 
+  // Before requests that run at once or fail, which use up positions differently.
+  await draftsReplaced(bench);
+
   const raced = asks(confirm(sidesOf(drafts.twice)));
   const answers = await atOnce(bench, "one word at once", [200], [raced, raced, raced, raced]);
   const left = answers.filter(({ text }) => !text.includes('"unsaved":[]')).length;
@@ -422,6 +434,75 @@ export async function listingPhotos(bench: Bench) {
     await compare.alone(`${name}, TypeScript`, "typescript", one, "front", 200);
   }
   await compare.same("all of them after that", 200, asks());
+}
+
+/** A removed draft makes room for a new one of the same slab. */
+async function draftsReplaced(bench: Bench) {
+  const { compare, at } = bench;
+  const asks = (ask: Omit<Ask, "path"> = {}, query = "") => at(photosOf("pictured") + query, "owner", ask);
+  /** What the page says of a card. */
+  const said = async (name: string, n: number, expected: object, ask: Omit<Ask, "path"> = {}, query = "") => {
+    const { native } = await compare.same(name, 200, asks(ask, query));
+    const card = native.json<{ cards: readonly Row[] }>().cards.filter(({ listingId }) => listingId === words(n));
+    const wrong = Object.entries(expected).filter(([member, value]) => card[0]?.[member] !== value);
+    compare.note(
+      name,
+      card.length === 1 && !wrong.length ? null : `says ${card.length} times ${JSON.stringify(card[0])}`,
+    );
+  };
+  const here = (id: number, slab: number, status: string, grade = "Gem Mint 10") =>
+    change(
+      bench,
+      "channels",
+      `INSERT INTO channels_listing_publication_facts (listing_id, account_id, inventory_item_id, catalog_item_id,
+          quantity_cap, selected_options, selected_option_key, listing_status, graded_card, updated_at, listing_stream_version)
+        VALUES ($1, $2, $3, 'cat_card', 1, '[]', 'none', $4, $5, now(), 1)
+        ON CONFLICT (listing_id) DO UPDATE SET listing_status = EXCLUDED.listing_status`,
+      [
+        listing(id),
+        accounts.owner,
+        `inv_${id}`,
+        status,
+        JSON.stringify({ gradingCompany: "PSA", grade, certificationNumber: certificate(slab) }),
+      ],
+    );
+  const { added, twice, listed, by, without, had } = replaced;
+  const first = { draftId: listing(draftOf(added)), status: "waiting", listOld: false };
+  await said("a card that has its first draft", added, first, brings(added));
+  await here(draftOf(added), added, "withdrawn");
+  await said("a card whose draft was removed", added, first);
+  await here(by, added, "draft", "Mint 9");
+  const second = { draftId: listing(by), certificate: certificate(added), listOld: false };
+  await said("a card whose slab has a new draft", added, { ...second, status: "none" });
+  await change(
+    bench,
+    "channels",
+    "UPDATE channels_ebay_stock_runs SET read_at = now() - interval '2 hours' WHERE connection_id = $1",
+    [connectionOf("pictured")],
+  );
+  await said("the same with an old list", added, { ...second, status: "none" });
+  await said("photos for the new draft", added, { ...second, status: "waiting" }, brings(added));
+  await said("the same again", added, { ...second, status: "waiting" }, brings(added));
+  await said("its sides", added, { ...second, status: "waiting" }, confirm(sidesOf(added)));
+  // The same slab was added from a second listing at eBay, and only one of them can have the draft.
+  await here(draftOf(twice), added, "withdrawn");
+  const same = JSON.stringify({ certificate: certificate(added) });
+  await change(
+    bench,
+    "channels",
+    "UPDATE channels_ebay_listing_stock SET listing = listing || $2 WHERE connection_id = $1 AND listing_id = $3",
+    [connectionOf("pictured"), same, words(twice)],
+  );
+  await said("a slab that was added twice", added, second);
+  await said("the other of the two", twice, { draftId: listing(draftOf(twice)) });
+  await here(without, added, "paused");
+  await said("a card whose slab is here twice", added, { draftId: listing(draftOf(added)), status: "none" });
+  await compare.same("photos for neither", 200, asks(brings(added)));
+  // A removed listing here had the grade eBay gives the slab.
+  await here(had, listed, "withdrawn");
+  const old = { draftId: listing(draftOf(listed)), status: "none", listOld: true };
+  await said("a slab whose first draft had another grade", listed, old);
+  await compare.same("photos for it from an old list", 409, asks(brings(listed)));
 }
 
 const without = (...names: readonly string[]): EbaySettings =>
@@ -462,7 +543,8 @@ export async function storedSlabs({ compare, databases }: Bench) {
   for (const [context, table, order, times, least, where = ""] of [
     ["channels", "channels_ebay_stock_runs", "connection_id", ["asked_at", "read_at", "due_at"], 6],
     ["channels", "channels_ebay_listing_stock", "connection_id, listing_id", ["asked_at", "updated_at"], 42],
-    ["channels", "channels_ebay_listing_photos", "connection_id, listing_id", ["asked_at", "due_at"], 9],
+    ["channels", "channels_ebay_listing_photos", "connection_id, listing_id", ["asked_at", "due_at"], 10],
+    ["channels", "channels_ebay_card_origins", "account_id, item_id", ["added_at"], 12],
     ["inventory", "inventory_certificate_holders", "told::text", [], 12],
     ["inventory", "inventory_import_draft_listing_outbox", "message_id", [], 12],
   ] as const) {

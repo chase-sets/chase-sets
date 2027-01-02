@@ -151,8 +151,18 @@ describe("internally resolved Terms recording", () => {
 
   it("publication-ineligible Terms perform zero authority reads, store reads and appends", async () => {
     const h = createHarness();
-    await expect(h.runtime.recordTermsConsent(h.input)).rejects.toThrow(/active/i);
-    expectNoIo(h);
+    const resolver = vi.spyOn(bundle, "resolveConsentPolicyMemberWithProvenance").mockImplementation((reader, key) =>
+      bundle.resolveConsentPolicyMemberWithProvenanceAgainstPublication(reader, key, {
+        ...bundle.identityConsentPolicyPublications[key],
+        consentActivatable: false,
+      }),
+    );
+    try {
+      await expect(h.runtime.recordTermsConsent(h.input)).rejects.toThrow(/active/i);
+      expectNoIo(h);
+    } finally {
+      resolver.mockRestore();
+    }
   });
 
   it("canonical active Terms append the resolved version and decoder guard, never the authorization placeholder", async () => {

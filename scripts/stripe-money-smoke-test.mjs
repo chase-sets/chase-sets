@@ -5,6 +5,7 @@ import process from "node:process";
 import { readEnv } from "./lib/cli-options.mjs";
 import { provisionSyntheticAccountInvitation } from "./lib/synthetic-account-invitations.mjs";
 import { PAYMENTS_PROVIDER_WEBHOOK_PATH, SETTLEMENT_MONEY_MOVEMENT_WEBHOOK_PATH } from "./provider-webhook-paths.mjs";
+import { runAccountChangeProbe } from "./smoke-account-changes.mjs";
 import { isUnrestrictedStripeKeyPair } from "./stripe-key-mode.mjs";
 
 function stripTrailingSlash(value) {
@@ -823,6 +824,7 @@ async function runSellerChecks(baseUrl, { env, fetchImpl, headers, registered, r
 
   const offerPause = await runOfferPauseProbe(baseUrl, { env, fetchImpl, headers });
   const sellerChanges = await runSellerChangeProbe(baseUrl, { env, fetchImpl, headers, adminHeaders, registered });
+  const accountChanges = await runAccountChangeProbe(baseUrl, { env, fetchImpl, headers, registered });
   const checkout = await runCheckoutProbe(baseUrl, { env, fetchImpl, headers });
   const walletFunding = await runWalletFundingProbe(baseUrl, { env, fetchImpl, headers });
 
@@ -884,6 +886,7 @@ async function runSellerChecks(baseUrl, { env, fetchImpl, headers, registered, r
     platformBalanceForecast: "ok",
     offerPause,
     sellerChanges,
+    accountChanges,
     checkout,
     walletFunding,
     readiness: "ok",

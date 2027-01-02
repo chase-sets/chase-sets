@@ -18,6 +18,7 @@ use crate::{
     offer_changes::{self, admit, earlier, hash, history, incomplete, refused},
     offer_policies::{self, Policy},
     offers::{self, MISSING},
+    outside::Outside,
     photos, policy_changes,
     previews::{self, Terms},
     recovery::{self, Unproven},
@@ -116,6 +117,7 @@ pub struct Market<'a> {
     pub terms: &'a Terms,
     /// Ordering's, where an order takes its place.
     pub orders: &'a Pool,
+    pub outside: &'a Outside,
 }
 
 /// `GET /account/offers/matches/{id}/terms-preview`
@@ -417,6 +419,14 @@ pub async fn accepted(market: Market<'_>, maker: &Maker, asked: Asked) -> Result
             "Seller does not have enough active supply to accept this offer.",
         ));
     }
+    match market.outside.sells(seller, &listing.item).await {
+        Ok(false) => {}
+        Ok(true) => return Err(not_eligible(&asked.listing)),
+        Err(failed) => {
+            tracing::error!("whether an item is listed elsewhere: {}", failed.0);
+            return Err(unavailable());
+        }
+    }
 
     let at = now();
     let listed = History::of(listed);
@@ -479,9 +489,7 @@ pub async fn accepted(market: Market<'_>, maker: &Maker, asked: Asked) -> Result
         Err(_) => {
             // It may be there although the answer was lost.
             give_back(market.orders, &place).await;
-            let words = "We can't accept offers right now. Try again in a few minutes.";
-            let code = "offer_order_admission_unavailable";
-            return Err(unready(code, words, json!({})));
+            return Err(unavailable());
         }
     }
 
@@ -673,6 +681,12 @@ fn unready(code: &str, words: &str, details: Value) -> Stop {
         _ => StatusCode::CONFLICT,
     };
     Stop::Told(Box::new(Answer::new(status, json!({ "error": error }))))
+}
+
+/// Nothing was accepted, and the same may be sent again.
+fn unavailable() -> Stop {
+    let words = "We can't accept offers right now. Try again in a few minutes.";
+    unready("offer_order_admission_unavailable", words, json!({}))
 }
 
 fn not_open(status: &str) -> Stop {

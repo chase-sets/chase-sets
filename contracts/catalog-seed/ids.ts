@@ -51,6 +51,10 @@ export const catalogSeedIds = {
         sgc: "chc_seed_grading_company_sgc" as SeedOptionId,
         ace: "chc_seed_grading_company_ace" as SeedOptionId,
         tag: "chc_seed_grading_company_tag" as SeedOptionId,
+        rcg: "chc_seed_grading_company_rcg" as SeedOptionId,
+        bccg: "chc_seed_grading_company_bccg" as SeedOptionId,
+        ags: "chc_seed_grading_company_ags" as SeedOptionId,
+        fcg: "chc_seed_grading_company_fcg" as SeedOptionId,
       },
     },
     grade: {
@@ -69,6 +73,27 @@ export const catalogSeedIds = {
         good3: "chc_seed_grade_good_3" as SeedOptionId,
         good2: "chc_seed_grade_good_2" as SeedOptionId,
         poor1: "chc_seed_grade_poor_1" as SeedOptionId,
+        crownJewel10: "chc_seed_grade_crown_jewel_10" as SeedOptionId,
+        legendary10: "chc_seed_grade_legendary_10" as SeedOptionId,
+        number10: "chc_seed_grade_10" as SeedOptionId,
+        number95: "chc_seed_grade_9_5" as SeedOptionId,
+        number9: "chc_seed_grade_9" as SeedOptionId,
+        number85: "chc_seed_grade_8_5" as SeedOptionId,
+        number8: "chc_seed_grade_8" as SeedOptionId,
+        number75: "chc_seed_grade_7_5" as SeedOptionId,
+        number7: "chc_seed_grade_7" as SeedOptionId,
+        number65: "chc_seed_grade_6_5" as SeedOptionId,
+        number6: "chc_seed_grade_6" as SeedOptionId,
+        number55: "chc_seed_grade_5_5" as SeedOptionId,
+        number5: "chc_seed_grade_5" as SeedOptionId,
+        number45: "chc_seed_grade_4_5" as SeedOptionId,
+        number4: "chc_seed_grade_4" as SeedOptionId,
+        number35: "chc_seed_grade_3_5" as SeedOptionId,
+        number3: "chc_seed_grade_3" as SeedOptionId,
+        number25: "chc_seed_grade_2_5" as SeedOptionId,
+        number2: "chc_seed_grade_2" as SeedOptionId,
+        number15: "chc_seed_grade_1_5" as SeedOptionId,
+        number1: "chc_seed_grade_1" as SeedOptionId,
       },
     },
   },
@@ -276,3 +301,66 @@ export const catalogSeedIds = {
     lorcanaTheFirstChapterBoosterBox: "cat_seed_lorcana_the_first_chapter_booster_box" as SeedCatalogItemId,
   },
 } as const;
+
+const companies = catalogSeedIds.dimensions.gradingCompany.optionIds;
+const grades = catalogSeedIds.dimensions.grade.optionIds;
+const wordedGrades = [
+  grades.pristine10,
+  grades.gemMint10,
+  grades.mint95,
+  grades.mint9,
+  grades.nmMt85,
+  grades.nmMt8,
+  grades.nm7,
+  grades.ex6,
+  grades.ex5,
+  grades.vg4,
+  grades.good3,
+  grades.good2,
+  grades.poor1,
+];
+const wholeGrades = [
+  grades.number9,
+  grades.number8,
+  grades.number7,
+  grades.number6,
+  grades.number5,
+  grades.number4,
+  grades.number3,
+  grades.number2,
+  grades.number1,
+];
+const halfGrades = [
+  grades.number95,
+  grades.number85,
+  grades.number75,
+  grades.number65,
+  grades.number55,
+  grades.number45,
+  grades.number35,
+  grades.number25,
+  grades.number15,
+];
+
+/**
+ * The grades each grading company awards. The words of one company's scale say something else, or nothing, on
+ * another's, so a company outside the first six has plain numbers, and a name only for the higher of two 10s.
+ * Sources: bounded-contexts/catalog/docs/graded-card-data-model.md.
+ */
+const gradesByCompany: ReadonlyMap<string, ReadonlySet<string>> = new Map<string, ReadonlySet<string>>([
+  ...[companies.psa, companies.bgs, companies.cgc, companies.sgc, companies.ace, companies.tag].map(
+    (company) => [company, new Set<string>(wordedGrades)] as const,
+  ),
+  [companies.rcg, new Set<string>([grades.crownJewel10, grades.number10, ...wholeGrades, ...halfGrades])],
+  [companies.bccg, new Set<string>([grades.number10, ...wholeGrades])],
+  [companies.ags, new Set<string>([grades.legendary10, grades.number10, ...wholeGrades, ...halfGrades])],
+  [companies.fcg, new Set<string>([grades.number10, ...wholeGrades, ...halfGrades])],
+]);
+
+/** The grades this company awards. Null for a company that only an operator added. */
+export const gradesAwardedBy = (companyOptionId: string): ReadonlySet<string> | null =>
+  gradesByCompany.get(companyOptionId) ?? null;
+
+/** The companies that award this grade. */
+export const companiesAwarding = (gradeOptionId: string): readonly SeedOptionId[] =>
+  Object.values(companies).filter((company) => gradesByCompany.get(company)?.has(gradeOptionId));

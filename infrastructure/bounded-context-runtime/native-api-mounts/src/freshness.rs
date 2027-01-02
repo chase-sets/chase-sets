@@ -58,7 +58,7 @@ pub struct Projection {
 pub enum Waits {
     /// Nothing: a write, or a read of streams rather than projections.
     None,
-    /// `exact-dependency`: these projections of the mount.
+    /// `exact-dependency`: these projections of the mount, of other contexts too.
     On(&'static [&'static str]),
     /// The same with one reaction among them: also for what those projections make of the events it
     /// appended.
@@ -66,7 +66,7 @@ pub enum Waits {
         on: &'static [&'static str],
         reaction: &'static Reaction,
     },
-    /// `target-context`: every projection of the mount.
+    /// `target-context`: every projection of the mount's own context.
     All,
 }
 
@@ -78,6 +78,15 @@ pub struct Patience {
     pub poll: Duration,
     /// Wait only for events a projection handles. Off, its checkpoint has to reach the receipt.
     pub handled_events_only: bool,
+}
+
+impl Patience {
+    /// Where the environment says nothing.
+    pub const USUAL: Self = Self {
+        timeout: Duration::from_millis(2_500),
+        poll: Duration::from_millis(75),
+        handled_events_only: false,
+    };
 }
 
 /// How a wait went.
@@ -307,6 +316,14 @@ pub async fn has_caught_up(db: &Pool, headers: &HeaderMap, of: &Subscription) ->
     in_time(db, &[of.checkpoint], has_read).await
 }
 
+/// The receipt a request came with, as it was sent, where it still counts and names a source: for a change that
+/// asks another route to read after the same write.
+pub fn receipt_of(headers: &HeaderMap) -> Option<String> {
+    let receipt = crate::text_of(headers, READ_AFTER_WRITE)?;
+    let sources = sources(&receipt, now_ms())?;
+    (!sources.is_empty()).then_some(receipt)
+}
+
 /// The same of all these checkpoints, each of which has to reach one position: for a page that comes next and
 /// reads what was just stored.
 pub async fn have_reached(db: &Pool, checkpoints: &[&str], position: i64) -> bool {
@@ -347,28 +364,35 @@ async fn until_fresh(
     waited: &mut Waited,
 ) -> Result<(), Unfresh> {
     let wanted = wanted(mount, rule.waits, sources);
-    // A mount that is no context waits for the projections of one.
-    let context = mount
-        .projections
-        .first()
-        .map_or(mount.name, |one| one.context);
+    let home = home(mount);
     let mut following = match rule.waits {
-        Waits::Through { reaction, .. } => Following::of(context, reaction, sources),
+        Waits::Through { reaction, .. } => Following::of(home, reaction, sources),
         Waits::None | Waits::On(_) | Waits::All => None,
     };
     if wanted.is_empty() && following.is_none() {
         return Ok(());
     }
     waited.has_looked = true;
-    let db = hosted.database(context);
-    let mut keys: Vec<&str> = wanted.iter().map(|one| one.checkpoint).collect();
-    keys.extend(following.iter().flat_map(Following::checkpoints));
-    keys.sort_unstable();
-    keys.dedup();
+    let db = hosted.database(home);
+    // A projection's checkpoint is in the database of its own context.
+    let mut keys: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for one in &wanted {
+        let of = keys.entry(one.projection.context).or_default();
+        of.insert(one.checkpoint);
+    }
+    let followed = following.iter().flat_map(Following::checkpoints);
+    for checkpoint in followed {
+        keys.entry(home).or_default().insert(checkpoint);
+    }
     let started = Instant::now();
     let mut requirements = BTreeMap::new();
     loop {
-        let mut statuses = read(&db, &keys).await.map_err(Unfresh::Failed)?;
+        let mut statuses = Statuses::default();
+        for (context, keys) in &keys {
+            let keys: Vec<&str> = keys.iter().copied().collect();
+            let read = read(&hosted.database(context), &keys).await;
+            statuses.0.extend(read.map_err(Unfresh::Failed)?.0);
+        }
         let seen = match &mut following {
             Some(following) => following
                 .look(hosted, &db, &statuses)
@@ -386,16 +410,26 @@ async fn until_fresh(
         }
         let mut pending = seen.reaction;
         let mut late = behind(&wanted, &statuses, &requirements);
-        let applied = applied(&db, &wanted, &late).await;
+        let applied = applied(hosted, &wanted, &late).await;
         late.retain(|(at, _)| !applied.contains(at));
         let count = pending.len() + late.len() + seen.readers.len();
         if patience.handled_events_only && waited.handled.is_none() && count > 0 {
             // What a reaction appends comes after the receipt, which cannot say what its readers need.
-            let asked: Vec<_> = match rule.waits {
-                Waits::Through { .. } => Vec::new(),
-                _ => late.iter().map(|(at, _)| wanted[*at].behind(*at)).collect(),
-            };
-            let (found, query_failed) = handled::requirements(hosted, &db, &asked).await;
+            let (mut found, mut query_failed) = (BTreeMap::new(), false);
+            for context in keys.keys() {
+                let asked = late.iter().map(|(at, _)| wanted[*at].behind(*at));
+                let asked: Vec<_> = match rule.waits {
+                    Waits::Through { .. } => break,
+                    _ => asked.filter(|one| one.context == *context).collect(),
+                };
+                if asked.is_empty() {
+                    continue;
+                }
+                let db = hosted.database(context);
+                let (more, has_failed) = handled::requirements(hosted, &db, &asked).await;
+                found.extend(more);
+                query_failed |= has_failed;
+            }
             let is_skipped = |one: &&Requirement| one.required == one.judged;
             waited.handled = Some(HandledEventWaits {
                 skipped: found.values().filter(is_skipped).count(),
@@ -453,15 +487,26 @@ impl Wanted<'_> {
     }
 }
 
+/// The context a mount waits in. One that is no context waits for the projections of one.
+fn home(mount: &Mount) -> &'static str {
+    let mut contexts = mount.projections.iter().map(|one| one.context);
+    let first = contexts.clone().next();
+    match contexts.any(|context| context == mount.name) {
+        true => mount.name,
+        false => first.unwrap_or(mount.name),
+    }
+}
+
 /// In the order the TypeScript API reports them: by projection, then as the receipt lists them.
 fn wanted<'a>(mount: &Mount, waits: Waits, sources: &'a [Source]) -> Vec<Wanted<'a>> {
+    let home = home(mount);
     let counts = |projection: &Projection| match waits {
         Waits::None => false,
         Waits::On(names) => names.contains(&projection.name),
         Waits::Through { on, reaction } => {
             on.contains(&projection.name) && projection.name != reaction.name
         }
-        Waits::All => true,
+        Waits::All => projection.context == home,
     };
     let mut wanted = Vec::new();
     for projection in mount.projections.iter().filter(|one| counts(one)) {
@@ -520,7 +565,11 @@ fn behind(
 
 /// Which of those that are behind have applied all they select of the write all the same, each by its
 /// place in `wanted`. One whose applications cannot be read has not.
-async fn applied(db: &Pool, wanted: &[Wanted<'_>], late: &[(usize, Item)]) -> BTreeSet<usize> {
+async fn applied(
+    hosted: &Hosted,
+    wanted: &[Wanted<'_>],
+    late: &[(usize, Item)],
+) -> BTreeSet<usize> {
     let mut found = BTreeSet::new();
     for (at, _) in late {
         let one = &wanted[*at];
@@ -529,7 +578,8 @@ async fn applied(db: &Pool, wanted: &[Wanted<'_>], late: &[(usize, Item)]) -> BT
             continue;
         };
         let events = &one.source.events;
-        if let Ok(true) = applied::are_applied(db, one.checkpoint, events, &selection).await {
+        let db = hosted.database(one.projection.context);
+        if let Ok(true) = applied::are_applied(&db, one.checkpoint, events, &selection).await {
             found.insert(*at);
         }
     }
@@ -913,6 +963,48 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_read_waits_for_another_context_only_where_it_names_it() {
+        let from = |context: &str| Source {
+            context: context.into(),
+            position: "12".into(),
+            events: Vec::new(),
+        };
+        let elsewhere = Projection {
+            context: "agreed",
+            name: "agreed-page",
+            subscriptions: &[Subscription {
+                source: "agreed",
+                checkpoint: "agreed-page:agreed:v1",
+            }],
+        };
+        let projections = [elsewhere, MOUNT.projections[0], MOUNT.projections[1]];
+        let mount = Mount {
+            projections: Box::leak(Box::new(projections)),
+            ..MOUNT
+        };
+        assert_eq!(home(&mount), "lists");
+        assert_eq!(home(&MOUNT), "lists");
+        let beside = Mount {
+            name: "beside",
+            ..MOUNT
+        };
+        assert_eq!(home(&beside), "lists");
+        let sources = [from("lists"), from("agreed")];
+        let asked = |waits| -> Vec<&str> {
+            let wanted = wanted(&mount, waits, &sources);
+            wanted.iter().map(|one| one.checkpoint).collect()
+        };
+        assert_eq!(
+            asked(Waits::All),
+            ["lists-page:lists:v1", "lists-names:lists:v1"]
+        );
+        assert_eq!(
+            asked(Waits::On(&["lists-names", "agreed-page"])),
+            ["agreed-page:agreed:v1", "lists-names:lists:v1"]
+        );
+    }
+
     /// The pool has no database behind it, so any wait would fail.
     #[tokio::test]
     async fn a_write_or_a_read_without_a_receipt_asks_the_database_nothing() {
@@ -966,6 +1058,13 @@ mod tests {
         assert!(matches!(waited.outcome, Err(Unfresh::Failed(_))));
         assert_eq!((waited.has_looked, waited.handled), (true, None));
         assert_eq!(waited.audit, None);
+        assert_eq!(receipt_of(&headers), Some(receipt(&now, ONE)));
+        assert_eq!(receipt_of(&HeaderMap::new()), None);
+        for sent in [receipt("1", ONE), receipt(&now, r#","sources":[]"#)] {
+            let sent = [(READ_AFTER_WRITE, sent)]
+                .map(|(name, sent)| (http::HeaderName::from_static(name), sent.parse().unwrap()));
+            assert_eq!(receipt_of(&HeaderMap::from_iter(sent)), None);
+        }
         // One that is no context looks where the projections are.
         let beside = Mount {
             name: "beside",

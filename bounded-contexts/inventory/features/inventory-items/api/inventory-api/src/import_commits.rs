@@ -1,10 +1,13 @@
 //! A file whose accepted rows a seller asks to have put into stock: `enqueueCommitBatchJob` of
 //! `import-batches/api/runtime.ts`. Its rows are kept as they are now, and an import job puts each of
 //! them into stock from there.
+//!
+//! The database copies the rows itself, and their hash is taken a page at a time, so a file of any size is
+//! never held here.
 
 use crate::{
     Row,
-    attempts::fingerprint,
+    attempts::INTENT,
     import_stock::{read, refuse_unclear},
     imports,
     jobs::{self, Job, snapshot},
@@ -12,11 +15,13 @@ use crate::{
     refused, text,
 };
 use chase_sets_api_mounts::{Answer, Call, Caller, Commits, Failed, rows};
-use chase_sets_event_store::{Context, Pool, Session, Trace, Type, create_id};
+use chase_sets_event_store::{Context, DbError, Pool, Session, Trace, Type, column, create_id};
 use chase_sets_inventory_import_batch_jobs_runner::commit::EVIDENCE;
 use chase_sets_projection_runner::js;
 use http::StatusCode;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::sync::LazyLock;
 
 pub const NO_NAME: &str = "A caller-created Inventory mutation attempt is required.";
 pub const EXPIRED: &str = "Import batch expired; create a new import from the source.";
@@ -27,9 +32,46 @@ pub const QUEUED: &str = "Commit queued.";
 pub const KIND: &str = "commit";
 pub const UNIT: &str = "commit-row-v1";
 
-pub const KEEP: &str = "INSERT INTO inventory_import_commit_inputs \
-    (input_id, tenant_id, actor_user_id, account_id, batch_id, snapshot_version, snapshot_hash, row_count, accepted_rows, created_at) \
-    VALUES ($1, $2, $3, $4, $5, 1, $6, $7, $8::jsonb, now())";
+/// Keeps the accepted rows as the TypeScript reads and stores them. Their hash follows, once it was taken of them.
+pub static KEEP: LazyLock<String> = LazyLock::new(|| {
+    let kept = KEPT
+        .map(|name| format!("'{name}', {}", said(name)))
+        .join(", ");
+    format!(
+        "INSERT INTO inventory_import_commit_inputs \
+            (input_id, tenant_id, actor_user_id, account_id, batch_id, snapshot_version, snapshot_hash, row_count, accepted_rows, created_at) \
+        SELECT $4, $5, $6, $7, $1, 1, repeat('0', 64), count(*)::integer, \
+            COALESCE(jsonb_agg(jsonb_build_object({kept}) ORDER BY kept.row_number), '[]'::jsonb), now() \
+        FROM ({}) AS kept WHERE kept.status IN ('accepted', 'committed') \
+        RETURNING row_count",
+        imports::BATCH_ROWS
+    )
+});
+
+/// A file is copied in one statement. That took 1 to 4 seconds for 50,000 and 100,000 rows on a database in
+/// memory, and a statement of a change has 5. So these have more, and what follows has those 5 again.
+const LONGER: &str = "SET LOCAL statement_timeout = '20s'";
+const AS_BEFORE: &str = "SET LOCAL statement_timeout = '5s'";
+
+/// The rows that were kept, in their order.
+const ROWS: &str = "DECLARE import_commit_rows NO SCROLL CURSOR FOR \
+    SELECT entry.value FROM inventory_import_commit_inputs AS input \
+    CROSS JOIN LATERAL jsonb_array_elements(input.accepted_rows) WITH ORDINALITY AS entry(value, position) \
+    WHERE input.input_id = $1 ORDER BY entry.position";
+const PAGE: &str = "FETCH FORWARD 250 FROM import_commit_rows";
+const NO_MORE: &str = "CLOSE import_commit_rows";
+const PROVE: &str =
+    "UPDATE inventory_import_commit_inputs SET snapshot_hash = $2 WHERE input_id = $1";
+
+/// Each row is a piece of work.
+const SHARE: &str = "INSERT INTO inventory_import_batch_work_units \
+        (job_id, unit_id, unit_kind, state, payload, created_at, updated_at) \
+    SELECT $1, entry.value->>'row_id', $3, 'queued', \
+        jsonb_build_object('rowNumber', entry.value->'row_number'), now(), now() \
+    FROM inventory_import_commit_inputs AS input \
+    CROSS JOIN LATERAL jsonb_array_elements(input.accepted_rows) AS entry(value) \
+    WHERE input.input_id = $2 \
+    ON CONFLICT (job_id, unit_id) DO NOTHING";
 
 /// `commitInputRow`
 pub const KEPT: [&str; 29] = [
@@ -141,18 +183,8 @@ async fn ask(session: &mut Session, context: &Context, batch: &str) -> Result<Va
         let left = left.filter(|(_, can_commit)| *can_commit);
         (waiting, _) = left.ok_or(Stop::Refused(why.into()))?;
     }
-    let all = [
-        bind(&batch),
-        (&i64::MAX as _, Type::INT8),
-        (&0_i64, Type::INT8),
-    ];
-    let rows = read(session, imports::BATCH_ROWS, &all).await?.into_iter();
-    let rows = rows.filter(|row| row["status"] == "accepted" || row["status"] == "committed");
-    let rows = rows.map(|row| input(imports::normal(row)));
-    let rows = rows.collect::<Result<Vec<_>, _>>()?;
-    let units = units(&rows);
-    let count = rows.len();
-    let input = keep(session, context, batch, rows).await?;
+    session.batch(LONGER).await?;
+    let (input, kept) = keep(session, context, batch).await?;
     let progress = json!({
         "phase": "queued",
         "completed": 0,
@@ -160,7 +192,7 @@ async fn ask(session: &mut Session, context: &Context, batch: &str) -> Result<Va
         "currentRowId": null,
         "message": QUEUED,
     });
-    let payload = json!({ "batchId": batch, "accountId": account, "commit": input });
+    let payload = json!({ "batchId": batch, "accountId": account, "commit": kept });
     let id = create_id("job");
     let job = Job {
         id: &id,
@@ -169,9 +201,9 @@ async fn ask(session: &mut Session, context: &Context, batch: &str) -> Result<Va
         progress: &progress,
     };
     let job = jobs::add(session, context, job).await?;
-    if count > 0 {
-        jobs::share(session, &id, &units).await?;
-    }
+    let units = [bind(&id), bind(&input), bind(&UNIT)];
+    session.execute(SHARE, &units).await?;
+    session.batch(AS_BEFORE).await?;
     Ok(job)
 }
 
@@ -185,59 +217,112 @@ fn closed(status: &str) -> Option<&'static str> {
     }
 }
 
-/// What the import job reads of a row.
-fn input(mut row: Row) -> Result<Value, Failed> {
-    let kept = KEPT.map(|name| Some((name.to_owned(), row.remove(name)?)));
-    let kept: Option<Map<String, Value>> = kept.into_iter().collect();
-    kept.map(Value::Object).ok_or_else(rows::unread)
+/// A column of a row as `normalizeRow` tells it and JSON writes it. One that is not of its kind is told as none.
+fn said(column: &str) -> String {
+    let of_kind = |kind: &str, otherwise: &str| {
+        format!(
+            "CASE WHEN jsonb_typeof(kept.{column}) = '{kind}' THEN kept.{column} ELSE {otherwise} END"
+        )
+    };
+    match column {
+        "raw_row" => of_kind("object", "'{}'::jsonb"),
+        "external_reference" => of_kind("object", "NULL"),
+        "selected_options" => of_kind("array", "'[]'::jsonb"),
+        "validation_errors" => format!(
+            "(SELECT COALESCE(jsonb_agg(error.value ORDER BY error.position), '[]'::jsonb) \
+                FROM jsonb_array_elements({}) WITH ORDINALITY AS error(value, position) \
+                WHERE jsonb_typeof(error.value) = 'string')",
+            of_kind("array", "'[]'::jsonb")
+        ),
+        // A year of more than four digits is told with six and a sign.
+        "acquisition_occurred_at" | "committed_at" => format!(
+            "CASE WHEN kept.{column} >= '10000-01-01T00:00:00Z'::timestamptz THEN '+0' ELSE '' END \
+                || to_char(date_trunc('milliseconds', kept.{column}) AT TIME ZONE 'UTC', \
+                    'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
+        ),
+        _ => format!("kept.{column}"),
+    }
 }
 
-/// Each row is a piece of work.
-fn units(rows: &[Value]) -> Value {
-    let units = rows.iter().map(|row| {
-        json!({
-            "unit_id": row["row_id"],
-            "unit_kind": UNIT,
-            "payload": { "rowNumber": row["row_number"] },
-        })
-    });
-    units.collect()
-}
-
-/// `persistCommitInput`: keeps the rows with a hash of them, and answers what names them.
+/// `persistCommitInput`: keeps the rows with a hash of them, and answers their name and what the job says of them.
 async fn keep(
     session: &mut Session,
     context: &Context,
     batch: &str,
-    rows: Vec<Value>,
-) -> Result<Value, Stop> {
-    let count = i32::try_from(rows.len()).map_err(|_| rows::unread())?;
+) -> Result<(String, Value), Stop> {
     let account = &context.for_account_id;
-    let all = json!({ "version": 1, "accountId": account, "batchId": batch, "rows": rows });
-    let (hash, rows) = (fingerprint(&all), js::stringify(&all["rows"]));
     let id = create_id("commit_input");
     let binds = [
+        bind(&batch),
+        (&i64::MAX as _, Type::INT8),
+        (&0_i64, Type::INT8),
         bind(&id),
         bind(&context.tenant_id),
         bind(&context.performed_by_user_id),
         bind(account),
-        bind(&batch),
-        bind(&hash),
-        (&count as _, Type::INT4),
-        bind(&rows),
     ];
-    session.execute(KEEP, &binds).await?;
-    Ok(json!({
+    let stored = session.query(&KEEP, &binds).await?;
+    let count: i32 = column(stored.first().ok_or_else(rows::unread)?, 0)?;
+
+    session.execute(ROWS, &[bind(&id)]).await?;
+    let mut proof = Proof::new(account, batch);
+    loop {
+        let told = session.query_into(PAGE, &[], |page| {
+            for row in &page {
+                proof.takes(&column(row, 0)?);
+            }
+            Ok::<_, DbError>(page.len())
+        });
+        if told.await?? == 0 {
+            break;
+        }
+    }
+    session.execute(NO_MORE, &[]).await?;
+    let hash = proof.ends();
+    session.execute(PROVE, &[bind(&id), bind(&hash)]).await?;
+    let kept = json!({
         "inputId": id,
         "snapshotVersion": 1,
         "snapshotHash": hash,
         "rowCount": count,
-    }))
+    });
+    Ok((id, kept))
+}
+
+/// `commitInputHash`, taken of one row after the other.
+struct Proof {
+    digest: Sha256,
+    is_begun: bool,
+}
+
+impl Proof {
+    fn new(account: &str, batch: &str) -> Self {
+        let [account, batch] = [account, batch].map(|name| js::identity(&json!(name)));
+        let head = format!("{INTENT}{{\"accountId\":{account},\"batchId\":{batch},\"rows\":[");
+        Self {
+            digest: Sha256::new_with_prefix(head),
+            is_begun: false,
+        }
+    }
+
+    fn takes(&mut self, row: &Value) {
+        if std::mem::replace(&mut self.is_begun, true) {
+            self.digest.update(",");
+        }
+        self.digest.update(js::identity(row));
+    }
+
+    fn ends(mut self) -> String {
+        self.digest.update("],\"version\":1}");
+        let hash = self.digest.finalize();
+        hash.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::attempts::fingerprint;
 
     #[test]
     fn a_file_is_committed_only_while_it_is_open() {
@@ -258,29 +343,23 @@ mod tests {
     }
 
     #[test]
-    fn a_row_is_kept_without_what_only_its_seller_is_shown() {
-        let row = KEPT.map(|name| (name.to_owned(), json!(name)));
-        let mut row: Row = row.into_iter().collect();
-        row.insert("held_reason".into(), json!("x"));
-        row.insert("updated_at".into(), json!("x"));
-        let kept = input(row.clone()).unwrap();
-        let names: Vec<_> = kept.as_object().unwrap().keys().collect();
-        assert_eq!(names, KEPT);
-        row.remove("row_note");
-        assert_eq!(input(row), Err(rows::unread()));
+    fn rows_are_proven_one_after_the_other_as_all_at_once() {
+        let row =
+            |n: i64| json!({ "row_number": n, "b": [1.5, null], "a": { "z": "\"", "\u{e9}": n } });
+        for rows in [vec![], vec![row(1)], vec![row(1), row(2), row(3)]] {
+            let mut proof = Proof::new("acc_\"1", "imb_1");
+            rows.iter().for_each(|row| proof.takes(row));
+            let all =
+                json!({ "version": 1, "accountId": "acc_\"1", "batchId": "imb_1", "rows": rows });
+            assert_eq!(proof.ends(), fingerprint(&all), "{}", rows.len());
+        }
     }
 
     #[test]
-    fn each_row_is_a_piece_of_work() {
-        let row =
-            |n: i64| json!({ "row_id": format!("imr_{n}"), "row_number": n, "status": "accepted" });
-        let unit = |n: i64| {
-            json!({
-                "unit_id": format!("imr_{n}"),
-                "unit_kind": "commit-row-v1",
-                "payload": { "rowNumber": n },
-            })
-        };
-        assert_eq!(units(&[row(1), row(3)]), json!([unit(1), unit(3)]));
+    fn a_row_is_kept_without_what_only_its_seller_is_shown() {
+        for name in KEPT {
+            assert!(KEEP.contains(&format!("'{name}', ")), "{name}");
+        }
+        assert!(!KEEP.contains("'held_reason', ") && !KEEP.contains("'updated_at', "));
     }
 }

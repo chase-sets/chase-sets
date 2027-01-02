@@ -486,7 +486,7 @@ impl Starter<'_> {
         amount: i64,
     ) -> Result<New<'a>, Halt> {
         let (policy, _) = fees::in_force(self.terms).await?;
-        let quote = fees::quote(&policy, asked.method, amount)?;
+        let quote = fees::quote(&policy, asked.method, amount, 0)?;
         if quote["quote_fingerprint"].as_str() != asked.fingerprint.as_deref() {
             return Err(Halt::Stale(quote));
         }

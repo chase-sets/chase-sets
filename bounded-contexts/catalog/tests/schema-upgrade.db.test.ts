@@ -817,4 +817,85 @@ describeDb("catalog schema upgrades", () => {
     await bootstrapContextDatabase(catalogModule, pool);
     expect(await productMeasures.listProductMeasureProfiles()).toEqual(seeded);
   });
+
+  it("drops the table with one row per product, and nothing that other tables hold", async () => {
+    const pool = pools.catalog;
+    const migrationId = "20270102_catalog_resolved_product_measures_dropped";
+    const relations = async () =>
+      (
+        await pool.query<{ relname: string }>(
+          "SELECT relname FROM pg_class WHERE relnamespace = current_schema()::regnamespace ORDER BY relname",
+        )
+      ).rows.map((row) => row.relname);
+    const constraints = async () =>
+      (
+        await pool.query<{ conname: string }>(
+          "SELECT conname FROM pg_constraint WHERE connamespace = current_schema()::regnamespace ORDER BY conname",
+        )
+      ).rows.map((row) => row.conname);
+
+    await bootstrapContextDatabase(catalogModule, pool);
+    const freshRelations = await relations();
+    const freshConstraints = await constraints();
+    expect(freshRelations).not.toContain("catalog_resolved_product_measures");
+
+    // The table as the releases before this one left it, with a row of an item that also has its measures in one row.
+    await pool.query(
+      `INSERT INTO catalog_items (catalog_item_id, blueprint_id, status) VALUES ('itm_old', 'blp_old', 'active')`,
+    );
+    await pool.query(
+      `INSERT INTO catalog_item_product_measures (catalog_item_id, measures, products) VALUES ('itm_old', '[]', '{}')`,
+    );
+    await pool.query(`
+      CREATE TABLE catalog_resolved_product_measures (
+        product_id text PRIMARY KEY,
+        catalog_item_id text NOT NULL REFERENCES catalog_items(catalog_item_id) ON DELETE CASCADE,
+        selected_options jsonb NOT NULL DEFAULT '[]'::jsonb,
+        measure_snapshot jsonb NULL,
+        missing_reason text NULL,
+        updated_at timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX catalog_resolved_product_measures_item_idx
+        ON catalog_resolved_product_measures (catalog_item_id, updated_at DESC);
+      INSERT INTO catalog_resolved_product_measures (product_id, catalog_item_id) VALUES ('prd_old', 'itm_old');`);
+    await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [migrationId]);
+
+    // While a session reads the table, the drop waits no longer than the bootstrap's own limit. A limit of five
+    // seconds would outlast the retry budget in the first attempt.
+    const reader = await pool.connect();
+    try {
+      await reader.query("BEGIN");
+      await reader.query("SELECT 1 FROM catalog_resolved_product_measures");
+      await expect(
+        bootstrapContextDatabase(catalogModule, pool, {
+          lockTimeoutMs: 100,
+          lockTimeoutRetryBudgetMs: 4_500,
+          lockTimeoutRetryBaseDelayMs: 1,
+          lockTimeoutRetryJitterMs: 0,
+        }),
+      ).rejects.toThrow(/lock_timeout for (?:[2-9]|\d{2,}) attempts/);
+      expect(await relations()).toContain("catalog_resolved_product_measures");
+    } finally {
+      await reader.query("ROLLBACK");
+      reader.release();
+    }
+
+    await bootstrapContextDatabase(catalogModule, pool);
+    expect(await relations()).toEqual(freshRelations);
+    expect(await constraints()).toEqual(freshConstraints);
+    const kept = await pool.query(
+      "SELECT catalog_item_id FROM catalog_items JOIN catalog_item_product_measures USING (catalog_item_id)",
+    );
+    expect(kept.rows).toEqual([{ catalog_item_id: "itm_old" }]);
+
+    // The table is already gone and the migration was not recorded, as after an interrupted bootstrap.
+    await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [migrationId]);
+    await bootstrapContextDatabase(catalogModule, pool);
+    expect(await relations()).toEqual(freshRelations);
+    const recorded = await pool.query(
+      "SELECT migration_id FROM bounded_context_schema_migrations WHERE migration_id = $1",
+      [migrationId],
+    );
+    expect(recorded.rows).toEqual([{ migration_id: migrationId }]);
+  });
 });

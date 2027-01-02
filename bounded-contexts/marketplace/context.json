@@ -889,6 +889,11 @@
       "purpose": "Read the catalog item, product, storage location, ship-from details, quantities and acquisition cost Inventory records now for an account's item so Listing creation from an Inventory snapshot refuses a stale snapshot and writes the location Inventory records."
     },
     {
+      "portName": "outsideListingAuthority",
+      "providedBy": "channels",
+      "purpose": "Ask Channels whether an item that was added from a seller's eBay listing may go on sale here, before publishing its listing or accepting an offer with it. Absent only where Channels is not mounted."
+    },
+    {
       "portName": "managedOfferPricing",
       "providedBy": "pricing",
       "purpose": "Evaluate current buyer Offer targets through Pricing's public boundary without Marketplace querying Pricing storage."
@@ -2572,7 +2577,16 @@
     "request-support": {
       "classification": "support",
       "purpose": "Provide reusable request-support assets shared by marketplace-owned features and composition seams.",
-      "expectedConsumers": ["listings", "offers", "reports", "reviews"],
+      "expectedConsumers": [
+        "channel-inbound-clamp",
+        "listings",
+        "offer-payment-authorization",
+        "offer-payment-consent",
+        "offer-policy",
+        "offers",
+        "reports",
+        "reviews"
+      ],
       "crossCuttingRuntimeComposition": true
     },
     "realtime-support": {

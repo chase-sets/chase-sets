@@ -1237,7 +1237,7 @@ fn the_typescript_is_the_one_this_follows() {
             CONSENT_ROUTES,
             "  const allowsPending =",
             "",
-            0x94ed_da52_6fa7_0bbd,
+            0x6853_fafd_8e11_d9c3,
         ),
         (
             CONSENT_POLICY,
@@ -1508,13 +1508,13 @@ fn the_typescript_is_the_one_this_follows() {
             EVIDENCE_POLICY_ROUTES,
             "  app.post(\"/drafts\", async (c) => {",
             "\n  });\n",
-            0x760c_20b8_cbda_2424,
+            0x591a_cedc_25dd_030b,
         ),
         (
             EVIDENCE_POLICY_ROUTES,
             "  app.post(\"/documents/:id/rollback-draft\", async (c) => {",
             "\n  });\n",
-            0xbfa6_afb5_6d2a_be69,
+            0xbc5d_7caa_ed94_f35a,
         ),
         (
             POLICIES,
@@ -1640,13 +1640,13 @@ fn the_typescript_is_the_one_this_follows() {
             EVIDENCE_POLICY_ROUTES,
             "  app.post(\"/drafts/:id/reject\", async (c) => {",
             "\n  });\n",
-            0x0b0b_158f_136e_339e,
+            0x33bc_dba3_b60e_30e5,
         ),
         (
             EVIDENCE_POLICY_ROUTES,
             "  app.post(\"/drafts/:id/activate\", async (c) => {",
             "\n  });\n",
-            0x3234_5e6a_ed6d_0eaf,
+            0x0737_b18b_9f3a_eec8,
         ),
         (
             EVIDENCE_POLICY_ROUTES,
@@ -1760,7 +1760,7 @@ fn the_typescript_is_the_one_this_follows() {
             REVIEW_RUNTIME,
             "    async submitReview(",
             "\n    },\n",
-            0x9209_1e72_58a8_0910,
+            0x2c92_fb5e_91e2_a8ea,
         ),
         (
             REVIEW_RUNTIME,
@@ -1904,7 +1904,7 @@ fn the_typescript_is_the_one_this_follows() {
             ATTEMPT,
             "export function marketplaceAttemptBinding(",
             "",
-            0x4aed_4c6d_b470_5218,
+            0x210c_0bcf_123e_2c3e,
         ),
         (
             ATTEMPT_CONTRACTS,
@@ -2031,13 +2031,13 @@ fn the_typescript_is_the_one_this_follows() {
             REPORTS,
             "  async function readReport(",
             "\n  /**\n   * The Listing Report Auto-Unlist Policy",
-            0x2f2d_a360_37d1_f81c,
+            0xc2c6_015a_9b95_855f,
         ),
         (
             REPORTS,
             "  async function resolveListingReportAutoUnlistPolicy(",
             "\n  return {\n    commandHandler,",
-            0xc97f_268a_ef2a_5931,
+            0x3a49_19ec_faff_f2c6,
         ),
         (
             REPORTS,
@@ -2145,7 +2145,7 @@ fn the_typescript_is_the_one_this_follows() {
             ERRORS,
             "function classifyListingError(",
             "\n}\n",
-            0x3d91_d753_7d74_cb38,
+            0x086a_b49d_410a_a3ba,
         ),
         (
             RUNTIME,
@@ -2536,13 +2536,13 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_RUNTIME,
             "  async function assertOfferLifecycleAdmitted(",
             "\n  /** The first acceptance",
-            0xa746_62c4_9640_c9b0,
+            0x022e_d47d_b117_d2d9,
         ),
         (
             OFFER_RUNTIME,
             "    submitOffer: async (",
             "\n    previewOfferAcceptanceTerms: async (",
-            0x0ab9_98b8_ebd0_ba1f,
+            0x3549_aa27_8ce6_321e,
         ),
         (
             OFFER_RESULTS,
@@ -2693,7 +2693,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_RUNTIME,
             "    previewOfferAcceptanceTerms: async (",
             "\n    listSubmittedOffers:",
-            0x449b_ab7c_1f70_40b5,
+            0xe930_5c56_f82f_6bac,
         ),
         (
             OFFER_DOMAIN,
@@ -2755,7 +2755,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_POLICIES,
             "  async function execute(",
             "\n  return {\n",
-            0x2c93_e451_730b_bfcf,
+            0x2991_bf2b_b597_4300,
         ),
         (
             OFFER_POLICY_CONTRACTS,
@@ -2780,7 +2780,7 @@ fn the_typescript_is_the_one_this_follows() {
             PAYMENT,
             "  async function load(",
             "\n  async function system(",
-            0x35b2_4c0f_051e_ae5c,
+            0x191a_a739_5ded_1fb5,
         ),
         (PAYMENT_CONTRACTS, "", "", 0xe8fb_a44f_8983_6e06),
         (
@@ -3154,13 +3154,13 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "app.post(\"/listings/:id/quantity-cap\", async (c) => {",
             "\n  });\n",
-            0x3484_3791_6d39_b7d2,
+            0x3de4_0cff_1196_e0b7,
         ),
         (
             ROUTES,
             "app.post(\"/listings/:id/publish\", async (c) => {",
             "\n  });\n",
-            0x8d6d_5afa_93d5_b22a,
+            0xbb3e_6532_0e36_2bcf,
         ),
         (
             RUNTIME,
@@ -3202,13 +3202,13 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    updateListingQuantityCap: async (",
             "\n    },\n",
-            0x1571_7622_5dc8_68bf,
+            0x1b6a_64dc_13d0_7afd,
         ),
         (
             RUNTIME,
             "    publishListing: async (",
             "\n    },\n",
-            0x4664_d6a4_ee85_a521,
+            0x12de_5da3_162f_3b07,
         ),
         (
             DOMAIN,

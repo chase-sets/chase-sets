@@ -18,6 +18,16 @@ Use the environment-specific kubeconfig output from the DOKS Terraform root. Nev
 
 Staging has a separate `runtime-xl` node pool for migrations that need more memory than the default pool. It is untainted, so ordinary platform workloads can schedule there while the pool is enabled. Before removing or resizing it, cordon and drain its nodes, confirm every workload is ready on the default pool, and then apply the Terraform change. Terraform intentionally does not automate this drain because eviction timing and disruption evidence require an operator decision.
 
+## Production's Two Runtime Nodes
+
+`platform-api` and `platform-worker` never share a node in production (`productionNodePlacement` in `scripts/render-platform-helm-values.mjs`). The worker has a lower priority than every other pod, so any pod that has no other place may push it out. When only one node is left, the API, the three Corten apps and the add-ons fit on it, and the worker leaves it or stays `Pending` until the second node is back. Nothing it does is lost: jobs, projections and mail go on from where they stood. Until then listings, search and orders show what was last applied, and nothing is sent to a sales channel.
+
+During a release the worker may be `Pending` for some minutes while an API pod stands on each node. A worker that stays `Pending` with "didn't match pod anti-affinity rules" or "Insufficient memory" means that a node is missing or cordoned, or that the other pods on its node now request more than before. Compare `kubectl describe node` for both nodes, and restore the missing one; do not lower the requests to get past it. Drain one node at a time, and expect the worker to stop while the API moves to its node: the API starts once the worker has ended, which the worker may take up to 180 s for.
+
+A change to the worker's Deployment outside a release stops the old pod before it starts the new one, because a second worker would need the API's node.
+
+To take the rule back, remove `nodePlacement`, `priorityClass` and `strategy` of `platform-worker` together and render the values again. Kubernetes does not change the value of an existing PriorityClass, and the chart names the class after the component, so another value also needs another name in `templates/priority-class.yaml` and `_helpers.tpl`.
+
 ## Preview Node Pool
 
 Terraform targets `s-8vcpu-16gb` for the dedicated staging preview pool with a 0-3 autoscale bound. A merge does not resize the live pool. Check the census for the observed size. Nodes carry the `chase-sets.com/preview-only=true:NoSchedule` taint, and preview workloads supply the matching toleration plus the `chase-sets.com/pool=preview` nodeSelector. The pool uses `min_nodes = 0`, so it can scale to zero. Staging runtime workloads must never tolerate the preview-only taint.
@@ -226,7 +236,9 @@ Use the immutable release reference and rollback target recorded by the workflow
 
 If bootstrap failed, distinguish an advisory-lock wait from a migration error. Never run a second bootstrap writer manually against the same environment.
 
-A release with the warning **Native schema look** has succeeded. The native schema bootstrap disagreed with the TypeScript one, or could not look. Where `CHASE_SETS_NATIVE_SCHEMA_APPLY` lets it go first, which no environment does yet, a line with `[native-schema-apply] problem:` says that it did not finish and the TypeScript one did the rest. The deploy step repeats its lines. Until the next release, for up to an hour, `kubectl logs job/chase-sets-platform-chase-sets-platform-platform-bootstrap` has the whole log. The [crate's README](../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#looking-only) says what counts as a problem. To turn it off, set `CHASE_SETS_NATIVE_SCHEMA_LOOK` to `"false"` in `nativeSchemaLookBootstrap` of `scripts/render-platform-helm-values.mjs` and render the values again.
+A release with the warning **Native seed** has succeeded too: where `CHASE_SETS_NATIVE_SEED` is `true`, the native seed runs after the TypeScript seeds, and it made something that they had left out, or did not finish. Its lines begin with `[native-seed]`. To turn it off, take the setting out of `nativeStagingBootstrap` in `scripts/render-platform-helm-values.mjs` and render the values again.
+
+A release with the warning **Native schema look** has succeeded. The native schema bootstrap disagreed with the TypeScript one, or could not look. Where `CHASE_SETS_NATIVE_SCHEMA_APPLY` lets it go first, as in staging, a line with `[native-schema-apply] problem:` says that it did not finish and the TypeScript one did the rest. The deploy step repeats its lines. Until the next release, for up to an hour, `kubectl logs job/chase-sets-platform-chase-sets-platform-platform-bootstrap` has the whole log. The [crate's README](../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#looking-only) says what counts as a problem. To turn it off, set `CHASE_SETS_NATIVE_SCHEMA_LOOK` to `"false"` in `nativeSchemaLookBootstrap` of `scripts/render-platform-helm-values.mjs` and render the values again. To let the TypeScript one work alone again, give staging `nativeSchemaLookBootstrap` there in place of `nativeStagingBootstrap`.
 
 ## Production Marker Recovery
 
@@ -709,7 +721,15 @@ Delete local Secret snapshots and kubeconfig files when evidence capture is comp
 
 #### Item Shipping Measures
 
-**An old image was deployed again.** `catalog_resolved_product_measures` is no longer written. The bootstrap of a release that still had `catalog.item-product-measures-fill` deletes the measures of every item without rows in that table, which is every item first measured since. Do not redeploy such an image, by a revert or by hand, without following steps 2 to 4 afterwards. A plain Helm rollback is safe if its target reads `catalog_item_product_measures`, because bootstrap hooks run only on install and upgrade.
+**An old image is needed again.** The table `catalog_resolved_product_measures` was dropped after [#15316 Stop writing the product rows of shipping measures](https://github.com/chase-sets/chase-sets/pull/15316) was in production. Images with commit `ccd9662f73` in their history work without it.
+
+Do not go back to an image from before [#15237 Read an item's shipping measures from its one row](https://github.com/chase-sets/chase-sets/pull/15237) (commit `794c7bb787`). It reads postage measures from the dropped table. Use a forward recovery release.
+
+For an image from `794c7bb787` or later and before `ccd9662f73`:
+
+- Do not use a plain Helm rollback. It runs no bootstrap, so the table stays away and every write of measures fails.
+- Deploy the image instead. Its bootstrap creates the table empty. If the image still has `catalog.item-product-measures-fill`, that bootstrap also deletes the measures of every item, so follow steps 2 to 4 below before you reopen.
+- A later release does not drop the table again, because that migration is already recorded. Have its removal reviewed once no such image is needed.
 
 **The database was restored to a time before 2027-01-01 08:30 UTC.** Production finished writing `catalog_item_product_measures`, one row per Catalog Item, at 2027-01-01 08:29:53 UTC, and postage reads only this table. After any restore to a time before 08:30 UTC that day, rebuild its projection group before you reopen, even if the rows are there: some can be old or incomplete. The workers also start to rebuild the groups of a restored fork by themselves, because a fork has no recovery markers. Request this rebuild anyway and wait for it.
 

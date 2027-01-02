@@ -141,6 +141,8 @@ function reads(node: PlanNode, alias: string): Readonly<{ times: number; rows: n
     });
 }
 
+const claimTerms = { claimTtlMs: 30_000, workflowMaxActiveClaims: 10, jobMaxActiveClaims: 10 } as const;
+
 const importStores = (pool: PgTransactionalPool) => ({
   jobStore: createPostgresDurableJobStore<JobPayload, JobProgress, JobResult>(pool, durableJobTables),
   unitStore: createPostgresDurableJobWorkUnitStore<JobPayload, JobProgress, JobResult, UnitPayload, UnitResult>(
@@ -149,6 +151,60 @@ const importStores = (pool: PgTransactionalPool) => ({
     { workflowName: "catalog-import" },
   ),
 });
+
+/** Import stores that keep the last statement a claim was made with. */
+function recordedClaims(pool: PgTransactionalPool) {
+  const claim: { sql: string; params: readonly unknown[] } = { sql: "", params: [] };
+  const recording = {
+    query: (sql: string, params?: readonly unknown[]) => pool.query(sql, params as unknown[]),
+    connect: async () => {
+      const client = await pool.connect();
+      return {
+        release: (error?: Error | boolean) => client.release(error),
+        query: (sql: string, params?: readonly unknown[]) => {
+          if (sql.includes("WITH workflow_budget")) Object.assign(claim, { sql, params: params ?? [] });
+          return client.query(sql, params as unknown[]);
+        },
+      };
+    },
+  } as unknown as PgTransactionalPool;
+  return { claim, ...importStores(recording) };
+}
+
+/** Runs a claim once more to see what it reads, and takes it back. */
+async function claimPlan(pool: PgTransactionalPool, claim: Readonly<{ sql: string; params: readonly unknown[] }>) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const explained = await client.query<{ "QUERY PLAN": readonly [{ Plan: PlanNode }] }>(
+      `EXPLAIN (ANALYZE, TIMING OFF, FORMAT JSON) ${claim.sql}`,
+      [...claim.params],
+    );
+    return explained.rows[0]!["QUERY PLAN"][0].Plan;
+  } finally {
+    await client.query("ROLLBACK");
+    client.release();
+  }
+}
+
+/** Queues jobs, each a second younger than the one before, with this many units. */
+async function queueImports(pool: PgTransactionalPool, jobs: Readonly<Record<string, number>>) {
+  const { jobsTable, workUnitsTable } = durableWorkUnitTables;
+  for (const [at, [jobId, units]] of Object.entries(jobs).entries()) {
+    const created = `now() - interval '1 hour' + ${at} * interval '1 second'`;
+    await pool.query(
+      `INSERT INTO ${jobsTable} (job_id, job_kind, status, payload, progress, created_at, updated_at)
+       VALUES ($1, 'import', 'queued', '{"task":"sync"}', '{"completed":0}', ${created}, now())`,
+      [jobId],
+    );
+    await pool.query(
+      `INSERT INTO ${workUnitsTable} (job_id, unit_id, unit_kind, state, payload, created_at, updated_at)
+       SELECT $1, 'unit_' || lpad(i::text, 3, '0'), 'default', 'queued', '{"item":"x"}', now(), now()
+       FROM generate_series(0, $2::integer - 1) AS i`,
+      [jobId, units],
+    );
+  }
+}
 
 describe("platform runtime Postgres concurrency guards", () => {
   let pools: Readonly<Record<"platform", PgTransactionalPool>>;
@@ -753,22 +809,7 @@ describe("platform runtime Postgres concurrency guards", () => {
   ])("finds each job's oldest units once for a claim with %s analyzed", async (_, analyzed) => {
     const count = 3_000;
     const others = Array.from({ length: 50 }, (_, i) => `job_other_${i}`);
-    let claimSql = "";
-    let claimParams: readonly unknown[] = [];
-    const recording = {
-      query: (sql: string, params?: readonly unknown[]) => pools.platform.query(sql, params as unknown[]),
-      connect: async () => {
-        const client = await pools.platform.connect();
-        return {
-          release: (error?: Error | boolean) => client.release(error),
-          query: (sql: string, params?: readonly unknown[]) => {
-            if (sql.includes("WITH workflow_budget")) [claimSql, claimParams] = [sql, params ?? []];
-            return client.query(sql, params as unknown[]);
-          },
-        };
-      },
-    } as unknown as PgTransactionalPool;
-    const { jobStore, unitStore } = importStores(recording);
+    const { claim, jobStore, unitStore } = recordedClaims(pools.platform);
     if (!analyzed) {
       const { jobsTable, workUnitsTable } = durableWorkUnitTables;
       await pools.platform.query(`INSERT INTO ${jobsTable} (job_id, job_kind, status, created_at, updated_at)
@@ -799,23 +840,102 @@ describe("platform runtime Postgres concurrency guards", () => {
       workflowMaxActiveClaims: 10,
       jobMaxActiveClaims: 10,
     });
-    const client = await pools.platform.connect();
+    const plan = await claimPlan(pools.platform, claim);
+    // A plan that starts from every open unit would look for its job's oldest ones, or for all open jobs, once for
+    // each: that takes minutes for an import.
+    expect(reads(plan, "open_unit").times).toBe(1 + others.length);
+    expect(reads(plan, "unit").rows).toBeLessThan(2 * count);
+    expect(reads(plan, "job").rows).toBeLessThan(2 * count);
+  });
+
+  it.each([
+    ["nothing", []],
+    ["the jobs", [durableWorkUnitTables.jobsTable]],
+    ["the units", [durableWorkUnitTables.workUnitsTable]],
+    ["both tables", [durableWorkUnitTables.jobsTable, durableWorkUnitTables.workUnitsTable]],
+  ])("reads the units of the first jobs alone, however many jobs wait, with %s analyzed", async (_, analyzed) => {
+    await queueImports(
+      pools.platform,
+      Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`job_${String(i).padStart(2, "0")}`, 200])),
+    );
+    for (const table of analyzed) await pools.platform.query(`ANALYZE ${table}`);
+    const { claim, unitStore } = recordedClaims(pools.platform);
+    const first = await unitStore.claimNext({ ...claimTerms, claimOwnerId: "worker_a" });
+    expect([first.claim?.job.jobId, first.claim?.unit.unitId]).toEqual(["job_00", "unit_000"]);
+    const plan = await claimPlan(pools.platform, claim);
+    expect(reads(plan, "open_unit").times).toBeLessThanOrEqual(3);
+    expect(reads(plan, "open_unit").rows).toBeLessThanOrEqual(3 * 33);
+    expect(reads(plan, "unit").rows).toBeLessThanOrEqual(200);
+  });
+
+  it("passes over jobs that cannot be claimed from now, and takes the oldest of the others", async () => {
+    const { jobsTable, workUnitsTable } = durableWorkUnitTables;
+    await queueImports(pools.platform, { job_ended: 40, job_full: 40, job_held: 32, job_next: 2, job_last: 2 });
+    await pools.platform.query(`UPDATE ${jobsTable} SET status = 'failed' WHERE job_id = 'job_ended'`);
+    const { unitStore } = importStores(pools.platform);
+    const terms = { ...claimTerms, jobMaxActiveClaims: 1 };
+    const taken = async (claimOwnerId: string) => {
+      const { claim } = await unitStore.claimNext({ ...terms, claimOwnerId });
+      return claim && [claim.job.jobId, claim.unit.unitId];
+    };
+    expect(await taken("worker_a")).toEqual(["job_full", "unit_000"]);
+    const other = await pools.platform.connect();
     try {
-      await client.query("BEGIN");
-      const explained = await client.query<{ "QUERY PLAN": readonly [{ Plan: PlanNode }] }>(
-        `EXPLAIN (ANALYZE, TIMING OFF, FORMAT JSON) ${claimSql}`,
-        [...claimParams],
-      );
-      const plan = explained.rows[0]!["QUERY PLAN"][0].Plan;
-      // A plan that starts from every open unit would look for its job's oldest ones, or for all open jobs, once for
-      // each: that takes minutes for an import.
-      expect(reads(plan, "open_unit").times).toBe(1 + others.length);
-      expect(reads(plan, "unit").rows).toBeLessThan(2 * count);
-      expect(reads(plan, "job").rows).toBeLessThan(2 * count);
+      await other.query("BEGIN");
+      await other.query(`SELECT unit_id FROM ${workUnitsTable} WHERE job_id = 'job_held' FOR UPDATE`);
+      expect(await taken("worker_b")).toEqual(["job_next", "unit_000"]);
     } finally {
-      await client.query("ROLLBACK");
-      client.release();
+      await other.query("ROLLBACK");
+      other.release();
     }
+    expect(await taken("worker_c")).toEqual(["job_held", "unit_000"]);
+    expect(await taken("worker_d")).toEqual(["job_last", "unit_000"]);
+    expect(await taken("worker_e")).toBeNull();
+  });
+
+  it("goes on to the next job when the first one ends at the same moment", async () => {
+    const { jobsTable } = durableWorkUnitTables;
+    await queueImports(pools.platform, { job_first: 200, job_second: 1 });
+    const { unitStore } = importStores(pools.platform);
+    const other = await pools.platform.connect();
+    try {
+      await other.query("BEGIN");
+      await other.query(`UPDATE ${jobsTable} SET status = 'failed' WHERE job_id = 'job_first'`);
+      const claiming = unitStore.claimNext({ ...claimTerms, claimOwnerId: "worker_a" });
+      await vi.waitFor(
+        async () => {
+          const waiting = await pools.platform.query(
+            "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'WITH workflow_budget%'",
+          );
+          expect(waiting.rows).toHaveLength(1);
+        },
+        { timeout: 10_000 },
+      );
+      await other.query("COMMIT");
+      const { claim } = await claiming;
+      expect([claim?.job.jobId, claim?.unit.unitId]).toEqual(["job_second", "unit_000"]);
+    } finally {
+      await other.query("ROLLBACK");
+      other.release();
+    }
+  });
+
+  it("gives claimants at the same time a unit each until none is left", async () => {
+    await queueImports(pools.platform, { job_a: 30, job_b: 1, job_c: 1, job_d: 30 });
+    const { unitStore } = importStores(pools.platform);
+    const terms = { ...claimTerms, workflowMaxActiveClaims: 100, jobMaxActiveClaims: 100 };
+    const taken: string[] = [];
+    for (let round = 0; round < 31; round += 1) {
+      const both = await Promise.all(
+        ["worker_a", "worker_b"].map((claimOwnerId) => unitStore.claimNext({ ...terms, claimOwnerId })),
+      );
+      for (const { claim } of both) {
+        expect(claim).not.toBeNull();
+        taken.push(`${claim?.job.jobId}/${claim?.unit.unitId}`);
+      }
+    }
+    expect(new Set(taken).size).toBe(62);
+    expect((await unitStore.claimNext({ ...terms, claimOwnerId: "worker_a" })).claim).toBeNull();
   });
 
   it("serializes platform lease acquisition and preserves fencing across steals", async () => {
@@ -3115,7 +3235,6 @@ describe("busy-group-pass-attribution Postgres", () => {
         },
       };
       const signals = createPostgresWorkSignalStore(pools.platform, {
-        readConsistencyGateway: {},
         observer: {
           projectionWakeIntentEnqueued: (event) => {
             if (event.priorityLane === "hot" && event.outcome !== "blocked" && event.state === "queued") {
@@ -3386,7 +3505,6 @@ describe("busy-group-pass-attribution Postgres", () => {
         {
           timeoutMs: fixture.timeoutMs,
           pollIntervalMs: fixture.pollIntervalMs,
-          workSignalGateway: signals.readConsistencyGateway,
           recordReadConsistencyAudit: (record) =>
             trace("read-audit", {
               outcome: record.outcome,
@@ -3429,6 +3547,16 @@ describe("busy-group-pass-attribution Postgres", () => {
       ).then((response) => {
         readDurationMs = performance.now() - readStartedAt;
         return response;
+      });
+      // The relay's wake for the write the read waits for.
+      await signals.enqueueProjectionWakeIntent({
+        sourceContextName: fixture.sourceContextName,
+        targetContextName: fixture.targetContextName,
+        projectionName: fixture.projectionName,
+        checkpointKey,
+        requiredPosition: position,
+        priorityLane: "hot",
+        origin: "relay",
       });
       if (fixture.shape === "productive-handoff") {
         await firstWakeBusy;
@@ -3653,7 +3781,7 @@ describe("subscription pass checkpoint bounds Postgres", () => {
       const session = runtime.projectionGroups.find((group) => group.projectionName === "session")!;
       const subscription = session.subscriptionRunners[0]!;
       const controlPlane = createPostgresPlatformControlPlane(pools.checkpoint);
-      const signals = createPostgresWorkSignalStore(pools.checkpoint, { readConsistencyGateway: {} });
+      const signals = createPostgresWorkSignalStore(pools.checkpoint);
       const store = createPostgresEventStore({ pool: pools.checkpoint });
       const append = (name: string) =>
         store.appendToStream({
@@ -3700,30 +3828,11 @@ describe("subscription pass checkpoint bounds Postgres", () => {
         ],
       });
       const headers = { [CHASE_SETS_READ_AFTER_WRITE_HEADER]: receipt };
-      const wakeEnqueueGate = testGate();
-      const wakeEnqueues: Promise<number>[] = [];
-      // A timed-out API may leave its wake enqueue running. Hold that boundary deterministically.
-      const workSignalGateway: NonNullable<typeof signals.readConsistencyGateway> = {
-        ...signals.readConsistencyGateway,
-        requestWake: (input) => {
-          const work = (async () => {
-            wakeEnqueueGate.enter();
-            await wakeEnqueueGate.promise;
-            return signals.readConsistencyGateway!.requestWake!({
-              ...input,
-              metadata: { ...input.metadata, testOperationEventId: event.eventId },
-            });
-          })();
-          wakeEnqueues.push(work);
-          return work;
-        },
-      };
       const createApi = (groups: typeof runtime.projectionGroups) => {
         const app = new Hono();
         attachReadConsistencyMiddleware(app, [{ contextName: "checkpoint", mountPath: "/checkpoint" }], groups, {
           timeoutMs: 100,
           pollIntervalMs: 10,
-          workSignalGateway,
         });
         app.get("/checkpoint/composite-review", async (c) =>
           c.json(
@@ -3734,29 +3843,23 @@ describe("subscription pass checkpoint bounds Postgres", () => {
         return app;
       };
       const app = createApi(runtime.projectionGroups);
-      if (origin === "relay") {
-        for (const group of runtime.projectionGroups) {
-          await signals.enqueueProjectionWakeIntent({
-            sourceContextName: "checkpoint",
-            targetContextName: "checkpoint",
-            projectionName: group.projectionName,
-            checkpointKey: group.subscriptionRunners[0]!.checkpointKey,
-            requiredPosition: event.globalPosition,
-            priorityLane: "hot",
-            origin,
-            metadata: { testOperationEventId: event.eventId },
-          });
-        }
-      } else {
-        const pending = await app.request("/checkpoint/composite-review", { headers });
-        expect(pending.status).toBe(503);
-        expect(await pending.json()).toMatchObject({
-          error: { code: "projection_freshness_timeout", waitMode: "target-context" },
+      const pending = await app.request("/checkpoint/composite-review", { headers });
+      expect(pending.status).toBe(503);
+      expect(await pending.json()).toMatchObject({
+        error: { code: "projection_freshness_timeout", waitMode: "target-context" },
+      });
+      for (const group of runtime.projectionGroups) {
+        await signals.enqueueProjectionWakeIntent({
+          sourceContextName: "checkpoint",
+          targetContextName: "checkpoint",
+          projectionName: group.projectionName,
+          checkpointKey: group.subscriptionRunners[0]!.checkpointKey,
+          requiredPosition: event.globalPosition,
+          priorityLane: "hot",
+          origin,
+          metadata: { testOperationEventId: event.eventId },
         });
-        await wakeEnqueueGate.entered;
       }
-      wakeEnqueueGate.resolve();
-      expect(await Promise.all(wakeEnqueues)).toEqual(origin === "api-wait" ? [2] : []);
       const wakeRows = await pools.checkpoint.query(
         `SELECT current_database() AS database, checkpoint_key, state, required_position::text AS required
          FROM platform_projection_wake_intents

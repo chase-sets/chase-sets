@@ -64,6 +64,7 @@ import {
   isInventoryImportCreateJobKind,
 } from "../domain/job-kinds";
 import {
+  customTcgplayerListingReason,
   getInventoryImportSourceAdapter,
   importAdjustmentReasons,
   type InventoryImportExternalReference,
@@ -1558,7 +1559,9 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
   ): NormalizedInventoryImportRow {
     if (row.raw_row.importSkipReason) {
       throw new InventoryDomainError(
-        "Custom TCGplayer listings have no TCGplayer SKU to link and cannot be manually resolved.",
+        row.raw_row.importSkipReason === customTcgplayerListingReason
+          ? "Custom TCGplayer listings have no TCGplayer SKU to link and cannot be manually resolved."
+          : "This row was not imported and cannot be manually resolved. Correct it in the file, then import it again.",
       );
     }
     const [normalizedRow] = getInventoryImportSourceAdapter(batch.source_key).normalize({

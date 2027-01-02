@@ -18,6 +18,11 @@ const OBSERVABILITY: &str = include_str!("../../../../infrastructure/observabili
 const PREVIEW: &str = include_str!("../../src/preview-postgres.ts");
 const QUIESCE: &str =
     include_str!("../../../../infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs");
+const SESSION_CAPABILITY: &str =
+    include_str!("../../scripts/report-session-generation-capability.mts");
+const SESSION_GENERATION: &str = include_str!(
+    "../../../../bounded-contexts/auth/features/sessions/domain/session-generation.ts"
+);
 const WAKES: &str =
     include_str!("../../../../infrastructure/platform-runtime/source-context-wake-registry.ts");
 
@@ -96,6 +101,31 @@ fn the_typescript_is_the_one_this_follows() {
             ),
             0x03f3_9269_513f_c7a3,
         ),
+        // `session_capability.rs`
+        (
+            part(
+                SESSION_GENERATION,
+                "export const SESSION_GENERATION_CAPABILITY_VERSION",
+                "\n",
+            ),
+            0x6355_a411_9b26_a5c2,
+        ),
+        (
+            part(
+                SESSION_GENERATION,
+                "export function sessionGenerationCapabilityReport(",
+                "\n}\n",
+            ),
+            0xf415_a396_374b_d11b,
+        ),
+        (
+            part(
+                SESSION_CAPABILITY,
+                "export function readSessionGenerationCapability(",
+                "\n}\n",
+            ),
+            0xad20_0c60_daf9_68dc,
+        ),
         (
             part(CONFIG, "function loadPlatformAdminConfig(): ", "\n}\n"),
             0x468a_1ec2_11f3_dc91,
@@ -114,7 +144,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "  attachApiMountMiddleware(\n    app,\n    apiMounts\n      .filter((mount) => mount.requiresAuth",
                 "\n  assertApiRouteTableHasNoCollisions(",
             ),
-            0x79cc_a17c_a9c3_5ca7,
+            0x1fb7_f245_67bb_71a6,
         ),
         (
             part(
@@ -190,6 +220,14 @@ fn the_typescript_is_the_one_this_follows() {
                 "\nexport function projectionInlineApplyOutcomeMetricRecord(",
             ),
             0xcfcf_1332_0019_033b,
+        ),
+        (
+            part(
+                OBSERVABILITY,
+                "export function recordPlatformPolicyStaleServed(",
+                "\n}\n",
+            ),
+            0x13ff_cd95_ded9_8e64,
         ),
         (
             part(
