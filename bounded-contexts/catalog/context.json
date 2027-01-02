@@ -1650,6 +1650,7 @@
       "purpose": "Provide reusable request parsing and product selection shared by catalog-owned features and composition seams.",
       "expectedConsumers": [
         "product-contents",
+        "reference-artwork",
         "scope-sync-batches"
       ],
       "crossCuttingRuntimeComposition": true

@@ -1,4 +1,9 @@
-import { resolveProjectionDb, type ProjectorHandlerMap } from "@chase-sets/event-core/projector";
+import {
+  defineProjectorHandlers,
+  resolveProjectionDb,
+  type ProjectorHandlerMap,
+} from "@chase-sets/event-core/projector";
+import type { ChaseSetsEventPayloads } from "@chase-sets/event-core/public-event-payloads";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 
 /** A picture of Catalog's own, with its size, so that a page can keep its place while it loads. */
@@ -11,12 +16,6 @@ export const discoveryReferenceArtworkSchemaSql = `CREATE TABLE IF NOT EXISTS di
   symbol jsonb NULL
 );`;
 
-type ReferenceArtworkSetData = Readonly<{
-  referenceRecordId: string;
-  logo: DiscoveryReferencePicture | null;
-  symbol: DiscoveryReferencePicture | null;
-}>;
-
 /** Only what a page shows: where a picture came from stays in Catalog. */
 function shown(picture: DiscoveryReferencePicture | null): string | null {
   if (!picture) return null;
@@ -25,9 +24,9 @@ function shown(picture: DiscoveryReferencePicture | null): string | null {
 }
 
 export function buildDiscoveryReferenceArtworkProjectionHandlers(db: PgQueryable): ProjectorHandlerMap {
-  return {
-    "catalog.reference-artwork.set": async (event, context) => {
-      const { referenceRecordId, logo, symbol } = event.data as ReferenceArtworkSetData;
+  return defineProjectorHandlers<Pick<ChaseSetsEventPayloads, "catalog.reference-artwork.set">>({
+    "catalog.reference-artwork.set": async ({ data }, context) => {
+      const { referenceRecordId, logo, symbol } = data;
       await resolveProjectionDb(context, db).query(
         `INSERT INTO discovery_reference_artwork (reference_record_id, logo, symbol)
          VALUES ($1, $2::jsonb, $3::jsonb)
@@ -35,5 +34,5 @@ export function buildDiscoveryReferenceArtworkProjectionHandlers(db: PgQueryable
         [referenceRecordId, shown(logo), shown(symbol)],
       );
     },
-  };
+  });
 }

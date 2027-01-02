@@ -150,19 +150,20 @@ describeDb("the sets with something to look at", () => {
       (await readSetDirectory(db)).map((of) => [of.slug, of.logo, of.symbol, of.game?.logo ?? null]);
 
     await set("ref_old", "old-logo", "old-symbol");
+    await set("ref_new", "new-logo", "new-mark");
     await set("ref_Game", "game", null);
     await set("ref_nobody", "nobody", null);
     expect(await shown()).toEqual([
-      ["new-set", null, null, null],
+      ["new-set", picture("new-logo"), picture("new-mark"), null],
       ["part", null, null, picture("game")],
       ["old-set", picture("old-logo"), picture("old-symbol"), picture("game")],
       ["undated", null, null, null],
     ]);
-    expect(await getDiscoveryBrowseSetPageBySlug(db, "old-set")).toMatchObject({
-      logo: picture("old-logo"),
-      symbol: picture("old-symbol"),
+    expect(await getDiscoveryBrowseSetPageBySlug(db, "new-set")).toMatchObject({
+      logo: picture("new-logo"),
+      symbol: picture("new-mark"),
     });
-    expect(await getDiscoveryBrowseSetPageBySlug(db, "part")).toMatchObject({ logo: null, symbol: null });
+    expect(await getDiscoveryBrowseSetPageBySlug(db, "undated")).toMatchObject({ logo: null, symbol: null });
 
     await set("ref_old", null, "new-symbol");
     await set("ref_Game", null, null);

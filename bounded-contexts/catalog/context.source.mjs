@@ -295,7 +295,7 @@ export const contextManifest = {
       classification: "support",
       purpose:
         "Provide reusable request parsing and product selection shared by catalog-owned features and composition seams.",
-      expectedConsumers: ["product-contents", "scope-sync-batches"],
+      expectedConsumers: ["product-contents", "reference-artwork", "scope-sync-batches"],
       crossCuttingRuntimeComposition: true,
     },
     "runtime-support": {

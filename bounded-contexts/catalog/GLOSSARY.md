@@ -157,7 +157,6 @@ The current implementation also uses four supporting authoring concepts:
 - `Source Asset` — the highest-quality imported image retained for provenance and future variant regeneration
 - `Reference Type` — a reusable kind of rich descriptive value, such as Expansion, Set, Series, or Product Line
 - `Reference Record` — one rich reusable value under a Reference Type, such as Ascended Heroes under Expansion or Time Spiral under Set
-- `Reference Artwork` — the logo and the symbol of a Reference Record, such as a set or a game, each a picture stored by Catalog; it has its own event stream, so a change of a picture does not refresh the cards of the set
 - `Display Template` — a reusable rule that resolves Catalog Item title and subtitle copy from Fields, Reference Records, Categories, Blueprints, or item-specific overrides
 - `Resolved Display Identity` — the Catalog-owned item-level title/subtitle fact produced from Display Templates and fallback metadata for downstream consumption
 - `External Catalog Item Reference` — a provider-scoped product identifier mapped to one Catalog Item
@@ -199,6 +198,10 @@ Reference Record relationships may form a hierarchy. For example, an Expansion c
 An Expansion that was printed as part of another one, such as Crown Zenith Galarian Gallery in Crown Zenith, keeps its own record, numbers and provider mapping. Beside `part-of` its Series it gets a `section-of` relationship that points at the release's record. Its items are then found under the release as well as under their own record. An operator adds the relationship on the Reference Record in admin; no provider sends it and no import sets it.
 
 Reference Records enrich Catalog Item information. They do not create Product variation and do not affect Product identity unless a Blueprint separately models variation through Dimensions and Options.
+
+## Reference Artwork
+
+The `Reference Artwork` of a Reference Record, such as a set or a game, is its logo and its symbol. Each is a picture that Catalog stores a copy of, or none. It has an event stream of its own, so a change of a picture does not refresh the cards of the set. It is no evidence for a card or a set and is not a Product Asset Set.
 
 ## Scope Registry Model
 
