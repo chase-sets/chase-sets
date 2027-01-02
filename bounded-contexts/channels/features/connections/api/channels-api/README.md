@@ -236,7 +236,7 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
 | `GET /channel-connector/oauth/tcgplayer-staged-import-dispatch-policy` | `connector/policy.rs` and `connector/basis.rs` |
 | `POST /channel-connector/oauth/connections/{id}/claim`, without order pulls | `connector/claims.rs`, `connector/work.rs`, `connector/taken.rs`, and the `due.rs` of `history`, `evidence` and `skus` |
 | `POST /channel-connector/oauth/connections/{id}/ingest`, up to 1 MiB | `connector/ingest.rs`, `connector/skus.rs`, `connector/history.rs` and `connector/evidence.rs` |
-| `POST /channel-connector/oauth/connections/{id}/report`, without a run | `connector/report.rs` |
+| `POST /channel-connector/oauth/connections/{id}/report` | `connector/report.rs`, with a run also `connector/runs.rs` |
 
 What the extension relies on, and so what a change here must keep:
 
