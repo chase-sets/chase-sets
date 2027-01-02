@@ -339,7 +339,10 @@ What the extension relies on, and so what a change here must keep:
     nothing was sent for waits again, or is dropped where a newer change waits. Where TCGplayer's Staged inventory was
     the reason it comes again after 5 minutes, and later each time the reason is the same: an hour for what is not
     linked or already there, a day for a full file, within six hours, or a week for that file. Such a reason holds for all
-    listings of a report. It is forgotten where the seller signed in again while the extension had them.
+    listings of a report. It is forgotten where the seller signed in again while the extension had them. One that is
+    already there is done as if it had been changed once the newest Live export shows it just as it is wanted. That
+    export is at most seven hours old, its time comes from the extension or the seller, and no run wrote anything for
+    the listing since, with five minutes allowed for the extension's clock.
 25. An export ends with any report of it. An order that was not tried waits again behind the others, and any other end
     is told to Fulfillment by `channels.tracking-writeback.reported`.
 26. By the same route an extension says what it is about to upload, with how TCGplayer shows each listing and the digest
