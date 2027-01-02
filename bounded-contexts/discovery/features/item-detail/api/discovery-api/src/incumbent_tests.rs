@@ -348,19 +348,19 @@ fn the_typescript_is_the_one_this_follows() {
             SET_ROUTES,
             "app.get(\"/\",",
             "app.get(\"/:slug\"",
-            0x0000_0000_0000_0001,
+            0x724f_7ca3_08e2_2655,
         ),
         (
             SET_RUNTIME,
             "const SETS_FRESH_MS",
             "export type",
-            0x0000_0000_0000_0002,
+            0x4071_520e_bac4_124a,
         ),
         (
             SET_DIRECTORY,
             "export type DiscoverySetSummary",
             "",
-            0x0000_0000_0000_0003,
+            0xd256_411b_f1e2_a00b,
         ),
         (
             SET_ROUTES,
@@ -372,7 +372,7 @@ fn the_typescript_is_the_one_this_follows() {
             SET_QUERIES,
             "export const BROWSE_SET_ITEM_GRID_LIMIT",
             "",
-            0xe187_9c13_37fb_7239,
+            0xdf8e_9930_524f_0137,
         ),
         (
             SET_EDITIONS,

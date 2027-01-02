@@ -10,9 +10,9 @@ use crate::{
     maker::Maker,
     market, meaning, printings, refusal, search,
     searching::Searching,
-    shopping,
+    set_directory, shopping,
     shopping_jobs::{self, Work},
-    set_directory, similar,
+    similar,
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Limiter, Limits,
