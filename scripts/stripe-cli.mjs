@@ -27,7 +27,8 @@ if (connectAccountsApi !== "v1" && connectAccountsApi !== "v2") {
 }
 const supportedWebhookEvents = [
   ...webhookEventRegistry.payment,
-  ...webhookEventRegistry.connectAccounts[connectAccountsApi],
+  ...webhookEventRegistry.connectAccounts.v1,
+  ...(connectAccountsApi === "v2" ? webhookEventRegistry.connectAccounts.v2 : []),
   ...webhookEventRegistry.connectMoneyMovement,
 ];
 

@@ -16,6 +16,7 @@ describeParity(
     prices: async () => (await commerce()).prices,
     "bodies that say nothing": async () => (await commerce()).bodies,
     "addresses told": async () => (await commerce()).addresses,
+    "pages of other sites": async () => (await commerce()).ofPages,
     "what is left to the TypeScript API": async () => (await commerce()).relayed,
     settings: async () => (await commerce()).settings,
     "databases that fail": async () => (await commerce()).failures,

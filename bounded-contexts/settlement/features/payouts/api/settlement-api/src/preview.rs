@@ -245,8 +245,8 @@ impl Seller<'_> {
         let today = crate::milliseconds(&now())?;
         if readiness.is_only_stale(today)? {
             match self.check(&readiness).await {
-                Some(checked) => readiness = checked,
-                None => reasons.push(REFRESH),
+                Ok(checked) => readiness = checked,
+                Err(_) => reasons.push(REFRESH),
             }
         }
         let quote = Quote {

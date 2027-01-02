@@ -262,7 +262,7 @@ describe("Stripe Connect webhook endpoint verification", () => {
       id: "we_connect",
       url: `https://chasesets.com${connectPath}`,
       livemode: true,
-      enabled_events: ["account.updated", "payout.paid", "payout.failed"],
+      enabled_events: [...registry.connectAccounts.v1, "payout.paid", "payout.failed"],
       ...overrides,
     });
   const destination = (overrides = {}) => ({
@@ -299,7 +299,7 @@ describe("Stripe Connect webhook endpoint verification", () => {
           status: "enabled",
           livemode: true,
           apiVersion: registry.apiVersion,
-          enabledEventCount: 3,
+          enabledEventCount: 6,
           missingRequiredEvents: [],
           listensToConnectedAccounts: "yes",
         },
@@ -312,10 +312,15 @@ describe("Stripe Connect webhook endpoint verification", () => {
   it("names each missing event and fails although Payments is complete", async () => {
     const result = await verifyStripeWebhookEndpoints(
       input,
-      stripe([payments, connect({ enabled_events: ["payout.paid"] })], [destination()]),
+      stripe(
+        [payments, connect({ enabled_events: ["payout.paid", "account.external_account.updated"] })],
+        [destination()],
+      ),
     );
     expect(result.ok).toBe(false);
-    expect(result.errors).toEqual(["The Connect endpoint is missing required events: account.updated, payout.failed."]);
+    expect(result.errors).toEqual([
+      "The Connect endpoint is missing required events: account.updated, account.external_account.created, account.external_account.deleted, payout.failed.",
+    ]);
   });
 
   it("reads a subscription to every event as complete", async () => {

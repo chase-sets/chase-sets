@@ -167,6 +167,15 @@ impl Options {
     }
 }
 
+impl Options {
+    /// For the command, after so long a time before it. The Job's own deadline reckons with one `patience` there, so
+    /// what goes beyond that is taken from the command.
+    fn longest_after(&self, before: Duration) -> Option<Duration> {
+        let late = before.saturating_sub(self.patience);
+        self.longest.map(|longest| longest.saturating_sub(late))
+    }
+}
+
 /// Why the command did not come to its end.
 #[derive(Debug)]
 enum End {
@@ -251,9 +260,12 @@ async fn work<'a>(
     say: &impl Fn(&str),
     lowered: &mut Vec<Lowered<'a>>,
 ) -> Result<u8, End> {
+    let begun = Instant::now();
     let mut found = Vec::new();
     for name in &options.deployments {
-        match cluster.deployment(name).await? {
+        let deadline = begun + options.patience;
+        let looked = look(options, stop, say, deadline, || cluster.deployment(name));
+        match looked.await? {
             Some(deployment) => found.push((name.as_str(), deployment)),
             None if options.may_lack => say(&format!(
                 "there is no deployment {name}, so it has no worker to stop"
@@ -289,7 +301,7 @@ async fn work<'a>(
     for (name, _) in &found {
         let is_none =
             |deployment: &Deployment| deployment.running == 0 && deployment.available == 0;
-        reaches(options, cluster, stop, name, "no replicas", is_none).await?;
+        reaches(options, cluster, stop, say, name, "no replicas", is_none).await?;
     }
 
     // A deployment stops counting a pod that is on its way out, so only an empty list shows that every process
@@ -298,7 +310,7 @@ async fn work<'a>(
     for name in &options.deployments {
         let is_gone = match found.iter().any(|(known, _)| known == name) {
             false => true,
-            true => match has_no_pods(options, cluster, stop, name, deadline).await {
+            true => match has_no_pods(options, cluster, stop, say, name, deadline).await {
                 Ok(is_gone) => is_gone,
                 Err(End::Stopped) => return Err(End::Stopped),
                 Err(End::Failed(why)) => {
@@ -318,7 +330,37 @@ async fn work<'a>(
     if stop.is_here() {
         return Err(End::Stopped);
     }
-    command(options, &gone.join(","), stop, say).await
+    let longest = options.longest_after(begun.elapsed());
+    command(options, &gone.join(","), longest, stop, say).await
+}
+
+/// Asks Kubernetes something that changes nothing, and again where it did not get to the question: a node that
+/// has just begun may not reach it at once. An answer or a refusal stands. A change is never asked for through this.
+async fn look<T, F>(
+    options: &Options,
+    stop: &Stop,
+    say: &impl Fn(&str),
+    deadline: Instant,
+    mut ask: impl FnMut() -> F,
+) -> Result<T, End>
+where
+    F: Future<Output = Result<T, Refused>>,
+{
+    loop {
+        let answer = tokio::select! {
+            biased;
+            answer = ask() => answer,
+            () = stop.came() => return Err(End::Stopped),
+        };
+        match answer {
+            Ok(answer) => return Ok(answer),
+            Err(refused) if refused.may_pass() && Instant::now() + options.pause < deadline => {
+                say(&format!("{refused}, and is asked again"));
+            }
+            Err(refused) => return Err(refused.into()),
+        }
+        rest(options.pause, stop).await?;
+    }
 }
 
 async fn rest(pause: Duration, stop: &Stop) -> Result<(), End> {
@@ -333,13 +375,15 @@ async fn reaches(
     options: &Options,
     cluster: &Cluster,
     stop: &Stop,
+    say: &impl Fn(&str),
     name: &str,
     what: &str,
     is_there: impl Fn(&Deployment) -> bool,
 ) -> Result<(), End> {
     let deadline = Instant::now() + options.patience;
     loop {
-        match cluster.deployment(name).await? {
+        let looked = look(options, stop, say, deadline, || cluster.deployment(name));
+        match looked.await? {
             Some(deployment) if is_there(&deployment) => return Ok(()),
             Some(_) => {}
             None => return Err(End::Failed(format!("{name} is not there any more"))),
@@ -355,16 +399,17 @@ async fn has_no_pods(
     options: &Options,
     cluster: &Cluster,
     stop: &Stop,
+    say: &impl Fn(&str),
     name: &str,
     deadline: Instant,
 ) -> Result<bool, End> {
-    let labels = cluster.deployment(name).await?;
+    let labels = look(options, stop, say, deadline, || cluster.deployment(name)).await?;
     let labels = labels.map(|deployment| deployment.labels);
     let Some(labels) = labels.filter(|labels| !labels.is_empty()) else {
         return Err(End::Failed(format!("{name} selects its pods by no label")));
     };
     loop {
-        if cluster.pods(&labels).await? == 0 {
+        if look(options, stop, say, deadline, || cluster.pods(&labels)).await? == 0 {
             return Ok(true);
         }
         if Instant::now() >= deadline {
@@ -378,6 +423,7 @@ async fn has_no_pods(
 async fn command(
     options: &Options,
     gone: &str,
+    longest: Option<Duration>,
     stop: &Stop,
     say: &impl Fn(&str),
 ) -> Result<u8, End> {
@@ -392,7 +438,7 @@ async fn command(
     let mut child = started
         .map_err(|error| End::Failed(format!("the command did not start: {}", error.kind())))?;
     let too_long = async {
-        match options.longest {
+        match longest {
             Some(longest) => sleep(longest).await,
             None => std::future::pending().await,
         }
@@ -490,7 +536,7 @@ async fn give_back(
     }
     for (name, count) in raised {
         let is_there = |deployment: &Deployment| deployment.ready >= count;
-        match reaches(options, cluster, stop, name, "its replicas", is_there).await {
+        match reaches(options, cluster, stop, say, name, "its replicas", is_there).await {
             Ok(()) => {}
             // Asked to stop: the count is set, and nobody has to watch it.
             Err(End::Stopped) => break,

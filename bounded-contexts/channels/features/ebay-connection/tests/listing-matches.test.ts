@@ -66,6 +66,64 @@ const manage = (prior: Scan, offers = [offer], stock = [item]) =>
   matchEbayListings(scope, offers, stock, prior, { intent: "manage", proof: prior.proof, choices: [] }, complete);
 
 describe("existing eBay listing matches", () => {
+  it("lets the seller answer for one unknown offer alone", () => {
+    const offers = [
+      { ...offer, product: null },
+      { ...other, listingId: "124", product: null },
+    ];
+    const asked = scan(offers, []);
+    expect(asked.screen.rows).toMatchObject([
+      { status: "unknown", leaveKey: null, dismissKey: expect.any(String) },
+      { status: "unknown", leaveKey: null, dismissKey: expect.any(String) },
+    ]);
+    const one = matchEbayListings(
+      scope,
+      offers,
+      [],
+      asked.scan,
+      { intent: "review", proof: asked.screen.proof, choices: [asked.screen.rows[1]!.dismissKey!] },
+      complete,
+    );
+    expect(one.screen.rows).toMatchObject([{ status: "unknown" }, { status: "unmatched", dismissKey: null }]);
+    expect(one.scan.unidentified).toBe(true);
+    expect(one.scan.dismissed).toHaveLength(1);
+  });
+
+  it("asks again when the only title an unknown offer is shown with changes", () => {
+    const offers = [{ ...offer, title: null, product: null }];
+    const titled = (title: string): LegacyCensus => ({
+      status: "complete",
+      listings: [
+        {
+          listingId: offer.listingId,
+          title,
+          format: "FIXED_PRICE",
+          marketplace: "EBAY_US",
+          onHold: false,
+          lotSize: null,
+          items: [],
+        },
+      ],
+    });
+    const run = (title: string, prior: Scan | null, command: Parameters<typeof matchEbayListings>[4]) =>
+      matchEbayListings(scope, offers, [], prior, command, titled(title));
+    const asked = run("Card A", null, { intent: "scan" });
+    expect(asked.screen.rows).toMatchObject([{ title: "Card A", status: "unknown" }]);
+    const choices = [asked.screen.rows[0]!.dismissKey!];
+    const answer = { intent: "review", proof: asked.scan.proof, choices } as const;
+    const answered = run("Card A", asked.scan, answer);
+    expect(answered.scan.unidentified).toBe(false);
+    expect(run("Card A", answered.scan, { intent: "scan" }).scan.unidentified).toBe(false);
+    // An answer given to the old title, or stored for it, says nothing about the new one.
+    const renamed = run("Card B", asked.scan, { intent: "scan" });
+    expect(() => run("Card B", renamed.scan, answer)).toThrow("generation-conflict");
+    expect(() => run("Card B", renamed.scan, { ...answer, proof: renamed.scan.proof })).toThrow("generation-conflict");
+    expect(() => run("Card B", asked.scan, { ...answer, choices: [], confirmUnknown: true })).toThrow(
+      "generation-conflict",
+    );
+    expect(run("Card B", answered.scan, { intent: "scan" }).screen.rows).toMatchObject([{ status: "unknown" }]);
+  });
+
   it("reserves a unique match without a publication identity until the seller accepts an exact preview", () => {
     const first = match([offer], [item]);
     expect(first.approved).toEqual([]);

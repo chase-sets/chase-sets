@@ -150,18 +150,44 @@ export async function forms(bench: Bench) {
     ...[null, true, "a", '\u2028"\u00e9', 0, -1, 2 ** 53 - 1].map(
       (its) => [`the id ${JSON.stringify(its)}`, 200, { ...list, id: its }] as const,
     ),
-  ] as const)
-    await compare.same(name, status, raw(body));
-  for (const [name, status, body] of [
     ["no JSON", 400, "{"],
     ["no body", 400, ""],
     ["an id that is a list", 200, { ...list, id: [1] }],
     ["an id with a fraction", 200, { ...list, id: 1.5 }],
     ["no method", 200, { jsonrpc: "2.0", id: 1 }],
     ["a method that is a number", 200, { jsonrpc: "2.0", id: 1, method: 5 }],
-    ["half a letter", 200, `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"a":"\\ud800"}}`],
+    ["a method that is null", 200, { jsonrpc: "2.0", id: 1, method: null }],
+    ["a method that is a list", 200, { jsonrpc: "2.0", id: 1, method: ["tools/list", 5] }],
+    ["an id with members named by numbers", 200, `{"jsonrpc":"2.0","id":{"b":1,"2":3},"method":"tools/list"}`],
   ] as const)
-    await compare.same(name, status, raw(body), relay);
+    await compare.same(name, status, raw(body));
+  const half = `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"a":"\\ud800"}}`;
+  await compare.same("half a letter", 200, raw(half), relay);
+}
+
+/** Which pages of other sites may ask, and what their browsers are told. */
+export async function pages({ compare }: Bench) {
+  const asked = call("get_product", simple.get_product);
+  for (const [origin, isAllowed] of [
+    ["https://shop.example", true],
+    ["https://chasesets.com", true],
+    ["http://shop.example", false],
+    ["https://elsewhere.example", false],
+    ["null", false],
+  ] as const) {
+    const asking: Headers[] = [{ origin }, { origin, "sec-fetch-site": "cross-site" }];
+    for (const page of asking) {
+      const headers = { ...secure, ...page };
+      const its = JSON.stringify(page);
+      await compare.same(`a call with ${its}`, isAllowed ? 200 : 403, { ...asked, headers });
+      await compare.same(`nonsense with ${its}`, isAllowed ? 400 : 403, { path: talk, headers, body: "{" });
+      const may = { path: talk, method: "OPTIONS", headers };
+      await compare.same(`what one may with ${its}`, isAllowed ? 204 : 403, may);
+    }
+  }
+  const headers = { ...secure, "sec-fetch-site": "same-origin" };
+  await compare.same("a call of a browser", 200, { ...asked, headers });
+  await compare.same("what somebody may who names no page", 204, { path: talk, method: "OPTIONS", headers: secure });
 }
 
 export async function versions({ compare }: Bench) {
@@ -446,8 +472,6 @@ export async function relayed(bench: Bench) {
   const ask = call("get_product", simple.get_product);
   const { headers = {} } = ask;
   for (const [name, status, its] of [
-    ["for a page", 200, { ...ask, headers: { ...headers, origin: "https://shop.example" } }],
-    ["of a browser", 200, { ...ask, headers: { ...headers, "sec-fetch-site": "same-origin" } }],
     ["at a host that is none", 200, { ...ask, headers: { ...headers, "x-forwarded-host": "a@shop.example" } }],
     ["that is long", 200, call("get_product", catalog({ id: "x".repeat(70_000) }))],
     ["with a slash", 404, { ...ask, path: `${talk}/` }],

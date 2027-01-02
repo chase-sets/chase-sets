@@ -330,6 +330,9 @@ jobs:
           # The preview's marketplace host routes only the API; there is no payout setup page.
           STRIPE_MONEY_SMOKE_MARKETPLACE_WEB: absent
           SMOKE_REGISTER_SELLER: "true"
+          # Only without the Node API does the deployment hold added money, and the smoke pays with a test card.
+          STAGING_SMOKE_WALLET_FUNDING_AMOUNT: ${{ inputs.native_api_alone && '10.00' || '' }}
+          SMOKE_CARD_PAYMENT: ${{ inputs.native_api_alone }}
           SMOKE_SELLER_EMAIL: stripe-verification+${{ github.run_id }}-${{ github.run_attempt }}@chasesets.test
           SMOKE_SELLER_DISPLAY_NAME: Stripe Verification ${{ github.run_id }}-${{ github.run_attempt }}
         run: pnpm run stripe:money-smoke -- --edge-check --seller-flow

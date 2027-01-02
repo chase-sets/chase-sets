@@ -11,6 +11,7 @@ import {
   gaps,
   has,
   kept,
+  look,
   on,
   pays,
   same,
@@ -52,7 +53,7 @@ async function takenAway(bench: Bench) {
           END $$;
           CREATE TRIGGER parity_takes AFTER INSERT ON ${table} FOR EACH ROW EXECUTE FUNCTION parity_takes()`);
       }
-      const { native } = await does(bench, name, status, pays(bench, ten, "a key"), [plenty], "in-transit");
+      const { native } = await does(bench, name, status, pays(bench, ten, "a key"), [look, plenty], "in-transit");
       for (const side of sides) await on(bench, side).query("DROP FUNCTION parity_takes CASCADE");
       compare.note(name, status === 201 || native.text.includes(unknown) ? null : `says ${native.text}`);
       for (const side of sides) {
@@ -63,37 +64,45 @@ async function takenAway(bench: Bench) {
     }
 }
 
-/** Two requests with one key. The first stands still at its last look, and the other one is answered meanwhile. */
+/** Two requests with one key. The first stands still at the balance, and the other one is answered meanwhile. */
 async function during(bench: Bench) {
   const { compare } = bench;
   const still = { ...plenty, after: 3_000 };
   const unheard: Reply = { ends: "unsaid" };
   const short = balance(usd(5));
   for (const [name, body, replies, other, first, says, status] of [
-    ["the other one pays it", ten, [still, ...allWell], 201, 201, null, "in-transit"],
-    ["the other one's transfer is not heard of", ten, [still, plenty, unheard], 201, 201, null, "requested"],
+    ["the other one pays it", ten, [look, still, ...allWell], 201, 201, null, "in-transit"],
     [
-      "the other one's payout is not heard of",
+      "the other one's transfer is not heard of",
       ten,
-      [still, plenty, transferred, kept, unheard],
+      [look, still, look, plenty, unheard],
       201,
       201,
       null,
       "requested",
     ],
-    ["the other one is refused", ten, [still, short], 400, 503, unknown, null],
-    ["both are refused", ten, [{ ...short, after: 3_000 }, short], 400, 503, unknown, null],
+    [
+      "the other one's payout is not heard of",
+      ten,
+      [look, still, look, plenty, transferred, kept, unheard],
+      201,
+      201,
+      null,
+      "requested",
+    ],
+    ["the other one is refused", ten, [look, still, look, short], 400, 503, unknown, null],
+    ["both are refused", ten, [look, { ...short, after: 3_000 }, look, short], 400, 503, unknown, null],
     [
       "the other one is paid, and the first refused",
       ten,
-      [{ ...short, after: 3_000 }, ...allWell],
+      [look, { ...short, after: 3_000 }, ...allWell],
       201,
       201,
       null,
       "in-transit",
     ],
-    ["the other one wants another amount", twelve, [still, ...allWell.slice(1)], 503, 201, null, "in-transit"],
-    ["the other one wants none", { amount: "" }, [still, ...allWell.slice(1)], 503, 201, null, "in-transit"],
+    ["the other one wants another amount", twelve, [look, still, ...allWell.slice(2)], 503, 201, null, "in-transit"],
+    ["the other one wants none", { amount: "" }, [look, still, ...allWell.slice(2)], 503, 201, null, "in-transit"],
   ] as const) {
     await has(bench);
     const stripe = stripeOf(bench);
@@ -103,7 +112,7 @@ async function during(bench: Bench) {
     // It is waited for below, and fails there.
     asked.catch(() => {});
     await until("the look at the balance", async () =>
-      Object.values(stripe.asked()).every(({ length }) => length === 1),
+      Object.values(stripe.asked()).every(({ length }) => length === 2),
     );
     await compare.same(`${name}: meanwhile`, other, pays(bench, body, "a key"));
     const { text, json } = (await asked).native;
@@ -126,7 +135,7 @@ async function afterwards(bench: Bench) {
   await has(bench);
   const stripe = stripeOf(bench);
   await align(bench);
-  stripe.answers([balance(usd(5)), ...allWell]);
+  stripe.answers([look, balance(usd(5)), ...allWell]);
   let later: Promise<unknown> = Promise.resolve();
   const gives: Caught = { table, on: `BEFORE DELETE ON ${table}`, when: "true" };
   const waits: Meanwhile = async (side) => {
@@ -144,7 +153,7 @@ async function afterwards(bench: Bench) {
   };
   await duringIt(bench, gives, waits, () => compare.same(name, 400, pays(bench, ten, "a key")));
   await later;
-  compare.note(name, stripe.difference(5, { twins: compare.twins }));
+  compare.note(name, stripe.difference(2 + allWell.length, { twins: compare.twins }));
   await same(bench, name);
   const { left } = await sound(bench, name);
   compare.note(name, left === 49_000 ? null : `the wallet has ${left}`);
@@ -153,19 +162,19 @@ async function afterwards(bench: Bench) {
 /** Something that is looked at cannot be read. The key stays, and whoever sends it again makes its payout. */
 async function unread(bench: Bench) {
   const { compare } = bench;
-  for (const page of [
-    "settlement_wallet_pages",
-    "settlement_payout_readiness_pages",
-    "settlement_payout_pages",
-    "settlement_wallet_spend_holds",
-  ]) {
+  for (const [page, replies] of [
+    ["settlement_wallet_pages", []],
+    ["settlement_payout_readiness_pages", []],
+    ["settlement_payout_pages", [look]],
+    ["settlement_wallet_spend_holds", [look]],
+  ] as const) {
     const name = `${page} cannot be read`;
     await has(bench);
     const ask = pays(bench, ten, "a key");
     const named = (from: string, to: string) =>
       Promise.all(sides.map((side) => on(bench, side).query(`ALTER TABLE ${from} RENAME TO ${to}`)));
     await named(page, "parity_elsewhere");
-    const { native } = await does(bench, name, 503, ask, []);
+    const { native } = await does(bench, name, 503, ask, replies);
     await named("parity_elsewhere", page);
     compare.note(name, native.text.includes(unknown) ? null : `says ${native.text}`);
     const { rows } = await on(bench, "native").query<{ id: string }>(

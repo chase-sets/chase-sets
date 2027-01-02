@@ -85,5 +85,5 @@ census of the stored facts and policy documents against the stall cases
 above, and handback rehearsal like any other group. The groups share
 the summary pages. The host serves the first three as `metrics-orders`,
 `metrics-ships` and `metrics-support`, which production lists, and the last as
-`metrics-disputes`, which only staging lists. Each takes its own turn on the
+`metrics-disputes`, which both environments list. Each takes its own turn on the
 Marketplace database, so the last can follow by itself.

@@ -2,7 +2,7 @@
 
 Payments reports each step of a dispute as `payments.payment-disputed`. Three contexts
 keep what they need of it, each in a projection group of its own with Payments as its one
-source. This crate is those three groups, which staging lists:
+source. This crate is those three groups, which both environments list:
 
 | Host name | Group | Context | Table |
 | --- | --- | --- | --- |
@@ -49,5 +49,5 @@ disputes and inquiries to each end, reports out of order and at the same time, a
 directions, a lost marker, an operator's rebuild, refused reports and their retry. The crate tests pin
 the TypeScript of each projection.
 
-Staging lists the groups. Before another environment does, run the census of the runbook for each and confirm that
+Staging and production list the groups. Before another environment does, run the census of the runbook for each and confirm that
 the group has no blocked stream and no unfinished rebuild.

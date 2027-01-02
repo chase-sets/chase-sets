@@ -446,6 +446,23 @@ A confirmed Sell List has offers accepted and listings created and published. Th
 for the seller, with the permissions and the access that the routes need. How many offers are accepted is counted
 together with the route.
 
+## What Inventory asks
+
+A seller who corrects the company, grade or certification number of a graded card gets another item in stock.
+Inventory's native routes ask `for_inventory.rs` for what is listed of the card, as the TypeScript asks
+`replacement-draft.ts` through a port of its host.
+
+1. `read` names the card's open listing, and says whether a draft can still be made of one that ended or still lacks
+   its photos.
+2. `withdraw` ends every listing of the card, each in a change of its own. One that ended before stays as it is.
+3. `remake` makes a draft like the listing that ended last, at its price, with the limits it had and with copies of its
+   photos. The ids of the draft and of its photos are made of those of the item, the listing and the photos, so one
+   listing makes one draft of an item and the same files take the same places. A photo that lost one of its files is
+   left out. Nothing is made of a listing that was taken down or was never offered on Marketplace.
+
+It needs the bucket with the photos of listings, and in the databases what `POST /listings` and the changes of a
+listing need.
+
 ## Database access
 
 The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For the changes its login needs

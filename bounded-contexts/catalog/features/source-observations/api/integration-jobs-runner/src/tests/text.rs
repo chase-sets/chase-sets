@@ -788,7 +788,7 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CORRECTED,
             "",
             "the corrections",
-            0xd5c4_ce3f_a1e0_ab11,
+            0x8a61_2f66_b027_2b5f,
         ),
         (
             TCGDEX_PRINTS,
@@ -802,7 +802,7 @@ fn the_rules_are_the_incumbent_text() {
             "\n}\n",
             0x1086_2e3d_417f_907d,
         ),
-        (TCGDEX_VARIANTS, "", "the variants", 0x8fe4_409f_3a20_6f82),
+        (TCGDEX_VARIANTS, "", "the variants", 0xac3c_3791_73dd_397a),
         (REFERENCES, "", "the references", 0xc47c_6c98_68fe_23ad),
         (
             NAMES_TAKEN,

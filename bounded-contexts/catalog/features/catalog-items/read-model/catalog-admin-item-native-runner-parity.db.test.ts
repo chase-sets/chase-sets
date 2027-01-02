@@ -351,6 +351,33 @@ async function outbox(db: PgQueryable) {
     )
   ).rows;
 }
+type Told = Awaited<ReturnType<typeof outbox>>[number];
+/** Facts of an item that may leave their refresh and their patch to the next one. */
+const leaves = (kind: string) =>
+  kind.startsWith("catalog.catalog-item.") && !/\.(created|aliases-resolved|draft-removed)$/u.test(kind);
+type Patch = Readonly<{ changes: readonly Readonly<{ value: Readonly<{ eventType: string }> }>[] }>;
+const kindOf = (told: Told) => String((told.payload as Patch).changes[0]?.value.eventType);
+/**
+ * The incumbent's patches without those that the native runner left to the item's next one, which it
+ * has to have told or left in turn, and how many it left.
+ */
+function toldAtLast(incumbents: readonly Told[], natives: readonly Told[]) {
+  const id = (told: Told) => told.position + " " + told.patch_key;
+  const told = new Set(natives.map(id));
+  let left = 0;
+  const kept = incumbents.filter((patch, i) => {
+    if (told.has(id(patch))) return true;
+    const next = incumbents.slice(i + 1).find((later) => later.patch_key === patch.patch_key);
+    const isLeft =
+      next !== undefined &&
+      leaves(kindOf(patch)) &&
+      leaves(kindOf(next)) &&
+      kindOf(next) !== "catalog.catalog-item.metadata-revised";
+    if (isLeft) left += 1;
+    return !isLeft;
+  });
+  return { kept, left };
+}
 async function heads(db: PgQueryable) {
   return (
     await db.query(
@@ -605,11 +632,17 @@ it.skipIf(!config)(
             "projection-group:catalog." + sourceIdentity,
           );
       }
+      // A replay finds most patches recorded already. It records those that the first run left to a
+      // later fact where that one is in another transaction now, and the newest of them leads its topic.
+      let isReplayed = false;
+      const headOf = (head: Awaited<ReturnType<typeof heads>>[number]) =>
+        isReplayed && head.topic === "catalog:admin:catalog-items" ? { topic: head.topic } : head;
       async function parity() {
         expect(await rows(native)).toEqual(await rows(inc));
         expect(await progress(native)).toEqual(await progress(inc));
-        expect(await outbox(native)).toEqual(await outbox(inc));
-        expect(await heads(native)).toEqual(await heads(inc));
+        const told = await outbox(native);
+        expect(told).toEqual(toldAtLast(await outbox(inc), told).kept);
+        expect((await heads(native)).map(headOf)).toEqual((await heads(inc)).map(headOf));
         expect(await ledger(native)).toEqual(await ledger(inc));
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
       }
@@ -738,7 +771,11 @@ it.skipIf(!config)(
         expect(await stored("detail", "i_c")).toBeUndefined();
         // The incumbent's creation restores a removed draft's parent row.
         expect(await stored("items", "i_c")).toMatchObject({ status: "draft" });
-        expect((await outbox(native)).length).toBeGreaterThan(40);
+        const patches = (await outbox(inc)).length;
+        expect(patches).toBeGreaterThan(40);
+        // The rest is left to a later fact of the same item, as `parity` has checked.
+        expect((await outbox(native)).length).toBeLessThan(patches);
+        expect((await outbox(native)).length).toBeGreaterThan(30);
         console.info("a: lifecycle, texts, fields, categories, references, templates, removal and filters");
 
         // Items whose facts the pages apply before the item projection does:
@@ -995,6 +1032,7 @@ it.skipIf(!config)(
         for (const [db] of targets)
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
         note("e-steps", await recoverUntilSettled(probe));
+        isReplayed = true;
         const stalledGeneration = { state: "rebuilding", rebuilding: true, projection_revision: 1 };
         expect(await generation(native)).toEqual(stalledGeneration);
         expect((await checkpoint(native)).pos).toBe(String(stalledAt[0]! - 1));
@@ -1134,6 +1172,8 @@ it.skipIf(!config)(
           );
           return { incumbents, natives };
         };
+        const left = async () => toldAtLast(await outbox(inc), await outbox(native)).left;
+        const leftBefore = await left();
         const imported = async (id: string) => {
           await create(id);
           await change(id, "blueprint-assigned", { blueprintId: "bp_a" });
@@ -1147,6 +1187,8 @@ it.skipIf(!config)(
         await imported("r_a");
         await imported("r_b");
         expect(await refreshes("r-run")).toEqual({ incumbents: 16, natives: 4 });
+        // Each tells of itself when it is created and once more at its last fact.
+        expect((await left()) - leftBefore).toBe(12);
         expect(await stored("list", "r_a")).toMatchObject({ title: "Imported r_a", source_stream_version: "8" });
         // Queued by the last fact that can change the item's identity, not by the last.
         expect(await stored("work", "r_a")).toMatchObject({

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { SettlementApiEnv } from "../../../api";
 import { SettlementDomainError } from "../../../support/runtime-support/common";
 import { PayoutRequestUnconfirmedError } from "./payout-primitives";
+import { PayoutDestinationUnavailableError } from "./payout-request-lifecycle";
 import { createMoneyMovementWebhookRoutes, createPayoutRoutes } from "./route";
 import { toPayoutReconciliationJobStatus, type PayoutReconciliationJob, type PayoutServices } from "./runtime";
 import { ProviderWebhookError } from "@chase-sets/http/provider-errors";
@@ -283,6 +284,26 @@ describe("settlement payout routes", () => {
     expect(logged).toHaveBeenCalledTimes(4);
     expect(JSON.stringify(logged.mock.calls)).not.toContain("synthetic-secret");
     logged.mockRestore();
+  });
+
+  it("tells a request to try again when the payout destination can't be read", async () => {
+    const requestPayout = vi.fn(async () => {
+      throw new PayoutDestinationUnavailableError();
+    });
+    const response = await createAuthenticatedApp({ requestPayout }, ["payouts.request"]).request("/payouts", {
+      method: "POST",
+      body: JSON.stringify({ amount: "12.50" }),
+      headers: { "Content-Type": "application/json" },
+    });
+
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toEqual({
+      error: {
+        code: "payout_destination_unavailable",
+        message:
+          "We can't check where your payouts go right now, so we didn't start this one. Try again in a few minutes, and contact support if it keeps happening.",
+      },
+    });
   });
 
   it("returns a support-safe payout snapshot when provider submission fails", async () => {

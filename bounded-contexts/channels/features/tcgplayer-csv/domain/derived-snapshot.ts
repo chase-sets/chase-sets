@@ -1,6 +1,7 @@
 import {
   tcgplayerLocalSnapshotRowCeiling,
   type ParsedTcgplayerExport,
+  type TcgplayerCustomListing,
   type TcgplayerParsedExportRow,
 } from "./contracts";
 import { tcgplayerLiveExportHeader } from "./profile";
@@ -36,17 +37,23 @@ export function assertDerivedTcgplayerSnapshot(
   if (typeof value.fileSha256 !== "string" || !/^[a-f0-9]{64}$/.test(value.fileSha256)) invalid();
   assertRfc3339Instant(value.capturedAt, "capturedAt");
   const parsed = value.parsed;
+  // An older extension doesn't report the listings with photos.
+  const reportsCustomListings =
+    typeof parsed === "object" && parsed !== null && Object.hasOwn(parsed, "customListings");
   assertClosedRecord(
     parsed,
-    Object.keys({
-      kind: true,
-      surface: true,
-      header: true,
-      conditionColumn: true,
-      parsedRowCount: true,
-      completeness: true,
-      rows: true,
-    } satisfies Record<keyof ParsedTcgplayerExport, true>),
+    [
+      ...Object.keys({
+        kind: true,
+        surface: true,
+        header: true,
+        conditionColumn: true,
+        parsedRowCount: true,
+        completeness: true,
+        rows: true,
+      } satisfies Record<Exclude<keyof ParsedTcgplayerExport, "customListings">, true>),
+      ...(reportsCustomListings ? ["customListings"] : []),
+    ],
     "parsed export",
   );
   if (
@@ -96,7 +103,54 @@ export function assertDerivedTcgplayerSnapshot(
     if (identities.has(identity)) invalid();
     identities.add(identity);
   }
+  if (reportsCustomListings) assertCustomListings(parsed.customListings, parsed.rows, limits);
   if (new TextEncoder().encode(JSON.stringify(value)).byteLength > limits.maxBytes) invalid();
+}
+
+function assertCustomListings(
+  listings: unknown,
+  rows: readonly Readonly<{ rowNumber: number }>[],
+  limits: Readonly<{ maxRecords: number; maxBytes: number }>,
+): void {
+  if (!Array.isArray(listings) || rows.length + listings.length > limits.maxRecords) invalid();
+  const taken = new Set(rows.map((row) => row.rowNumber));
+  const ids = new Set<string>();
+  let previousRow = 1;
+  for (const listing of listings) {
+    assertClosedRecord(
+      listing,
+      Object.keys({
+        externalId: true,
+        productLine: true,
+        setName: true,
+        productName: true,
+        title: true,
+        number: true,
+        conditionText: true,
+        quantity: true,
+        priceAmountText: true,
+        priceAmountMinor: true,
+        photoUrl: true,
+        rowNumber: true,
+      } satisfies Record<keyof TcgplayerCustomListing, true>),
+      "custom listing",
+    );
+    text(listing.externalId, 34);
+    if (!/^C-\d{1,32}$/.test(listing.externalId) || ids.has(listing.externalId)) invalid();
+    ids.add(listing.externalId);
+    for (const field of ["productLine", "setName", "productName", "title", "number", "priceAmountText"])
+      text(listing[field], limits.maxBytes);
+    if (listing.conditionText !== null) text(listing.conditionText, limits.maxBytes);
+    if (listing.quantity !== null) integer(listing.quantity, 0, 1_000_000);
+    if (listing.priceAmountMinor !== null) integer(listing.priceAmountMinor, 0, Number.MAX_SAFE_INTEGER);
+    if (listing.photoUrl !== null) {
+      text(listing.photoUrl, limits.maxBytes);
+      if (!/^https:\/\/[^/?#@\s]+\/[^?#\s]*$/.test(listing.photoUrl)) invalid();
+    }
+    integer(listing.rowNumber, previousRow + 1, Number.MAX_SAFE_INTEGER);
+    if (taken.has(listing.rowNumber)) invalid();
+    previousRow = listing.rowNumber;
+  }
 }
 
 function text(value: unknown, maxLength: number): asserts value is string {
