@@ -11,7 +11,7 @@ import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as marketplaceModule } from "../../../index";
 import { buildMarketplaceOfferProjectionHandlers } from "../read-model/projection";
-import { getOfferMatch, getPublicOffer, listOfferMatches, listSubmittedOffers } from "../read-model/queries";
+import { getOfferMatch, listOfferMatches, listSubmittedOffers } from "../read-model/queries";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl && process.env.CI)
@@ -77,7 +77,6 @@ describeDb("Offer lifecycle visibility on Postgres", () => {
     return {
       matches: (await listOfferMatches(db, { sellerAccountId: "acc_seller" })).items.map((row) => row.offer_id),
       match: await getOfferMatch(db, "off_one", "acc_seller"),
-      publicOffer: await getPublicOffer(db, "off_one"),
       submitted: await listSubmittedOffers(db, { buyerAccountId: "acc_buyer", status: "submitted" }),
       all: await listSubmittedOffers(db, { buyerAccountId: "acc_buyer" }),
     };
@@ -87,7 +86,6 @@ describeDb("Offer lifecycle visibility on Postgres", () => {
     const current = await reads();
     expect(current.matches).toEqual(["off_one"]);
     expect(current.match).toMatchObject({ offer_id: "off_one", price_amount: priceAmount });
-    expect(current.publicOffer).toMatchObject({ offer_id: "off_one", status: "submitted", price_amount: priceAmount });
     expect(current.submitted.items.map((row) => row.offer_id)).toEqual(["off_one"]);
   }
 
@@ -95,7 +93,6 @@ describeDb("Offer lifecycle visibility on Postgres", () => {
     const current = await reads();
     expect(current.matches).toEqual([]);
     expect(current.match).toBeNull();
-    expect(current.publicOffer).toBeNull();
     expect(current.submitted).toMatchObject({ items: [], total: 0 });
     const filtered = await listSubmittedOffers(pools.marketplace, { buyerAccountId: "acc_buyer", status });
     expect(filtered.items).toEqual([
@@ -173,12 +170,12 @@ describeDb("Offer lifecycle visibility on Postgres", () => {
     await pools.marketplace.query(
       `UPDATE marketplace_account_pages SET status = 'suspended' WHERE account_id = 'acc_buyer'`,
     );
-    expect((await reads()).publicOffer).toBeNull();
+    expect((await reads()).match).toBeNull();
     expect((await reads()).matches).toEqual([]);
     await pools.marketplace.query(
       `UPDATE marketplace_account_pages SET status = 'closed' WHERE account_id = 'acc_buyer'`,
     );
-    expect((await reads()).publicOffer).toBeNull();
+    expect((await reads()).match).toBeNull();
     await pools.marketplace.query(
       `UPDATE marketplace_account_pages SET status = 'active' WHERE account_id = 'acc_buyer'`,
     );

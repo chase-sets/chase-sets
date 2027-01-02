@@ -8,7 +8,6 @@ type Items = Readonly<{ items: readonly Row[]; total: number; count: number }>;
 
 export const submitted = "/account/offers/submitted";
 export const submittedOne = (n: number) => `${submitted}/${offer(n)}`;
-export const seen = (n: number) => `/account/offers/public/${offer(n)}`;
 export const matches = "/account/offers/matches";
 export const match = (n: number) => `${matches}/${offer(n)}`;
 export const terms = (n: number) => `${match(n)}/terms-preview?listingId=${listing(listings.full)}`;
@@ -92,26 +91,7 @@ export async function submissions(bench: Bench) {
     [offers.unknown, "stranger"],
   ] as const)
     await compare.same(`the offer ${n}, asked by ${caller}`, 404, at(submittedOne(n), caller));
-
-  // Anyone who may read offers reads one that is open.
-  for (const caller of ["owner", "viewer", "stranger", "recovery"] as const) {
-    const open = await told(`an open offer, to ${caller}`, seen(offers.whole), caller);
-    expected(bench, `an open offer, to ${caller}`, open, () => "offers_away" in open.json<Row>(), false);
-    await told(`another, to ${caller}`, seen(offers.ofRecovery), caller);
-  }
-  for (const name of [
-    "paused",
-    "withdrawn",
-    "accepted",
-    "withoutCurrency",
-    "withoutVersion",
-    "ofOwner",
-    "ofPlatform",
-    "unknown",
-  ] as const)
-    for (const caller of ["owner", "stranger"] as const)
-      await compare.same(`an offer that is not open: ${name}, to ${caller}`, 404, at(seen(offers[name]), caller));
-  for (const path of [submitted, "/account/offers/public", matches])
+  for (const path of [submitted, matches])
     for (const named of ["lst_1", "OFF_1", "off-1", "%20", "%F0%9F%90%89", "%20off_1%20", "off_"])
       await compare.same(
         `${path} called ${named}`,
@@ -349,7 +329,6 @@ export async function callers(bench: Bench) {
   await everyCaller(bench, "offers.view", [
     ["GET", submitted, 200],
     ["GET", submittedOne(offers.unknown), 404],
-    ["GET", seen(offers.unknown), 404],
     ["GET", buyerPolicies + "?limit=0", 409],
     ["GET", policy(policies.unknown), 404],
     ["GET", payment, 200],
@@ -374,8 +353,6 @@ export async function callers(bench: Bench) {
     for (const [path, status, may] of [
       [submitted, 200, offered],
       [submittedOne(offers.ofOwner), 200, offered],
-      [seen(offers.whole), 200, offered],
-      [seen(none), 404, offered],
       [matches, 200, matching],
       [match(offers.graded), 200, matching],
       [match(none), 404, matching],

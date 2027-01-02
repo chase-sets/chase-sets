@@ -112,32 +112,6 @@ export function createListingGatePolicyRoutes(policies: PolicyRuntime) {
     }
   });
 
-  app.get("/:id", async (c) => {
-    try {
-      const access = requireAccess(c, "platform-policy.view");
-      if (access.response) {
-        return access.response;
-      }
-
-      const document = await policies.getPolicyDocument(c.req.param("id"));
-      if (!document || document.policy_key !== marketplaceListingGatePolicy.policyKey) {
-        return c.json(
-          {
-            error: {
-              code: "not_found",
-              message: t("marketplace.features.listings.api.listingGatePolicyRoute.document.not.found"),
-            },
-          },
-          404,
-        );
-      }
-
-      return c.json(document);
-    } catch (error) {
-      return listingErrorResponse(error, []);
-    }
-  });
-
   app.post("/", async (c) => {
     try {
       const access = requireAccess(c, "platform-policy.manage");
