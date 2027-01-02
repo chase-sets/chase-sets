@@ -10267,7 +10267,7 @@ async fn a_product_shows_what_is_inside_and_a_part_shows_the_products_it_comes_i
     assert!(words.contains("Quantity: 2") && words.contains("Randomized") && !words.contains("Guaranteed"), "{words}");
     assert_eq!(products.matches("<li").count(), 1, "{products}");
     assert_eq!(hrefs(products, "The case"), ["/items/case"], "{products}");
-    assert!(text(products).contains("Comes in") && text(products).contains("Quantity: 6"), "{products}");
+    assert!(text(products).contains("Comes in") && text(products).contains("6 in each"), "{products}");
     // Neither part when the catalog has nothing to say.
     let (_, _, html) = pilot.send(get(ITEM_PAGE, None)).await;
     assert!(!html.contains("item-contents") && !html.contains("item-included-in"), "{html}");

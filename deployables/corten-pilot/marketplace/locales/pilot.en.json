@@ -1096,6 +1096,7 @@
     "contents_about": "These are the parts we know of. There may be more in the package.",
     "contents_quantity": "Quantity: {count}",
     "included_in_title": "Comes in",
+    "included_in_quantity": "{count} in each",
     "buy_title": "Buy this product",
     "sell_title": "Sell this product",
     "any_seller": "Buy from any seller",

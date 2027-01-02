@@ -666,8 +666,8 @@ fn Gallery<'a>(shots: &'a [Shot]) -> impl Render {
 }
 
 /// What a line says of the thing in the package: how many, and when it is not in every copy, that.
-fn inclusion(p: Pilot, line: &ContentLine) -> Vec<String> {
-    let several = line.quantity.filter(|n| *n > 1).map(|n| p.item_contents_quantity(n).to_string());
+fn inclusion(line: &ContentLine, several: impl Fn(u64) -> String) -> Vec<String> {
+    let several = line.quantity.filter(|n| *n > 1).map(several);
     let sure = line.inclusion_policy_id.as_deref() == Some(GUARANTEED);
     let policy = line.inclusion_policy_label.as_deref().filter(|label| !sure && !label.is_empty()).map(str::to_owned);
     several.into_iter().chain(policy).collect()
@@ -703,7 +703,7 @@ fn Contents<'a>(t: ItemMsg, p: Pilot, lines: &'a [ContentLine]) -> impl Render {
                 <p class={Muted}>{p.item_contents_about()}</p>
                 <ul class={ItemShelf {}}>
                     for (line, item) in &inside {
-                        <Alike t={t} item={item} notes={inclusion(p, line)} />
+                        <Alike t={t} item={item} notes={inclusion(line, |n| p.item_contents_quantity(n).to_string())} />
                     }
                 </ul>
             </section>
@@ -721,7 +721,7 @@ fn IncludedIn<'a>(t: ItemMsg, p: Pilot, lines: &'a [ContentLine]) -> impl Render
                 <h2 class={PartTitle {}} id="item-included-in">{p.item_included_in_title()}</h2>
                 <ul class={ItemShelf {}}>
                     for (line, item) in &products {
-                        <Alike t={t} item={item} notes={inclusion(p, line)} />
+                        <Alike t={t} item={item} notes={inclusion(line, |n| p.item_included_in_quantity(n).to_string())} />
                     }
                 </ul>
             </section>
