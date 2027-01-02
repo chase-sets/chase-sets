@@ -88,8 +88,8 @@ EXPOSE 8080
 
 # Each release reuses the compiled app from the previous release's image when its Cargo inputs are
 # unchanged, so the app is the first layer and does not depend on the runtime stage, which is always
-# rebuilt. Its files follow without --link: with two linked layers, BuildKit stops finding the app in
-# every release after one that changed the app but not the system files.
+# rebuilt. Its files follow without --link: with two linked layers, a release that reuses only one of
+# them leaves an image in which BuildKit no longer finds the app.
 FROM minimal AS admin
 COPY --link --from=build-admin /app/deployables/corten-pilot/target/release/corten-pilot-admin /usr/local/bin/corten-pilot-admin
 COPY --from=runtime /out/ /
