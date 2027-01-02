@@ -992,19 +992,21 @@ fn catalog_promotions(worker: &Worker<'_>) -> Option<Given> {
     Some(given)
 }
 
-/// What they set about the imports. The host asks Scrydex nothing yet, so where it may be asked the
-/// TypeScript worker keeps the lane.
+/// What they set about the imports. Where the host may not ask Scrydex, a worker that has an account there
+/// keeps the lane.
 fn catalog_imports(worker: &Worker<'_>) -> Option<Given> {
     let text = |name: &str| {
         let value = (worker.env)(name).map(|value| value.trim().to_owned());
         value.filter(|value| !value.is_empty())
     };
-    if text("SCRYDEX_API_KEY").is_some() {
-        return None;
-    }
     let mut given = as_set(worker, catalog_imports::settings());
     let deployed = text(DEPLOYED).or_else(|| text("NODE_ENV"));
     let deployed = deployed.unwrap_or_else(|| "runtime".to_owned());
+    // One without the other is no account.
+    let account = text("SCRYDEX_API_KEY").zip(text("SCRYDEX_TEAM_ID"));
+    let (key, team) = account.unwrap_or_default();
+    let account = jobs::SCRYDEX.map(str::to_owned).into_iter();
+    given.extend(account.zip([key, team]));
     given.insert(jobs::IMPORTS_FOR.to_owned(), deployed);
     catalog_imports::Settings::read(|name| given.get(name).cloned())?;
     Some(given)

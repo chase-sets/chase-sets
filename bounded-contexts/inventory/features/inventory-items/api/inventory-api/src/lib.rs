@@ -37,6 +37,7 @@ mod locations;
 mod mutations;
 mod new_items;
 mod offline_sales;
+mod printings;
 mod receipt_cost;
 mod receipts;
 mod recovered;

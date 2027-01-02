@@ -81,9 +81,9 @@ It reads the rollout settings of imports that the incumbent reads (`promotion::r
 
 Batches go from one runtime to the other whole: native and TypeScript workers do not see to them at the same time. Both do them, and the extension's requests, at the start of the import lane's turn, so they move with that lane. Each lane of imports does so, which is why the host takes the lane only from a worker that has no second one.
 
-The lane asks nothing of Scrydex yet. A worker with a key for Scrydex (`SCRYDEX_API_KEY`) keeps the lane, and so the batches that ask for its imports.
+The lane asks Scrydex in staging alone. A worker elsewhere that has an account there (`SCRYDEX_API_KEY` and `SCRYDEX_TEAM_ID`) keeps the lane, and so the batches that ask for its imports.
 
-A native lane that imports from Scrydex has to keep to what was planned, make sure before each request that the import was not cancelled and is still its own, say in each outcome what it asked, and leave a count of the requests of every turn on the import, also of one that it parks or hands back. The limits above count attempts, and would miss those turns.
+The limits above count attempts. So the lane makes sure before each request that the import was not cancelled and is still its own, says in each outcome what it asked, and counts an attempt for a turn that asked and then gave the import back (`integration-jobs-runner`).
 
 ## Grants
 

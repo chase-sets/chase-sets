@@ -503,7 +503,7 @@ export function provesOnlyEdition(
  * segment, so `LOB-EN001` and `LOB-001` agree), the prefixes must agree too: `GG05` is not `TG05`.
  * Either side missing, or carrying no digits, proves nothing.
  */
-function sameCardNumber(listingNumber: string | null, itemNumber: string | null): boolean {
+export function sameCardNumber(listingNumber: string | null, itemNumber: string | null): boolean {
   const listing = cardNumberParts(listingNumber);
   const item = cardNumberParts(itemNumber);
   if (listing === null || item === null) return true;

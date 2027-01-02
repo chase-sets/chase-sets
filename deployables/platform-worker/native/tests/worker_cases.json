@@ -585,6 +585,8 @@
       "NATIVE_CATALOG_PICTURE_REGION": "nyc3",
       "NATIVE_CATALOG_PICTURE_SECRET_ACCESS_KEY": "b",
       "NATIVE_CATALOG_PRODUCTION": "off",
+      "NATIVE_CATALOG_SCRYDEX_KEY": "",
+      "NATIVE_CATALOG_SCRYDEX_TEAM": "",
       "NATIVE_CHANNELS_CREDENTIAL_KEYRING_JSON": "{keyring}",
       "NATIVE_EASYPOST_API_KEY": "a",
       "NATIVE_EASYPOST_MODE": "test",
@@ -1367,6 +1369,8 @@
         "NATIVE_CATALOG_PICTURE_REGION": null,
         "NATIVE_CATALOG_PICTURE_SECRET_ACCESS_KEY": null,
         "NATIVE_CATALOG_PRODUCTION": null,
+        "NATIVE_CATALOG_SCRYDEX_KEY": null,
+        "NATIVE_CATALOG_SCRYDEX_TEAM": null,
         "NATIVE_CHANNELS_CREDENTIAL_KEYRING_JSON": null,
         "NATIVE_EASYPOST_API_KEY": null,
         "NATIVE_EASYPOST_MODE": null,
@@ -2083,22 +2087,70 @@
         "channels.ebay-card-origins"
       ],
       "refused": [
-        ["dispute-submit", "stripe"],
-        ["settlement.liability-reconciliation", "stripe"],
-        ["settlement.payout-reconciliation", "stripe"],
-        ["job:settlement.payout-reconciliation-jobs.lane-1", "stripe"],
-        ["ordering.payment-deadline-sweep", "stripe"],
-        ["payments.reconciliation", "stripe"],
-        ["payments.wallet-funding-reconciliation", "stripe"],
-        ["fulfillment.return-shipment-deadline-sweep", "easypost"],
-        ["fulfillment.return-label-purchase-reconciliation", "easypost"],
-        ["fulfillment.support-return-labels", "easypost"],
-        ["fulfillment.postage-label-void-reconciliation", "easypost"],
-        ["fulfillment.channel-label-purchase-reconciliation", "easypost"],
-        ["fulfillment.postage-operation-reconciliation", "easypost"],
-        ["job:catalog.source-observation-bulk-jobs.lane-1", "catalog-pictures"],
-        ["job:catalog.source-observation-bulk-jobs.lane-2", "catalog-pictures"],
-        ["job:catalog.source-observation-integration-jobs.lane-1", "catalog-pictures"]
+        [
+          "dispute-submit",
+          "stripe"
+        ],
+        [
+          "settlement.liability-reconciliation",
+          "stripe"
+        ],
+        [
+          "settlement.payout-reconciliation",
+          "stripe"
+        ],
+        [
+          "job:settlement.payout-reconciliation-jobs.lane-1",
+          "stripe"
+        ],
+        [
+          "ordering.payment-deadline-sweep",
+          "stripe"
+        ],
+        [
+          "payments.reconciliation",
+          "stripe"
+        ],
+        [
+          "payments.wallet-funding-reconciliation",
+          "stripe"
+        ],
+        [
+          "fulfillment.return-shipment-deadline-sweep",
+          "easypost"
+        ],
+        [
+          "fulfillment.return-label-purchase-reconciliation",
+          "easypost"
+        ],
+        [
+          "fulfillment.support-return-labels",
+          "easypost"
+        ],
+        [
+          "fulfillment.postage-label-void-reconciliation",
+          "easypost"
+        ],
+        [
+          "fulfillment.channel-label-purchase-reconciliation",
+          "easypost"
+        ],
+        [
+          "fulfillment.postage-operation-reconciliation",
+          "easypost"
+        ],
+        [
+          "job:catalog.source-observation-bulk-jobs.lane-1",
+          "catalog-pictures"
+        ],
+        [
+          "job:catalog.source-observation-bulk-jobs.lane-2",
+          "catalog-pictures"
+        ],
+        [
+          "job:catalog.source-observation-integration-jobs.lane-1",
+          "catalog-pictures"
+        ]
       ]
     },
     {
@@ -2740,8 +2792,12 @@
         "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": "1"
       },
       "begins": [],
-      "ends": ["job:catalog.source-observation-bulk-jobs.lane-2"],
-      "leftOut": ["job:catalog.source-observation-bulk-jobs.lane-2"],
+      "ends": [
+        "job:catalog.source-observation-bulk-jobs.lane-2"
+      ],
+      "leftOut": [
+        "job:catalog.source-observation-bulk-jobs.lane-2"
+      ],
       "given": {
         "DISCOVERY_SCHEDULE_APART": "marketplace.unlisted-stock-work,settlement.payout-reconciliation,job:settlement.payout-reconciliation-jobs.lane-1,ordering.payment-deadline-sweep,ordering.payment-dispute-lost,ordering.refunded-order-cancellation,ordering.interrupted-order-release,payments.refund-decisions,payments.reconciliation,payments.wallet-funding-reconciliation,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,job:pricing.recommendation-jobs.lane-1,job:pricing.repricing-evaluation-jobs.lane-1,job:pricing.bulk-reprice-jobs.lane-1,job:pricing.repricing-dry-run-jobs.lane-1,support-evidence-operation-cleanup,fulfillment.return-shipment-deadline-sweep,fulfillment.return-label-purchase-reconciliation,fulfillment.support-return-labels,fulfillment.postage-label-void-reconciliation,fulfillment.channel-label-purchase-reconciliation,fulfillment.postage-operation-reconciliation,fulfillment.carrier-event-retry,discovery.search-embedding-enrichment,job:discovery.google-shopping-full-sync-jobs.lane-1,job:discovery.google-shopping-incremental-sync-jobs.lane-1,job:discovery.google-shopping-diagnostics-jobs.lane-1,channels-tcgplayer-orders,channels-live-export-snapshots,channels-drift-reconciliation,channels.ebay-credential-refresh,channels.ebay-seller-setup-reconciliation,channels.ebay-account-deletion-consumer,channels-ebay-orders,job:channels.outbound-operations.lane-1,job:channels.ebay-listing-checks.lane-1,job:channels.ebay-listing-labels.lane-1,job:channels.ebay-listing-stock.lane-1,job:channels.ebay-listing-photos.lane-1,channels.ebay-listing-comparison,channels.ebay-card-origins,inventory.channel-sku-rematch,inventory.checkout-hold-expiry,job:inventory.import-batch-jobs.lane-1,catalog.provider-scope-refresh,catalog.product-measure-sweep,catalog.display-identity-recompute,job:catalog.authoring-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-1,job:catalog.source-observation-integration-jobs.lane-1,catalog.realtime-outbox-cleanup,discovery.realtime-outbox-cleanup,marketplace.realtime-outbox-cleanup,platform-operations.realtime-outbox-cleanup,pricing.realtime-outbox-cleanup,auth.agent-webhook-dispatcher,auth.session-closure-recovery,auth.notification-dispatcher,discovery.notification-dispatcher,fulfillment.notification-dispatcher,marketplace.notification-dispatcher,notifications.notification-dispatcher,ordering.notification-dispatcher,payments.notification-dispatcher,platform-operations.notification-dispatcher,public-presence.notification-dispatcher,settlement.notification-dispatcher",
         "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_BULK_JOBS_LANE_2_INTERVAL_MS": null,
@@ -2755,8 +2811,12 @@
         "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": ""
       },
       "begins": [],
-      "ends": ["job:catalog.source-observation-bulk-jobs.lane-2"],
-      "leftOut": ["job:catalog.source-observation-bulk-jobs.lane-2"],
+      "ends": [
+        "job:catalog.source-observation-bulk-jobs.lane-2"
+      ],
+      "leftOut": [
+        "job:catalog.source-observation-bulk-jobs.lane-2"
+      ],
       "given": {
         "DISCOVERY_SCHEDULE_APART": "marketplace.unlisted-stock-work,settlement.payout-reconciliation,job:settlement.payout-reconciliation-jobs.lane-1,ordering.payment-deadline-sweep,ordering.payment-dispute-lost,ordering.refunded-order-cancellation,ordering.interrupted-order-release,payments.refund-decisions,payments.reconciliation,payments.wallet-funding-reconciliation,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,job:pricing.recommendation-jobs.lane-1,job:pricing.repricing-evaluation-jobs.lane-1,job:pricing.bulk-reprice-jobs.lane-1,job:pricing.repricing-dry-run-jobs.lane-1,support-evidence-operation-cleanup,fulfillment.return-shipment-deadline-sweep,fulfillment.return-label-purchase-reconciliation,fulfillment.support-return-labels,fulfillment.postage-label-void-reconciliation,fulfillment.channel-label-purchase-reconciliation,fulfillment.postage-operation-reconciliation,fulfillment.carrier-event-retry,discovery.search-embedding-enrichment,job:discovery.google-shopping-full-sync-jobs.lane-1,job:discovery.google-shopping-incremental-sync-jobs.lane-1,job:discovery.google-shopping-diagnostics-jobs.lane-1,channels-tcgplayer-orders,channels-live-export-snapshots,channels-drift-reconciliation,channels.ebay-credential-refresh,channels.ebay-seller-setup-reconciliation,channels.ebay-account-deletion-consumer,channels-ebay-orders,job:channels.outbound-operations.lane-1,job:channels.ebay-listing-checks.lane-1,job:channels.ebay-listing-labels.lane-1,job:channels.ebay-listing-stock.lane-1,job:channels.ebay-listing-photos.lane-1,channels.ebay-listing-comparison,channels.ebay-card-origins,inventory.channel-sku-rematch,inventory.checkout-hold-expiry,job:inventory.import-batch-jobs.lane-1,catalog.provider-scope-refresh,catalog.product-measure-sweep,catalog.display-identity-recompute,job:catalog.authoring-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-1,job:catalog.source-observation-integration-jobs.lane-1,catalog.realtime-outbox-cleanup,discovery.realtime-outbox-cleanup,marketplace.realtime-outbox-cleanup,platform-operations.realtime-outbox-cleanup,pricing.realtime-outbox-cleanup,auth.agent-webhook-dispatcher,auth.session-closure-recovery,auth.notification-dispatcher,discovery.notification-dispatcher,fulfillment.notification-dispatcher,marketplace.notification-dispatcher,notifications.notification-dispatcher,ordering.notification-dispatcher,payments.notification-dispatcher,platform-operations.notification-dispatcher,public-presence.notification-dispatcher,settlement.notification-dispatcher",
         "NATIVE_JOB_JOB_CATALOG_SOURCE_OBSERVATION_BULK_JOBS_LANE_2_INTERVAL_MS": null,
@@ -2786,14 +2846,52 @@
       "begins": [],
       "ends": [],
       "leftOut": [],
-      "refused": [["job:catalog.source-observation-integration-jobs.lane-1", "catalog-imports"]]
+      "given": {}
+    },
+    {
+      "name": "an account at Scrydex in staging",
+      "env": {
+        "SCRYDEX_API_KEY": "a",
+        "SCRYDEX_TEAM_ID": "b"
+      },
+      "begins": [],
+      "ends": [],
+      "leftOut": [],
+      "given": {
+        "NATIVE_CATALOG_SCRYDEX_KEY": "a",
+        "NATIVE_CATALOG_SCRYDEX_TEAM": "b"
+      }
+    },
+    {
+      "name": "an account at Scrydex in production",
+      "env": {
+        "DEPLOYMENT_ENVIRONMENT": "production",
+        "SUPPORT_EVIDENCE_CLEANUP_BINDING_JSON": "{\"version\":1,\"environment\":\"production\",\"deploymentInstance\":\"[\\\"support-deployment-instance/v1\\\",\\\"staging\\\",\\\"a\\\"]\",\"bindingId\":\"binding-1\",\"revision\":1,\"active\":true}",
+        "STRIPE_SECRET_KEY": "sk_live_a",
+        "STRIPE_PUBLISHABLE_KEY": "pk_live_a",
+        "EBAY_PRODUCTION_CONNECTION_ENABLED": "true",
+        "EBAY_APPLICATION_CLIENT_SECRET": "PRD-b",
+        "SCRYDEX_API_KEY": "a",
+        "SCRYDEX_TEAM_ID": "b"
+      },
+      "begins": [],
+      "ends": [],
+      "leftOut": [],
+      "refused": [
+        [
+          "job:catalog.source-observation-integration-jobs.lane-1",
+          "catalog-imports"
+        ]
+      ]
     },
     {
       "name": "listings that are checked again",
       "env": {
         "CHANNEL_LISTING_RECHECK_ENABLED": "true"
       },
-      "begins": ["channels.listing-recheck"],
+      "begins": [
+        "channels.listing-recheck"
+      ],
       "ends": [],
       "leftOut": [],
       "given": {}
@@ -2836,24 +2934,78 @@
       "ends": [],
       "leftOut": [],
       "refused": [
-        ["dispute-submit", "stripe"],
-        ["settlement.liability-reconciliation", "stripe"],
-        ["settlement.payout-reconciliation", "stripe"],
-        ["job:settlement.payout-reconciliation-jobs.lane-1", "stripe"],
-        ["ordering.payment-deadline-sweep", "stripe"],
-        ["payments.reconciliation", "stripe"],
-        ["payments.wallet-funding-reconciliation", "stripe"],
-        ["fulfillment.return-shipment-deadline-sweep", "easypost"],
-        ["fulfillment.return-label-purchase-reconciliation", "easypost"],
-        ["fulfillment.support-return-labels", "easypost"],
-        ["fulfillment.postage-label-void-reconciliation", "easypost"],
-        ["fulfillment.channel-label-purchase-reconciliation", "easypost"],
-        ["fulfillment.postage-operation-reconciliation", "easypost"],
-        ["job:catalog.source-observation-bulk-jobs.lane-1", "catalog-pictures"],
-        ["job:catalog.source-observation-bulk-jobs.lane-2", "catalog-pictures"],
-        ["job:catalog.source-observation-integration-jobs.lane-1", "catalog-pictures"],
-        ["support-evidence-operation-cleanup", "evidence"],
-        ["job:channels.ebay-listing-photos.lane-1", "listing-pictures"]
+        [
+          "dispute-submit",
+          "stripe"
+        ],
+        [
+          "settlement.liability-reconciliation",
+          "stripe"
+        ],
+        [
+          "settlement.payout-reconciliation",
+          "stripe"
+        ],
+        [
+          "job:settlement.payout-reconciliation-jobs.lane-1",
+          "stripe"
+        ],
+        [
+          "ordering.payment-deadline-sweep",
+          "stripe"
+        ],
+        [
+          "payments.reconciliation",
+          "stripe"
+        ],
+        [
+          "payments.wallet-funding-reconciliation",
+          "stripe"
+        ],
+        [
+          "fulfillment.return-shipment-deadline-sweep",
+          "easypost"
+        ],
+        [
+          "fulfillment.return-label-purchase-reconciliation",
+          "easypost"
+        ],
+        [
+          "fulfillment.support-return-labels",
+          "easypost"
+        ],
+        [
+          "fulfillment.postage-label-void-reconciliation",
+          "easypost"
+        ],
+        [
+          "fulfillment.channel-label-purchase-reconciliation",
+          "easypost"
+        ],
+        [
+          "fulfillment.postage-operation-reconciliation",
+          "easypost"
+        ],
+        [
+          "job:catalog.source-observation-bulk-jobs.lane-1",
+          "catalog-pictures"
+        ],
+        [
+          "job:catalog.source-observation-bulk-jobs.lane-2",
+          "catalog-pictures"
+        ],
+        [
+          "job:catalog.source-observation-integration-jobs.lane-1",
+          "catalog-pictures"
+        ],
+        [
+          "support-evidence-operation-cleanup",
+          "evidence"
+        ],
+        [
+          "job:channels.ebay-listing-photos.lane-1",
+          "listing-pictures"
+        ]
       ]
     },
     {
@@ -2865,13 +3017,34 @@
       "ends": [],
       "leftOut": [],
       "refused": [
-        ["dispute-submit", "stripe"],
-        ["settlement.liability-reconciliation", "stripe"],
-        ["settlement.payout-reconciliation", "stripe"],
-        ["job:settlement.payout-reconciliation-jobs.lane-1", "stripe"],
-        ["ordering.payment-deadline-sweep", "stripe"],
-        ["payments.reconciliation", "stripe"],
-        ["payments.wallet-funding-reconciliation", "stripe"]
+        [
+          "dispute-submit",
+          "stripe"
+        ],
+        [
+          "settlement.liability-reconciliation",
+          "stripe"
+        ],
+        [
+          "settlement.payout-reconciliation",
+          "stripe"
+        ],
+        [
+          "job:settlement.payout-reconciliation-jobs.lane-1",
+          "stripe"
+        ],
+        [
+          "ordering.payment-deadline-sweep",
+          "stripe"
+        ],
+        [
+          "payments.reconciliation",
+          "stripe"
+        ],
+        [
+          "payments.wallet-funding-reconciliation",
+          "stripe"
+        ]
       ]
     },
     {
@@ -2888,35 +3061,122 @@
       "ends": [],
       "leftOut": [],
       "refused": [
-        ["dispute-submit", "stripe"],
-        ["settlement.liability-reconciliation", "stripe"],
-        ["settlement.payout-reconciliation", "stripe"],
-        ["job:settlement.payout-reconciliation-jobs.lane-1", "stripe"],
-        ["ordering.payment-deadline-sweep", "stripe"],
-        ["payments.reconciliation", "stripe"],
-        ["payments.wallet-funding-reconciliation", "stripe"],
-        ["fulfillment.return-shipment-deadline-sweep", "easypost"],
-        ["fulfillment.return-label-purchase-reconciliation", "easypost"],
-        ["fulfillment.support-return-labels", "easypost"],
-        ["fulfillment.postage-label-void-reconciliation", "easypost"],
-        ["fulfillment.channel-label-purchase-reconciliation", "easypost"],
-        ["fulfillment.postage-operation-reconciliation", "easypost"],
-        ["discovery.search-embedding-enrichment", "voyage"],
-        ["auth.notification-dispatcher", "email"],
-        ["discovery.notification-dispatcher", "email"],
-        ["fulfillment.notification-dispatcher", "email"],
-        ["marketplace.notification-dispatcher", "email"],
-        ["notifications.notification-dispatcher", "email"],
-        ["ordering.notification-dispatcher", "email"],
-        ["payments.notification-dispatcher", "email"],
-        ["platform-operations.notification-dispatcher", "email"],
-        ["public-presence.notification-dispatcher", "email"],
-        ["settlement.notification-dispatcher", "email"],
-        ["job:catalog.source-observation-bulk-jobs.lane-1", "catalog-pictures"],
-        ["job:catalog.source-observation-bulk-jobs.lane-2", "catalog-pictures"],
-        ["job:catalog.source-observation-integration-jobs.lane-1", "catalog-pictures"],
-        ["support-evidence-operation-cleanup", "evidence"],
-        ["job:channels.ebay-listing-photos.lane-1", "listing-pictures"]
+        [
+          "dispute-submit",
+          "stripe"
+        ],
+        [
+          "settlement.liability-reconciliation",
+          "stripe"
+        ],
+        [
+          "settlement.payout-reconciliation",
+          "stripe"
+        ],
+        [
+          "job:settlement.payout-reconciliation-jobs.lane-1",
+          "stripe"
+        ],
+        [
+          "ordering.payment-deadline-sweep",
+          "stripe"
+        ],
+        [
+          "payments.reconciliation",
+          "stripe"
+        ],
+        [
+          "payments.wallet-funding-reconciliation",
+          "stripe"
+        ],
+        [
+          "fulfillment.return-shipment-deadline-sweep",
+          "easypost"
+        ],
+        [
+          "fulfillment.return-label-purchase-reconciliation",
+          "easypost"
+        ],
+        [
+          "fulfillment.support-return-labels",
+          "easypost"
+        ],
+        [
+          "fulfillment.postage-label-void-reconciliation",
+          "easypost"
+        ],
+        [
+          "fulfillment.channel-label-purchase-reconciliation",
+          "easypost"
+        ],
+        [
+          "fulfillment.postage-operation-reconciliation",
+          "easypost"
+        ],
+        [
+          "discovery.search-embedding-enrichment",
+          "voyage"
+        ],
+        [
+          "auth.notification-dispatcher",
+          "email"
+        ],
+        [
+          "discovery.notification-dispatcher",
+          "email"
+        ],
+        [
+          "fulfillment.notification-dispatcher",
+          "email"
+        ],
+        [
+          "marketplace.notification-dispatcher",
+          "email"
+        ],
+        [
+          "notifications.notification-dispatcher",
+          "email"
+        ],
+        [
+          "ordering.notification-dispatcher",
+          "email"
+        ],
+        [
+          "payments.notification-dispatcher",
+          "email"
+        ],
+        [
+          "platform-operations.notification-dispatcher",
+          "email"
+        ],
+        [
+          "public-presence.notification-dispatcher",
+          "email"
+        ],
+        [
+          "settlement.notification-dispatcher",
+          "email"
+        ],
+        [
+          "job:catalog.source-observation-bulk-jobs.lane-1",
+          "catalog-pictures"
+        ],
+        [
+          "job:catalog.source-observation-bulk-jobs.lane-2",
+          "catalog-pictures"
+        ],
+        [
+          "job:catalog.source-observation-integration-jobs.lane-1",
+          "catalog-pictures"
+        ],
+        [
+          "support-evidence-operation-cleanup",
+          "evidence"
+        ],
+        [
+          "job:channels.ebay-listing-photos.lane-1",
+          "listing-pictures"
+        ]
       ]
     },
     {
@@ -2932,25 +3192,82 @@
       "ends": [],
       "leftOut": [],
       "refused": [
-        ["discovery.search-embedding-enrichment", "voyage"],
-        ["job:discovery.google-shopping-full-sync-jobs.lane-1", "google-merchant"],
-        ["job:discovery.google-shopping-incremental-sync-jobs.lane-1", "google-merchant"],
-        ["job:discovery.google-shopping-diagnostics-jobs.lane-1", "google-merchant"],
-        ["auth.notification-dispatcher", "email"],
-        ["discovery.notification-dispatcher", "email"],
-        ["fulfillment.notification-dispatcher", "email"],
-        ["marketplace.notification-dispatcher", "email"],
-        ["notifications.notification-dispatcher", "email"],
-        ["ordering.notification-dispatcher", "email"],
-        ["payments.notification-dispatcher", "email"],
-        ["platform-operations.notification-dispatcher", "email"],
-        ["public-presence.notification-dispatcher", "email"],
-        ["settlement.notification-dispatcher", "email"],
-        ["job:catalog.source-observation-bulk-jobs.lane-1", "catalog-pictures"],
-        ["job:catalog.source-observation-bulk-jobs.lane-2", "catalog-pictures"],
-        ["job:catalog.source-observation-integration-jobs.lane-1", "catalog-pictures"],
-        ["support-evidence-operation-cleanup", "evidence"],
-        ["job:channels.ebay-listing-photos.lane-1", "listing-pictures"]
+        [
+          "discovery.search-embedding-enrichment",
+          "voyage"
+        ],
+        [
+          "job:discovery.google-shopping-full-sync-jobs.lane-1",
+          "google-merchant"
+        ],
+        [
+          "job:discovery.google-shopping-incremental-sync-jobs.lane-1",
+          "google-merchant"
+        ],
+        [
+          "job:discovery.google-shopping-diagnostics-jobs.lane-1",
+          "google-merchant"
+        ],
+        [
+          "auth.notification-dispatcher",
+          "email"
+        ],
+        [
+          "discovery.notification-dispatcher",
+          "email"
+        ],
+        [
+          "fulfillment.notification-dispatcher",
+          "email"
+        ],
+        [
+          "marketplace.notification-dispatcher",
+          "email"
+        ],
+        [
+          "notifications.notification-dispatcher",
+          "email"
+        ],
+        [
+          "ordering.notification-dispatcher",
+          "email"
+        ],
+        [
+          "payments.notification-dispatcher",
+          "email"
+        ],
+        [
+          "platform-operations.notification-dispatcher",
+          "email"
+        ],
+        [
+          "public-presence.notification-dispatcher",
+          "email"
+        ],
+        [
+          "settlement.notification-dispatcher",
+          "email"
+        ],
+        [
+          "job:catalog.source-observation-bulk-jobs.lane-1",
+          "catalog-pictures"
+        ],
+        [
+          "job:catalog.source-observation-bulk-jobs.lane-2",
+          "catalog-pictures"
+        ],
+        [
+          "job:catalog.source-observation-integration-jobs.lane-1",
+          "catalog-pictures"
+        ],
+        [
+          "support-evidence-operation-cleanup",
+          "evidence"
+        ],
+        [
+          "job:channels.ebay-listing-photos.lane-1",
+          "listing-pictures"
+        ]
       ]
     },
     {
@@ -2965,11 +3282,26 @@
       "ends": [],
       "leftOut": [],
       "refused": [
-        ["job:catalog.source-observation-bulk-jobs.lane-1", "catalog-pictures"],
-        ["job:catalog.source-observation-bulk-jobs.lane-2", "catalog-pictures"],
-        ["job:catalog.source-observation-integration-jobs.lane-1", "catalog-pictures"],
-        ["support-evidence-operation-cleanup", "evidence"],
-        ["job:channels.ebay-listing-photos.lane-1", "listing-pictures"]
+        [
+          "job:catalog.source-observation-bulk-jobs.lane-1",
+          "catalog-pictures"
+        ],
+        [
+          "job:catalog.source-observation-bulk-jobs.lane-2",
+          "catalog-pictures"
+        ],
+        [
+          "job:catalog.source-observation-integration-jobs.lane-1",
+          "catalog-pictures"
+        ],
+        [
+          "support-evidence-operation-cleanup",
+          "evidence"
+        ],
+        [
+          "job:channels.ebay-listing-photos.lane-1",
+          "listing-pictures"
+        ]
       ]
     },
     {
@@ -2982,7 +3314,12 @@
       "begins": [],
       "ends": [],
       "leftOut": [],
-      "refused": [["support-evidence-operation-cleanup", "evidence"]]
+      "refused": [
+        [
+          "support-evidence-operation-cleanup",
+          "evidence"
+        ]
+      ]
     },
     {
       "name": "a sender without an address",
@@ -2993,16 +3330,46 @@
       "ends": [],
       "leftOut": [],
       "refused": [
-        ["auth.notification-dispatcher", "email"],
-        ["discovery.notification-dispatcher", "email"],
-        ["fulfillment.notification-dispatcher", "email"],
-        ["marketplace.notification-dispatcher", "email"],
-        ["notifications.notification-dispatcher", "email"],
-        ["ordering.notification-dispatcher", "email"],
-        ["payments.notification-dispatcher", "email"],
-        ["platform-operations.notification-dispatcher", "email"],
-        ["public-presence.notification-dispatcher", "email"],
-        ["settlement.notification-dispatcher", "email"]
+        [
+          "auth.notification-dispatcher",
+          "email"
+        ],
+        [
+          "discovery.notification-dispatcher",
+          "email"
+        ],
+        [
+          "fulfillment.notification-dispatcher",
+          "email"
+        ],
+        [
+          "marketplace.notification-dispatcher",
+          "email"
+        ],
+        [
+          "notifications.notification-dispatcher",
+          "email"
+        ],
+        [
+          "ordering.notification-dispatcher",
+          "email"
+        ],
+        [
+          "payments.notification-dispatcher",
+          "email"
+        ],
+        [
+          "platform-operations.notification-dispatcher",
+          "email"
+        ],
+        [
+          "public-presence.notification-dispatcher",
+          "email"
+        ],
+        [
+          "settlement.notification-dispatcher",
+          "email"
+        ]
       ]
     },
     {
@@ -3047,16 +3414,46 @@
       "ends": [],
       "leftOut": [],
       "refused": [
-        ["auth.notification-dispatcher", "email"],
-        ["discovery.notification-dispatcher", "email"],
-        ["fulfillment.notification-dispatcher", "email"],
-        ["marketplace.notification-dispatcher", "email"],
-        ["notifications.notification-dispatcher", "email"],
-        ["ordering.notification-dispatcher", "email"],
-        ["payments.notification-dispatcher", "email"],
-        ["platform-operations.notification-dispatcher", "email"],
-        ["public-presence.notification-dispatcher", "email"],
-        ["settlement.notification-dispatcher", "email"]
+        [
+          "auth.notification-dispatcher",
+          "email"
+        ],
+        [
+          "discovery.notification-dispatcher",
+          "email"
+        ],
+        [
+          "fulfillment.notification-dispatcher",
+          "email"
+        ],
+        [
+          "marketplace.notification-dispatcher",
+          "email"
+        ],
+        [
+          "notifications.notification-dispatcher",
+          "email"
+        ],
+        [
+          "ordering.notification-dispatcher",
+          "email"
+        ],
+        [
+          "payments.notification-dispatcher",
+          "email"
+        ],
+        [
+          "platform-operations.notification-dispatcher",
+          "email"
+        ],
+        [
+          "public-presence.notification-dispatcher",
+          "email"
+        ],
+        [
+          "settlement.notification-dispatcher",
+          "email"
+        ]
       ]
     },
     {
@@ -3067,7 +3464,12 @@
       "begins": [],
       "ends": [],
       "leftOut": [],
-      "refused": [["discovery.search-embedding-enrichment", "voyage"]]
+      "refused": [
+        [
+          "discovery.search-embedding-enrichment",
+          "voyage"
+        ]
+      ]
     },
     {
       "name": "a long wait for Voyage",
@@ -3077,7 +3479,12 @@
       "begins": [],
       "ends": [],
       "leftOut": [],
-      "refused": [["discovery.search-embedding-enrichment", "voyage"]]
+      "refused": [
+        [
+          "discovery.search-embedding-enrichment",
+          "voyage"
+        ]
+      ]
     },
     {
       "name": "part of a millisecond for Voyage",
@@ -3087,7 +3494,12 @@
       "begins": [],
       "ends": [],
       "leftOut": [],
-      "refused": [["discovery.search-embedding-enrichment", "voyage"]]
+      "refused": [
+        [
+          "discovery.search-embedding-enrichment",
+          "voyage"
+        ]
+      ]
     },
     {
       "name": "other words with Voyage",
@@ -3145,9 +3557,18 @@
       "ends": [],
       "leftOut": [],
       "refused": [
-        ["job:discovery.google-shopping-full-sync-jobs.lane-1", "google-merchant"],
-        ["job:discovery.google-shopping-incremental-sync-jobs.lane-1", "google-merchant"],
-        ["job:discovery.google-shopping-diagnostics-jobs.lane-1", "google-merchant"]
+        [
+          "job:discovery.google-shopping-full-sync-jobs.lane-1",
+          "google-merchant"
+        ],
+        [
+          "job:discovery.google-shopping-incremental-sync-jobs.lane-1",
+          "google-merchant"
+        ],
+        [
+          "job:discovery.google-shopping-diagnostics-jobs.lane-1",
+          "google-merchant"
+        ]
       ]
     },
     {
@@ -3230,8 +3651,12 @@
         "CHASE_SETS_IMPLEMENTATION_SHA": "b"
       },
       "begins": [],
-      "ends": ["support-evidence-operation-cleanup"],
-      "leftOut": ["support-evidence-operation-cleanup"],
+      "ends": [
+        "support-evidence-operation-cleanup"
+      ],
+      "leftOut": [
+        "support-evidence-operation-cleanup"
+      ],
       "given": {
         "DISCOVERY_SCHEDULE_APART": "marketplace.unlisted-stock-work,settlement.payout-reconciliation,job:settlement.payout-reconciliation-jobs.lane-1,ordering.payment-deadline-sweep,ordering.payment-dispute-lost,ordering.refunded-order-cancellation,ordering.interrupted-order-release,payments.refund-decisions,payments.reconciliation,payments.wallet-funding-reconciliation,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,job:pricing.recommendation-jobs.lane-1,job:pricing.repricing-evaluation-jobs.lane-1,job:pricing.bulk-reprice-jobs.lane-1,job:pricing.repricing-dry-run-jobs.lane-1,fulfillment.return-shipment-deadline-sweep,fulfillment.return-label-purchase-reconciliation,fulfillment.support-return-labels,fulfillment.postage-label-void-reconciliation,fulfillment.channel-label-purchase-reconciliation,fulfillment.postage-operation-reconciliation,fulfillment.carrier-event-retry,discovery.search-embedding-enrichment,job:discovery.google-shopping-full-sync-jobs.lane-1,job:discovery.google-shopping-incremental-sync-jobs.lane-1,job:discovery.google-shopping-diagnostics-jobs.lane-1,channels-tcgplayer-orders,channels-live-export-snapshots,channels-drift-reconciliation,channels.ebay-credential-refresh,channels.ebay-seller-setup-reconciliation,channels.ebay-account-deletion-consumer,channels-ebay-orders,job:channels.outbound-operations.lane-1,job:channels.ebay-listing-checks.lane-1,job:channels.ebay-listing-labels.lane-1,job:channels.ebay-listing-stock.lane-1,job:channels.ebay-listing-photos.lane-1,channels.ebay-listing-comparison,channels.ebay-card-origins,inventory.channel-sku-rematch,inventory.checkout-hold-expiry,job:inventory.import-batch-jobs.lane-1,catalog.provider-scope-refresh,catalog.product-measure-sweep,catalog.display-identity-recompute,job:catalog.authoring-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-1,job:catalog.source-observation-bulk-jobs.lane-2,job:catalog.source-observation-integration-jobs.lane-1,catalog.realtime-outbox-cleanup,discovery.realtime-outbox-cleanup,marketplace.realtime-outbox-cleanup,platform-operations.realtime-outbox-cleanup,pricing.realtime-outbox-cleanup,auth.agent-webhook-dispatcher,auth.session-closure-recovery,auth.notification-dispatcher,discovery.notification-dispatcher,fulfillment.notification-dispatcher,marketplace.notification-dispatcher,notifications.notification-dispatcher,ordering.notification-dispatcher,payments.notification-dispatcher,platform-operations.notification-dispatcher,public-presence.notification-dispatcher,settlement.notification-dispatcher",
         "NATIVE_EVIDENCE_ACCESS_KEY_ID": null,
@@ -3287,8 +3712,14 @@
       "ends": [],
       "leftOut": [],
       "refused": [
-        ["offer-accept", "untaxed-orders"],
-        ["offer-batch-end", "untaxed-orders"]
+        [
+          "offer-accept",
+          "untaxed-orders"
+        ],
+        [
+          "offer-batch-end",
+          "untaxed-orders"
+        ]
       ]
     },
     {
@@ -3464,10 +3895,22 @@
       "ends": [],
       "leftOut": [],
       "refused": [
-        ["native-idle-check", "binding"],
-        ["native-schedule", "binding"],
-        ["job:catalog.source-observation-bulk-jobs.lane-1", "idle-check"],
-        ["job:catalog.source-observation-bulk-jobs.lane-2", "idle-check"]
+        [
+          "native-idle-check",
+          "binding"
+        ],
+        [
+          "native-schedule",
+          "binding"
+        ],
+        [
+          "job:catalog.source-observation-bulk-jobs.lane-1",
+          "idle-check"
+        ],
+        [
+          "job:catalog.source-observation-bulk-jobs.lane-2",
+          "idle-check"
+        ]
       ]
     },
     {
@@ -3478,7 +3921,12 @@
       "begins": [],
       "ends": [],
       "leftOut": [],
-      "refused": [["native-schedule", "binding"]]
+      "refused": [
+        [
+          "native-schedule",
+          "binding"
+        ]
+      ]
     },
     {
       "name": "a pool of another role",
@@ -3489,10 +3937,22 @@
       "ends": [],
       "leftOut": [],
       "refused": [
-        ["native-idle-check", "binding"],
-        ["native-schedule", "binding"],
-        ["job:catalog.source-observation-bulk-jobs.lane-1", "idle-check"],
-        ["job:catalog.source-observation-bulk-jobs.lane-2", "idle-check"]
+        [
+          "native-idle-check",
+          "binding"
+        ],
+        [
+          "native-schedule",
+          "binding"
+        ],
+        [
+          "job:catalog.source-observation-bulk-jobs.lane-1",
+          "idle-check"
+        ],
+        [
+          "job:catalog.source-observation-bulk-jobs.lane-2",
+          "idle-check"
+        ]
       ]
     },
     {
@@ -3504,42 +3964,150 @@
       "ends": [],
       "leftOut": [],
       "refused": [
-        ["evidence-erasure", "binding"],
-        ["shipped-outcome", "binding"],
-        ["channel-order", "binding"],
-        ["account-closure", "binding"],
-        ["item-facts", "binding"],
-        ["channel-shipped", "binding"],
-        ["channel-catalog", "binding"],
-        ["channel-stock", "binding"],
-        ["channel-listing", "binding"],
-        ["channel-state", "binding"],
-        ["channel-connect", "binding"],
-        ["sync-run", "binding"],
-        ["policy-channels", "binding"],
-        ["ebay-setup", "binding"],
-        ["observe-retry", "binding"],
-        ["desired-state", "binding"],
-        ["seller-evidence", "binding"],
-        ["marketplace.unlisted-stock-work", "binding"],
-        ["channels.connector-liveness-sweep", "binding"],
-        ["channels.ebay-account-deletion-receipt-expiry", "binding"],
-        ["channels-order-fulfillment-observations", "binding"],
-        ["channels-tcgplayer-orders", "binding"],
-        ["channels-live-export-snapshots", "binding"],
-        ["channels-drift-reconciliation", "binding"],
-        ["channels.ebay-credential-refresh", "binding"],
-        ["channels.ebay-seller-setup-reconciliation", "binding"],
-        ["channels.ebay-account-deletion-consumer", "binding"],
-        ["channels-ebay-orders", "binding"],
-        ["job:channels.outbound-operations.lane-1", "binding"],
-        ["job:channels.ebay-listing-checks.lane-1", "binding"],
-        ["job:channels.ebay-listing-labels.lane-1", "binding"],
-        ["job:channels.ebay-listing-stock.lane-1", "binding"],
-        ["job:channels.ebay-listing-photos.lane-1", "binding"],
-        ["channels.ebay-listing-comparison", "binding"],
-        ["channels.ebay-card-origins", "binding"],
-        ["retention-sweeps", "binding"]
+        [
+          "evidence-erasure",
+          "binding"
+        ],
+        [
+          "shipped-outcome",
+          "binding"
+        ],
+        [
+          "channel-order",
+          "binding"
+        ],
+        [
+          "account-closure",
+          "binding"
+        ],
+        [
+          "item-facts",
+          "binding"
+        ],
+        [
+          "channel-shipped",
+          "binding"
+        ],
+        [
+          "channel-catalog",
+          "binding"
+        ],
+        [
+          "channel-stock",
+          "binding"
+        ],
+        [
+          "channel-listing",
+          "binding"
+        ],
+        [
+          "channel-state",
+          "binding"
+        ],
+        [
+          "channel-connect",
+          "binding"
+        ],
+        [
+          "sync-run",
+          "binding"
+        ],
+        [
+          "policy-channels",
+          "binding"
+        ],
+        [
+          "ebay-setup",
+          "binding"
+        ],
+        [
+          "observe-retry",
+          "binding"
+        ],
+        [
+          "desired-state",
+          "binding"
+        ],
+        [
+          "seller-evidence",
+          "binding"
+        ],
+        [
+          "marketplace.unlisted-stock-work",
+          "binding"
+        ],
+        [
+          "channels.connector-liveness-sweep",
+          "binding"
+        ],
+        [
+          "channels.ebay-account-deletion-receipt-expiry",
+          "binding"
+        ],
+        [
+          "channels-order-fulfillment-observations",
+          "binding"
+        ],
+        [
+          "channels-tcgplayer-orders",
+          "binding"
+        ],
+        [
+          "channels-live-export-snapshots",
+          "binding"
+        ],
+        [
+          "channels-drift-reconciliation",
+          "binding"
+        ],
+        [
+          "channels.ebay-credential-refresh",
+          "binding"
+        ],
+        [
+          "channels.ebay-seller-setup-reconciliation",
+          "binding"
+        ],
+        [
+          "channels.ebay-account-deletion-consumer",
+          "binding"
+        ],
+        [
+          "channels-ebay-orders",
+          "binding"
+        ],
+        [
+          "job:channels.outbound-operations.lane-1",
+          "binding"
+        ],
+        [
+          "job:channels.ebay-listing-checks.lane-1",
+          "binding"
+        ],
+        [
+          "job:channels.ebay-listing-labels.lane-1",
+          "binding"
+        ],
+        [
+          "job:channels.ebay-listing-stock.lane-1",
+          "binding"
+        ],
+        [
+          "job:channels.ebay-listing-photos.lane-1",
+          "binding"
+        ],
+        [
+          "channels.ebay-listing-comparison",
+          "binding"
+        ],
+        [
+          "channels.ebay-card-origins",
+          "binding"
+        ],
+        [
+          "retention-sweeps",
+          "binding"
+        ]
       ]
     },
     {
@@ -3551,13 +4119,34 @@
       "ends": [],
       "leftOut": [],
       "refused": [
-        ["picker", "binding"],
-        ["shared-page", "binding"],
-        ["list-picker", "binding"],
-        ["saved-list", "binding"],
-        ["list-catalog", "binding"],
-        ["list-valuation", "binding"],
-        ["retention-sweeps", "binding"]
+        [
+          "picker",
+          "binding"
+        ],
+        [
+          "shared-page",
+          "binding"
+        ],
+        [
+          "list-picker",
+          "binding"
+        ],
+        [
+          "saved-list",
+          "binding"
+        ],
+        [
+          "list-catalog",
+          "binding"
+        ],
+        [
+          "list-valuation",
+          "binding"
+        ],
+        [
+          "retention-sweeps",
+          "binding"
+        ]
       ]
     },
     {
@@ -3569,46 +4158,166 @@
       "ends": [],
       "leftOut": [],
       "refused": [
-        ["hold-facts", "binding"],
-        ["balance-pause", "binding"],
-        ["payout-hold", "binding"],
-        ["coverage-reserve", "binding"],
-        ["coverage-recover", "binding"],
-        ["label-postage", "binding"],
-        ["payment-source", "binding"],
-        ["funding-source", "binding"],
-        ["payout-readiness", "binding"],
-        ["coverage", "binding"],
-        ["payouts", "binding"],
-        ["payout-email", "binding"],
-        ["wallets", "binding"],
-        ["policy-settle", "binding"],
-        ["sell-list", "binding"],
-        ["payments-risk", "binding"],
-        ["support-hold", "binding"],
-        ["hold-release", "binding"],
-        ["money-timeline", "binding"],
-        ["settle-risk", "binding"],
-        ["market-trades", "binding"],
-        ["notice-facts", "binding"],
-        ["settlement.spend-hold-sweep", "binding"],
-        ["settlement.seller-funds-release", "binding"],
-        ["settlement.account-linkage-closer", "binding"],
-        ["settlement.liability-reconciliation", "binding"],
-        ["settlement.payout-reconciliation", "binding"],
-        ["job:settlement.payout-reconciliation-jobs.lane-1", "binding"],
-        ["payments.reconciliation", "binding"],
-        ["payments.wallet-funding-reconciliation", "binding"],
-        ["platform-operations.gmv-reconciliation", "binding"],
-        ["fulfillment.postage-label-void-reconciliation", "binding"],
-        ["fulfillment.channel-label-purchase-reconciliation", "binding"],
-        ["retention-sweeps", "binding"],
-        ["durable-jobs.retention", "binding"],
-        ["settlement.notification-dispatcher", "binding"],
-        ["native-idle-check", "binding"],
-        ["native-schedule", "binding"],
-        ["job:catalog.source-observation-bulk-jobs.lane-1", "idle-check"],
-        ["job:catalog.source-observation-bulk-jobs.lane-2", "idle-check"]
+        [
+          "hold-facts",
+          "binding"
+        ],
+        [
+          "balance-pause",
+          "binding"
+        ],
+        [
+          "payout-hold",
+          "binding"
+        ],
+        [
+          "coverage-reserve",
+          "binding"
+        ],
+        [
+          "coverage-recover",
+          "binding"
+        ],
+        [
+          "label-postage",
+          "binding"
+        ],
+        [
+          "payment-source",
+          "binding"
+        ],
+        [
+          "funding-source",
+          "binding"
+        ],
+        [
+          "payout-readiness",
+          "binding"
+        ],
+        [
+          "coverage",
+          "binding"
+        ],
+        [
+          "payouts",
+          "binding"
+        ],
+        [
+          "payout-email",
+          "binding"
+        ],
+        [
+          "wallets",
+          "binding"
+        ],
+        [
+          "policy-settle",
+          "binding"
+        ],
+        [
+          "sell-list",
+          "binding"
+        ],
+        [
+          "payments-risk",
+          "binding"
+        ],
+        [
+          "support-hold",
+          "binding"
+        ],
+        [
+          "hold-release",
+          "binding"
+        ],
+        [
+          "money-timeline",
+          "binding"
+        ],
+        [
+          "settle-risk",
+          "binding"
+        ],
+        [
+          "market-trades",
+          "binding"
+        ],
+        [
+          "notice-facts",
+          "binding"
+        ],
+        [
+          "settlement.spend-hold-sweep",
+          "binding"
+        ],
+        [
+          "settlement.seller-funds-release",
+          "binding"
+        ],
+        [
+          "settlement.account-linkage-closer",
+          "binding"
+        ],
+        [
+          "settlement.liability-reconciliation",
+          "binding"
+        ],
+        [
+          "settlement.payout-reconciliation",
+          "binding"
+        ],
+        [
+          "job:settlement.payout-reconciliation-jobs.lane-1",
+          "binding"
+        ],
+        [
+          "payments.reconciliation",
+          "binding"
+        ],
+        [
+          "payments.wallet-funding-reconciliation",
+          "binding"
+        ],
+        [
+          "platform-operations.gmv-reconciliation",
+          "binding"
+        ],
+        [
+          "fulfillment.postage-label-void-reconciliation",
+          "binding"
+        ],
+        [
+          "fulfillment.channel-label-purchase-reconciliation",
+          "binding"
+        ],
+        [
+          "retention-sweeps",
+          "binding"
+        ],
+        [
+          "durable-jobs.retention",
+          "binding"
+        ],
+        [
+          "settlement.notification-dispatcher",
+          "binding"
+        ],
+        [
+          "native-idle-check",
+          "binding"
+        ],
+        [
+          "native-schedule",
+          "binding"
+        ],
+        [
+          "job:catalog.source-observation-bulk-jobs.lane-1",
+          "idle-check"
+        ],
+        [
+          "job:catalog.source-observation-bulk-jobs.lane-2",
+          "idle-check"
+        ]
       ]
     },
     {
@@ -3620,21 +4329,66 @@
       "ends": [],
       "leftOut": [],
       "refused": [
-        ["account-closure", "binding"],
-        ["auth-account", "binding"],
-        ["auth-capability", "binding"],
-        ["auth-invitation", "binding"],
-        ["auth-membership", "binding"],
-        ["auth-user", "binding"],
-        ["magic-link-email", "binding"],
-        ["auth-session", "binding"],
-        ["order-webhook", "binding"],
-        ["channels.ebay-account-deletion-consumer", "binding"],
-        ["retention-sweeps", "binding"],
-        ["auth.agent-grant-revocation-recovery", "binding"],
-        ["auth.agent-webhook-dispatcher", "binding"],
-        ["auth.session-closure-recovery", "binding"],
-        ["auth.notification-dispatcher", "binding"]
+        [
+          "account-closure",
+          "binding"
+        ],
+        [
+          "auth-account",
+          "binding"
+        ],
+        [
+          "auth-capability",
+          "binding"
+        ],
+        [
+          "auth-invitation",
+          "binding"
+        ],
+        [
+          "auth-membership",
+          "binding"
+        ],
+        [
+          "auth-user",
+          "binding"
+        ],
+        [
+          "magic-link-email",
+          "binding"
+        ],
+        [
+          "auth-session",
+          "binding"
+        ],
+        [
+          "order-webhook",
+          "binding"
+        ],
+        [
+          "channels.ebay-account-deletion-consumer",
+          "binding"
+        ],
+        [
+          "retention-sweeps",
+          "binding"
+        ],
+        [
+          "auth.agent-grant-revocation-recovery",
+          "binding"
+        ],
+        [
+          "auth.agent-webhook-dispatcher",
+          "binding"
+        ],
+        [
+          "auth.session-closure-recovery",
+          "binding"
+        ],
+        [
+          "auth.notification-dispatcher",
+          "binding"
+        ]
       ]
     },
     {
@@ -3646,21 +4400,66 @@
       "ends": [],
       "leftOut": [],
       "refused": [
-        ["account-closure", "binding"],
-        ["auth-account", "binding"],
-        ["auth-capability", "binding"],
-        ["auth-invitation", "binding"],
-        ["auth-membership", "binding"],
-        ["auth-user", "binding"],
-        ["magic-link-email", "binding"],
-        ["auth-session", "binding"],
-        ["order-webhook", "binding"],
-        ["channels.ebay-account-deletion-consumer", "binding"],
-        ["retention-sweeps", "binding"],
-        ["auth.agent-grant-revocation-recovery", "binding"],
-        ["auth.agent-webhook-dispatcher", "binding"],
-        ["auth.session-closure-recovery", "binding"],
-        ["auth.notification-dispatcher", "binding"]
+        [
+          "account-closure",
+          "binding"
+        ],
+        [
+          "auth-account",
+          "binding"
+        ],
+        [
+          "auth-capability",
+          "binding"
+        ],
+        [
+          "auth-invitation",
+          "binding"
+        ],
+        [
+          "auth-membership",
+          "binding"
+        ],
+        [
+          "auth-user",
+          "binding"
+        ],
+        [
+          "magic-link-email",
+          "binding"
+        ],
+        [
+          "auth-session",
+          "binding"
+        ],
+        [
+          "order-webhook",
+          "binding"
+        ],
+        [
+          "channels.ebay-account-deletion-consumer",
+          "binding"
+        ],
+        [
+          "retention-sweeps",
+          "binding"
+        ],
+        [
+          "auth.agent-grant-revocation-recovery",
+          "binding"
+        ],
+        [
+          "auth.agent-webhook-dispatcher",
+          "binding"
+        ],
+        [
+          "auth.session-closure-recovery",
+          "binding"
+        ],
+        [
+          "auth.notification-dispatcher",
+          "binding"
+        ]
       ]
     },
     {
@@ -3672,11 +4471,26 @@
       "ends": [],
       "leftOut": [],
       "refused": [
-        ["native-idle-check", "binding"],
-        ["native-schedule", "binding"],
-        ["job:catalog.source-observation-bulk-jobs.lane-1", "idle-check"],
-        ["job:catalog.source-observation-bulk-jobs.lane-2", "idle-check"],
-        ["host", "binding"]
+        [
+          "native-idle-check",
+          "binding"
+        ],
+        [
+          "native-schedule",
+          "binding"
+        ],
+        [
+          "job:catalog.source-observation-bulk-jobs.lane-1",
+          "idle-check"
+        ],
+        [
+          "job:catalog.source-observation-bulk-jobs.lane-2",
+          "idle-check"
+        ],
+        [
+          "host",
+          "binding"
+        ]
       ]
     }
   ]

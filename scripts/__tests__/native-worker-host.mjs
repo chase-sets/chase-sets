@@ -308,6 +308,7 @@ const production = at("production", {
 });
 const previewed = (context) =>
   `postgresql://${role(context)}:a@preview-db:5432/${context.replaceAll("-", "_")}?sslmode=disable`;
+const scrydex = { SCRYDEX_API_KEY: "a", SCRYDEX_TEAM_ID: "b" };
 const each = (names, value) => Object.fromEntries(names.map((name, i) => [name, value(i)]));
 
 /** What each case has in place of the variables of everything; null for none. */
@@ -348,6 +349,8 @@ const written = {
     SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB: "2",
   },
   "a key for Scrydex": { SCRYDEX_API_KEY: "a" },
+  "an account at Scrydex in staging": scrydex,
+  "an account at Scrydex in production": { ...production, ...scrydex },
   "listings that are checked again": { CHANNEL_LISTING_RECHECK_ENABLED: "true" },
   "services at other addresses": {
     STRIPE_API_BASE_URL: "http://127.0.0.1:1",

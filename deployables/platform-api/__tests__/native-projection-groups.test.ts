@@ -61,17 +61,23 @@ it("gives the native API host the projection groups of the TypeScript API", asyn
 });
 
 // A new revision or version has a group read its events again from the start. Every other page may lag behind until the
-// worker is through. Without some of these nobody can sign in, and the native bootstrap Job does not wait for them.
-it("raises no revision of a page that signing in reads", () => {
+// worker is through. Without some of Auth's and Identity's nobody can sign in. Three of Settlement's are emptied first:
+// while the payouts are missing, one that failed lately stops no other, and money on its way is not in what is owed.
+// The native bootstrap Job waits for none of them.
+it("raises no revision of a page that signing in or a payout needs", () => {
   const groups = JSON.parse(readFileSync(new URL(file, import.meta.url), "utf8")) as {
     context: string;
     name: string;
     revision: number;
+    isTruncated: boolean;
     subscriptions: { version: number }[];
   }[];
-  const ofSigningIn = groups.filter(({ context }) => context === "auth" || context === "identity");
-  expect(new Set(ofSigningIn.map(({ context }) => context)).size).toBe(2);
-  const raised = ofSigningIn
+  const needed = groups.filter(
+    ({ context, isTruncated }) =>
+      context === "auth" || context === "identity" || (context === "settlement" && isTruncated),
+  );
+  expect(new Set(needed.map(({ context }) => context)).size).toBe(3);
+  const raised = needed
     .filter(({ revision, subscriptions }) => revision !== 1 || subscriptions.some(({ version }) => version !== 1))
     .map(({ context, name }) => `${context}: ${name}`);
   expect(

@@ -100,7 +100,7 @@ impl Imports {
 
 impl Recording<'_> {
     /// Adds what was read of one card or set.
-    async fn take(
+    pub(super) async fn take(
         &mut self,
         claim: &mut Claim<'_, '_>,
         payloads: Result<Vec<Value>, String>,
