@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { classifyDeploymentRootCause, redactDeployDiagnosticText } from "./platform-deploy-incident.mjs";
 import { readEnv, readOption } from "./lib/cli-options.mjs";
+import { failedDeployAttempts, receiptPublished } from "./production-marker-recovery-receipt.mjs";
 import {
   currentPlatformDeployJobs,
   platformDeployRunScope,
@@ -449,30 +450,52 @@ export function renderCircuitSummary(record) {
 }
 
 /**
- * Whether a pass after a successful merge group would change nothing: no merge-group circuit waits for a success, every
- * finished deploy is already counted, and no recovered circuit is open. This takes two requests, and one more for each deploy that may have failed.
- * The next whole pass still finds what this cannot see, such as a deploy that was cancelled just as another one queued.
+ * Whether a pass after a successful merge group would change nothing. When in doubt, the answer is no and the whole pass
+ * runs. This takes two requests, one for each deploy that may have failed, and up to two for receipts.
  */
 export async function nothingToRecord(options) {
   validateOptions(options);
   if (options.sourceWorkflow !== "Platform PR" || options.sourceConclusion !== "success") return false;
-  const deploys = await fetchRecentDeployRuns(options);
-  const issues = await fetchRecentCircuitIssues(options);
-  const records = issues.map((issue) => parseCircuitMarker(issue.body));
-  if (records.some((record) => record.lane === "merge-group" && ACTIVE_CIRCUIT_STATES.includes(record.state))) {
+  try {
+    const deploys = await fetchRecentDeployRuns(options);
+    const since = new Date(Date.parse(options.checkedAt) - RECENT_CIRCUITS_MS).toISOString();
+    const circuits = (await fetchCircuitIssues(options, { since }))
+      .map((issue) => ({ issue, record: parseCircuitMarker(issue.body) }))
+      .filter(({ record }) => record);
+    if (circuits.some((circuit) => circuitNeedsPass(circuit, circuits))) return false;
+    const records = circuits.map(({ record }) => record);
+    if (uncountedDeploySuccesses(deploys, records, []).length > 0) return false;
+    const recorded = recordedFailures(records);
+    for (const run of unsettledDeployRuns(deploys)) {
+      if (supersededWhileWaiting(run, deploys)) continue;
+      if ((await readFinishedDeploy(options, run, recorded)).failed.length > 0) return false;
+    }
+    // A receipt older than the newest two was looked for earlier. The hourly schedule looks for all of them.
+    for (const source of failedDeployAttempts(deploys, Date.parse(options.checkedAt)).slice(0, 2)) {
+      if (!(await receiptPublished(source, (path) => githubJson(options, `/${path}`)))) return false;
+    }
+    return true;
+  } catch (error) {
+    console.error(`Running the whole pass, because the short look failed: ${error.message}`);
     return false;
   }
-  if (issues.some((issue, index) => issue.state !== "closed" && records[index].state === "recovered")) return false;
-  if (uncountedDeploySuccesses(deploys, records, []).length > 0) return false;
-  const recorded = recordedFailures(records);
-  for (const run of unsettledDeployRuns(deploys)) {
-    if (supersededWhileWaiting(run, deploys)) continue;
-    if ((await readFinishedDeploy(options, run, recorded)).failed.length > 0) return false;
-  }
-  return true;
 }
 
-// GitHub keeps one waiting deploy and cancels it when a newer one queues. It never had jobs.
+/** Whether a whole pass would write to this circuit's issue after a successful merge group. */
+function circuitNeedsPass({ issue, record }, circuits) {
+  if (record.canonicalIssueNumber !== issue.number) return true;
+  if (!ACTIVE_CIRCUIT_STATES.includes(record.state)) return issue.state !== "closed";
+  const isNewestCopy = circuits.every(
+    ({ record: other }) =>
+      other === record ||
+      other.signature !== record.signature ||
+      Date.parse(other.lastObservedAt) < Date.parse(record.lastObservedAt),
+  );
+  return record.lane === "merge-group" || !isNewestCopy;
+}
+
+// GitHub keeps one waiting deploy and cancels it when a newer one queues. It never had jobs. Should one have failed
+// first and been cancelled in the same moment, a whole pass reads it until three later deploys have succeeded.
 function supersededWhileWaiting(run, runs) {
   const createdAt = Date.parse(run.created_at);
   return (
@@ -940,7 +963,7 @@ async function fetchFailedStepLog(options, job, failedStep) {
 
 // Workflows create every circuit, so a circuit is an issue by CIRCUIT_ISSUE_CREATOR and no other issue counts. Anyone
 // can remove a label from an active circuit; nobody can change its creator.
-async function fetchCircuitIssues(options) {
+async function fetchCircuitIssues(options, { since } = {}) {
   const url = new URL(`${options.apiBaseUrl}/repos/${options.repository}/issues`);
   url.searchParams.set("state", "all");
   // Creation order is fixed, so an issue updated during the read cannot move to a page already read.
@@ -948,6 +971,7 @@ async function fetchCircuitIssues(options) {
   url.searchParams.set("direction", "asc");
   url.searchParams.set("per_page", String(CIRCUIT_ISSUE_PAGE_SIZE));
   url.searchParams.set("creator", CIRCUIT_ISSUE_CREATOR);
+  if (since) url.searchParams.set("since", since);
   const issues = [];
   let page = url;
   for (let count = 1; page; count += 1) {
@@ -969,19 +993,6 @@ async function fetchCircuitIssues(options) {
   return issues
     .filter(isCircuitIssue)
     .sort((left, right) => Date.parse(right.updated_at ?? 0) - Date.parse(left.updated_at ?? 0));
-}
-
-/** The circuits that changed lately, whatever the state of their issue. */
-async function fetchRecentCircuitIssues(options) {
-  const url = new URL(`${options.apiBaseUrl}/repos/${options.repository}/issues`);
-  url.searchParams.set("state", "all");
-  url.searchParams.set("per_page", String(CIRCUIT_ISSUE_PAGE_SIZE));
-  url.searchParams.set("creator", CIRCUIT_ISSUE_CREATOR);
-  url.searchParams.set("since", new Date(Date.parse(options.checkedAt) - RECENT_CIRCUITS_MS).toISOString());
-  const issues = await fetchPaginated(options, url, (body) => body);
-  return issues.filter(
-    (issue) => issue?.user?.login === CIRCUIT_ISSUE_CREATOR && isCircuitIssue(issue) && parseCircuitMarker(issue.body),
-  );
 }
 
 async function upsertCircuitIssue(options, issue, record, { reopen }) {

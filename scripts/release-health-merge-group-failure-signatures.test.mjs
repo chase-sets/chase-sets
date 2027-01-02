@@ -1715,6 +1715,7 @@ describe("automatic deploys without a workflow_run event", () => {
 
   function fakeGitHub({ issues = [], deploys = [], afterDeploysRead = () => {}, answer = () => undefined }) {
     const state = { issues: issues.map((issue) => ({ ...issue })), deploys, writes: [], now: 0 };
+    Object.assign(state, { groupJobs: [], receipts: [], requests: [] });
     state.jobReads = 0;
     const mergeGroup = {
       id: 1,
@@ -1726,22 +1727,33 @@ describe("automatic deploys without a workflow_run event", () => {
       run_attempt: 1,
     };
     const fetchImpl = async (url, request) => {
-      const { pathname } = new URL(url);
+      const { pathname, searchParams } = new URL(url);
       const body = request.body ? JSON.parse(request.body) : null;
+      state.requests.push(pathname);
       if (request.method !== "GET") state.writes.push({ method: request.method, pathname, body });
       const answered = answer(pathname, request.method);
       if (answered) return answered;
-      if (pathname.endsWith("/issues") && request.method === "GET") return Response.json(state.issues);
+      if (pathname.endsWith("/issues") && request.method === "GET") {
+        const since = Date.parse(searchParams.get("since") ?? minute(-1e6));
+        return Response.json(state.issues.filter((issue) => Date.parse(issue.updated_at ?? minute(0)) >= since));
+      }
+      if (pathname.endsWith("/actions/artifacts")) {
+        const name = searchParams.get("name");
+        const publisher = { head_branch: "main", head_repository_id: 1, repository_id: 1 };
+        const artifacts = state.receipts.includes(name) ? [{ name, expired: false, workflow_run: publisher }] : [];
+        return Response.json({ artifacts });
+      }
       if (pathname.endsWith("/issues")) {
         const created = { ...body, number: 9000 + state.issues.length, state: "open", closed_at: null, user };
         created.type = { name: "Bug", is_enabled: true };
+        created.updated_at = minute(state.now);
         state.issues.push(created);
         return Response.json(created);
       }
       const issueNumber = Number(pathname.match(/\/issues\/(\d+)$/)?.[1]);
       if (issueNumber) {
         const issue = state.issues.find((entry) => entry.number === issueNumber);
-        Object.assign(issue, body);
+        Object.assign(issue, body, { updated_at: minute(state.now) });
         if (body.state) issue.closed_at = body.state === "closed" ? minute(state.now) : null;
         return Response.json(issue);
       }
@@ -1752,7 +1764,7 @@ describe("automatic deploys without a workflow_run event", () => {
       }
       if (pathname.endsWith("/logs")) return new Response("");
       if (pathname.endsWith("/actions/runs/1")) return Response.json({ ...mergeGroup, updated_at: minute(state.now) });
-      if (pathname.endsWith("/actions/runs/1/jobs")) return Response.json({ jobs: [] });
+      if (pathname.endsWith("/actions/runs/1/jobs")) return Response.json({ jobs: state.groupJobs });
       const runId = Number(pathname.match(/\/actions\/runs\/(\d+)\/jobs$/)?.[1]);
       const found = state.deploys.find((entry) => entry.run.id === runId);
       if (found) {
@@ -1783,10 +1795,10 @@ describe("automatic deploys without a workflow_run event", () => {
 
   describe("after a successful merge group", () => {
     const passed = { sourceWorkflow: "Platform PR", sourceConclusion: "success" };
-    const idleAfter = async (github, at, options = passed) => {
+    const look = (github, at, options = passed) => {
       github.state.writes = [];
-      github.state.reads = 0;
-      const idle = await nothingToRecord({
+      github.state.requests = [];
+      return nothingToRecord({
         repository,
         checkedAt: minute(at),
         recentDeploys: 100,
@@ -1794,27 +1806,39 @@ describe("automatic deploys without a workflow_run event", () => {
         apiBaseUrl: "https://api.github.test",
         ...options,
       });
+    };
+    /** The short look's answer. An idle one is proved by a whole pass, which must write nothing. */
+    const idleAfter = async (github, at) => {
+      const idle = await look(github, at);
       expect(github.state.writes).toEqual([]);
       if (idle) {
-        // The proof: a whole pass would have written nothing.
+        github.state.groupJobs = [{ id: 4, name: "Unit Tests", conclusion: "success" }];
         await github.pass(at);
         expect(github.state.writes).toEqual([]);
       }
       return idle;
     };
-    const superseded = (id, at) => {
-      const entry = deploy(id, at, "cancelled");
-      entry.run.created_at = minute(at - 3);
-      entry.jobs = [];
-      return entry;
-    };
+    const receiptOf = (id) => `production-marker-recovery-${id}-1`;
     const created = (entry, at) => ({ ...entry, run: { ...entry.run, created_at: minute(at) } });
+    const circuit = (number, { lane = "merge-group", observedAt = 0, ...patch } = {}, issue = {}) => {
+      const record = mergeCircuitRecord(
+        null,
+        buildDeliveryFailureSignature({ lane, workflow: "Platform PR", job: "Unit Tests" }),
+        [{ runId: 2, runAttempt: 1, jobId: 3, candidateSha: "a".repeat(40), observedAt: minute(observedAt) }],
+        minute(observedAt),
+      );
+      const body = renderCircuitSummary({ ...record, canonicalIssueNumber: number, ...patch });
+      return { number, user, state: "open", title: "Synthetic circuit", body, ...issue };
+    };
+    const idleWith = (issues, at = 5) => idleAfter(fakeGitHub({ issues }), at);
 
-    it("is idle while every deploy succeeded or gave way to a newer one", async () => {
-      const github = fakeGitHub({
-        issues: [unrelated],
-        deploys: [created(deploy(103, 30, "success"), 6), superseded(102, 6), deploy(101, 5, "success")],
-      });
+    it("is idle after two requests while every deploy succeeded or gave way to a newer one", async () => {
+      const gaveWay = created(deploy(102, 6, "cancelled"), 3);
+      gaveWay.jobs = [];
+      const deploys = [created(deploy(103, 30, "success"), 6), gaveWay, created(deploy(101, 5, "success"), 0)];
+      const github = fakeGitHub({ issues: [unrelated], deploys });
+      expect(await look(github, 31)).toBe(true);
+      expect(github.state.requests).toHaveLength(2);
       expect(await idleAfter(github, 31)).toBe(true);
     });
 
@@ -1822,6 +1846,7 @@ describe("automatic deploys without a workflow_run event", () => {
       const github = fakeGitHub({ issues: [incident(50, 100)], deploys: [deploy(100, 0, "failure")] });
       expect(await idleAfter(github, 1)).toBe(false);
       await github.pass(1);
+      github.state.receipts = [receiptOf(100)];
       expect(await idleAfter(github, 2)).toBe(true);
       for (const [index, at] of [30, 60, 90].entries()) {
         github.state.deploys.unshift(deploy(101 + index, at, "success"));
@@ -1835,26 +1860,88 @@ describe("automatic deploys without a workflow_run event", () => {
       expect(await idleAfter(github, 95)).toBe(false);
     });
 
-    it("finds a failure in a deploy that was cancelled or started again later", async () => {
+    it("waits for the receipt of a deploy that failed within a day, and reads at most two", async () => {
+      const failed = [deploy(102, 60, "failure"), deploy(101, 30, "failure"), deploy(100, 0, "failure")];
+      const github = fakeGitHub({ issues: [incident(50, 100)], deploys: failed });
+      await github.pass(61);
+      github.state.receipts = [receiptOf(102)];
+      expect(await idleAfter(github, 62)).toBe(false);
+      github.state.receipts = [receiptOf(102), receiptOf(101)];
+      expect(await idleAfter(github, 62)).toBe(true);
+      await look(github, 62);
+      expect(github.state.requests.filter((path) => path.endsWith("/artifacts"))).toHaveLength(2);
+      github.state.receipts = [];
+      expect(await idleAfter(github, 60 + 24 * 60 + 1)).toBe(true);
+    });
+
+    it("reads a deploy that was cancelled for any reason but a newer one, or was started again", async () => {
       const failedStage = { conclusion: "failure" };
-      const cancelled = retried(100, 0, [failedStage]);
-      expect(await idleAfter(fakeGitHub({ issues: [unrelated], deploys: [cancelled] }), 1)).toBe(false);
-      const running = retried(100, 0, [failedStage, { conclusion: null }]);
+      const idleWithDeploys = (...deploys) => idleAfter(fakeGitHub({ issues: [unrelated], deploys }), 90);
+      // Cancelled at minute 30. A deploy that queued at that moment explains it, one a minute away does not.
+      const cancelled = created(retried(100, 30, [failedStage]), 0);
+      expect(await idleWithDeploys(cancelled)).toBe(false);
+      for (const at of [1, 29, 31, 60]) {
+        expect(await idleWithDeploys(created(deploy(101, 80, "success"), at), cancelled)).toBe(false);
+      }
+      // Each of these ended as a newer one queued, but it had jobs.
+      const newer = created(deploy(101, 80, "success"), 30);
+      const again = created(retried(100, 30, [failedStage, { conclusion: "cancelled" }]), 0);
+      expect(await idleWithDeploys(newer, again)).toBe(false);
+      const failed = fakeGitHub({ issues: [unrelated], deploys: [newer, created(deploy(100, 30, "failure"), 0)] });
+      failed.state.receipts = [receiptOf(100)];
+      expect(await idleAfter(failed, 90)).toBe(false);
+      // An older deploy cannot have pushed it out, however close their times are.
+      const older = created(deploy(99, 80, "success"), 29.9);
+      expect(await idleWithDeploys(created(retried(100, 30.2, [failedStage]), 30), older)).toBe(false);
+      const running = retried(100, 30, [failedStage, { conclusion: null }]);
       running.run.conclusion = null;
-      expect(await idleAfter(fakeGitHub({ issues: [unrelated], deploys: [running] }), 1)).toBe(false);
+      expect(await idleWithDeploys(running)).toBe(false);
     });
 
     it("counts the success while a merge-group circuit is active, even when its issue was closed by hand", async () => {
-      const record = mergeCircuitRecord(
-        null,
-        buildDeliveryFailureSignature({ lane: "merge-group", workflow: "Platform PR", job: "Unit Tests" }),
-        [{ runId: 2, runAttempt: 1, jobId: 3, candidateSha: "a".repeat(40), observedAt: minute(0) }],
-        minute(0),
+      expect(await idleWith([circuit(60)])).toBe(false);
+      expect(await idleWith([circuit(60, {}, { state: "closed" })])).toBe(false);
+    });
+
+    it("leaves a circuit that has not changed for three days to a whole pass", async () => {
+      const github = fakeGitHub({ issues: [circuit(60), { ...unrelated, updated_at: minute(3 * 24 * 60) }] });
+      expect(await look(github, 3 * 24 * 60)).toBe(false);
+      expect(await look(github, 3 * 24 * 60 + 1)).toBe(true);
+    });
+
+    it("leaves a circuit to a whole pass when an older copy is active or its own number is wrong", async () => {
+      const staging = { lane: "staging" };
+      expect(await idleWith([circuit(60, staging)])).toBe(true);
+      expect(await idleWith([circuit(60, { ...staging, canonicalIssueNumber: null })])).toBe(false);
+      const newer = { ...staging, observedAt: 1 };
+      expect(await idleWith([circuit(60, staging), circuit(61, newer)])).toBe(false);
+      const recovered = { state: "recovered", recoveredAt: minute(2) };
+      expect(await idleWith([circuit(60, staging), circuit(61, { ...newer, ...recovered }, { state: "closed" })])).toBe(
+        false,
       );
-      const body = renderCircuitSummary({ ...record, canonicalIssueNumber: 60 });
-      for (const state of ["open", "closed"]) {
-        const github = fakeGitHub({ issues: [{ number: 60, user, state, title: "Synthetic circuit", body }] });
-        expect(await idleAfter(github, 5)).toBe(false);
+      expect(await idleWith([circuit(60, { ...staging, ...recovered }, { state: "closed" }), circuit(61, newer)])).toBe(
+        true,
+      );
+    });
+
+    it("leaves an answer that it cannot trust to a whole pass", async () => {
+      vi.spyOn(console, "error").mockReturnValue(undefined);
+      const fullPage = Array.from({ length: 100 }, (_, index) => ({ ...unrelated, number: 100 + index }));
+      for (const [path, answer] of [
+        ["/issues", () => Response.json([])],
+        ["/issues", () => Response.json(fullPage)],
+        ["/issues", () => new Response("{}", { status: 403 })],
+        ["/platform-production.yml/runs", () => Response.json({})],
+        ["/actions/artifacts", () => Response.json({})],
+        ["/actions/artifacts", () => new Response("{}", { status: 403 })],
+      ]) {
+        const answers = (pathname) => (pathname.endsWith(path) ? answer() : undefined);
+        const settled = [103, 102, 101].map((id) => deploy(id, id - 60, "success"));
+        const github = fakeGitHub({ issues: [unrelated], deploys: [...settled, deploy(100, 0, "failure")] });
+        github.state.receipts = [receiptOf(100)];
+        expect(await look(github, 90)).toBe(true);
+        const broken = fakeGitHub({ issues: [unrelated], deploys: github.state.deploys, answer: answers });
+        expect(await look(broken, 90)).toBe(false);
       }
     });
 
@@ -1867,7 +1954,7 @@ describe("automatic deploys without a workflow_run event", () => {
         { ...passed, sourceWorkflow: "Platform Deploy" },
         { ...passed, sourceWorkflow: "Platform Ephemeral Verification" },
       ]) {
-        expect(await idleAfter(github, 5, options)).toBe(false);
+        expect(await look(github, 5, options)).toBe(false);
       }
     });
   });
