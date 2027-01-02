@@ -35,6 +35,7 @@ An import stores up to ten facts of one item in a row. Such a run refreshes the 
 once, for its last fact (`Projection::leaves`), because each refresh folds the item's
 whole history again. Every fact still queues its recompute. Only the last one records a
 patch: each would tell the same topic of the same item, and a screen counts items. A
+replay that splits a run elsewhere records the patches its first run left. A
 creation, an `aliases-resolved` and the fact before a `metadata-revised` refresh too:
 the first two read the item's rows, and a revision can change the language, whose
 identity is a row of its own. If a value named a reference record that a later fact of
