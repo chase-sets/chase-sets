@@ -84,6 +84,12 @@ jobs:
 
       - uses: ./.github/actions/setup-pnpm-workspace
 
+      # Two pull requests that each change Rust dependencies can merge cleanly and still leave a lock file stale. The
+      # structure check finds that too, but only after minutes. Every other job waits for this one, so the group ends here.
+      - name: Check that the Cargo lock files match their manifests
+        if: github.event_name == 'merge_group'
+        run: node ./scripts/check-structure/cargo-locks.mjs
+
       - name: Resolve changed surface
         id: scope
         env:
