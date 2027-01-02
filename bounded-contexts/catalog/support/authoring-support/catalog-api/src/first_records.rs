@@ -200,7 +200,11 @@ async fn one(
 /// What a template is for after these events, and before them too if one revises it.
 fn targets(history: &[Stored], events: &[Event]) -> Vec<Target> {
     let mut of: Vec<(&str, &Value)> = Vec::new();
-    of.extend(history.iter().map(|event| (event.kind.as_str(), &event.payload)));
+    of.extend(
+        history
+            .iter()
+            .map(|event| (event.kind.as_str(), &event.payload)),
+    );
     of.extend(events.iter().map(|(kind, payload)| (*kind, payload)));
     of.retain(|(kind, _)| kind.ends_with(".created") || kind.ends_with(".revised"));
     let is_revised = events.iter().any(|(kind, _)| kind.ends_with(".revised"));

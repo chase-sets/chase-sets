@@ -583,7 +583,8 @@ fn a_templates_targets_are_read_as_the_incumbent_reads_them() {
     ] {
         assert_eq!(RECOMPUTE_TS.matches(text).count(), 1, "{text}");
     }
-    let handled = "await enqueueDisplayTemplateEventRecomputeWork(db, event, sourceFromEvent(event));";
+    let handled =
+        "await enqueueDisplayTemplateEventRecomputeWork(db, event, sourceFromEvent(event));";
     assert_eq!(PROJECTION_TS.matches(handled).count(), 5);
 }
 #[test]

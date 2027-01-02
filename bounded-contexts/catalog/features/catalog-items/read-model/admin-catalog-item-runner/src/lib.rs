@@ -186,7 +186,9 @@ pub enum Action {
     /// Delete a removed draft's pages.
     Removed(String),
     /// Queue the recompute of the items the template is for, of both targets when it was revised.
-    Template { revised: bool },
+    Template {
+        revised: bool,
+    },
     Dependents(Dependents, &'static str),
 }
 

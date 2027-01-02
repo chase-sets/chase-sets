@@ -762,6 +762,26 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     await changeRecords("DELETE FROM catalog_item_display_identity_recompute_work");
     await makeRecords(0);
     expect((await same())[0]).toEqual([]);
+
+    // The template of a Blueprint is for that Blueprint's items, and for those of the one it was for before.
+    const [own, other] = [catalogSeedIds.blueprints.pokemonCardSingle, "bpr_other"];
+    await changeRecords(
+      "INSERT INTO catalog_items (catalog_item_id, blueprint_id) VALUES ('itm_other', $1), ('itm_own', $2)",
+      [other, own],
+    );
+    for (const [said, queued] of [
+      [{ priority: 7 }, ["itm_own"]],
+      [{ target: { kind: "blueprint", id: other } }, ["itm_other", "itm_own"]],
+    ] as const) {
+      await changeRecords(
+        `UPDATE event_store_events SET payload = payload || $2::jsonb WHERE stream_id = $1
+          AND stream_version = (SELECT max(stream_version) FROM event_store_events WHERE stream_id = $1)`,
+        [changed, JSON.stringify(said)],
+      );
+      await makeRecords(1);
+      expect((await same())[0]?.map((row) => row.catalog_item_id)).toEqual(queued);
+      await changeRecords("DELETE FROM catalog_item_display_identity_recompute_work");
+    }
     await changeRecords("DELETE FROM catalog_items");
   });
 

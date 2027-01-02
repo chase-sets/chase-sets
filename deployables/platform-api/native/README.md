@@ -664,9 +664,9 @@ inclusion policies and the password) does not count as missing. Whatever becomes
    [runbook](../../../docs/runbooks/catalog-provider-integration-profiles.md) names. Then it makes the records the
    Catalog begins with (its Dimensions, Fields, reference data, Components, Blueprints, Categories and display
    templates) where they are missing, ends what one that was cut off had begun, and adds what this release says more
-   of one. What an operator wrote stays, but a display template becomes the release's again, and every item is then
-   queued for its name to be put together anew. It writes this release's content types and inclusion policies over
-   those that are there. It stops at a record that is out of use, that differs from what it begins with while it is a
+   of one. What an operator wrote stays, but a display template becomes the release's again, and the items it is for, and
+   was for before, are queued for their names to be put together anew: those of its Blueprint, or every item where it
+   is for anything else. It writes this release's content types and inclusion policies over those that are there. It stops at a record that is out of use, that differs from what it begins with while it is a
    draft, or whose key another record has, and names it. It makes the profiles of product measures that were never
    made, and writes the row of each anew from its events. Each record is one append at the version that was read,
    where the TypeScript bootstrap makes one for each event. It leaves the read models to the worker: it neither runs
