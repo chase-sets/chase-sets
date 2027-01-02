@@ -32,7 +32,8 @@ pub fn SetPage<'a>(t: SearchMsg, p: Pilot, set: &'a Set) -> impl Render {
     let here = move |slug: &str| (own.is_none() && slug == set.slug).then_some("page");
     let is_special = own == Some(SPECIAL_PRINTS);
     // Without ordinary editions, show the extra prints alongside the set's other sections.
-    let (special, editions): (Vec<_>, Vec<_>) = set.editions.iter().partition(|of| matches!(of.key.as_str(), SPECIAL_PRINTS | ERROR_CARDS));
+    let (special, editions): (Vec<_>, Vec<_>) =
+        set.editions.iter().partition(|of| matches!(of.key.as_str(), SPECIAL_PRINTS | ERROR_CARDS));
     let (special, editions) = if editions.is_empty() { (special, editions) } else { (Vec::new(), set.editions.iter().collect()) };
     let release = set.release.as_ref().map_or(set.slug.as_str(), |release| release.slug.as_str());
     let browse = url::Search { terms: Terms::default() }.href();

@@ -12008,13 +12008,13 @@ async fn a_set_counts_its_special_prints_by_themselves() {
     let own = r#"<a href="/sets/blisters/special-prints" aria-current="page">Special Prints (2)</a>"#;
     assert!(html.contains(own) && html.contains(r#"<a href="/sets/blisters">Whole set</a>"#), "{html}");
 
-    // Beside editions they come last there and not among the sections, and a count never falls below zero.
     let (_, _, html) = pilot.send(get("/sets/errors", None)).await;
     assert!(html.contains("Cataloged items: 64") && !html.contains("All editions"), "{html}");
     assert!(html.contains(r#"<a href="/sets/errors/error-cards">Error Cards (1)</a>"#), "{html}");
     let (_, _, html) = pilot.send(get("/sets/errors/error-cards", None)).await;
     assert!(html.contains("Cataloged items: 1") && !html.contains("All editions"), "{html}");
 
+    // Beside editions they come last there and not among the sections, and a count never falls below zero.
     let (_, _, html) = pilot.send(get("/sets/blisters-mixed", None)).await;
     assert!(html.contains("Cataloged items: 0") && html.contains("Special prints: 8"), "{html}");
     assert_eq!(html.matches("/sets/blisters-mixed/special-prints").count(), 1, "{html}");
