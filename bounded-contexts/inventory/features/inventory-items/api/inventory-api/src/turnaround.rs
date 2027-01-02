@@ -728,19 +728,19 @@ mod tests {
             on("r2", ("r1", "r1"), "inv_2", 5, 100),
         ];
         let sales = [sold("s1", Some(1), 100)];
-        let days = |first: Vec<State>, second: Vec<State>| {
+        let days = |first: Vec<State>, second: Vec<State>| -> Option<f64> {
             let states = [("inv_1".to_owned(), first), ("inv_2".to_owned(), second)];
             let told = composed("acc_1", &sales, 0, &entries, states.into()).unwrap();
-            told["currencies"][0]["hops"]["receiptToPublication"]["medianDays"].clone()
+            told["currencies"][0]["hops"]["receiptToPublication"]["medianDays"].as_f64()
         };
-        assert_eq!(days(vec![], vec![state("b", 7, true)]), 5);
+        assert_eq!(days(vec![], vec![state("b", 7, true)]), Some(5.0));
         assert_eq!(
             days(vec![state("a", 4, true)], vec![state("b", 7, true)]),
-            2
+            Some(2.0)
         );
         let ended = vec![state("a", 1, true), state("a", 2, false)];
-        assert_eq!(days(ended, vec![state("b", 7, true)]), 5);
-        assert_eq!(days(vec![], vec![]), Value::Null);
+        assert_eq!(days(ended, vec![state("b", 7, true)]), Some(5.0));
+        assert_eq!(days(vec![], vec![]), None);
     }
 
     #[test]
