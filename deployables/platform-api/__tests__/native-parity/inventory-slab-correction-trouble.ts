@@ -219,18 +219,20 @@ export async function channels(bench: Bench) {
     stored: [2, 4],
   });
   await seen(bench, "the same card after it", ids, { refusal: null, channels: mine });
-  await seen(bench, "what it was before", added, { refusal: "already-corrected", channels: nowhere });
+  await seen(bench, "what it was before", added, {
+    refusal: "already-corrected",
+    channels: { ownListing: false, ebayConnectionId: connection },
+  });
 
   const managed = await slabbed(bench);
   const theirs = String((onEbay += 1));
   await sale(bench, managed, theirs, "sku");
   await seen(bench, "a card that is managed at eBay", managed, { refusal: "ebay-managed" });
   await refusedFor(bench, "a card that is managed at eBay, corrected", correct(bench, managed, right), "ebay-managed");
-  await everywhere(
-    bench,
-    "UPDATE channels_ebay_sale_links SET ended_at = now() - interval '5 minutes' WHERE external_listing_id = $1",
-    [theirs],
-  );
+  await everywhere(bench, "UPDATE channels_ebay_sale_links SET ended_at = $2 WHERE external_listing_id = $1", [
+    theirs,
+    before(5 * minute),
+  ]);
   const one = { certificate: null, quantity: 1, status: "unknown", leaveKey: null };
   await read(bench, 1, { result: { rows: [one], legacy: { census: "complete", rows: [] } } });
   await refusedFor(bench, "a card that may be at eBay again", correct(bench, managed, right), "ebay-live");
@@ -409,7 +411,7 @@ export async function stored(bench: Bench) {
     ["marketplace", "event_store_events", "global_position", "global_position"],
     ["marketplace", "event_store_streams", inOrder("", "row.stream_id")],
     ["marketplace", "marketplace_supply_items", "row::text"],
-    ["marketplace", "event_owner_stream_invalidations", inOrder("", "owner_stream_id")],
+    ["marketplace", "event_owner_stream_invalidations", "created_at, owner_stream_id"],
     ["marketplace", "event_owner_stream_reservations", "reservation_id"],
     ["marketplace", "event_request_terminals", "request_id"],
     ["channels", "channels_ebay_listing_stock", "listing_id"],
@@ -449,7 +451,7 @@ export async function stored(bench: Bench) {
       compare.note(name, text.includes(secret) ? `hold ${secret.slice(0, 12)}` : null);
   }
   await inStock.gaps(bench);
-  await inListings.gaps(bench, 1);
+  await inListings.gaps(bench);
 }
 
 /** Many at once, half of them at either host. Only what must hold afterwards is looked at. */
@@ -492,6 +494,6 @@ export async function races(bench: Bench) {
     compare.note(many, after - before === 2 ? null : `stored ${after - before} events`);
   }
   await inStock.gaps(bench);
-  await inListings.gaps(bench, 1);
+  await inListings.gaps(bench);
   await bench.sync();
 }

@@ -18,7 +18,7 @@ use crate::{
     stock::{self, UNREADABLE},
     stock_intake::NO_COST,
 };
-use chase_sets_api_mounts::{Answer, Call, Caller, Failed, Hosted, coerce, money, rows};
+use chase_sets_api_mounts::{Answer, Call, Caller, Commits, Failed, Hosted, coerce, money, rows};
 use chase_sets_channels_corrected_slabs as channels;
 use chase_sets_event_store::{DbError, Pool, Session, Type, column, create_id};
 use chase_sets_inventory_current_item as current;
@@ -665,11 +665,13 @@ impl Corrections {
     /// `moveOnce`
     async fn moved(&self, by: &Seller<'_>, id: &str, slab: &Slab, to: &str) -> Result<Moved, Stop> {
         let dbs = [&self.db, &self.consumer];
+        // The answer names what became of the listings, and not the move.
+        let unnamed = Commits::default();
         let mut tries = TRIES;
         loop {
             tries -= 1;
             let trace = by.trace.clone();
-            let mut making = Making::new(dbs, by.caller, trace, None, &by.commits, 0);
+            let mut making = Making::new(dbs, by.caller, trace, None, &unnamed, 0);
             let done = async {
                 loop {
                     let mut work = making.begin().await?;

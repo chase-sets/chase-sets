@@ -246,8 +246,10 @@ export async function slabbed({ databases }: Bench, one: Stock = {}): Promise<st
       ].map(([kind, payload]) => ({ eventType: `inventory.item.${kind}`, payload: payload as never })),
     });
     const entries = stored.filter(({ payload }) => "receipt" in payload).map(({ eventId }) => eventId as string);
-    for (const [version, [entry, paid]] of costs.entries())
-      await store.appendToStream({
+    // The one that was corrected last is what the next one corrects.
+    const latest = [...entries];
+    for (const [version, [entry, paid]] of costs.entries()) {
+      const [made] = await store.appendToStream({
         streamId: `inventory.receipt-cost-${item}`,
         expectedVersion: version || "no_stream",
         context,
@@ -257,13 +259,15 @@ export async function slabbed({ databases }: Bench, one: Stock = {}): Promise<st
             payload: {
               itemId: item,
               receiptId: entries[entry],
-              correctsEntryId: entries[entry],
+              correctsEntryId: latest[entry],
               reason: "Counted again",
               receipt: paid,
             } as never,
           },
         ],
       });
+      latest[entry] = made!.eventId;
+    }
   }
   return item;
 }
@@ -353,12 +357,12 @@ export async function offered({ databases, pictures }: Bench, item: string, one:
   return listing(n);
 }
 /** Channels knows that a listing ended. */
-export async function heard({ databases }: Pick<Bench, "databases">, one: string, item: string) {
+export async function heard({ databases }: Pick<Bench, "databases">, one: string | Ids, item: string | Ids) {
   for (const side of sides)
     await insert(databases.on(side, "channels"), "channels_listing_publication_facts", {
-      listing_id: one,
+      listing_id: idsOf(one)[side],
       account_id: account,
-      inventory_item_id: item,
+      inventory_item_id: idsOf(item)[side],
       catalog_item_id: card,
       quantity_cap: 1,
       selected_options: "[]",

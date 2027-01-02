@@ -258,7 +258,7 @@ export async function moves(bench: Bench) {
             preset: "market-rate-v2",
             marketUnitAmount: "15.43",
             rateBps: 8_000,
-            deductionCents: "0",
+            deductionCents: 0,
           }),
         },
       },
@@ -344,13 +344,12 @@ export async function chains(bench: Bench) {
       "already-corrected",
       { door, itemId: one },
     );
+  // The draft of the first correction ends, and the next is made of it.
+  const draft = { typescript: draftOf(one.typescript, source), native: draftOf(one.native, source) };
+  await heard(bench, draft, one);
   const two = await corrected(bench, "a card once more", correct(bench, one, details("cgc", "nine", number)), {
     door: "back",
-    // The draft of the first correction ends, and the next is made of it.
-    source: {
-      typescript: draftOf(one.typescript, source),
-      native: draftOf(one.native, source),
-    },
+    source: draft,
     stored: [2, 3],
   });
   await bench.sync();
