@@ -284,7 +284,6 @@ it.skipIf(!config?.host)(
           };
           const enqueue = async (requiredPosition: string) => {
             const input = { ...target, requiredPosition, origin: "relay" as const };
-            await signals.addCheckpointWaiter(input);
             await signals.enqueueProjectionWakeIntent({ ...input, priorityLane: "standard" });
           };
           // No listener or push dispatcher: both durable work and polling must stand alone.
@@ -500,10 +499,6 @@ it.skipIf(!config?.host)(
         expect((await control.query("SELECT state FROM platform_projection_wake_intents")).rows).toEqual([
           { state: "completed" },
         ]);
-        expect(
-          (await control.query("SELECT satisfied_at IS NOT NULL AS ready FROM platform_projection_checkpoint_waiters"))
-            .rows,
-        ).toEqual([{ ready: true }, { ready: true }]);
         expect(
           (await control.query("SELECT ready_position FROM platform_projection_checkpoint_readiness")).rows,
         ).toEqual([{ ready_position: last }]);

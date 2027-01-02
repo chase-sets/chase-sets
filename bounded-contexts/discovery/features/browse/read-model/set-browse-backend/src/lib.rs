@@ -1,6 +1,10 @@
+mod editions;
 mod search_grid;
+mod sections;
 
+pub use editions::{PrintingCount, SetEdition, SetPrintings};
 pub use search_grid::{SetGridError, read_set_grid};
+pub use sections::{SectionRow, SetRelease, SetSection, SetSections};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -23,6 +27,7 @@ const LOOKUP_SET: &str = "SELECT
      WHERE record.type_key = ANY($2::text[])
        AND (
          record.slug = $1
+         OR record.reference_record_id = $1
          OR record.reference_record_id = redirect.entity_id
          OR record.slug = redirect.target_slug
        )
@@ -67,6 +72,8 @@ impl ReferenceBatch<'_> {
 pub struct SetGrid<'a> {
     pub reference_id: &'a str,
     pub type_key: &'a str,
+    /// Of a page of one edition alone.
+    pub edition: Option<&'a SetEdition>,
     pub status: &'static str,
     pub limit: usize,
     pub include_total: bool,
@@ -200,6 +207,16 @@ pub trait SetBrowseReads {
         read: ReferenceBatch<'_>,
     ) -> impl Future<Output = Result<Vec<ReferenceRecord>, Self::Error>> + Send;
 
+    fn set_printings(
+        &mut self,
+        read: SetPrintings<'_>,
+    ) -> impl Future<Output = Result<Vec<PrintingCount>, Self::Error>> + Send;
+
+    fn set_sections(
+        &mut self,
+        read: SetSections<'_>,
+    ) -> impl Future<Output = Result<Vec<SectionRow>, Self::Error>> + Send;
+
     fn search_grid(
         &mut self,
         read: SetGrid<'_>,
@@ -219,6 +236,14 @@ pub struct SetPage<Item> {
     pub reference_card_count: Option<u64>,
     pub status: String,
     pub item_count: usize,
+    /// The editions of the release, each a set of its own; none when it has one edition only.
+    pub editions: Vec<SetEdition>,
+    /// The edition this page is of, or None when it is of the whole release.
+    pub edition: Option<SetEdition>,
+    /// The release this set is a section of, as a gallery is, or None when it is none.
+    pub release: Option<SetRelease>,
+    /// The sections of the release, whose items its own page has too.
+    pub sections: Vec<SetSection>,
     pub items: Vec<Item>,
     pub updated_at: String,
 }
@@ -228,6 +253,7 @@ pub struct SetPage<Item> {
 pub async fn browse_set<S: SetBrowseReads>(
     reads: &mut S,
     slug: &str,
+    edition: Option<&str>,
 ) -> Result<Option<SetPage<S::Item>>, SetBrowseError<S::Error>> {
     let Some(set) = reads
         .lookup_set(SetLookup { slug })
@@ -240,6 +266,19 @@ pub async fn browse_set<S: SetBrowseReads>(
         return Ok(None);
     }
 
+    let printings = reads
+        .set_printings(SetPrintings {
+            type_key: &set.type_key,
+            reference_id: &set.reference_record_id,
+        })
+        .await
+        .map_err(SetBrowseError::Read)?;
+    let editions = editions::of(&printings);
+    let own = edition.and_then(|key| editions.iter().find(|of| of.key == key).cloned());
+    if edition.is_some() && own.is_none() {
+        return Ok(None);
+    }
+
     let mut graph = ReferenceGraph::from_roots(vec![set.reference_record_id.clone()]);
     while let Some(missing) = graph.missing() {
         let rows = reads.reference_batch(missing).await;
@@ -248,12 +287,17 @@ pub async fn browse_set<S: SetBrowseReads>(
             .add(rows)
             .map_err(|NullRelationship| SetBrowseError::NullRelationship)?;
     }
+    let id = &set.reference_record_id;
+    let release_id = sections::release_of(id, graph.get(id));
+    let rows = reads.set_sections(SetSections { release_id }).await;
+    let (release, sections) = sections::of(id, release_id, &rows.map_err(SetBrowseError::Read)?);
     let game = graph.nearest(&set.reference_record_id, "product-line");
     let game = game.map(|game| game.name.clone());
     let GridResult { total, items } = reads
         .search_grid(SetGrid {
             reference_id: &set.reference_record_id,
             type_key: &set.type_key,
+            edition: own.as_ref(),
             status: "active",
             limit: GRID_LIMIT,
             include_total: true,
@@ -275,6 +319,10 @@ pub async fn browse_set<S: SetBrowseReads>(
         reference_card_count: card_count(set.attributes.get("card-count")),
         status: set.status,
         item_count: total.unwrap_or(items.len()),
+        editions,
+        edition: own,
+        release,
+        sections,
         items,
         updated_at: set.updated_at,
     }))

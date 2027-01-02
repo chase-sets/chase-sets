@@ -5,7 +5,7 @@ use crate::sql::*;
 use crate::{
     ALIAS_RESOLVED, Action, CHUNK, Collation, Dependents, ITEM_CHANGED, MAX_REFERENCE_DEPTH,
     OWNED_TABLES, PROJECTION, REPLAY, STREAM_PREFIXES, Stop, TEMPLATE_CHANGED, TRUNCATE,
-    invalidation, plan, repeats, unique,
+    blueprints, invalidation, plan, repeats, unique,
 };
 use bytes::BytesMut;
 use chase_sets_catalog_reference_data_runner::catalog_topic;
@@ -153,8 +153,10 @@ fn params(sql: &str) -> Option<&'static [Type]> {
         REMOVE_LIST_PAGE_SQL | REMOVE_DETAIL_PAGE_SQL | BY_BLUEPRINT_SQL => &const { [Type::TEXT] },
         BY_FIELD_SQL | BY_CATEGORY_SQL => &const { [Type::JSONB] },
         ITEM_HISTORY_SQL => &const { [Type::TEXT, Type::INT8] },
+        TEMPLATE_TARGETS_SQL => &const { [Type::TEXT, Type::INT8, Type::INT8] },
         ITEM_ALIASES_SQL | REFERENCE_ALIASES_SQL => &const { [Type::TEXT_ARRAY, Type::TEXT_ARRAY] },
-        PAGE_VERSIONS_SQL
+        ITEMS_OF_BLUEPRINTS_SQL
+        | PAGE_VERSIONS_SQL
         | DELETE_LIST_PAGES_SQL
         | DELETE_DETAIL_PAGES_SQL
         | BY_REFERENCES_SQL
@@ -321,8 +323,21 @@ async fn run(handler: &Handler<'_>, row: &Fact, action: Action) -> Result<Vec<As
             (REMOVE_LIST_PAGE_SQL, vec![Some(id.clone())]),
             (REMOVE_DETAIL_PAGE_SQL, vec![Some(id)]),
         ]),
-        Action::Templates => {
-            let items = ids(handler, ALL_ITEMS_SQL, &[]).await?;
+        Action::Template { revised } => {
+            let binds = [
+                Some(row.stream.clone()),
+                Some(row.version.to_string()),
+                Some(if revised { "2" } else { "1" }.to_owned()),
+            ];
+            let targets = rows(handler, TEMPLATE_TARGETS_SQL, &binds).await?;
+            let targets = targets
+                .iter()
+                .map(|row| Ok((get(row, 0)?, get(row, 1)?)))
+                .collect::<Result<Vec<_>, Error>>()?;
+            let items = match blueprints(&targets) {
+                Some(of) => ids(handler, ITEMS_OF_BLUEPRINTS_SQL, &[Some(list(&of))]).await?,
+                None => ids(handler, ALL_ITEMS_SQL, &[]).await?,
+            };
             Ok(queue(row, &items, TEMPLATE_CHANGED).into_iter().collect())
         }
         Action::Dependents(dependents, reason) => {

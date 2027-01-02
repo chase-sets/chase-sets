@@ -4,8 +4,9 @@ Applies every database's schema without TypeScript. It is a library, and it foll
 control plane's [control-plane.ts](../../platform-runtime/control-plane.ts) rule by rule. `src/incumbent_tests.rs`
 notices when they change.
 
-The TypeScript bootstrap, `deployables/platform-api/src/bootstrap.ts`, still runs in every environment. In staging and
-production it lets this one [look](#looking-only), and in staging it lets this one go [first](#going-first).
+The TypeScript bootstrap, `deployables/platform-api/src/bootstrap.ts`, still runs everywhere but in
+previews and staging. In production it lets this one [look](#looking-only). Where a setting asks for it, it lets this one
+go [first](#going-first).
 
 ## The file
 
@@ -73,7 +74,7 @@ ledger the file does not have. It goes on after a database that cannot be read.
 ## Going first
 
 `chase-sets-platform-api schema-apply <file>` is the bootstrap as a command. Where `CHASE_SETS_NATIVE_SCHEMA_APPLY` is
-`true`, the bootstrap Job runs it between the first look and its own work. Staging sets that.
+`true`, the TypeScript bootstrap runs it between the first look and its own work.
 
 1. It has 300 seconds in all, and 120 for another bootstrap's lock or for one database that others are in the way of.
 2. The TypeScript bootstrap then goes over every database as before. It finds nothing to do, or does what is missing.

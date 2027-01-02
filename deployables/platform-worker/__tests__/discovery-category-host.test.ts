@@ -81,6 +81,7 @@ import {
   NATIVE_SHARED_GROUPS,
   projectionContexts,
   sharedGroupCascadeBudget,
+  sharedGroupCascadesNatively,
   sharedGroupIndexingVariable,
   sharedGroupMemberCascadeBudget,
   sharedGroupAppends,
@@ -556,7 +557,9 @@ describe("Discovery category host configuration", () => {
         expect(runner.projectionCascadeChunkSize, name).toBe(
           (isMultiSourceGroup(registered)
             ? sharedGroupMemberCascadeBudget(registered, runner.sourceContextName as string)
-            : sharedGroupCascadeBudget(registered)) ?? "<undefined>",
+            : sharedGroupCascadesNatively(registered)
+              ? undefined
+              : sharedGroupCascadeBudget(registered)) ?? "<undefined>",
         );
     }
   });
@@ -1130,10 +1133,10 @@ describe("Discovery category host configuration", () => {
       "utf8",
     );
     expect(runnerSource).toContain(`pub const BUDGET: u32 = ${budget};`);
-    // Only it and the feed-row group declare a budget.
+    // Only it and the feed-row group declare a budget that their subscriptions share.
     expect(
       (Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[]).filter(
-        (name) => sharedGroupCascadeBudget(name) !== undefined,
+        (name) => sharedGroupCascadeBudget(name) !== undefined && !sharedGroupCascadesNatively(name),
       ),
     ).toEqual(["item-detail", "feed-row"]);
     const b: ProjectionBinding = Object.freeze({
@@ -1159,6 +1162,33 @@ describe("Discovery category host configuration", () => {
       expect(() => sharedGroupBinding([projectionGroup({ ...b, cascadeBudget })], "item-detail")).toThrow(
         "binding refused",
       );
+  });
+  it("binds the Catalog copies that only their runners write in pages", () => {
+    const runners = {
+      "inv-catalog": "inventory/features/inventory-items/integrations/catalog/catalog-item-runner",
+      "cart-catalog": "checkout/features/cart/integrations/catalog/catalog-item-runner",
+      "list-catalog": "collections/features/saved-lists/integrations/catalog/catalog-product-runner",
+      "listing-catalog": "marketplace/features/listings/integrations/supply/catalog-item-runner",
+    } as const;
+    expect((Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[]).filter(sharedGroupCascadesNatively)).toEqual(
+      Object.keys(runners),
+    );
+    for (const [key, crate] of Object.entries(runners)) {
+      const name = key as keyof typeof runners;
+      const source = readFileSync(new URL(`../../../bounded-contexts/${crate}/src/lib.rs`, import.meta.url), "utf8");
+      const budget = /cascades: Cascades::Bounded \{\s*budget: NonZeroU32::new\((\d+)\)/u.exec(source)?.[1];
+      expect(sharedGroupCascadeBudget(name), name).toBe(Number(budget));
+      const [declared, ...others] = multiSourceMembers(name);
+      expect(others, name).toEqual([]);
+      // The subscription declares no chunk size, because its handler does the whole fan-out at once.
+      expect(declared!.cascadeBudget, name).toBeUndefined();
+      const b: ProjectionBinding = { ...declared!, cascadeBudget: Number(budget), cascadesNatively: true };
+      expect(sharedGroupBinding([projectionGroup(b)], name), name).toEqual(b);
+      // One that declares a chunk size, even the runner's own, is another replay contract.
+      expect(() => sharedGroupBinding([projectionGroup({ ...b, cascadesNatively: undefined })], name), name).toThrow(
+        "binding refused",
+      );
+    }
   });
   it("binds the feed-row group with its cascade budget and the indexing decision its line attests", () => {
     const graph = JSON.parse(
@@ -4906,7 +4936,7 @@ function projectionGroup(b: typeof DISCOVERY_CATEGORY_PROJECTION_BINDING, native
     checkpointKey: b.checkpointKey,
     order: b.order,
     eventTypes: [...b.eventTypes],
-    ...(b.cascadeBudget === undefined ? {} : { projectionCascadeChunkSize: b.cascadeBudget }),
+    ...(b.cascadeBudget === undefined || b.cascadesNatively ? {} : { projectionCascadeChunkSize: b.cascadeBudget }),
     ...(b.streamPrefixes === undefined ? {} : { streamPrefixes: [...b.streamPrefixes] }),
     ...(b.inlineApply === undefined ? {} : { inlineApply: b.inlineApply }),
     handlers: nativeHost

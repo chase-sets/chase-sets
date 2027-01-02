@@ -21,8 +21,8 @@ import {
   type CatalogItemState,
 } from "../domain/domain";
 import {
-  enqueueAllCatalogItemDisplayIdentityRecomputeWork,
   enqueueCatalogItemDisplayIdentityRecomputeWork,
+  enqueueDisplayTemplateEventRecomputeWork,
   type DisplayIdentityRecomputeReason,
   type DisplayIdentityRecomputeSource,
 } from "./display-identity-recompute";
@@ -1219,19 +1219,19 @@ export function buildCatalogAdminCatalogItemProjectionHandlers(db: PgQueryable):
     },
 
     "catalog.display-template.created": async (event) => {
-      await enqueueAllCatalogItemDisplayIdentityRecomputeWork(db, "display-template-changed", sourceFromEvent(event));
+      await enqueueDisplayTemplateEventRecomputeWork(db, event, sourceFromEvent(event));
     },
     "catalog.display-template.revised": async (event) => {
-      await enqueueAllCatalogItemDisplayIdentityRecomputeWork(db, "display-template-changed", sourceFromEvent(event));
+      await enqueueDisplayTemplateEventRecomputeWork(db, event, sourceFromEvent(event));
     },
     "catalog.display-template.published": async (event) => {
-      await enqueueAllCatalogItemDisplayIdentityRecomputeWork(db, "display-template-changed", sourceFromEvent(event));
+      await enqueueDisplayTemplateEventRecomputeWork(db, event, sourceFromEvent(event));
     },
     "catalog.display-template.deprecated": async (event) => {
-      await enqueueAllCatalogItemDisplayIdentityRecomputeWork(db, "display-template-changed", sourceFromEvent(event));
+      await enqueueDisplayTemplateEventRecomputeWork(db, event, sourceFromEvent(event));
     },
     "catalog.display-template.archived": async (event) => {
-      await enqueueAllCatalogItemDisplayIdentityRecomputeWork(db, "display-template-changed", sourceFromEvent(event));
+      await enqueueDisplayTemplateEventRecomputeWork(db, event, sourceFromEvent(event));
     },
   };
 }

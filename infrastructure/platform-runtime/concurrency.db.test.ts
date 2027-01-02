@@ -2111,62 +2111,6 @@ describe("platform runtime Postgres concurrency guards", () => {
     });
   });
 
-  it("satisfies checkpoint waiters exactly at the ready-position boundary", async () => {
-    await pools.platform.query(platformWorkSignalStoreSchemaSql);
-    const store = createPostgresWorkSignalStore(pools.platform);
-    const commonWaiter = {
-      checkpointKey: "checkout.session-projection:catalog:v1",
-      sourceContextName: "catalog",
-      targetContextName: "checkout",
-      projectionName: "checkout-session-projection",
-      origin: "api-wait" as const,
-    };
-
-    await store.addCheckpointWaiter({
-      ...commonWaiter,
-      waiterId: "waiter_at_boundary_before_ready",
-      requiredPosition: 42n,
-    });
-    await store.addCheckpointWaiter({
-      ...commonWaiter,
-      waiterId: "waiter_above_boundary_before_ready",
-      requiredPosition: 43n,
-    });
-    await store.recordCheckpointReady({
-      checkpointKey: commonWaiter.checkpointKey,
-      sourceContextName: commonWaiter.sourceContextName,
-      targetContextName: commonWaiter.targetContextName,
-      projectionName: commonWaiter.projectionName,
-      readyPosition: 42n,
-      readyCursor: "catalog:42",
-    });
-
-    const atBoundaryAfterReady = await store.addCheckpointWaiter({
-      ...commonWaiter,
-      waiterId: "waiter_at_boundary_after_ready",
-      requiredPosition: 42n,
-    });
-    const aboveBoundaryAfterReady = await store.addCheckpointWaiter({
-      ...commonWaiter,
-      waiterId: "waiter_above_boundary_after_ready",
-      requiredPosition: 43n,
-    });
-    const persisted = await pools.platform.query(
-      `SELECT waiter_id, satisfied_at IS NOT NULL AS satisfied
-       FROM platform_projection_checkpoint_waiters
-       ORDER BY waiter_id`,
-    );
-
-    expect(atBoundaryAfterReady.satisfiedAt).not.toBeNull();
-    expect(aboveBoundaryAfterReady.satisfiedAt).toBeNull();
-    expect(persisted.rows).toEqual([
-      { waiter_id: "waiter_above_boundary_after_ready", satisfied: false },
-      { waiter_id: "waiter_above_boundary_before_ready", satisfied: false },
-      { waiter_id: "waiter_at_boundary_after_ready", satisfied: true },
-      { waiter_id: "waiter_at_boundary_before_ready", satisfied: true },
-    ]);
-  });
-
   it("lets only one concurrent wake claimer win a fencing token for an eligible hot-lane intent", async () => {
     await pools.platform.query(platformWorkSignalStoreSchemaSql);
     const store = createPostgresWorkSignalStore(pools.platform);

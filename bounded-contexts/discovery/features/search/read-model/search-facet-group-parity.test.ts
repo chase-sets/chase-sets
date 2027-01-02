@@ -114,10 +114,8 @@ async function observe(input: Fixture): Promise<Result> {
       if (canonical.startsWith("SELECT * FROM ( SELECT 'field'::text AS kind,")) {
         return { rows: [...input.summaries] as Row[] };
       }
-      if (/^WITH (facet_values|catalog_options) AS /.test(canonical)) {
-        const idColumn = canonical.startsWith("WITH catalog_options")
-          ? "option_id"
-          : /^WITH facet_values AS \( SELECT facet\.value->>'[^']+' AS (\w+),/.exec(canonical)?.[1];
+      if (canonical.startsWith("WITH facet_values AS ")) {
+        const idColumn = /^WITH facet_values AS \( SELECT facet\.value->>'[^']+' AS (\w+),/.exec(canonical)?.[1];
         assert(idColumn, input.name);
         const kind = columns[idColumn];
         const id = bindings.at(-2);

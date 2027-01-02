@@ -12,6 +12,7 @@ const confirms = () => import("./native-parity/catalog-batch-confirms");
 const counts = () => import("./native-parity/catalog-counts");
 const bought = () => import("./native-parity/catalog-counts-acquired");
 const refresh = () => import("./native-parity/catalog-refresh");
+const unkeyed = () => import("./native-parity/catalog-without-key");
 
 describeParity(
   "the native host tells how the Catalog's providers stand",
@@ -52,5 +53,6 @@ describeParity(
     "what each provider lists, asked for now": async () => (await refresh()).refreshed,
     "a provider that lists nothing, or not now": async () => (await refresh()).unrefreshed,
     "a provider that many ask for at once": async () => (await refresh()).refreshedAtOnce,
+    "where there is no key": async () => (await unkeyed()).withoutAKey,
   },
 );

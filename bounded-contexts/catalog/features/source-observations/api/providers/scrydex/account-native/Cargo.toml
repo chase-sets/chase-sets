@@ -1,0 +1,19 @@
+[package]
+name = "chase-sets-catalog-scrydex"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+catalog-control-plane-readiness = { path = "../../../../read-model/control-plane-readiness-native" }
+catalog-scope-sync-count-quote = { path = "../../../../../scope-sync-batches/read-model/count-quote-backend" }
+chase-sets-catalog-sync-scope-planner = { path = "../../sync-scope-planner-native" }
+chase-sets-projection-runner = { path = "../../../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+# Bundled roots and ring, as the host's PostgreSQL connections use: nothing to install in the image.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value"] }
+tokio = { version = "1", features = ["time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt"] }

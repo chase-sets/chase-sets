@@ -27,7 +27,9 @@ and quarantine. Each fact does what
    an item without a page: that item's creation is still ahead in this
    replay, and queues its recompute and writes its pages. A rebuild meets
    these facts first, while `catalog_items` may already hold every item.
-4. A display template fact only queues every item's recompute.
+4. A display template fact only queues recomputes: those of its Blueprint's items, or of
+   every item when it is for anything else. What it is for is read from the template's own
+   stream as of that fact. A revision also queues the items it was for before.
 
 An import stores up to ten facts of one item in a row. Such a run refreshes the pages
 once, for its last fact (`Projection::leaves`), because each refresh folds the item's

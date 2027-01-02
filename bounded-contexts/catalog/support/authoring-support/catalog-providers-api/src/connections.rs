@@ -2,7 +2,7 @@
 //! `createCatalogProviderConnectionsReadSource`. Another mount answers that route. It asks here, so that both go by the
 //! same check of Scrydex's account, and no other mount is given the key.
 
-use crate::routes::{Asking, NoKey};
+use crate::routes::Asking;
 use catalog_control_plane_readiness::{Readiness, project};
 use chase_sets_api_mounts::{
     Failed, Hosted,
@@ -12,16 +12,15 @@ use serde_json::{Value, json};
 use std::sync::{Arc, OnceLock};
 
 /// Who says how the providers stand.
-pub(crate) enum Standing {
-    Asking(Arc<Asking>),
-    NoKey(NoKey),
-}
+type Shared = OnceLock<Option<Arc<Asking>>>;
 
-type Shared = OnceLock<Option<Standing>>;
-
-pub(crate) fn share(hosted: &Hosted, standing: Option<Standing>) {
-    // A host builds each of its mounts once.
-    _ = hosted.shared(Shared::default).set(standing);
+/// The first of this crate's parts that a host builds says it for all.
+pub(crate) fn share(
+    hosted: &Hosted,
+    asking: impl FnOnce() -> Option<Arc<Asking>>,
+) -> Option<Arc<Asking>> {
+    let shared = hosted.shared(Shared::default);
+    shared.get_or_init(asking).clone()
 }
 
 /// What this host says of the providers. It says nothing unless it has this crate's own routes too.
@@ -34,10 +33,7 @@ impl Providers {
 
     /// A row for each provider. None where only the TypeScript API can tell.
     pub async fn rows(&self) -> Option<Result<Vec<Value>, Failed>> {
-        let told = match self.0.get()?.as_ref()? {
-            Standing::Asking(asking) => asking.readiness().await,
-            Standing::NoKey(stored) => stored.readiness().await,
-        };
+        let told = self.0.get()?.as_ref()?.readiness().await;
         Some(told.and_then(connected))
     }
 }

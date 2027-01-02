@@ -721,6 +721,9 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // it back to the TypeScript API; its `<context>:writes`, where the exceptions name it, has to go with it, or the
 // host does not start.
 export const nativeApiContexts = {
+  // What agents ask at `/mcp`. Each tool also needs the routes that it does the same as, so an exception for one of
+  // those leaves the tool to the TypeScript API too.
+  "agent-tools": [],
   auth: ["identity", "marketplace", "public-presence"],
   // Its cases, which nobody has the permission for. The host refuses whoever asks and reads no database for it.
   authenticity: [],
@@ -788,6 +791,8 @@ export const nativeApiMounts = {
   "operator-session": [],
   "platform-control": ["control"],
   "policy-console": [],
+  // Where open streams are counted. It reads what five contexts keep for pages, where the host has their databases.
+  realtime: ["control"],
 };
 
 // Of these, the databases that only the changes of a context read (`READ_BY_CHANGES` in its crate).
@@ -808,8 +813,8 @@ export function nativeApiReads(contexts, except = []) {
 
 // Those a preview's host answers: staging's, and what is to be tried there first.
 export const nativeApiPreviewContexts = {
-  // Each tool also needs the routes that it does the same as.
-  "agent-tools": [],
+  // What tells an open page that something it shows has changed.
+  realtime: [],
   ...nativeApiContexts,
   // The pairing and the work of a seller's browser extension.
   "channel-connector": ["channels", "auth", "inventory"],
@@ -817,7 +822,7 @@ export const nativeApiPreviewContexts = {
 
 // The routes of these contexts that answer with a stream of events (`ROUTES` in
 // deployables/platform-api/native/src/streams.rs). A host that counts the calls of agents' tools with the
-// TypeScript API would answer these too, so it is told to leave them.
+// TypeScript API would answer these too, so an environment that is not to have them yet names them as exceptions.
 export const nativeApiStreamRoutes = [
   "GET /api/catalog/bulk-authoring-jobs/{jobId}/events",
   "GET /api/catalog/source-observations/bulk-jobs/{jobId}/events",
@@ -831,8 +836,8 @@ export const nativeApiStreamRoutes = [
   "GET /api/settlement/payouts/reconciliation/jobs/{jobId}/events",
 ];
 
-// What a preview leaves to the TypeScript API: nothing but those.
-export const nativeApiPreviewExcept = [...nativeApiStreamRoutes];
+// What a preview leaves to the TypeScript API by name: nothing.
+export const nativeApiPreviewExcept = [];
 
 // What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
 // single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does
@@ -887,6 +892,8 @@ export const nativeApiStagingExcept = [
   ...socialSignInRoutes,
   // Only who registers asks this, and registering stays with the TypeScript API.
   "GET /api/auth/registration-consent",
+  // The calls of agents' tools are counted here, and with them streams would be answered here too.
+  ...nativeApiStreamRoutes,
   "auth:writes",
 ];
 
@@ -1009,6 +1016,8 @@ const nativeApiContextSettings = {
     "STRIPE_PUBLISHABLE_KEY",
     ...listingPhotoSettings,
   ],
+  // Who isn't signed in is counted by their address.
+  realtime: ["CHASE_SETS_TRUST_FORWARDED_HEADERS", "REALTIME_STREAM_LIMITER"],
 };
 
 /** The setting that says where a context's database is, or the platform's own. */
@@ -1088,6 +1097,9 @@ function nativeApiResources(contexts) {
   return { requests, limits: { ...limits, memory: "auth" in contexts ? "160Mi" : limits.memory } };
 }
 
+/** Whether the host counts open streams or the calls of agents' tools, for which it has to count as the other API does. */
+const isCountedTogether = (contexts) => "agent-tools" in contexts || "realtime" in contexts;
+
 /** The same host where it answers contexts itself. */
 export function nativeApiHostOf(contexts, { except = [], more = [], connections } = {}) {
   const databases = nativeApiReads(contexts, except);
@@ -1100,9 +1112,9 @@ export function nativeApiHostOf(contexts, { except = [], more = [], connections 
         PLATFORM_API_NATIVE_CONTEXTS: Object.keys(contexts).sort().join(","),
         ...(except.length > 0 ? { PLATFORM_API_NATIVE_EXCEPT: except.join(",") } : {}),
         ...(connections ? { DATABASE_POOL_MAX: String(connections) } : {}),
-        // Streams stay with the TypeScript API until they are turned on by themselves. Where the tools of agents are
-        // answered, the exceptions say so instead (`nativeApiStreamRoutes`).
-        ...(databases.has("control") && !("agent-tools" in contexts) ? { REALTIME_STREAM_LIMITER: "memory" } : {}),
+        // Streams stay with the TypeScript API where neither they nor the tools of agents are turned on. Where only the
+        // tools are, the exceptions say so instead (`nativeApiStreamRoutes`).
+        ...(databases.has("control") && !isCountedTogether(contexts) ? { REALTIME_STREAM_LIMITER: "memory" } : {}),
       },
       componentEnv: nativeApiSettings(contexts, databases, more, connections),
     },
@@ -1169,7 +1181,6 @@ export const doksStagingApiOverrides = {
   replicas: 2,
   envOverrides: {
     ...stagingWakeNotifications,
-    PROJECTION_INLINE_APPLY_ENABLED: "true",
     // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
     CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
     SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: supportPhotoAccessAuthority("staging"),
@@ -1501,11 +1512,23 @@ const nativeSchemaLookBootstrap = {
   job: { ttlSecondsAfterFinished: 3_600, hook: { deletePolicy: ["before-hook-creation"] } },
 };
 
-// In staging the native schema bootstrap goes first, and the TypeScript one finds nothing left to do or finishes it
-// (infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#going-first). The native seed goes after the
-// TypeScript seeds, and tells what they missed (deployables/platform-api/native/README.md).
+// In previews and staging the Job does without TypeScript all that it did with it
+// (deployables/platform-api/native/README.md, "All that a release does in the databases"). The time to end covers the
+// tries to let the worker come back.
+const nativeBootstrap = {
+  terminationGracePeriodSeconds: 90,
+  job: {
+    nativeCommand: "/usr/local/bin/chase-sets-platform-api bootstrap /usr/local/share/chase-sets/schema.json",
+  },
+};
+
+// Taking `...nativeBootstrap.job` out gives staging's Job back to TypeScript. The settings are for that day alone: the
+// native schema bootstrap goes first then
+// (infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#going-first), and the native seed goes after
+// the TypeScript seeds and tells what they missed.
 const nativeStagingBootstrap = {
-  ...nativeSchemaLookBootstrap,
+  ...nativeBootstrap,
+  job: { ...nativeSchemaLookBootstrap.job, ...nativeBootstrap.job },
   envOverrides: {
     CHASE_SETS_NATIVE_SCHEMA_APPLY: "true",
     ...nativeSchemaLookBootstrap.envOverrides,
@@ -1659,15 +1682,6 @@ const previewApiEnvOverrides = {
   // As on staging and production, so that a preview's smoke can pause an Offer. Admission refuses until the workers of
   // the preview read those events.
   CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
-};
-
-// A preview's Job does without TypeScript all that it did with it (deployables/platform-api/native/README.md, "All that a
-// release does in the databases"). The time to end covers the tries to let the worker come back.
-const nativeBootstrap = {
-  terminationGracePeriodSeconds: 90,
-  job: {
-    nativeCommand: "/usr/local/bin/chase-sets-platform-api bootstrap /usr/local/share/chase-sets/schema.json",
-  },
 };
 
 export function buildPlatformHelmPreviewValues(options = {}) {

@@ -2052,6 +2052,7 @@ jobs:
           SMOKE_SELLER_CHANGES_STOP: "true"
           SMOKE_ACCOUNT_CHANGES: warn
           SMOKE_LISTING_CHANGES: warn
+          SMOKE_MARKETPLACE_READS: warn
           SMOKE_ORDER_IDS: ${{ vars.STAGING_SMOKE_ORDER_IDS || '' }}
           SMOKE_BALANCE_CREDIT_AMOUNT: ${{ vars.STAGING_SMOKE_BALANCE_CREDIT_AMOUNT || '' }}
           SMOKE_PAYMENT_METHOD_CATEGORY: ${{ vars.STAGING_SMOKE_PAYMENT_METHOD_CATEGORY || '' }}
@@ -2074,7 +2075,8 @@ jobs:
 
       # Only the host that answers a request logs it. The smoke's seller sets the open order limit once and clears it
       # once. Where that failed a second seller does the same. scripts/smoke-account-changes.mjs and
-      # scripts/smoke-listing-changes.mjs make the other changes counted here.
+      # scripts/smoke-listing-changes.mjs make the other changes counted here. scripts/smoke-marketplace-reads.mjs only
+      # reads, and the smoke can't tell which host answered it, so the routes are told here.
       - name: Say which API host answered the staging seller changes
         if: ${{ !cancelled() && steps.staging_money_smoke.outputs.started_at != '' }}
         continue-on-error: true
@@ -2083,10 +2085,29 @@ jobs:
           SMOKE_STARTED_AT: ${{ steps.staging_money_smoke.outputs.started_at }}
         run: |
           set -euo pipefail
+          # Each pod and its containers. Pods with and without one stand side by side while a release replaces them.
+          pods="$(kubectl get pods --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            -l app.kubernetes.io/component=platform-api \
+            -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.containers[*].name}{"\n"}{end}')"
+          having() {
+            awk -v container="$1" '{ for (i = 2; i <= NF; i++) if ($i == container) print $1 }' <<< "$pods"
+          }
+          for container in platform-api-native platform-api; do
+            if [ -z "$(having "$container")" ]; then
+              echo "No API pod has the container $container, so it answered none of these." |
+                tee -a "$GITHUB_STEP_SUMMARY"
+              echo >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          completed() {
+            for pod in $(having "$1"); do
+              kubectl logs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" "$pod" \
+                -c "$1" --since-time="$SMOKE_STARTED_AT" --tail=-1 || exit 1
+            done |
+              { grep -F 'http.request.completed' || true; }
+          }
           answered() {
-            kubectl logs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" -l app.kubernetes.io/component=platform-api \
-              -c "$1" --since-time="$SMOKE_STARTED_AT" --tail=-1 |
-              { grep -F 'http.request.completed' || true; } |
+            completed "$1" |
               { grep -F "$2" || true; } |
               { grep -cE 'method=(POST|PUT|DELETE)|"method":"(POST|PUT|DELETE)"' || true; }
           }
@@ -2103,8 +2124,23 @@ jobs:
           tell "the language and time zone" 3 /api/identity/preferences
           tell "saved lists" 6 /api/collections/
           tell "whether the shop is away" 1 /api/marketplace/account/listing-availability/
-          tell "the listing" "8, or more where one was asked for again," /api/marketplace/account/listings
+          tell "the listing" "9, or more where one was asked for again," /api/marketplace/account/listings
           tell "its stock" "2, or more where one was asked for again," /api/inventory/items/
+
+          routes_read() {
+            completed "$1" |
+              { grep -E 'method=GET|"method":"GET"' || true; } |
+              sed -nE 's#.*route(="|":")(/api/marketplace/[^"]*)".*#\2#p' | sort -u
+          }
+          native="$(routes_read platform-api-native)"
+          typescript="$(routes_read platform-api)"
+          printf 'Marketplace reads answered by the native host:\n%s\n' "${native:-none}"
+          {
+            echo "Marketplace reads since the money smoke began: $(grep -c . <<< "$native" || true) routes answered by the native host. Answered by the TypeScript API:"
+            echo
+            while IFS= read -r route; do echo "- $route"; done <<< "${typescript:-none}"
+            echo
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Promote staging Argo Rollouts
         if: env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
@@ -3454,37 +3490,7 @@ jobs:
           mkdir -p artifacts/release-health
           node ./scripts/production-release-marker.mjs publish --wait-for-api-limit
 
-      - name: Write promoted release handoff
-        if: steps.production_marker.outputs.marker_updated == 'true'
-        env:
-          RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
-          RELEASE_IMAGE: ${{ steps.image.outputs.image }}
-          RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
-        run: |
-          set -euo pipefail
-          tree_hash="$(git rev-parse "${RELEASE_COMMIT}^{tree}")"
-          node ./scripts/promoted-release.mjs create \
-            --out artifacts/release-health/promoted-release.json \
-            --producer-run-id "${{ github.run_id }}" \
-            --producer-run-attempt "${{ github.run_attempt }}" \
-            --environment production \
-            --release-commit "$RELEASE_COMMIT" \
-            --tree-hash "$tree_hash" \
-            --image-repository "$RELEASE_IMAGE" \
-            --image-digest "$RELEASE_IMAGE_DIGEST" \
-            --promotion-result promoted \
-            --promoted-at "$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-
-      - name: Upload promoted release handoff
-        if: steps.production_marker.outputs.marker_updated == 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: promoted-release
-          path: artifacts/release-health/promoted-release.json
-          if-no-files-found: error
-          retention-days: 30
-
-      # Activation follows abort, rollback, marker and handoff, so its refusal fails
+      # Activation follows abort, rollback and marker, so its refusal fails
       # the run without aborting or rolling back the promoted release.
       - name: Activate Agent Grant revocation in production
         id: agent_grant_revocation_activation
@@ -3708,32 +3714,6 @@ jobs:
           path: artifacts/release-health/served-marketplace-smoke.json
           if-no-files-found: error
           retention-days: 30
-
-  dispatch-ephemeral-verification:
-    name: Dispatch Ephemeral Verification
-    needs: deploy-production
-    if: >
-      always() &&
-      inputs.staging_recovery_only != true &&
-      needs.deploy-production.result == 'success' &&
-      vars.PLATFORM_EPHEMERAL_VERIFICATION_ENABLED == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    continue-on-error: true
-    permissions:
-      actions: write
-      contents: read
-    steps:
-      - name: Dispatch automatic ephemeral verification
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh workflow run platform-ephemeral-verification.yml \
-            --ref "${{ github.event.repository.default_branch }}" \
-            -f producer_run_id="${{ github.run_id }}" \
-            -f producer_run_attempt="${{ github.run_attempt }}" \
-            -f dispatch_source=automatic
 
   notify-production-deploy-incident:
     name: Notify Production Deploy Incident

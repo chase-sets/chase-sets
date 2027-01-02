@@ -90,7 +90,7 @@ Deployables are thin composition roots. Business behavior should not live in dep
 - `deployables/marketplace-seed-testing` (`@chase-sets/marketplace-seed-testing`): package scripts `test:db`, `typecheck`.
 - `deployables/platform-api` (`@chase-sets/app-platform-api`): package scripts `bootstrap`, `bootstrap:production`, `build`, `dev`, `export-schema`, `representative-commerce-state`, `representative-commerce-state:production`, `start`, `start:production`, `test`, `test:db`, `test:db:1`, `test:db:2`, `test:fast`, `test:unit`, `test:watch`, `typecheck`.
 - `deployables/platform-worker` (`@chase-sets/app-platform-worker`): package scripts `bootstrap`, `bootstrap:production`, `build`, `dev`, `dev:ci`, `start`, `start:production`, `test`, `test:db`, `test:fast`, `test:unit`, `test:watch`, `typecheck`.
-- `deployables/tcgplayer-connector-extension` (`@chase-sets/app-tcgplayer-connector-extension`): package scripts `build`, `build:handoff`, `build:platform`, `pairing-drill:staging`, `test`, `test:chromium`, `test:watch`, `typecheck`.
+- `deployables/tcgplayer-connector-extension` (`@chase-sets/app-tcgplayer-connector-extension`): package scripts `build`, `build:handoff`, `build:platform`, `staging-pass`, `test`, `test:chromium`, `test:watch`, `typecheck`.
 - `deployables/tcgplayer-operator-extension` (`@chase-sets/app-tcgplayer-operator-extension`): package scripts `build`, `test`, `test:chromium`, `test:watch`, `typecheck`.
 - `deployables/tcgplayer-qualification-probe` (`@chase-sets/tcgplayer-qualification-probe`): package scripts `build`, `convert`, `convert:move`, `test`, `typecheck`.
 

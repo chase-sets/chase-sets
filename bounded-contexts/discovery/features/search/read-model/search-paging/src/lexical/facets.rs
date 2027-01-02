@@ -59,7 +59,11 @@ pub fn compile_facet_summary(
 
 /// Every group of one kind with its first values, in one pass over the items.
 /// Equal reference and dimension lists are unpacked once and count for every
-/// item that has them; an item's fields are nearly always its own.
+/// item that has them; an item's fields are nearly always its own. An item
+/// holds a field that is not a reference once, so only references and
+/// dimensions mark an item's first element of a group or value: the search
+/// projection is the only writer of the field list, and it writes one element
+/// for each field of the item.
 fn summary_arm(kind: FacetKind, filter: &BaseFilter) -> String {
     let FacetShape {
         name,
@@ -85,6 +89,19 @@ fn summary_arm(kind: FacetKind, filter: &BaseFilter) -> String {
     };
     let sort_columns = sort_columns(kind);
     let order = value_order(kind, "value");
+    let (first_of_group, first_of_value, firsts) = if kind == FacetKind::Field {
+        ("", "", String::new())
+    } else {
+        (
+            " FILTER (WHERE facet.first_of_group)",
+            " FILTER (WHERE facet.first_of_value)",
+            format!(
+                ",
+                   ROW_NUMBER() OVER (PARTITION BY element->>'{group}') = 1 AS first_of_group,
+                   ROW_NUMBER() OVER (PARTITION BY element->>'{group}', element->>'{value}') = 1 AS first_of_value"
+            ),
+        )
+    };
     format!(
         "SELECT
              '{name}'::text AS kind,
@@ -100,14 +117,12 @@ fn summary_arm(kind: FacetKind, filter: &BaseFilter) -> String {
                facet.value->>'{group}' AS id,
                facet.value->>'{value}' AS value,
                MAX(facet.value->>'label') AS group_label,
-               SUM(listed.items) FILTER (WHERE facet.first_of_group) AS group_items,
+               SUM(listed.items){first_of_group} AS group_items,
                MAX(facet.value->>'{label}') AS label,
-               COALESCE(SUM(listed.items) FILTER (WHERE facet.first_of_value), 0)::integer AS count,{sort_columns}
+               COALESCE(SUM(listed.items){first_of_value}, 0)::integer AS count,{sort_columns}
                FROM ({items}) AS listed
                CROSS JOIN LATERAL (
-                 SELECT element AS value,
-                   ROW_NUMBER() OVER (PARTITION BY element->>'{group}') = 1 AS first_of_group,
-                   ROW_NUMBER() OVER (PARTITION BY element->>'{group}', element->>'{value}') = 1 AS first_of_value
+                 SELECT element AS value{firsts}
                  FROM jsonb_array_elements(listed.elements) AS unpacked(element){elements}
                ) AS facet
                GROUP BY facet.value->>'{group}', facet.value->>'{value}'
@@ -302,9 +317,20 @@ pub fn compile_facet_values(
             (
                 filter.from.clone(),
                 format!("item.{body}_filter_values"),
-                "COUNT(*) FILTER (WHERE facet.counts_item)",
+                // Only read for a field the summary offered, which is never a
+                // reference, and an item holds such a field once.
+                if kind == FacetKind::Field {
+                    "COUNT(*)"
+                } else {
+                    "COUNT(*) FILTER (WHERE facet.counts_item)"
+                },
                 format!(" WHERE {}", filter.conditions.join(" AND ")),
             )
+        };
+        let counts_item = if kind == FacetKind::Field {
+            String::new()
+        } else {
+            format!(", ROW_NUMBER() OVER (PARTITION BY element->>'{option}') = 1 AS counts_item")
         };
         let sql = format!(
             "WITH facet_values AS (
@@ -315,7 +341,7 @@ pub fn compile_facet_values(
                  BOOL_OR(facet.value->>'{option}' = ANY(${selected_slot}::text[])) AS selected
                FROM {from}
                CROSS JOIN LATERAL (
-                 SELECT element AS value, ROW_NUMBER() OVER (PARTITION BY element->>'{option}') = 1 AS counts_item
+                 SELECT element AS value{counts_item}
                  FROM jsonb_array_elements({elements}) AS elements(element)
                  WHERE element->>'{key}' = ${group_slot}
                ) AS facet{conditions}
@@ -364,6 +390,7 @@ fn market_dimension_values(
     let mut dimensions = grouped(request, FacetKind::Dimension);
     dimensions.retain(|(group, _)| group != id);
     let activity = facet_activity_source(&dimensions, selected_slot + 1);
+    let lists = items_by_dimension_list(&filter);
     let mut bindings = filter.bindings;
     bindings.extend([
         Binding::Text(id.into()),
@@ -414,13 +441,10 @@ fn market_dimension_values(
     } else {
         "\n         CASE WHEN COUNT(DISTINCT price_currency_code) = 1 THEN MIN(price_currency_code) ELSE NULL END AS lowest_price_currency_code,"
     };
+    // The options come from the distinct dimension lists, and an item's own list is read only
+    // for an item that has activity: neither unpacks the list of every item.
     let sql = format!(
-        "WITH catalog_options AS MATERIALIZED (
-           SELECT DISTINCT item.catalog_item_id, facet.value
-           FROM {}
-           CROSS JOIN LATERAL jsonb_array_elements(item.dimension_filter_values) AS facet(value)
-           WHERE {} AND facet.value->>'dimensionId' = ${group_slot}
-         ), facet_values AS (
+        "WITH facet_values AS (
            SELECT
              facet.value->>'optionId' AS option_id,
              MAX(facet.value->>'optionLabel') AS label,
@@ -428,7 +452,9 @@ fn market_dimension_values(
              MIN(NULLIF(facet.value->>'displayOrder', '')::integer) AS display_order,
              MAX(NULLIF(facet.value->>'numericValue', '')::numeric) AS numeric_value,
              BOOL_OR(facet.value->>'optionId' = ANY(${selected_slot}::text[])) AS selected
-           FROM catalog_options AS facet
+           FROM ({}) AS listed
+           CROSS JOIN LATERAL jsonb_array_elements(listed.elements) AS facet(value)
+           WHERE facet.value->>'dimensionId' = ${group_slot}
            GROUP BY facet.value->>'optionId'
          ),
          market_activity AS (
@@ -441,10 +467,16 @@ fn market_dimension_values(
              activity.activity_id, activity.price_amount, activity.price_currency_code, activity.visible_quantity
            FROM market_activity AS activity
            CROSS JOIN LATERAL jsonb_array_elements(activity.selected_options) AS selected_option(value)
-           INNER JOIN catalog_options AS option
-             ON option.catalog_item_id = activity.catalog_catalog_item_id
-            AND option.value->>'optionId' = selected_option.value->>'optionId'
            WHERE selected_option.value->>'dimensionId' = ${group_slot}
+             AND EXISTS (
+               SELECT 1
+               FROM {}
+               CROSS JOIN LATERAL jsonb_array_elements(item.dimension_filter_values) AS option(value)
+               WHERE {}
+                 AND item.catalog_item_id = activity.catalog_catalog_item_id
+                 AND option.value->>'dimensionId' = ${group_slot}
+                 AND option.value->>'optionId' = selected_option.value->>'optionId'
+             )
          ), option_market AS (
            SELECT catalog_catalog_item_id, option_id,
              COUNT(DISTINCT activity_id) FILTER (WHERE price_amount IS NOT NULL)::integer AS listing_count,
@@ -479,9 +511,10 @@ fn market_dimension_values(
          FROM ranked
          WHERE selected OR (count > 0 AND facet_rank <= {FACET_VALUE_LIMIT})
          ORDER BY selected DESC, {order}",
+        lists,
+        activity.sql,
         filter.from,
         filter.conditions.join(" AND "),
-        activity.sql,
     );
     Statement {
         kind: Some(super::StatementKind::MarketDimensionFacetValues),

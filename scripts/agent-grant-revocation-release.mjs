@@ -6,6 +6,13 @@ import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const roles = ["platform-api", "platform-worker"];
+const nativeApi = "platform-api-native";
+// A native host stands beside the TypeScript program or in its place, in the same image.
+const nativeRoles = new Map([
+  [nativeApi, "platform-api"],
+  ["platform-worker-native", "platform-worker"],
+]);
+const roleOf = new Map([...roles.map((role) => [role, role]), ...nativeRoles]);
 const environments = ["staging", "production"];
 // pnpm v11's automatic install runs a nested pnpm without the parent's flags.
 const podPnpmExec = [
@@ -38,12 +45,24 @@ const podStatusCommand = [
   activationCommand,
   "--status",
 ];
+// The API's native program answers these questions in the same words. It cannot turn revocations on. Every container of
+// the image has it, so it answers for the worker as well, as the API's TypeScript commands do.
+const nativeApiProgram = "/usr/local/bin/chase-sets-platform-api";
+const nativeRevocationCommand = [nativeApiProgram, "activate-agent-grant-revocation"];
+const nativeStatusCommand = [...nativeRevocationCommand, "--status"];
+const sessionGenerationScript = "scripts/report-session-generation-capability.mts";
+const nativeSessionGenerationCommand = [
+  nativeApiProgram,
+  "report-session-generation-capability",
+  "/usr/local/share/chase-sets/schema.json",
+];
 const component = "app.kubernetes.io/component";
 const sha = /^[a-f0-9]{40}$/;
 const digestPattern = /^sha256:[a-f0-9]{64}$/;
 const instantPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const refusalCodes = new Set([
   "revocation_activation_arguments_invalid",
+  "revocation_activation_command_missing",
   "revocation_activation_conflict",
   "revocation_activation_unconfirmed",
   "revocation_census_incomplete",
@@ -219,6 +238,16 @@ function sessionGenerationReportOf(report, releaseCommit) {
   };
 }
 
+function servingContainers(pod) {
+  return pod?.spec?.containers?.filter((container) => roleOf.has(container.name)) ?? [];
+}
+
+/** The container that a pod's questions go to: the TypeScript one while the pod has it, else the native host. */
+function answeringContainer(pod) {
+  const containers = servingContainers(pod);
+  return containers.find((container) => roles.includes(container.name)) ?? containers[0];
+}
+
 /**
  * Census of every serving `platform-api` / `platform-worker` pod. With
  * `sessionGeneration` (pod uid -> that pod's capability report) it is the
@@ -248,29 +277,41 @@ export function captureServingSet({
     throw new Error("revocation_census_incomplete");
   const replicas = [];
   for (const pod of pods.items) {
-    const containers = pod.spec?.containers?.filter((container) => roles.includes(container.name)) ?? [];
+    const containers = servingContainers(pod);
     if (!containers.length && !roles.includes(pod.metadata?.labels?.[component])) continue;
-    if (containers.length !== 1 || pod.metadata?.namespace !== namespace || !pod.metadata.uid || !pod.metadata.name)
+    const names = new Set(containers.map((container) => container.name));
+    const podRoles = new Set([...names].map((name) => roleOf.get(name)));
+    if (
+      podRoles.size !== 1 ||
+      names.size !== containers.length ||
+      pod.metadata?.namespace !== namespace ||
+      !pod.metadata.uid ||
+      !pod.metadata.name
+    )
       throw new Error("revocation_census_invalid_member");
-    const container = containers[0];
-    const statuses = pod.status?.containerStatuses?.filter((status) => status.name === container.name) ?? [];
+    const runsRelease = (container) => {
+      const statuses = pod.status?.containerStatuses?.filter((status) => status.name === container.name) ?? [];
+      return (
+        statuses.length === 1 &&
+        statuses[0].ready &&
+        statuses[0].state?.running &&
+        container.image.endsWith(`@${imageDigest}`) &&
+        statuses[0].imageID?.endsWith(`@${imageDigest}`)
+      );
+    };
     const generation = sessionGeneration
       ? sessionGenerationReportOf(sessionGeneration.get(pod.metadata.uid), releaseCommit)
       : null;
     if (
       pod.status?.phase !== "Running" ||
-      statuses.length !== 1 ||
-      !statuses[0].ready ||
-      !statuses[0].state?.running ||
-      !container.image.endsWith(`@${imageDigest}`) ||
-      !statuses[0].imageID?.endsWith(`@${imageDigest}`) ||
+      !containers.every(runsRelease) ||
       (sessionGeneration ? !generation : support.get(pod.metadata.uid) !== 1)
     )
       throw new Error("revocation_census_unsupported_member");
     replicas.push({
       id: pod.metadata.name,
       uid: pod.metadata.uid,
-      role: container.name,
+      role: [...podRoles][0],
       commit: releaseCommit,
       digest: imageDigest,
       ...(generation ?? { supportVersion: 1 }),
@@ -309,11 +350,7 @@ export function captureServingSet({
 
 function servingMemberUids(pods) {
   return (pods.items ?? [])
-    .filter(
-      (pod) =>
-        pod.spec?.containers?.some((container) => roles.includes(container.name)) ||
-        roles.includes(pod.metadata?.labels?.[component]),
-    )
+    .filter((pod) => servingContainers(pod).length > 0 || roles.includes(pod.metadata?.labels?.[component]))
     .map((pod) => pod.metadata?.uid)
     .sort();
 }
@@ -328,24 +365,25 @@ function captureSessionGenerationFloor(options, { run, now }) {
   const initial = readPods();
   const reports = new Map();
   for (const pod of initial.items ?? []) {
-    for (const container of pod.spec?.containers?.filter((container) => roles.includes(container.name)) ?? []) {
-      reports.set(
-        pod.metadata.uid,
-        lastJsonObject(
-          run("kubectl", [
-            "exec",
-            "-n",
-            options.namespace,
-            pod.metadata.name,
-            "-c",
-            container.name,
-            "--",
-            ...podPnpmExec,
-            "scripts/report-session-generation-capability.mts",
-          ]),
-        ),
-      );
-    }
+    const container = answeringContainer(pod);
+    if (!container) continue;
+    reports.set(
+      pod.metadata.uid,
+      lastJsonObject(
+        run("kubectl", [
+          "exec",
+          "-n",
+          options.namespace,
+          pod.metadata.name,
+          "-c",
+          container.name,
+          "--",
+          ...(nativeRoles.has(container.name)
+            ? nativeSessionGenerationCommand
+            : [...podPnpmExec, sessionGenerationScript]),
+        ]),
+      ),
+    );
   }
   const current = readPods();
   if (JSON.stringify(servingMemberUids(initial)) !== JSON.stringify(servingMemberUids(current)))
@@ -370,6 +408,7 @@ export function admissionResources({ namespace, minimumCommit, imageDigests, fro
   const name = `agent-grant-revocation-${namespace}`;
   // Oldest first, a repeated digest at its latest position, so the bound drops the releases furthest back.
   const digests = [...new Set([...imageDigests].reverse())].slice(0, ADMITTED_DIGEST_LIMIT).reverse();
+  const isServing = `c.name in [${[...roleOf.keys()].map((container) => `'${container}'`).join(", ")}]`;
   return [
     {
       apiVersion: "admissionregistration.k8s.io/v1",
@@ -392,14 +431,14 @@ export function admissionResources({ namespace, minimumCommit, imageDigests, fro
         matchConditions: [
           {
             name: "revocation-runtime",
-            expression: `(request.operation == 'DELETE' ? oldObject : object).spec.containers.exists(c, c.name in ['platform-api', 'platform-worker'])`,
+            expression: `(request.operation == 'DELETE' ? oldObject : object).spec.containers.exists(c, ${isServing})`,
           },
         ],
         validations: [
           {
             expression: frozen
               ? "false"
-              : `request.operation == 'DELETE' || variables.pod.spec.containers.filter(c, c.name in ['platform-api', 'platform-worker']).all(c, ${JSON.stringify(digests)}.exists(d, c.image.endsWith('@' + d)))`,
+              : `request.operation == 'DELETE' || variables.pod.spec.containers.filter(c, ${isServing}).all(c, ${JSON.stringify(digests)}.exists(d, c.image.endsWith('@' + d)))`,
             message: frozen
               ? "Agent Grant revocation membership is fenced for activation"
               : "Agent Grant revocation requires a floor-compatible immutable image",
@@ -522,22 +561,23 @@ function readStatusJson(run, args, step) {
 function activationStatus(namespace, run) {
   const pods = readStatusJson(run, podListArgs(namespace), "pods");
   if (!Array.isArray(pods?.items)) throw new Error("revocation_status_pods_invalid");
-  const pod = pods.items.find(
-    (pod) =>
-      pod?.status?.phase === "Running" && pod.spec?.containers?.some((container) => container.name === "platform-api"),
-  );
+  // While any pod has the TypeScript container, it is asked. Its image may predate the native command.
+  const running = (name) =>
+    pods.items.find(
+      (pod) => pod?.status?.phase === "Running" && pod.spec?.containers?.some((container) => container.name === name),
+    );
+  const [name, command] = running("platform-api")
+    ? ["platform-api", podStatusCommand]
+    : [nativeApi, nativeStatusCommand];
+  const pod = running(name);
   if (!pod?.metadata?.name) throw new Error("revocation_status_api_pod_missing");
   const status = readStatusJson(
     run,
-    ["exec", "-n", namespace, pod.metadata.name, "-c", "platform-api", "--", ...podStatusCommand],
+    ["exec", "-n", namespace, pod.metadata.name, "-c", name, "--", ...command],
     "exec",
   );
   if (!["activated", "dormant"].includes(status?.state)) throw new Error("revocation_status_response_invalid");
-  const servingImages = pods.items.flatMap((pod) =>
-    (pod?.spec?.containers ?? [])
-      .filter((container) => roles.includes(container.name))
-      .map((container) => String(container.image)),
-  );
+  const servingImages = pods.items.flatMap((pod) => servingContainers(pod).map((container) => String(container.image)));
   return { ...status, servingImages };
 }
 
@@ -627,24 +667,26 @@ async function activate(options, { run, spawn }) {
   const readPods = () => JSON.parse(run("kubectl", podListArgs(options.namespace)));
   const support = new Map();
   const initial = readPods();
+  // Only the TypeScript command turns revocations on, so nothing is fenced where an API pod comes without it.
+  if (initial.items.some((pod) => answeringContainer(pod)?.name === nativeApi))
+    throw new Error("revocation_activation_command_missing");
   for (const pod of initial.items) {
-    for (const container of pod.spec.containers.filter((container) => roles.includes(container.name))) {
-      const output = lastJsonObject(
-        run("kubectl", [
-          "exec",
-          "-n",
-          options.namespace,
-          pod.metadata.name,
-          "-c",
-          container.name,
-          "--",
-          ...podPnpmExec,
-          activationCommand,
-          "--support",
-        ]),
-      );
-      support.set(pod.metadata.uid, output?.supportVersion);
-    }
+    const container = answeringContainer(pod);
+    if (!container) continue;
+    const output = lastJsonObject(
+      run("kubectl", [
+        "exec",
+        "-n",
+        options.namespace,
+        pod.metadata.name,
+        "-c",
+        container.name,
+        "--",
+        ...(nativeRoles.has(container.name) ? nativeRevocationCommand : [...podPnpmExec, activationCommand]),
+        "--support",
+      ]),
+    );
+    support.set(pod.metadata.uid, output?.supportVersion);
   }
   captureServingSet({ ...options, pods: initial, support, fenceId: "preflight" });
   const installed = installFloor(admissionResources({ ...options, minimumCommit, imageDigests, frozen: true }), run);
@@ -718,8 +760,29 @@ export function summarizeRuntimeLog(text, tail = logWindow.tail) {
   return summarizeRuntimeLogLines(runtimeLogLines(text), tail);
 }
 
+// A worker without Node writes its job lines as text: the time, the level, the words and `name=value` fields.
+const nativeLinePattern = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3})\d*Z +(INFO|WARN|ERROR) (.*)$/;
+const nativeRecoveryType = `type="${recoveryRunner}" runtime="native" `;
+const nativeRunnerFailure = `type="platform-worker.runner.failed" runnerGroup="native-jobs" runner="${recoveryRunner}" `;
+
+/** The recovery job's text line as the TypeScript worker's JSON line has it, or null for any other line. */
+function nativeRecoveryEntry(line) {
+  const [, time, level, said] = nativeLinePattern.exec(line) ?? [];
+  if (!said) return null;
+  const entry = { timestamp: `${time}Z`, level: level.toLowerCase() };
+  if (said.startsWith(`Platform worker runner failed. ${nativeRunnerFailure}`))
+    return { ...entry, type: "platform-worker.runner.failed", runner: recoveryRunner };
+  if (said.startsWith("Native scheduled job item failed; ") && said.includes(` ${nativeRecoveryType}`))
+    return { ...entry, type: recoveryRunner, runtime: "native" };
+  const pass = `Native scheduled job completed. ${nativeRecoveryType}`;
+  const counts = said.startsWith(pass) ? /^due=\d+ ran=(\d+) /.exec(said.slice(pass.length)) : null;
+  return counts ? { ...entry, type: recoveryRunner, runtime: "native", ran: Number(counts[1]) } : null;
+}
+
 function summarizeRuntimeLogLines(lines, tail) {
   const recovery = { completed: 0, failed: 0, firstAt: null, lastAt: null };
+  const cycles = [];
+  let nativePasses = 0;
   let unparsed = 0;
   let errors = 0;
   let revocationErrors = 0;
@@ -728,7 +791,8 @@ function summarizeRuntimeLogLines(lines, tail) {
     try {
       entry = JSON.parse(line);
     } catch {
-      // Counted below; raw lines are never retained.
+      // What this is not either is counted below; raw lines are never retained.
+      entry = nativeRecoveryEntry(line);
     }
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
       unparsed += 1;
@@ -738,17 +802,22 @@ function summarizeRuntimeLogLines(lines, tail) {
       errors += 1;
       if (line.includes("revocation")) revocationErrors += 1;
     }
-    const outcome =
-      entry.type === "worker.runner.completed" && entry.runnerName === recoveryRunner
-        ? "completed"
-        : entry.type === "platform-worker.runner.failed" && entry.runner === recoveryRunner
-          ? "failed"
-          : null;
-    if (!outcome) continue;
+    if (entry.type === recoveryRunner && entry.runtime === "native" && Number.isInteger(entry.ran)) {
+      nativePasses += 1;
+      if (entry.ran > 0) cycles.push({ outcome: "completed", at: entry.timestamp });
+    } else if (entry.type === "worker.runner.completed" && entry.runnerName === recoveryRunner)
+      cycles.push({ outcome: "completed", at: entry.timestamp, isRunners: true });
+    else if (entry.type === "platform-worker.runner.failed" && entry.runner === recoveryRunner)
+      cycles.push({ outcome: "failed", at: entry.timestamp });
+  }
+  for (const { outcome, at, isRunners } of cycles) {
+    // One container runs the job in one way. Where the native host runs it, the worker's loop may report the
+    // same pass once more.
+    if (isRunners && nativePasses > 0) continue;
     recovery[outcome] += 1;
-    if (instantPattern.test(entry.timestamp ?? "")) {
-      if (!recovery.firstAt || entry.timestamp < recovery.firstAt) recovery.firstAt = entry.timestamp;
-      if (!recovery.lastAt || entry.timestamp > recovery.lastAt) recovery.lastAt = entry.timestamp;
+    if (instantPattern.test(at ?? "")) {
+      if (!recovery.firstAt || at < recovery.firstAt) recovery.firstAt = at;
+      if (!recovery.lastAt || at > recovery.lastAt) recovery.lastAt = at;
     }
   }
   return { lines: lines.length, truncated: lines.length >= tail, unparsed, errors, revocationErrors, recovery };
@@ -765,11 +834,12 @@ function containsLogTail(lines, tail) {
 
 function runtimeLogs(namespace, run) {
   const pods = JSON.parse(run("kubectl", podListArgs(namespace)));
-  const members = (pods.items ?? []).flatMap((pod) =>
-    (pod.spec?.containers ?? [])
-      .filter((container) => roles.includes(container.name))
-      .map((container) => ({ pod: String(pod.metadata?.name ?? ""), role: container.name })),
-  );
+  // The native hosts write plain text. Of it only the recovery job's lines are read; the rest counts as unparsed,
+  // and its errors are not told apart.
+  const members = (pods.items ?? []).flatMap((pod) => {
+    const container = answeringContainer(pod);
+    return container ? [{ pod: String(pod.metadata?.name ?? ""), role: container.name }] : [];
+  });
   const observed = members.slice(0, logWindow.maxPods).map((member) => {
     if (!/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/.test(member.pod))
       return { ...member, pod: null, read: "unknown", code: "revocation_status_pod_invalid" };
