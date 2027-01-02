@@ -364,6 +364,68 @@ describeDb("inventory capacity recovery through stored events and projections", 
     expect(await offered()).toEqual([5, 5, false]);
   });
 
+  it("keeps a Listing that waits for photos up to date for the seller's channels, and off sale here", async () => {
+    const f = await fixture(pools.marketplace, 2);
+    await f.create("lst_all", null);
+    await f.listings.pauseListing(
+      {
+        ...listingTestCommand("listing.pause", { accountId: "acc_seller", listingId: "lst_all" }),
+        reason: "photos-missing",
+      },
+      context,
+    );
+    await f.project();
+    const offered = async () => {
+      const { status, pauseReason, quantityCap } = await f.listings.loadListingState("lst_all");
+      expect(await f.listings.listItemListings("cat_test::", "lst_all")).toEqual([]);
+      return [status, pauseReason, quantityCap];
+    };
+    expect(await offered()).toEqual(["paused", "photos-missing", 2]);
+    await f.adjust(5);
+    expect(await offered()).toEqual(["paused", "photos-missing", 5]);
+    // A seller's own pause still stops everything, so its quantity waits until it is published.
+    await f.listings.pauseListing(
+      listingTestCommand("listing.pause", { accountId: "acc_seller", listingId: "lst_all" }),
+      context,
+    );
+    await f.adjust(7);
+    expect(await offered()).toEqual(["paused", "seller", 5]);
+  });
+
+  it("never offers a unit twice between a Listing that waits for photos and one beside it", async () => {
+    const f = await fixture(pools.marketplace, 5);
+    const shown = async (id: string) => {
+      const { status, pauseReason, quantityCap } = await f.listings.loadListingState(id);
+      return [status, pauseReason, quantityCap];
+    };
+    await f.create("lst_waits", 2);
+    await f.create("lst_all", null);
+    await f.listings.pauseListing(
+      {
+        ...listingTestCommand("listing.pause", { accountId: "acc_seller", listingId: "lst_waits" }),
+        reason: "photos-missing",
+      },
+      context,
+    );
+    await f.project();
+    await f.reconcile();
+    expect([await shown("lst_waits"), await shown("lst_all")]).toEqual([
+      ["paused", "photos-missing", 2],
+      ["active", null, 3],
+    ]);
+    await f.adjust(7);
+    expect([await shown("lst_waits"), await shown("lst_all")]).toEqual([
+      ["paused", "photos-missing", 2],
+      ["active", null, 5],
+    ]);
+    // With too little left for both, the last one stops, as between two Listings on sale.
+    await f.adjust(5);
+    expect([await shown("lst_waits"), await shown("lst_all")]).toEqual([
+      ["paused", "inventory-capacity", 2],
+      ["active", null, 5],
+    ]);
+  });
+
   describe("a typed quantity as Orders sell it", () => {
     async function selling(total: number) {
       const f = await fixture(pools.marketplace, total);

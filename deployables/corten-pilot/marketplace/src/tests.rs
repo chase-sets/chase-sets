@@ -19207,6 +19207,7 @@ fn seller_listing(id: &str) -> Value {
                 "lst_paused_check" => (json!("inventory-capacity"), json!("publication-unavailable")),
                 "lst_paused_prices" => (json!("policy-input-missing"), Value::Null),
                 "lst_paused_channel" => (json!("channel-inbound-dark"), Value::Null),
+                "lst_paused_photos" | "lst_paused_photos_ready" => (json!("photos-missing"), Value::Null),
                 _ if id.starts_with("lst_paused_sold") => (json!("quantity-sold"), Value::Null),
                 _ => (Value::Null, Value::Null),
             };
@@ -19258,6 +19259,10 @@ fn seller_listing(id: &str) -> Value {
             { "role": "catalog-detail", "publicUrl": "https://cdn.example/ph_1-960.webp", "width": 960, "height": 1340, "density": 2 },
         ] }],
     });
+    if id == "lst_paused_photos" {
+        listing["evidence_readiness"]["ready"] = json!(false);
+        listing["evidence_readiness"]["coverage"]["complete"] = json!(false);
+    }
     if id.starts_with("lst_bare") {
         listing["status"] = json!(if id == "lst_bare" { "draft" } else { "active" });
         listing["evidence"] = json!([]);
@@ -19307,6 +19312,7 @@ fn sell_out(listing: &mut Value) {
         "lst_paused_sold_seller" => Some(json!("seller")),
         "lst_paused_sold_channel" => Some(json!("channel-inbound-dark")),
         "lst_paused_sold_prices" => Some(json!("policy-input-missing")),
+        "lst_paused_sold_photos" => Some(json!("photos-missing")),
         id => panic!("no sold out listing {id}"),
     };
     if let Some(also) = also {
@@ -20031,6 +20037,7 @@ async fn a_paused_listing_says_why_and_leads_with_publish_only_when_that_is_the_
             "If you publish it now, the same item could sell in both places. Open your channels",
             r#"<a href="/account/channels">Open your channels</a>"#,
         ),
+        ("lst_paused_photos_ready", "It has the photos it needs now. Publish it to put it back on sale.", ""),
         ("lst_paused_unknown", "Paused Buyers can't buy it right now.", ""),
     ] {
         let (status, _, html) = pilot.send(get(&format!("/account/listings/{id}"), Some("lister"))).await;
@@ -20041,9 +20048,15 @@ async fn a_paused_listing_says_why_and_leads_with_publish_only_when_that_is_the_
         // Publish is always offered, and leads only when it is what the seller should do next.
         let (before, _) = html.split_once("Publish listing</button>").unwrap_or_else(|| panic!("{id} offers no Publish: {html}"));
         let button = before.rsplit("<button").next().unwrap();
-        let next = matches!(id, "lst_paused_away" | "lst_paused_check");
+        let next = matches!(id, "lst_paused_away" | "lst_paused_check" | "lst_paused_photos_ready");
         assert_eq!(button.contains("primary"), next, "{id}: {button}");
     }
+    // One that still waits for photos says what it needs, and offers no Publish yet.
+    let (_, _, html) = pilot.send(get("/account/listings/lst_paused_photos", Some("lister"))).await;
+    let page = text(&html).replace("&#39;", "'");
+    let says = "Paused Buyers can't buy it on Chase Sets until it has the photos it needs. Your other sales channels keep it.";
+    assert!(page.contains(says) && page.contains("Add the photos buyers need"), "{page}");
+    assert!(!page.contains("Publish listing"), "{page}");
 }
 
 #[tokio::test]
@@ -20106,6 +20119,13 @@ async fn a_sold_out_listing_says_what_else_keeps_it_off_sale_after_a_new_quantit
             "Everything you offered here has sold, and your repricing policy had no prices to work from. To sell more, set a new quantity. After that, it goes back on sale by itself once those prices have been back for a while and the policy is on.",
             repricing,
             "Its repricing policy also had no prices. After you set a new quantity, it waits for them.",
+        ),
+        (
+            "lst_paused_sold_photos",
+            "SoldPhotos",
+            "Everything you offered has sold. To sell more, set a new quantity. It also needs photos before buyers can buy it on Chase Sets.",
+            "",
+            "Set a new quantity to sell more. It also needs photos before buyers can buy it on Chase Sets.",
         ),
     ] {
         let (status, _, html) = pilot.send(get(&format!("/account/listings/{id}"), Some("lister"))).await;

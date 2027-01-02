@@ -1048,6 +1048,7 @@ fn also_paused(p: Pilot, row: &ListingRow) -> Option<&'static str> {
         "seller" => Some(p.seller_listings_all_sold_seller()),
         "channel-inbound-dark" => Some(p.seller_listings_all_sold_channel()),
         "policy-input-missing" => Some(p.seller_listings_all_sold_prices()),
+        "photos-missing" => Some(p.seller_listings_all_sold_photos()),
         _ => None,
     }
 }

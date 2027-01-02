@@ -174,6 +174,8 @@ export type ListingPauseReason =
   | "seller"
   | "policy-input-missing"
   | "channel-inbound-dark"
+  /** Off sale here for want of photos alone. The seller still wants it sold, so their channels keep it. */
+  | "photos-missing"
   | "inventory-capacity"
   | "quantity-sold";
 /** What still keeps a Listing off sale once it offers units again. */
@@ -638,6 +640,11 @@ export function isListingInboundDark(
   state: Pick<MarketplaceListingState, "pauseReason" | "pauseReasonBeforeSold">,
 ): boolean {
   return (isListingQuantitySold(state) ? state.pauseReasonBeforeSold : state.pauseReason) === "channel-inbound-dark";
+}
+
+/** Offered to buyers here or, while it waits for photos, on the seller's channels alone. */
+export function isListingOffered(state: Readonly<{ status: string; pauseReason?: string | null }>): boolean {
+  return state.status === "active" || (state.status === "paused" && state.pauseReason === "photos-missing");
 }
 
 /** Orders use up a typed quantity, and so do channel sales.
@@ -1338,8 +1345,13 @@ export function decideMarketplaceListing(
             ];
       }
       if (state.status === "paused") {
-        // Capacity owns only pauses it created from an active Listing, never seller or clamp intent.
-        if (requestedReason === "inventory-capacity" && state.pauseReason !== "inventory-capacity") return [];
+        // Capacity owns only pauses it created from an offered Listing, never seller or clamp intent.
+        if (
+          requestedReason === "inventory-capacity" &&
+          state.pauseReason !== "inventory-capacity" &&
+          !isListingOffered(state)
+        )
+          return [];
         return state.pauseReason === requestedReason && state.inventoryCapacityRecoveryBlock === block
           ? []
           : [{ type: "marketplace.listing.paused", data }];

@@ -45,7 +45,7 @@ export function composeChannelListingPublication(
   // A pause sends nothing, so it takes nothing down either: what is wanted stays up to date and goes out on resume.
   if (input.connection.connectionStatus !== "active" && input.connection.connectionStatus !== "paused")
     listingReasons.push("connection-not-active");
-  if (listing.listingStatus !== "active" && !isPausedByChannelInboundClamp(listing)) {
+  if (listing.listingStatus !== "active" && !isPausedOnlyOnChaseSets(listing)) {
     listingReasons.push("listing-not-active");
   }
   if (listing.sellerAvailabilityStatus !== "available") listingReasons.push("seller-unavailable");
@@ -186,10 +186,17 @@ function lastPublishedOffer(
     : null;
 }
 
-function isPausedByChannelInboundClamp(
+/**
+ * Off sale on Chase Sets for a reason that is Chase Sets' own: a channel's orders can't be read, or photos that only
+ * Chase Sets asks for are missing. Each channel keeps the listing by its own rules.
+ */
+function isPausedOnlyOnChaseSets(
   listing: Extract<ChannelListingCompositionInput["listing"], { kind: "present" }>,
 ): boolean {
-  return listing.listingStatus === "paused" && listing.pauseReason === "channel-inbound-dark";
+  return (
+    listing.listingStatus === "paused" &&
+    (listing.pauseReason === "channel-inbound-dark" || listing.pauseReason === "photos-missing")
+  );
 }
 
 function collectConfigurationReasons(
