@@ -44,7 +44,7 @@ Catalog publishes one Product Measure Publication per Catalog Item: the Resolved
 
 A changed Blueprint or profile, or a change to when an Option applies, gives Catalog Items other measures without an event of their own. The worker job `catalog.product-measure-sweep` publishes those:
 
-- Every minute it compares each published Blueprint's rules, the Options of its Dimensions that apply only with certain other Options, and the profiles that can match it, with what it last checked that Blueprint's items against. When they differ, it goes through the active items of that Blueprint in pages, for about five seconds a minute, and publishes where the measures differ.
+- Every minute it compares each published Blueprint's rules, the Options of its Dimensions that apply only with certain other Options, and the profiles that can match it, with what it last checked that Blueprint's items against. When they differ, it goes through the active items of that Blueprint in pages, for about ten seconds a minute, and publishes where the measures differ.
 - `catalog_product_measure_sweeps` holds one row per Blueprint with the position, so a stopped job goes on where it was. `completed_at` is empty while items are left.
 - An item it cannot publish is counted in `failed_items`, with the latest reason in `last_error`, and the others go on. The job then fails that pass, so the worker logs an error, and tries the Blueprint's items again after an hour.
 - It waits while the Catalog Item, Blueprint or Dimension projection is behind or being rebuilt, and logs why.

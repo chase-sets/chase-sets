@@ -225,6 +225,12 @@ function validCandidate() {
       capture: vi.fn<ChannelsServices["connectionAuthority"]["capture"]>(),
       registerConsumer: vi.fn<ChannelsServices["connectionAuthority"]["registerConsumer"]>(),
     },
+    policies: {
+      createPolicyDocument: vi.fn(),
+      replacePolicyDocument: vi.fn(),
+      revisePolicyDocument: vi.fn(),
+      resolvePolicy: vi.fn(),
+    },
     projectors: [],
     db: {},
   } satisfies Record<keyof ChannelsServices, unknown>;

@@ -119,11 +119,8 @@ describe("Pricing recommendation jobs", () => {
       config: {
         workerId: "worker",
         leaseTtlMs: 1_000,
-        pricingRepricingDryRunJobLaneCount: 1,
-        pricingRecommendationJobLaneCount: 1,
         pricingRecommendationJobWorkflowMaxActiveClaims: 1,
         pricingRecommendationJobMaxActiveClaimsPerJob: 1,
-        pricingRepricingEvaluationJobLaneCount: 1,
       },
       logger,
     });
@@ -155,7 +152,6 @@ describe("Pricing recommendation jobs", () => {
       config: {
         workerId: "worker",
         leaseTtlMs: 1_000,
-        pricingBulkRepriceJobLaneCount: 1,
         pricingBulkRepriceJobWorkflowMaxActiveClaims: 1,
         pricingBulkRepriceJobMaxActiveClaimsPerJob: 1,
       },

@@ -146,7 +146,7 @@ fn closed<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a Map<String, Value>>
 }
 
 /// `/^[a-z][a-z0-9-]{0,99}:(sandbox|production)$/`.
-fn identity_key(key: &str) -> bool {
+pub fn identity_key(key: &str) -> bool {
     let Some((provider, environment)) = key.split_once(':') else {
         return false;
     };

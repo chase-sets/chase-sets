@@ -137,6 +137,22 @@ const reverseFoilLookBySet: ReadonlyMap<string, "set-logo" | "firework" | null> 
   ["swsh1", null] as const,
 ]);
 
+/**
+ * The name of Base Set's last print here. Its cards have 1999-2000 in the copyright line. TCGdex calls it by a
+ * word that it also has for cards of Fossil, which are no print of their own: they share their products with the
+ * Unlimited ones.
+ */
+export const baseSetLastPrint = "1999-2000";
+
+function withLastPrint(card: CorrectableCard): Partial<CorrectableCard> {
+  if (!card.variants_detailed) return {};
+  return {
+    variants_detailed: card.variants_detailed.map((detail) =>
+      detail.subtype === "1999-2000-copyright" ? { ...detail, subtype: baseSetLastPrint } : detail,
+    ),
+  };
+}
+
 type GalleryRarities = readonly (readonly [lastNumber: number, rarity: string])[];
 
 const trainerGalleryRarities = (lastHolo: number, lastV: number): GalleryRarities => [
@@ -283,6 +299,7 @@ export function correctTcgdexCard<Card extends CorrectableCard>(
   const corrected = {
     ...card,
     ...(language === "en" ? cardFactCorrections.get(setId)?.get(String(card.localId ?? "")) : {}),
+    ...(language === "en" && setId === "base1" ? withLastPrint(card) : {}),
     ...(language === "ja" ? correctJapaneseCard(card, setId) : {}),
   } as Card;
   if (language === "ja" && isMirrored(corrected, setId)) return withMirror(corrected, setId);

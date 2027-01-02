@@ -73,8 +73,6 @@ completed. The others still have their turn.
 
 ## Where it differs from the incumbent
 
-- It has one lane. A deployment that sets `CHANNELS_OUTBOUND_OPERATION_LANE_COUNT` higher keeps
-  the others on TypeScript.
 - Attempts are settled one by one, not first together at the end of a claim, so
   `channel_provider_rate_state.revision` counts differently. The numbers it guards are the same.
 - A host with a commit wake context is told of this lane's Channels events. The incumbent
@@ -131,9 +129,8 @@ needs SELECT, INSERT, UPDATE and DELETE on `platform_control_leases` and
 `platform_control_lease_fencing_tokens`, and SELECT, INSERT and UPDATE on
 `platform_scheduled_runners`.
 
-Before the cutover, confirm that the worker's pods reach eBay directly, that the host has the
-application, keyring and environment the TypeScript worker has, and that
-`CHANNELS_OUTBOUND_OPERATION_LANE_COUNT` is 1. Look for listings that already wait for
+Before the cutover, confirm that the worker's pods reach eBay directly and that the host has the
+application, keyring and environment the TypeScript worker has. Look for listings that already wait for
 somebody (`channel_outbound_lanes.blocked_operation_id`), so that new ones stand out. A lane
 can be handed back at any time: a claim that is left behind lapses, and the other runtime
 clears it up.

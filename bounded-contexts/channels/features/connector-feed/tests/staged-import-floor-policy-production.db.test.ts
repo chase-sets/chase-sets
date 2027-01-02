@@ -3,7 +3,10 @@ import { Hono } from "hono";
 import { createPostgresEventStore, withPgTransaction } from "@chase-sets/event-core-postgres";
 import { createPolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
+import type { JsonValue } from "@chase-sets/primitives/json";
 import { module as channelsModule } from "../../../index";
+import { createChannelsPolicyConsoleSource } from "../../../support/runtime-support/policy-console-source";
+import { channelOutboundKillSwitchPolicy } from "../../reconciliation/domain/policy";
 import { tcgplayerStagedImportDispatchPolicy } from "../domain/staged-import-policy";
 import { decodeStagedImportDispatchPolicyResponse } from "../domain/staged-import-dispatch-policy";
 import { connectorAuditRoutes } from "../domain/contracts";
@@ -823,6 +826,59 @@ describeDb("staged-import-floor-policy-production", () => {
       last_rejection_code: "staged-session",
       ready: false,
     });
+  });
+  /** Publishes through what the Policy Console is given for Channels, as its route does. */
+  function policyConsole() {
+    const source = createChannelsPolicyConsoleSource(h.db, () => h.services.policies);
+    if (!source) throw new Error("missing-policy-console-source");
+    const eventStore = createPostgresEventStore({ pool: h.db });
+    const handlers = h.services.projectors.find(
+      (row) => row.projectionName === "platform-policy-document-projection",
+    )?.handlers;
+    return async (policyKey: string, value: JsonValue, status: "active" | "inactive" = "active") => {
+      const definition = source.definitions.find((row) => row.policyKey === policyKey);
+      if (!definition || !handlers) throw new Error(`missing-policy:${policyKey}`);
+      const input = {
+        value,
+        status,
+        effectiveFrom: "2026-01-01T00:00:00Z",
+        effectiveUntil: null,
+        actorUserId: seller.userId,
+      };
+      const inForce = await source.write.resolvePolicy(definition);
+      const written = inForce.documentId
+        ? await source.write.revisePolicyDocument(definition, inForce.documentId, input, transportContext)
+        : await source.write.createPolicyDocument(definition, input, transportContext);
+      for (const event of await eventStore.readStream({
+        streamId: `platform-policy.document-${written.documentId}`,
+        fromVersion: written.version,
+      }))
+        await handlers[event.eventType]?.(toTransportEvent(event));
+    };
+  }
+  it("serves the pace once staff publish it on the Policy Console, and refuses it again once it is inactive", async () => {
+    const reservationId = await reserve();
+    const publish = policyConsole();
+    const { policyKey } = tcgplayerStagedImportDispatchPolicy;
+    const pace = { minimumRequestStartIntervalSeconds: 60 };
+    expect((await read(reservationId)).status).toBe(503);
+    await publish(policyKey, pace);
+    const served = await read(reservationId);
+    expect(served.status).toBe(200);
+    expect(decodeStagedImportDispatchPolicyResponse(await served.json()).policy.value).toEqual(pace);
+    await expect(publish(policyKey, { minimumRequestStartIntervalSeconds: 59 })).rejects.toThrow();
+    expect((await read(reservationId)).status).toBe(200);
+    await publish(policyKey, pace, "inactive");
+    expect(await (await read(reservationId)).json()).toEqual({ code: "staged-import-policy-unavailable" });
+  });
+  it("hands out no work for a connection that staff hold on the Policy Console", async () => {
+    await policyConsole()(channelOutboundKillSwitchPolicy.policyKey, {
+      heldProviderKeys: [],
+      heldConnectionIds: [target.connectionId],
+    });
+    await h.enqueue("held-by-staff");
+    const claimed = await (await h.request("claim", { capabilities: ["publish"] })).json();
+    expect(claimed.reservation).toBeNull();
   });
   it("never serves the compiled default, missing history or malformed active values", async () => {
     const reservationId = await reserve();

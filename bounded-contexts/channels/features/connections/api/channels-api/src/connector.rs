@@ -16,7 +16,7 @@ mod history;
 mod incumbent_tests;
 mod ingest;
 mod pairings;
-mod policy;
+pub(crate) mod policy;
 mod report;
 mod runs;
 mod said;
