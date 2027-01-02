@@ -501,8 +501,17 @@ export const doksProductionNativeProjectionGroups = [
   // What buyers, sellers and operators are told of eight other contexts' facts. It opens ten sessions, the most of all.
   "notice-facts",
 ];
+// The groups without TypeScript handlers (`standalone` in native-shared-groups.ts). Nothing but the host runs them,
+// so a list that leaves one out is refused here, and a release waits until its new worker runs each of them
+// (native-only-groups-check.mjs).
+export const doksStandaloneNativeProjectionGroups = [];
+export function listedNativeGroups(groups, standalone = doksStandaloneNativeProjectionGroups) {
+  const missing = standalone.filter((name) => !groups.includes(name));
+  if (missing.length > 0) throw new Error(`Only the native host runs ${missing.join(", ")}: list them for it.`);
+  return groups.join(",");
+}
 export const doksProductionWorkerNativeGroupsEnv = [
-  { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
+  { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: listedNativeGroups(doksProductionNativeProjectionGroups) },
   // The databases the listed groups read or write that no earlier host entry binds, and Notifications', which the
   // notification dispatchers, `case-delivery`, `notice-facts` and `notice-disputes` work on. The host opens only what is listed.
   ...[
@@ -645,7 +654,7 @@ export const doksStagingWorkerNativeTelemetryEnv = [{ name: "WORKER_NATIVE_TELEM
 export const doksStagingWorkerNativeGroupsEnv = [
   ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
     entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
-      ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") }
+      ? { ...entry, value: listedNativeGroups(doksStagingNativeProjectionGroups) }
       : entry,
   ),
   { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
@@ -822,6 +831,9 @@ export const nativeApiStagingExcept = [
   // What several photos of a listing show, said at once. Tried in previews first.
   "POST /api/marketplace/account/listings/{id}/photos/views",
   ...manualSyncRoutes,
+  // Importing a set, by a sync or by itself. Tried in previews first.
+  "POST /api/catalog/source-observations/catalog-sync-scope/runs",
+  "POST /api/catalog/source-observations/integration-jobs",
   // From which places a new connection sells. Tried in previews first.
   "POST /api/channels/connections/{id}/activate",
   // Ends a connection for good, with its extension's grant in Auth. Tried in previews first.
@@ -1601,6 +1613,15 @@ const previewApiEnvOverrides = {
   CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
 };
 
+// A preview's Job does without TypeScript all that it did with it (deployables/platform-api/native/README.md, "All that a
+// release does in the databases"). The time to end covers the tries to let the worker come back.
+const nativeBootstrap = {
+  terminationGracePeriodSeconds: 90,
+  job: {
+    nativeCommand: "/usr/local/bin/chase-sets-platform-api bootstrap /usr/local/share/chase-sets/schema.json",
+  },
+};
+
 export function buildPlatformHelmPreviewValues(options = {}) {
   const previewWorker = {
     terminationGracePeriodSeconds: doksWorkerTerminationGracePeriodSeconds,
@@ -1609,6 +1630,9 @@ export function buildPlatformHelmPreviewValues(options = {}) {
       "platform-worker"
     ].env,
   };
+  // A preview's worker would refuse to start without them too.
+  const previewGroups = previewWorker.env.find(({ name }) => name === "WORKER_NATIVE_PROJECTION_GROUPS")?.value ?? "";
+  listedNativeGroups(previewGroups.split(",").filter(Boolean));
   return {
     global: {
       previewStackColocation: true,
@@ -1624,6 +1648,7 @@ export function buildPlatformHelmPreviewValues(options = {}) {
             resources: previewResources(name),
             ...(name === "platform-api" ? { envOverrides: previewApiEnvOverrides, ...nativeApiPreviewHost } : {}),
             ...(name === "platform-worker" ? previewWorker : {}),
+            ...(name === "platform-bootstrap" ? nativeBootstrap : {}),
           },
         ]),
     ),

@@ -142,8 +142,7 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
    is refused in words. The same call may be sent again where the key is an attempt's.
 8. A new file is refused in fewer words than at its route, which tells a seller the row of the spreadsheet. Its stock may go
    to a place that is named, among those that are not archived. That looks the places up, so the tool is answered only
-   while their list is native too. A row with more than 2,000 columns or 256 KiB, or with a number above
-   2,147,483,647, is refused.
+   while their list is native too. A file with a row numbered above 2,147,483,647 is refused.
 
 ## Who may do what
 
@@ -255,7 +254,9 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
    `intake.rs`, so there is no second copy of what a column means.
 2. The file is taken whole or not at all. What cannot be read is 400 `validation_failed` with the row
    of the spreadsheet to look at. Rows of eBay that contradict each other are 400 `ebay_import_conflict`:
-   the first 20, and how many there are.
+   the first 20, and how many there are. A row of more than 2,000 columns or 256 KiB is not read: it is
+   kept as one that is refused, with its number and why, and the other rows go on. Where the row with the
+   names of the columns is that large, the file is refused.
 3. The rows, the hashes that prove them, the new batch, the job that checks it, its first event, a piece of
    work for each row and the receipt are one transaction. The answer is 202 with the job and the batch.
 4. The same attempt with the same rows is told the same job as it was when it was made, however they are
@@ -267,9 +268,8 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
    attempt is then told the job it made. There is never a second one.
 7. What this host has [no room for](../../../../../../deployables/platform-api/native/README.md#how-much-answers-may-hold)
    is left to the TypeScript API as it came, before any of it is stored: a request of more than 8 MiB
-   (more on a [host with more memory](../../../../../../deployables/platform-api/native/README.md#how-much-answers-may-hold)), a
-   file of more than 100,000 rows, and a row of more than 2,000 columns or 256 KiB. A request of more than
-   about 1.2 MiB takes most of what one may hold, so it is left there above about 65,000 rows already, a
+   (more on a [host with more memory](../../../../../../deployables/platform-api/native/README.md#how-much-answers-may-hold)),
+   and a file of more than 100,000 rows. A request of more than about 1.2 MiB takes most of what one may hold, so it is left there above about 65,000 rows already, a
    file of eBay above about 9,000, and any of them while other requests hold the rest.
 
 ## How a row of a file is fixed

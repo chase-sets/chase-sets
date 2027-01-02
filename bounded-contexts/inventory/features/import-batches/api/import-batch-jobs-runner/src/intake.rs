@@ -52,14 +52,6 @@ pub struct Given {
     pub columns: Vec<(String, String)>,
 }
 
-impl Given {
-    fn is_large(&self) -> bool {
-        let columns = self.columns.iter();
-        let bytes: usize = columns.map(|(name, text)| name.len() + text.len()).sum();
-        self.columns.len() > csv::MOST_COLUMNS || bytes > csv::MOST_BYTES
-    }
-}
-
 /// The rows of a file, which can be gone through more than once.
 #[derive(Debug)]
 enum Rows {
@@ -79,6 +71,7 @@ impl Rows {
                     columns: columns
                         .map(|(name, text)| (&**name, text.as_str().into()))
                         .collect(),
+                    refusal: csv::too_large(row.number, &row.columns),
                 }
             })),
         }
@@ -104,19 +97,11 @@ impl Sent {
         }
     }
 
-    /// Whether it has a row that is larger than is read here.
-    pub fn is_large(&self) -> bool {
-        match &self.file {
-            File::Text(sheet) => matches!(sheet, Err(csv::Unread::Large)),
-            File::Rows(rows) => rows.iter().any(Given::is_large),
-        }
-    }
-
     /// About how much memory [`prepare`] and storing its rows take beyond what was sent. For a file
-    /// that is too large to be read here it is more than there is.
+    /// of more rows than are read here it is more than there is.
     pub fn needs(&self) -> usize {
         let count = self.file.count();
-        if self.is_large() || count > MOST_ROWS {
+        if count > MOST_ROWS {
             return BEYOND;
         }
         let is_compared = self.source() == EBAY;
@@ -167,6 +152,9 @@ impl Reading {
             return Err(None);
         }
         let number = i32::try_from(row.number).map_err(|_| None)?;
+        if let Some(why) = &row.refusal {
+            return Ok(adapters::refused(&self.source, number, &columns, why));
+        }
         let read = normalize(&self.source, number, &columns, self.location.as_deref());
         read.map_err(|unread| match unread {
             adapters::Unread::Row(words) => Some(words),
@@ -197,7 +185,8 @@ impl Reading {
             let columns = values.iter().map(|(name, text)| (&**name, &**text));
             return Ok((keep(&columns.collect::<Vec<_>>(), row)?, true));
         }
-        let columns = sent.columns.iter();
+        // Of a row that is refused nothing is kept but why.
+        let columns = sent.columns.iter().filter(|_| sent.refusal.is_none());
         let columns: Vec<_> = columns.map(|(name, text)| (*name, &**text)).collect();
         Ok((keep(&columns, row)?, false))
     }

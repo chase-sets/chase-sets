@@ -23179,9 +23179,11 @@ async fn a_graded_inventory_item_sends_only_its_certification_number_and_invento
     let (_, _, html) =
         pilot.send(get("/account/inventory?catalogItemId=cat_card&option.dim_form=chc_graded&redraw=1", Some("seller"))).await;
     assert!(html.contains(r#"name="certificationNumber""#), "{html}");
+    assert!(hrefs(&html, "Ask us to add it").iter().any(|href| href.ends_with("/contact")), "{html}");
     let (_, _, raw) =
         pilot.send(get("/account/inventory?catalogItemId=cat_card&option.dim_form=chc_raw&redraw=1", Some("seller"))).await;
     assert!(!raw.contains(r#"name="certificationNumber""#), "a raw card has none");
+    assert!(!raw.contains("Ask us to add it"), "{raw}");
     // The page sends the number (null when blank), never a card, and shows Inventory's refusal.
     for (typed, sent) in [("12345", json!("12345")), ("%20%20", Value::Null)] {
         let body = format!(

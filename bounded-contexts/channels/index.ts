@@ -741,6 +741,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       ebayListingPhotos,
       ebayCardOrigins: createEbayCardOrigins({
         db: pool,
+        ebayConnection,
         marketplaceClamp: ports.marketplaceChannelInboundClamp ?? { kind: "not-mounted" },
         context: accountScopedWorkerContext,
       }),

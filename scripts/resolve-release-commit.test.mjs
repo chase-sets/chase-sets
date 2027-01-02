@@ -265,7 +265,9 @@ describe("resolve release commit", () => {
     const { run } = dispatcher.jobs["dispatch-release-candidate"].steps.find(
       ({ name }) => name === "Dispatch automatic release",
     );
-    const passed = [...run.matchAll(/--field ([a-z_]+)=/g)].map(([, name]) => name);
+    expect(run).toContain("node ./scripts/dispatch-automatic-release.mjs");
+    const script = readFileSync(resolve("scripts/dispatch-automatic-release.mjs"), "utf8");
+    const passed = [...script.match(/inputs: \{(.*?)\}/s)[1].matchAll(/([a-z_]+):/g)].map(([, name]) => name);
     expect(passed).toEqual(["release_ref", "dispatch_source", "dispatch_run_id", "dispatch_attempt"]);
     expect(passed.filter((name) => !declared.includes(name))).toEqual([]);
 
@@ -287,10 +289,7 @@ describe("resolve release commit", () => {
       "cancel-in-progress": false,
     });
     expect(dispatcher).toContain("actions: write");
-    expect(dispatcher).toContain("gh workflow run platform-production.yml");
-    expect(dispatcher).toContain("--field dispatch_source=automatic");
-    expect(dispatcher).toContain('--field dispatch_run_id="${{ github.run_id }}"');
-    expect(dispatcher).toContain('--field dispatch_attempt="${{ github.run_attempt }}"');
+    expect(dispatcher).toContain("node ./scripts/dispatch-automatic-release.mjs");
     expect(parse(workflow).jobs["resolve-release"].if).toMatch(/^github\.event_name == 'workflow_dispatch' &&/);
 
     const activationIndex = staging.indexOf("- name: Activate immutable release before staging mutation");
@@ -342,7 +341,7 @@ describe("resolve release commit", () => {
               *) exit 94;;
             esac
           }
-          gh() { echo "called: $*"; }
+          node() { echo "called: $* for $RELEASE_COMMIT"; }
           : > output
           ${step.run.replaceAll(/\$\{\{ github\.[^}]+\}\}/g, "fixture")}`;
         const result = spawnSync(bash, ["-c", script], {
@@ -371,11 +370,7 @@ describe("resolve release commit", () => {
         expect(run(dispatch, tip)).toEqual({
           status: 0,
           output: "",
-          calls: [
-            expect.stringContaining(
-              `workflow run platform-production.yml --repo fixture --ref main --field release_ref=${commit} `,
-            ),
-          ],
+          calls: [`called: ./scripts/dispatch-automatic-release.mjs for ${commit}`],
         });
       }
       for (const [fetch, ancestry] of [

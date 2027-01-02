@@ -61,6 +61,8 @@ export const inventoryEnglishTranslations = {
     "The column names in row {row} need fixing. Give every column a name, and use each name only once.",
   "inventory.features.importBatches.api.route.csv.columns":
     "Row {row} doesn't have the same number of columns as the first row. Put quotes around any value with a comma in it, then try again.",
+  "inventory.features.importBatches.api.route.csv.size":
+    "Row {row} names more than 2,000 columns or is larger than 256 KiB, the most one row may have. Leave out the columns you don't need, then try again.",
   "inventory.features.importBatches.api.route.csv.quotes":
     "The quotes in row {row} don't match up. Put quotes around the whole value and double any quote inside it, then try again.",
   "inventory.features.importBatches.api.route.csv.empty":

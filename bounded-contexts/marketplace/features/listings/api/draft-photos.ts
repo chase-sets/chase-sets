@@ -30,7 +30,7 @@ export type DraftPhotos = Readonly<{
 
 export type DraftPhotoResult =
   | Readonly<{ outcome: "added" | "known"; photoId: string }>
-  | Readonly<{ outcome: "closed" | "full" | "too-large" | "unreadable" }>;
+  | Readonly<{ outcome: "closed" | "other-card" | "full" | "too-large" | "unreadable" }>;
 
 /** Photos another part of Chase Sets brings into a seller's drafts, one at a time, and the seller's word on each side. */
 export type DraftPhotoServices = Readonly<{
@@ -44,7 +44,13 @@ export type DraftPhotoServices = Readonly<{
    * can't be published with it yet. A photo the draft already has is not added again.
    */
   addDraftPhoto: (
-    params: Owned & Readonly<{ body: Uint8Array; contentType: string }>,
+    params: Owned &
+      Readonly<{
+        body: Uint8Array;
+        contentType: string;
+        /** Whether the draft's graded card is still the one the photo shows. Left out, any is. */
+        isCard?: (gradedCard: MarketplaceListingState["gradedCard"]) => boolean;
+      }>,
     context: EventStoreContext,
   ) => Promise<DraftPhotoResult>;
   confirmDraftPhotos: (
@@ -101,7 +107,7 @@ export function createDraftPhotoServices(deps: {
 
     readDraftPhotoLimit: async () => (await deps.readPolicy()).maxListingEvidenceUploadBytes,
 
-    addDraftPhoto: async ({ accountId, listingId, body, contentType }, context) => {
+    addDraftPhoto: async ({ accountId, listingId, body, contentType, isCard }, context) => {
       const policy = await deps.readPolicy();
       if (body.byteLength > policy.maxListingEvidenceUploadBytes) return { outcome: "too-large" };
       if (!body.byteLength || !deps.contentTypes.has(contentType)) return { outcome: "unreadable" };
@@ -109,6 +115,7 @@ export function createDraftPhotoServices(deps: {
       /** What the draft as it is now says about this photo, or null when it can take it. */
       const judge = ({ state }: Draft): DraftPhotoResult | null => {
         if (!owned(state, accountId) || !open(state)) return { outcome: "closed" };
+        if (isCard && !isCard(state.gradedCard)) return { outcome: "other-card" };
         const photos = activeListingPhotos(state.evidence);
         const known = photos.find(({ assetSet }) => assetSet.sourceHash === hash);
         if (known) return { outcome: "known", photoId: known.photoId };

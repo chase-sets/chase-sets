@@ -1,18 +1,7 @@
 import { createInternalId } from "@chase-sets/primitives/typed-ids";
-import { performance } from "node:perf_hooks";
 
-import type { ReadConsistencyWakeRequest, ReadConsistencyWorkSignalGateway } from "@chase-sets/bounded-context-runtime";
-import {
-  isTransactionPooledPgPool,
-  withPgTransaction,
-  type PgQueryable,
-  type PgTransactionalPool,
-} from "@chase-sets/event-core-postgres";
-import {
-  createPostgresWorkSignalWaiter,
-  emitPostgresWorkSignalNotification,
-  type PostgresWorkSignalWaiter,
-} from "./work-signal-composite";
+import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { emitPostgresWorkSignalNotification } from "./work-signal-composite";
 
 export const PROJECTION_WAKE_INTENT_WORK_SIGNAL_CHANNEL = "platform_projection_wake_intents";
 const PROJECTION_WAKE_INTENT_WORK_SIGNAL_SOURCE = "platform-runtime.work-signal-store";
@@ -360,46 +349,6 @@ export type CleanupExpiredWorkSignalsInput = Readonly<{
   limit?: number;
 }>;
 
-const DEFAULT_READ_CONSISTENCY_WAITER_TTL_SLACK_MS = 5_000;
-const READ_CONSISTENCY_WORK_SIGNAL_REQUESTED_BY = "read-consistency";
-
-export type WorkSignalReadConsistencyWakeEnqueueEvent = Readonly<{
-  outcome: "completed" | "failed";
-  priorityLane: WorkSignalPriorityLane;
-  requestCount: number;
-  enqueuedCount: number;
-  durationMs: number;
-  sourceContextName: string | null;
-  targetContextName: string | null;
-  projectionName: string | null;
-  mountPath: string | null;
-  routePath: string | null;
-}>;
-
-export type WorkSignalReadConsistencyGatewayObserver = Readonly<{
-  wakeEnqueueCompleted?: (event: WorkSignalReadConsistencyWakeEnqueueEvent) => void;
-}>;
-
-export type WorkSignalReadConsistencyGatewayOptions = Readonly<{
-  priorityLane?: WorkSignalPriorityLane;
-  observer?: WorkSignalReadConsistencyGatewayObserver;
-  waitForReadinessNotifications?: boolean;
-  /**
-   * The direct pool the readiness LISTEN holds its session on. The store's queries can run on a
-   * transaction pool, which cannot LISTEN. Defaults to the store's own pool.
-   */
-  readinessListenerPool?: PgTransactionalPool;
-  readinessListenRetryCooldownMs?: number;
-  /**
-   * Durable waiter rows are reserved for offline diagnostics and future
-   * cross-process wait recovery. The API read path consumes checkpoint-ready
-   * notifications directly when waitForReadinessNotifications is enabled, so
-   * row registration stays off by default.
-   */
-  registerWaiters?: boolean;
-  waiterTtlSlackMs?: number;
-}>;
-
 export type WorkSignalStoreOptions = Readonly<{
   defaultWakeTtlMs?: number;
   defaultReadinessTtlMs?: number;
@@ -416,7 +365,6 @@ export type WorkSignalStoreOptions = Readonly<{
    * transactions are never terminated. Set to 0 only in deterministic tests.
    */
   orphanedWakeTransactionMinAgeMs?: number;
-  readConsistencyGateway?: WorkSignalReadConsistencyGatewayOptions;
   observer?: WorkSignalStoreObserver;
   now?: () => Date;
 }>;
@@ -449,7 +397,6 @@ export type PostgresWorkSignalStore = Readonly<{
   summarizeProjectionWakeIntents(): Promise<ProjectionWakeIntentSummary>;
   summarizeProjectionWakeIntentBreakdown(): Promise<readonly ProjectionWakeIntentBreakdownEntry[]>;
   summarizeCheckpointSignals(): Promise<CheckpointSignalSummary>;
-  readConsistencyGateway?: ReadConsistencyWorkSignalGateway;
 }>;
 
 const DEFAULT_WAKE_TTL_MS = 5 * 60 * 1000;
@@ -624,16 +571,6 @@ export function createPostgresWorkSignalStore(
     0,
     Math.floor(options.orphanedWakeTransactionMinAgeMs ?? DEFAULT_ORPHANED_WAKE_TRANSACTION_MIN_AGE_MS),
   );
-  const readinessListenerPool = options.readConsistencyGateway?.readinessListenerPool ?? db;
-  const checkpointReadyWaiter =
-    options.readConsistencyGateway?.waitForReadinessNotifications &&
-    isTransactionalPool(readinessListenerPool) &&
-    !isTransactionPooledPgPool(readinessListenerPool)
-      ? createPostgresWorkSignalWaiter(readinessListenerPool, {
-          channel: CHECKPOINT_READY_WORK_SIGNAL_CHANNEL,
-          listenRetryCooldownMs: options.readConsistencyGateway.readinessListenRetryCooldownMs,
-        })
-      : undefined;
 
   const store: PostgresWorkSignalStore = {
     async enqueueProjectionWakeIntent(input) {
@@ -1588,142 +1525,7 @@ export function createPostgresWorkSignalStore(
     },
   };
 
-  return options.readConsistencyGateway
-    ? {
-        ...store,
-        readConsistencyGateway: createWorkSignalReadConsistencyGateway(store, {
-          ...options.readConsistencyGateway,
-          now,
-          checkpointReadyWaiter,
-        }),
-      }
-    : store;
-}
-
-type WorkSignalReadConsistencyGatewayFactoryOptions = WorkSignalReadConsistencyGatewayOptions &
-  Readonly<{
-    now: () => Date;
-    checkpointReadyWaiter?: PostgresWorkSignalWaiter;
-  }>;
-
-/**
- * Adapts the read-consistency middleware's wake-before-wait hooks onto the
- * durable control-plane work-signal store. API processes only write wake
- * intents and waiter rows through pooled queries; they never hold listener
- * connections, and the middleware's bounded durable poll remains the
- * unconditional freshness fallback.
- */
-function createWorkSignalReadConsistencyGateway(
-  workSignalStore: Pick<PostgresWorkSignalStore, "enqueueProjectionWakeIntent" | "addCheckpointWaiter">,
-  options: WorkSignalReadConsistencyGatewayFactoryOptions,
-): ReadConsistencyWorkSignalGateway {
-  const priorityLane = options.priorityLane ?? "hot";
-  const waiterTtlSlackMs = Math.max(
-    0,
-    Math.floor(options.waiterTtlSlackMs ?? DEFAULT_READ_CONSISTENCY_WAITER_TTL_SLACK_MS),
-  );
-
-  return {
-    requestWake: async (input) => {
-      const startedAt = performance.now();
-      let enqueuedCount = 0;
-      let outcome: WorkSignalReadConsistencyWakeEnqueueEvent["outcome"] = "completed";
-      try {
-        for (const request of input.requests) {
-          await workSignalStore.enqueueProjectionWakeIntent({
-            ...wakeRequestTarget(request),
-            requiredPosition: request.requiredPosition,
-            priorityLane,
-            origin: "api-wait",
-            metadata: wakeRequestMetadata(input.metadata),
-          });
-          enqueuedCount += 1;
-        }
-
-        return enqueuedCount;
-      } catch (error) {
-        outcome = "failed";
-        throw error;
-      } finally {
-        notifyReadConsistencyWakeEnqueueCompleted(options.observer, {
-          outcome,
-          priorityLane,
-          requestCount: input.requests.length,
-          enqueuedCount,
-          durationMs: performance.now() - startedAt,
-          sourceContextName: singleLowCardinalityLabel(input.requests.map((request) => request.sourceContextName)),
-          targetContextName: singleLowCardinalityLabel(input.requests.map((request) => request.targetContextName)),
-          projectionName: singleLowCardinalityLabel(input.requests.map((request) => request.projectionName)),
-          mountPath: metadataString(input.metadata, "mountPath"),
-          routePath: singleLowCardinalityLabel(metadataStringArray(input.metadata, "routePaths")),
-        });
-      }
-    },
-    ...(options.registerWaiters
-      ? {
-          registerWaiters: async (
-            input: Readonly<{
-              requests: readonly ReadConsistencyWakeRequest[];
-              timeoutMs: number;
-              metadata?: Readonly<Record<string, unknown>>;
-            }>,
-          ) => {
-            const expiresAt = new Date(options.now().getTime() + Math.max(0, input.timeoutMs) + waiterTtlSlackMs);
-            for (const request of input.requests) {
-              await workSignalStore.addCheckpointWaiter({
-                ...wakeRequestTarget(request),
-                requiredPosition: request.requiredPosition,
-                origin: "api-wait",
-                metadata: wakeRequestMetadata(input.metadata),
-                expiresAt,
-              });
-            }
-          },
-        }
-      : {}),
-    ...(options.checkpointReadyWaiter
-      ? {
-          waitForReadiness: async (
-            input: Readonly<{
-              requests: readonly ReadConsistencyWakeRequest[];
-              timeoutMs: number;
-            }>,
-          ) =>
-            options.checkpointReadyWaiter!.wait({
-              timeoutMs: input.timeoutMs,
-              matches: (notification) =>
-                checkpointReadyNotificationMatches(notification.envelope?.payload, input.requests),
-            }),
-        }
-      : {}),
-  };
-}
-
-function wakeRequestTarget(request: ReadConsistencyWakeRequest) {
-  return {
-    sourceContextName: request.sourceContextName,
-    targetContextName: request.targetContextName,
-    projectionName: request.projectionName,
-    checkpointKey: request.checkpointKey,
-  };
-}
-
-function wakeRequestMetadata(metadata: Readonly<Record<string, unknown>> | undefined) {
-  return {
-    requestedBy: READ_CONSISTENCY_WORK_SIGNAL_REQUESTED_BY,
-    ...metadata,
-  };
-}
-
-function notifyReadConsistencyWakeEnqueueCompleted(
-  observer: WorkSignalReadConsistencyGatewayObserver | undefined,
-  event: WorkSignalReadConsistencyWakeEnqueueEvent,
-): void {
-  try {
-    observer?.wakeEnqueueCompleted?.(event);
-  } catch {
-    // Observability must never disrupt freshness waits.
-  }
+  return store;
 }
 
 function notifyProjectionWakeIntentEnqueued(
@@ -1760,42 +1562,6 @@ async function tryEmitCheckpointReadyWorkSignal(
     });
   } catch {
     return;
-  }
-}
-
-function checkpointReadyNotificationMatches(
-  payload: Record<string, unknown> | undefined,
-  requests: readonly ReadConsistencyWakeRequest[],
-): boolean {
-  if (!payload) {
-    return false;
-  }
-
-  const checkpointKey = typeof payload.checkpointKey === "string" ? payload.checkpointKey : null;
-  const sourceContextName = typeof payload.sourceContextName === "string" ? payload.sourceContextName : null;
-  const readyPosition = typeof payload.readyPosition === "string" ? payload.readyPosition : null;
-  if (!checkpointKey || !sourceContextName || !readyPosition) {
-    return false;
-  }
-
-  const readyGlobalPosition = tryParseGlobalPosition(readyPosition);
-  if (readyGlobalPosition === null) {
-    return false;
-  }
-
-  return requests.some(
-    (request) =>
-      request.checkpointKey === checkpointKey &&
-      request.sourceContextName === sourceContextName &&
-      readyGlobalPosition >= BigInt(request.requiredPosition),
-  );
-}
-
-function tryParseGlobalPosition(value: string): bigint | null {
-  try {
-    return BigInt(value);
-  } catch {
-    return null;
   }
 }
 
@@ -1845,29 +1611,6 @@ async function tryEmitProjectionWakeIntentWorkSignal(
 
 function workSignalRoutingMode(metadata: JsonRecord | undefined): ProjectionWakeRoutingMode {
   return metadata?.projectionWakeRoutingMode === "safe_over_wake" ? "safe_over_wake" : "unspecified";
-}
-
-function singleLowCardinalityLabel(values: readonly (string | null | undefined)[]): string | null {
-  const uniqueValues = [...new Set(values.map((value) => value?.trim()).filter(Boolean) as string[])].sort(
-    (left, right) => left.localeCompare(right),
-  );
-  if (uniqueValues.length === 0) {
-    return null;
-  }
-  return uniqueValues.length === 1 ? uniqueValues[0] : "multiple";
-}
-
-function metadataString(metadata: Readonly<Record<string, unknown>> | undefined, key: string): string | null {
-  const value = metadata?.[key];
-  return typeof value === "string" && value.trim() ? value.trim() : null;
-}
-
-function metadataStringArray(metadata: Readonly<Record<string, unknown>> | undefined, key: string): readonly string[] {
-  const value = metadata?.[key];
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  return value.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0);
 }
 
 function createProjectionWakeIntentCoalescingKey(input: {

@@ -16,6 +16,7 @@
 // As in the library.
 #![recursion_limit = "256"]
 
+use chase_sets_catalog_bulk_review_jobs_runner::postgres::brake::Brake;
 use chase_sets_discovery_category_runner::postgres::{
     self, Applied, BlockedStreamRetryState, Error, Recovered, Recovery, Request, Retried,
     STREAM_ID_LIMIT, StillBlocked,
@@ -38,6 +39,7 @@ use chase_sets_projection_schedule::{
 use chase_sets_support_evidence_cleanup_runner::postgres as evidence_cleanup;
 use guard::{Admits, Guard, Guarded, Told};
 use job_schedule::{JobSchedule, ScheduledJob};
+use promotion_readers::PromotionReaders;
 use reach::{Database, Reach};
 use schedule::{Hosted, Scheduler};
 use std::{
@@ -89,6 +91,8 @@ mod passes;
 mod pipe;
 #[path = "../projections/program.rs"]
 mod program;
+#[path = "../projections/promotion_readers.rs"]
+mod promotion_readers;
 #[path = "../projections/reach.rs"]
 mod reach;
 #[path = "../projections/relay.rs"]
@@ -1354,6 +1358,12 @@ struct MultiHost<'a> {
 const LONG_ADMISSION: &str = "notification-dispatch";
 const DELIVERY_ADMISSION: &str = "delivery";
 
+/// What a job that runs apart from the host's turns takes, unless it delivers.
+fn apart(job: &str) -> Admits {
+    let lane = jobs::PROMOTIONS.iter().position(|lane| *lane == job);
+    lane.map_or(Admits::Long, Admits::Promotion)
+}
+
 /// A scheduled job's service: its job, socket, interval, attested fingerprint
 /// and owner.
 struct JobHost<'a> {
@@ -1444,7 +1454,14 @@ async fn host(
     let ebay = config.ebay.take();
     let listing_photos = config.listing_photos.take();
     let catalog_providers = config.catalog_providers.take();
-    let catalog_reviews = config.catalog_reviews.take();
+    let mut catalog_reviews = config.catalog_reviews.take();
+    if let Some(settings) = &mut catalog_reviews {
+        // No lane promotes sets here that could not wait for who shows their cards.
+        let pools = config.schedule_contexts();
+        let readers = pools.and_then(PromotionReaders::new);
+        let readers = readers.ok_or_else(|| stage.set("promotion-readers"))?;
+        settings.brake = Some(Arc::new(Brake::new(Box::new(readers))));
+    }
     let catalog_imports = config.catalog_imports.take();
     let ses = config.ses.take();
     let evidence = config.evidence.take();
@@ -1552,7 +1569,7 @@ async fn host(
                 interval_ms: j.interval_ms,
                 admits: match &config.schedule {
                     Some(set) if set.deliveries.contains(&j.job.name()) => Admits::Deliveries,
-                    Some(set) if set.apart.contains(&j.job.name()) => Admits::Long,
+                    Some(set) if set.apart.contains(&j.job.name()) => apart(j.job.name()),
                     _ => Admits::Turns,
                 },
                 compared: j.compared.clone(),
@@ -1650,6 +1667,7 @@ async fn host(
                 admission: admission(&runner),
                 long: admission(LONG_ADMISSION),
                 deliveries: admission(DELIVERY_ADMISSION),
+                promotions: jobs::PROMOTIONS.map(admission),
                 reach: Reach::new(config.databases()),
                 told: Told::default(),
             })
@@ -1683,7 +1701,7 @@ async fn host(
                     host.attested.clone(),
                     host.job.contexts().collect(),
                     host.compared.clone(),
-                    host.admits == Admits::Long,
+                    matches!(host.admits, Admits::Long | Admits::Promotion(_)),
                 )
             });
             let jobs = JobSchedule::new(jobs.collect());
@@ -2043,7 +2061,8 @@ async fn host(
                     let schedule = scheduling.as_ref();
                     let is_own = schedule.is_some_and(|(_, s)| s.jobs.runs());
                     let admits = match host.admits {
-                        Admits::Long | Admits::Deliveries if !is_own => Admits::Worker,
+                        Admits::Turns => Admits::Turns,
+                        _ if !is_own => Admits::Worker,
                         admits => admits,
                     };
                     let pass = async {

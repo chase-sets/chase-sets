@@ -7,7 +7,8 @@
     ".": "./index.ts",
     "./live-export": "./live-export.ts",
     "./option-vocabulary": "./option-vocabulary.ts",
-    "./sku-facts": "./sku-facts.ts"
+    "./sku-facts": "./sku-facts.ts",
+    "./yugioh-single-editions": "./yugioh-single-editions.ts"
   },
   "scripts": {
     "typecheck": "node ../../scripts/verify-typecheck.mjs --workspace=@chase-sets/tcgplayer-market-observations",

@@ -4,6 +4,7 @@ import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createId } from "@chase-sets/primitives/typed-ids";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import { describe, expect, it, vi } from "vitest";
 import { RiskAlertActionRejectedError } from "./contracts";
 import type { PayoutReviewHoldCrossContextPort } from "./cross-context";
@@ -387,10 +388,11 @@ describe("risk-alerts HTTP action outcomes", () => {
     });
   });
 
-  it("does not answer an unexpected failure as a refusal", async () => {
-    const record = vi
-      .fn<RiskAlertServices["recordRiskAlertAction"]>()
-      .mockRejectedValue(new Error("synthetic store failure"));
+  it.each([
+    ["an unexpected failure", async () => new Error("synthetic store failure")],
+    ["an action that may be stored", lostCommitAnswer],
+  ])("does not answer %s as a refusal", async (_, failure) => {
+    const record = vi.fn<RiskAlertServices["recordRiskAlertAction"]>().mockRejectedValue(await failure());
     const response = await authorizedApp(servicesForAction(record)).request("/alert_synthetic/actions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

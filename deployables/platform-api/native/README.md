@@ -195,6 +195,41 @@ There is no data to convert. A name that is not known stops the process at its s
 misspelled hand-back cannot pass for one. An exception for a context that is not named does the same, so
 a context taken out takes its exceptions with it.
 
+### What is left to the TypeScript API
+
+`chase_sets_api_relayed_requests_total` counts every request that goes on to the TypeScript API, with `method`, `route`
+and `reason`. What this host answers itself is counted by `chase_sets_http_server_requests_total`, so the two together are
+all requests but those for its own health. The list `api-relays` of the
+[Prometheus Questions](../../../docs/runbooks/observability.md) workflow asks an environment for both. The log names a
+route once for each method and reason (`platform-api.native.relayed`).
+
+| `reason`       | Why                                                                                      |
+| -------------- | ---------------------------------------------------------------------------------------- |
+| `no-rule`      | No context of this build has a rule for it                                               |
+| `not-enabled`  | Its context is not in `PLATFORM_API_NATIVE_CONTEXTS`                                     |
+| `excepted`     | `PLATFORM_API_NATIVE_EXCEPT` names the route, or all writes of its context               |
+| `setting`      | Another setting, or the lack of one, leaves the route there                              |
+| `asked`        | The context answers the route, but not what this request asks (`Mount::relayed`)         |
+| `handler`      | The handler left it (`Answer::relayed`)                                                  |
+| `no-room`      | It needs more memory than one request may have here                                      |
+| `unclear-path` | Its path could be read in two ways                                                       |
+
+`route` is the template this build lists, with `:id` for each parameter, and never the path that was asked for. Where the
+build lists none it is `none`. The TypeScript API's own count then has the route.
+
+The two counts differ from what callers saw in three ways:
+
+1. A request too large to answer here that waits in vain for its turn to be relayed is answered 503, and counts as
+   answered here. With `PLATFORM_API_RELAYS=refused` it waits for that turn too, so it may get 503 and not 501.
+2. A relayed request counts when it begins, one answered here when it ends, so a caller who leaves early is counted only
+   in the first case.
+3. A build from before this count tells its answers and not what it relays. For an hour after the release that brings it,
+   the share answered here reads too high.
+
+With `PLATFORM_API_RELAYS=refused` the host asks the TypeScript API nothing. What it would relay is answered 501
+`not_native`, with nothing done, and the log names each of them (`platform-api.native.relay-refused`). That is for a stack
+that is to show what is still missing. No environment sets it.
+
 ## Configuration
 
 1. `PLATFORM_API_UPSTREAM`: the TypeScript API, `http://host:port`. Required.
@@ -212,7 +247,9 @@ a context taken out takes its exceptions with it.
    Payments, and `channel-connector`, which has those of Channels, Auth and Inventory, are no contexts either, nor is
    [`seller-desk`](../../../bounded-contexts/marketplace/features/seller-desk/api/seller-desk-api/README.md), which
    reads those of eight contexts, nor `ebay-account-deletion`, which has that of Channels, and `ebay-sellers`, which has
-   those of Channels, Inventory and Marketplace. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
+   those of Channels, Inventory and Marketplace. `authenticity` needs none of its own: no role grants the permissions of its
+   cases, so the host refuses whoever asks and reads nothing of Authenticity's (`src/authenticity_cases.rs`). It would leave
+   a caller who had one to the TypeScript API. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is
    `preview`, an address the TypeScript API uses in plaintext is reached over TLS, with the authority the
    chart mounts for that release.
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
@@ -317,7 +354,9 @@ a context taken out takes its exceptions with it.
    `DEPLOYMENT_ENVIRONMENT` is not `staging`, whichever contexts it answers, nor in staging where it answers the sign-in
    of the connector's drill and the setting is no digest. Without it that sign-in stays with the TypeScript API
    ([README](../../../bounded-contexts/auth/support/runtime-support/auth-api/README.md#the-sign-in-of-the-connectors-drill)).
-21. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+21. `PLATFORM_API_RELAYS`: `refused`, or not set ([above](#what-is-left-to-the-typescript-api)). `PLATFORM_API_UPSTREAM`
+   is required with it too.
+22. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 A route of an enabled context that point 7 or 13 leaves to the TypeScript API is named in a warning at the
@@ -613,8 +652,7 @@ inclusion policies and the password) does not count as missing. Whatever becomes
 1. It makes the policies that Commercial Terms (2), Settlement (3) and Public Presence (1) begin with, each where no
    event of that policy is stored. What its pages show does not count: they can be behind. One that was taken out of
    force, or was only drafted, stays out. It does not ask `PLATFORM_DATA_PROFILES`, by which the TypeScript bootstrap
-   leaves the policies out of some environments. Commercial Terms' three schedules of an earlier release stay as they
-   are: the TypeScript bootstrap takes them out of force.
+   leaves the policies out of some environments.
 2. It stores the Catalog's provider profile versions of this release over those that are there, as each release does.
    What an operator wrote stays as it is. Where an operator's version is active, the one of the release is stored as
    deprecated, and the run tells it with the line the
@@ -644,7 +682,7 @@ changes nothing when one is missing. A run that is cut off is finished by the ne
 
 `chase-sets-platform-api workers-stopped -- <command>` is no host. It does for the Job that prepares a
 release what [`bootstrap-quiesce.mjs`](../../../infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs) does in the mode
-`helm-hook`, with the same settings. The chart still runs the script.
+`helm-hook`, with the same settings. The chart runs it in previews, and the script elsewhere.
 
 1. It notes how many replicas each deployment of `CHASE_SETS_QUIESCE_DEPLOYMENTS` runs. One that is not there has no worker,
    unless `CHASE_SETS_QUIESCE_IGNORE_MISSING_DEPLOYMENTS` is `false`.
@@ -673,14 +711,14 @@ It differs from the script in these points:
 It needs no more rights than the script: of KEDA's objects it may only change one, so it reads none. The scenario seed on
 staging runs the script, in a mode that this refuses.
 
-Before the chart runs it, the Job has to give a pod more time to end than the usual 30 seconds: the tries to let the worker
-come back can take longer where Kubernetes is slow to answer.
+The Job gives its pod more time to end than the usual 30 seconds: the tries to let the worker come back can take longer where
+Kubernetes is slow to answer.
 
 ## What a release does first
 
 `chase-sets-platform-api release-start` is no host. It works in the platform's own database, at
 `PLATFORM_CONTROL_DATABASE_URL`, once the [schema](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md)
-is there, and ends, with 1 when a step fails. Nothing runs it yet.
+is there, and ends, with 1 when a step fails. [`bootstrap`](#all-that-a-release-does-in-the-databases) does it too.
 
 1. A projection operation that a worker had in hand waits again once that worker's claim has run out, and one that was to be
    cancelled is. One whose worker stopped a moment ago still has its claim and is left alone: the next worker takes it up. The
@@ -698,11 +736,37 @@ is there, and ends, with 1 when a step fails. Nothing runs it yet.
 `PLATFORM_PREVIEW_POSTGRES_ADMIN_URL`, and gives Discovery's the extensions that its login may not install. Where they are
 there already, the login gets the password of the setting and its database. It waits two minutes for that PostgreSQL to
 start. Without that address it does nothing. With it, it refuses every `DEPLOYMENT_ENVIRONMENT` but `preview`, and `test` for its
-spec. Nothing runs it yet. Unlike the TypeScript it connects with a verified certificate alone, as everything here does. In a
-preview that is the authority in `/var/run/secrets/chase-sets/preview-postgres`, which the chart does not give this Job yet.
-The other commands that open a database need it there too.
+spec. Unlike the TypeScript it connects with a verified certificate alone, as everything here does. In a preview that is the
+authority in `/var/run/secrets/chase-sets/preview-postgres`, which the chart gives the Job with its native command.
 
 `native-preview-databases-parity.test.ts` compares it with TypeScript.
+
+## All that a release does in the databases
+
+`chase-sets-platform-api bootstrap <file>` is no host. It does these in one process, one after another, and ends, with 1 when
+one is not done. What was done stays, and a further run does the rest. The file is the one `schema-apply` takes.
+
+1. [The databases of a preview](#the-databases-of-a-preview), where the settings name its PostgreSQL.
+2. Every database's [schema](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md), with the time the
+   TypeScript bootstrap gives it, and under the same lock. It keeps that lock until the end.
+3. [What a release does first](#what-a-release-does-first).
+4. [What every bootstrap makes sure of](#what-every-bootstrap-makes-sure-of).
+
+From step 2 on it takes `BOOTSTRAP_<name of the setting>` before the setting itself, as the TypeScript does: the lock belongs to
+a session, which a transaction pool does not keep. It refuses port 25061, and in staging and production every port but 25060.
+
+It is not all that `bootstrap.ts` does:
+
+1. It stops, before it changes a schema, where a database is not empty and lacks a migration that runs TypeScript. Such a release needs
+   the TypeScript bootstrap.
+2. It brings no projection forward. The worker does that as soon as it runs, so the first sign-in of a new environment can have
+   to wait for it.
+3. It knows no data profile. The data of `scenario-seed` and `representative-catalog` stays with the TypeScript.
+
+The chart runs it where `job.nativeCommand` is set, behind
+[`workers-stopped`](#running-a-command-while-no-worker-does). That is so in previews. Without the value the Job runs the
+TypeScript bootstrap again. `native-bootstrap-parity.test.ts` runs it on empty databases and looks for anything left to
+the TypeScript.
 
 ## What a release asks of agents' revocations
 
