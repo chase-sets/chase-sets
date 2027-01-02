@@ -253,8 +253,9 @@ What the extension relies on, and so what a change here must keep:
       tokens. If more than 20 seconds have gone by, stop before this.
 
    Whatever fails before the third step is committed leaves the old token good, and the answer is 503
-   `{"error":"unavailable"}`. So an extension that asks again after a 503 keeps its pairing. Once the third step is
-   committed the old token is used up, and who gets no answer then has to pair again.
+   `{"error":"unavailable"}`. An extension that asks again then keeps its pairing. Once the third step is
+   committed the old token is used up. Who gets no answer after that, 503 because the commit was not confirmed, or 500
+   because the audit could not be stored, has to pair again.
 3. New tokens are exactly `access_token`, `refresh_token`, `token_type`, `expires_in`, `scope` and
    `connection_id`, with the three scopes in their order.
 4. The browser is sent back to the extension's own address with `code` and `state`, or with

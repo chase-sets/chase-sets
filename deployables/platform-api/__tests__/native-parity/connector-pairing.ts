@@ -235,7 +235,7 @@ export async function spared({ compare, databases }: Bench, name: string, connec
   const columns = ["revision", "code_hash", "access_hash", "access_expires_at", "refresh_hash", "expires_at"] as const;
   const [typescript, native] = await Promise.all(
     (["typescript", "native"] as const).map(async (side) => {
-      const sql = `SELECT ${columns.map((column) => `${column}::text`).join(", ")} FROM auth_connector_grants
+      const sql = `SELECT grant_id, ${columns.map((column) => `${column}::text`).join(", ")} FROM auth_connector_grants
         WHERE connection_id = $1 ORDER BY created_at DESC LIMIT 1`;
       const { rows } = await databases.on(side, "auth").query<Record<string, string | null>>(sql, [named(connection)]);
       return rows[0]!;
@@ -249,8 +249,8 @@ export async function spared({ compare, databases }: Bench, name: string, connec
   });
   await databases
     .on("native", "auth")
-    .query(`UPDATE auth_connector_grants SET ${set.join(", ")} WHERE connection_id = $1`, [
-      named(connection),
+    .query(`UPDATE auth_connector_grants SET ${set.join(", ")} WHERE grant_id = $1`, [
+      native!.grant_id,
       ...columns.map((column) => typescript![column] ?? null),
     ]);
 }
