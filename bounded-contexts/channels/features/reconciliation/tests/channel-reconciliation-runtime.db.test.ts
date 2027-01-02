@@ -957,6 +957,7 @@ describeDb("Channel Reconciliation guarded production path", () => {
       uploadedAt.toISOString(),
     ]);
     if (stagedSince) {
+      await pools.channels.query("UPDATE channel_sync_runs SET state='application-unknown'");
       await persistExtensionRun("SYN-extension-staged", 3, before, null);
       await pools.channels.query(
         "UPDATE channel_sync_runs SET state='staged-applied',move_attempted_at=NULL WHERE run_id='SYN-extension-staged'",
@@ -6167,7 +6168,7 @@ async function persistInPlace(name: string, rows: readonly ChannelInventorySnaps
         payload,payload_digest,status,revision,next_attempt_at,link_write_state,source_event_id,source_stream_id,
         source_stream_version,source_global_position,source_desired_state_hash,source_occurred_at,enqueued_at,terminal_at,
         in_place_snapshot_id,in_place_external_listing_id,in_place_at)
-       VALUES ($1,'connection-1',$2,$3,$4,1,$10,$5::jsonb,$6,'succeeded',2,$7::timestamptz,'applied',$1,$1,1,1,$6,
+       VALUES ($1,'connection-1',$2,$3,$4,1,$10,$5::jsonb,$6,'succeeded',2,$7::timestamptz,'applied',$1,$1,$10,1,$6,
          $7::timestamptz,$7::timestamptz,$7::timestamptz,$8,$9,$7::timestamptz)`,
       [
         `${name}-${ordinal}`,

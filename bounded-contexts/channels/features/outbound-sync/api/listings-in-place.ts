@@ -1,5 +1,8 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { stagedLiveBasisFutureSkewSeconds, stagedLiveBasisMaxAgeSeconds } from "../../connector-feed/domain/staged-live-basis";
+import {
+  stagedLiveBasisFutureSkewSeconds,
+  stagedLiveBasisMaxAgeSeconds,
+} from "../../connector-feed/domain/staged-live-basis";
 import { parseTcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import type { ExtensionLiveChange } from "../../tcgplayer-csv/domain/contracts";
 import type { OutboundOperationRecord } from "../domain/contracts";

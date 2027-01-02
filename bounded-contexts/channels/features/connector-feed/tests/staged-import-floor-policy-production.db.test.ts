@@ -454,11 +454,12 @@ describeDb("staged-import-floor-policy-production", () => {
       expect(await outcomes("equal")).toEqual([]);
     });
     it.each([
-      ["was taken too long ago", new Date(Date.now() - 26_000_000), null, "pending"],
+      ["was taken too long ago", 26_000_000, null, "pending"],
       // The extension's clock may be five minutes fast, so this export can be from before the move.
-      ["may be older than a move of ours", new Date(Date.now() - 60_000), 180_000, "pending"],
-      ["is surely newer than a move of ours", new Date(Date.now() - 60_000), 600_000, "succeeded"],
-    ])("counts the newest export only when its time tells: it %s", async (_what, capturedAt, movedBefore, status) => {
+      ["may be older than a move of ours", 60_000, 180_000, "pending"],
+      ["is surely newer than a move of ours", 60_000, 600_000, "succeeded"],
+    ])("counts the newest export only when its time tells: it %s", async (_what, age, movedBefore, status) => {
+      const capturedAt = new Date(Date.now() - age);
       await h.enqueue("equal");
       await h.linkTcgplayerRow("equal", "product:321");
       await capture(1, [{ externalKey: "product:321", quantity: 1, priceAmountMinor: 100 }], capturedAt);
