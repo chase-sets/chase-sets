@@ -267,6 +267,23 @@ describeDb("confirming which printing a card's TCGplayer SKUs are (#15377)", () 
     expect(await answer("7004", "Unlimited")).toMatchObject({ kind: "answered", state: "matched" });
   });
 
+  it("frees the card for the other printing once the seller starts the wrongly confirmed listing over", async () => {
+    await ask([
+      { skuId: "7001", card: "cat_dragon", printing: "1st Edition" },
+      { skuId: "7002", card: "cat_dragon", printing: "Unlimited" },
+    ]);
+    await answer("7001", "1st Edition");
+    const [linked] = (await links().readReviewItems({ accountId, group: "answered" })).items;
+    expect(linked).toMatchObject({ skuId: "7001", reason: "linked", answers: ["1st Edition"] });
+    expect(await links().startOver({ accountId, skuId: "7001", revision: linked!.revision })).toMatchObject({
+      kind: "answered",
+      state: "needs-you",
+    });
+    expect(await question("7001")).toMatchObject({ state: "needs-you", reason: "choose-printing" });
+    expect(await answer("7002", "Unlimited")).toMatchObject({ kind: "answered", state: "matched" });
+    expect(await answer("7001", "1st Edition")).toEqual({ kind: "refused", reason: "another-printing" });
+  });
+
   it("keeps a second printing off the card after the first one was set aside", async () => {
     await ask([
       { skuId: "7001", card: "cat_dragon", printing: "1st Edition" },

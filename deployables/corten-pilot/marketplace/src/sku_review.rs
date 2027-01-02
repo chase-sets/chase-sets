@@ -29,8 +29,9 @@ use crate::{
     views::{Layout, SkuReviewPage},
 };
 
-/// What the page's address asks for. `show=held` opens the listings Chase Sets cannot stock. Each
-/// list turns its own pages: `needs` (Needs you), `slabs` (the listings to mark) and `held`. The
+/// What the page's address asks for. `show=held` opens the listings Chase Sets cannot stock and
+/// `show=linked` the linked ones the seller answered anything about, one of them at a time. Each list
+/// turns its own pages: `needs` (Needs you), `slabs` (the listings to mark), `held` and `linked`. The
 /// seller's look through the listings to mark is the API's, found by who they are, so no address
 /// carries one. `looked` names the printing questions the seller's last answer for the whole page
 /// could not settle, as `ReviewInput::skus` does: asking them together again changes nothing, until
@@ -42,12 +43,13 @@ pub struct Place {
     pub needs: Option<String>,
     pub slabs: Option<String>,
     pub held: Option<String>,
+    pub linked: Option<String>,
     pub looked: Option<String>,
 }
 
 impl Place {
-    fn held_open(&self) -> bool {
-        self.show.as_deref() == Some("held")
+    fn opens(&self, list: &str) -> bool {
+        self.show.as_deref() == Some(list)
     }
 
     fn looked(&self) -> Vec<(String, u64)> {
@@ -57,7 +59,7 @@ impl Place {
 
 /// The page's forms: `intent` is `form` (with `assertion`, empty to change the answer, and for
 /// "the rest are raw" the `look` the API returned with the page), `answer` (with `sku` and
-/// `option`), `ignore` or `include` (with `sku`); `revision` is the one the page read. `printings`
+/// `option`), `ignore`, `include` or `start-over` (with `sku`); `revision` is the one the page read. `printings`
 /// answers every printing question on the page at once: `skus` names each listing and its revision
 /// (`7001001:3 7001002:4`). The other fields keep the lists the seller had open (see `Place`).
 #[derive(Clone, Debug, Default, Fields)]
@@ -73,6 +75,7 @@ pub struct ReviewInput {
     pub needs: String,
     pub slabs: String,
     pub held: String,
+    pub linked: String,
     pub look: String,
     pub looked: String,
 }
@@ -81,6 +84,8 @@ pub struct ReviewInput {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Notice {
     Saved,
+    /// The listing was decided again without the seller's answers: it is linked, or asks again.
+    StartedOver,
     /// Someone or something changed it first: the page is drawn as it is now.
     Changed,
     /// "The rest are raw" before the seller's look reached the list's last page.
@@ -97,7 +102,7 @@ pub enum Notice {
 impl Notice {
     /// Whether the answer was, or may have been, saved.
     fn wrote(self) -> bool {
-        matches!(self, Notice::Saved | Notice::Confirmed(_) | Notice::Unknown)
+        matches!(self, Notice::Saved | Notice::StartedOver | Notice::Confirmed(_) | Notice::Unknown)
     }
 }
 
@@ -123,6 +128,8 @@ pub struct ReviewScreen {
     pub slabs: Option<ChannelSkuItemPage>,
     /// The listings Chase Sets cannot stock, once the seller opens them.
     pub held: Option<ChannelSkuItemPage>,
+    /// The linked listings the seller answered anything about, once they open them.
+    pub linked: Option<ChannelSkuItemPage>,
     pub can_manage: bool,
     /// Only the cursors of the lists on the page, so a list that closes starts again at its top.
     #[serde(skip)]
@@ -206,7 +213,7 @@ async fn show(
         Ok(review) => review,
         Err(error) => return read_failed(req, Some(viewer), error, after_write),
     };
-    let mut place = Place { show: asked.show.clone().filter(|_| asked.held_open()), ..Place::default() };
+    let mut place = Place { show: asked.show.clone().filter(|_| asked.opens("held") || asked.opens("linked")), ..Place::default() };
     let needs = match asked.needs.as_deref().filter(|_| review.counts.needs_you > 0) {
         Some(after) => match caller.channel_sku_items(Group::NeedsYou, Some(after)).await {
             Ok(page) => {
@@ -243,7 +250,7 @@ async fn show(
     } else {
         None
     };
-    let held = if place.show.is_some() && review.counts.excluded > 0 {
+    let held = if place.opens("held") && review.counts.excluded > 0 {
         match caller.channel_sku_items(Group::Excluded, asked.held.as_deref()).await {
             Ok(page) => {
                 place.held = asked.held.clone();
@@ -254,7 +261,18 @@ async fn show(
     } else {
         None
     };
-    let screen = ReviewScreen { review, needs, slabs, held, can_manage: viewer.actor.can(MANAGE), place, notice };
+    let linked = if place.opens("linked") && review.counts.answered > 0 {
+        match caller.channel_sku_items(Group::Answered, asked.linked.as_deref()).await {
+            Ok(page) => {
+                place.linked = asked.linked.clone();
+                Some(page)
+            }
+            Err(error) => return read_failed(req, Some(viewer), error, after_write),
+        }
+    } else {
+        None
+    };
+    let screen = ReviewScreen { review, needs, slabs, held, linked, can_manage: viewer.actor.can(MANAGE), place, notice };
     let status = match notice {
         Some(Notice::Changed | Notice::Unseen | Notice::AnotherPrinting | Notice::Unknown) => StatusCode::CONFLICT,
         Some(Notice::Refused) => StatusCode::UNPROCESSABLE_ENTITY,
@@ -284,6 +302,7 @@ pub(crate) async fn act(
         needs: kept(&input.needs),
         slabs: kept(&input.slabs),
         held: kept(&input.held),
+        linked: kept(&input.linked),
         looked: kept(&input.looked),
     };
     let caller = config.platform.caller(&headers, config.proto, None);
@@ -313,7 +332,7 @@ pub(crate) async fn act(
             if matches!(answer, ChannelSkuAnswer::Form { .. }) {
                 place = Place { show: place.show.take(), ..Place::default() };
             }
-            Notice::Saved
+            if matches!(answer, ChannelSkuAnswer::StartOver { .. }) { Notice::StartedOver } else { Notice::Saved }
         })
     };
     let notice = match saved {
@@ -322,6 +341,7 @@ pub(crate) async fn act(
                 let t: Pilot = req.t();
                 let said = match notice {
                     Notice::Confirmed(told) => confirmed(t, told),
+                    Notice::StartedOver => t.sku_review_started_over().to_owned(),
                     _ => t.sku_review_saved().to_owned(),
                 };
                 return req.redirect_with_notice(&SkuReview { place }, said);
@@ -381,6 +401,7 @@ fn answer(input: &ReviewInput) -> Option<ChannelSkuAnswer> {
             let option_id = Some(input.option.clone()).filter(|o| !o.is_empty() && o.len() <= 128)?;
             Some(ChannelSkuAnswer::Choose { sku: sku()?, option_id, revision })
         }
+        "start-over" => Some(ChannelSkuAnswer::StartOver { sku: sku()?, revision }),
         intent @ ("ignore" | "include") => Some(ChannelSkuAnswer::Ignore { sku: sku()?, ignored: intent == "ignore", revision }),
         _ => None,
     }
