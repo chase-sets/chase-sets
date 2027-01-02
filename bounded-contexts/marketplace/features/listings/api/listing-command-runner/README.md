@@ -40,7 +40,8 @@ Marketplace's own job for unlisted stock sends, in transactions of its own:
   follows the item's stock (`createListingForUnlistedStock`). The listing's id is a hash
   of its key.
 - `postgres::stock::publish`: puts that draft on sale (`publishListing`), unless its
-  seller did so already.
+  seller did so already. It first asks Channels whether the item was added from an eBay
+  listing that may still sell it (`src/outside.rs`), and refuses such an item.
 
 Their answer is `Done`, `Refused` with the code of Marketplace's reason, or `Failed`,
 which says nothing about the item.
@@ -99,6 +100,8 @@ runtime and domain, whose text the unit tests pin.
 - A price that is less than its own fee is refused in a sentence of its own. Terms that
   give the price no fee refuse the command in another, whatever is wrong with them: a
   closed account, or none or several in force.
+- Channels is asked in a session of its own while the command's transaction is open, for at
+  most four seconds. Where it does not answer, the command fails and nothing is written.
 - No aggregate snapshot is read or stored. A snapshot is a cache.
 - The incumbent compares a round's listing before it sends the command and then
   sends the version it read. Here both are one transaction. A listing that changes
@@ -136,5 +139,7 @@ SELECT and UPDATE on `event_owner_stream_reservations` and
 INSERT and UPDATE on `event_store_streams` and `event_owner_stream_invalidations`,
 and USAGE on the sequence of the events' position. In Commercial Terms it needs
 SELECT on `commercial_terms_account_pages` and `platform_policy_documents`, and for the
-draft of unlisted stock in Identity on `event_store_events`. The host names these
+draft of unlisted stock in Identity on `event_store_events`. To put that draft on sale it
+needs SELECT in Channels on `channels_ebay_card_origins` and
+`channels_ebay_sale_links`. The host names these
 contexts with `contexts::keep` before its first pass.

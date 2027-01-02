@@ -168,7 +168,8 @@ async function setup(raw: PgTransactionalPool, authRaw: PgTransactionalPool, mar
         GRANT SELECT,INSERT ON channels_ebay_account_deletion_completions,channels_ebay_disconnect_records,event_store_events,
           event_configuration_store_identity,event_configuration_guard_history,channel_seller_market_evidence_pending_withdrawals TO ebay_deletion_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_store_streams,event_configuration_journal_heads,channel_tcgplayer_seller_binding_accounts,
-          channel_connector_liveness_authority TO ebay_deletion_target_writer;
+          channel_connector_liveness_authority,channels_ebay_card_origins TO ebay_deletion_target_writer;
+        GRANT SELECT ON channels_ebay_listing_stock TO ebay_deletion_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON channels_ebay_account_deletion_leases TO ebay_deletion_target_writer;
         GRANT SELECT,DELETE ON channels_connection_credentials,channels_ebay_oauth_attempts,channels_ebay_credential_refresh,channels_ebay_order_reads,
           channels_ebay_order_lines,channels_ebay_sale_links,channel_order_attention,channels_ebay_new_listings,channels_ebay_listing_checks,
@@ -295,6 +296,7 @@ const decided: Readonly<Record<string, readonly string[]>> = {
   channels_ebay_account_deletion_leases: ["holder_id", "expires_at"],
   channel_outbound_operations: ["terminal_at"],
   channel_connector_pairings: ["closed_at"],
+  channels_ebay_card_origins: ["managed_at", "retry_at"],
   auth_connector_grants: ["revoked_at"],
 };
 /** A statement over each table of the schema, as one. */
@@ -505,7 +507,22 @@ it.skipIf(!config)(
         );
         await put(
           `INSERT INTO channels_ebay_sale_links (connection_id,external_listing_id,variation,account_id,listing_id,inventory_item_id,counted_from,sales_from)
-            VALUES ($1,'listing-1','',$2,'lst_1','inv_1',$3,$3)`,
+            VALUES ($1,'listing-1','',$2,'lst_1','inv_1',$3,$3),($1,'listing-3','',$2,'lst_3','inv_3',$3,$3),
+              ($1,'listing-4','added',$2,'lst_4','inv_4',$3,$3)`,
+          at,
+        );
+        // Cards that were added from their listings. Where the last two came from was noted before.
+        await put(
+          `INSERT INTO channels_ebay_listing_stock
+              (connection_id,listing_id,account_id,listing,catalog_item_id,grade_id,storage_location_id,status,item_id,draft_id,asked_at,position,updated_at)
+            SELECT $1,'listing-'||n,$2,'{}','cat_1','grade','storage-1',CASE WHEN n=5 THEN 'waiting' ELSE 'added' END,
+              CASE WHEN n<5 THEN 'inv_'||n END,CASE WHEN n<5 THEN 'lst_'||n END,$3,n,$3 FROM generate_series(1,5) n`,
+          at,
+        );
+        await put(
+          `INSERT INTO channels_ebay_card_origins (account_id,item_id,binding_id,external_listing_id,added_at)
+            SELECT $2,'inv_'||n,binding_id,'listing-'||n,$3 FROM channels_ebay_seller_bindings,generate_series(3,4) n
+            WHERE current_connection_id=$1 AND account_id=$2`,
           at,
         );
         await put(
@@ -725,6 +742,20 @@ it.skipIf(!config)(
             others: true,
             withdrawals: 1,
           },
+        ]);
+        // Which cards came from there stays known, and which of them were managed.
+        expect(
+          (
+            await all(
+              ours.db,
+              `SELECT account_id||' '||string_agg(item_id||CASE WHEN managed_at IS NULL THEN '' ELSE ' managed' END,', ' ORDER BY item_id) AS cards,
+                  bool_and(coalesce(managed_at,now()) BETWEEN now()-interval '10 minutes' AND now()) AS lately
+                FROM channels_ebay_card_origins GROUP BY account_id ORDER BY account_id`,
+            )
+          ).map(({ cards, lately }) => [cards, lately]),
+        ).toEqual([
+          ["acc_bystander inv_3, inv_4", true],
+          ["acc_full inv_1 managed, inv_2, inv_3 managed, inv_4", true],
         ]);
         await both("b-settled");
         // The notice stays settled when the same person sells here again; a new one does not.

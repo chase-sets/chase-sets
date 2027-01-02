@@ -55,9 +55,9 @@ It follows `ebay-connection/api/route.ts` and what that calls, which `src/incumb
    listings are looked at, and the first 100 of each group are told with the number of all.
 6. **Cards that become stock.** The worker reads the list of graded cards from eBay. It can be added from for an hour and
    is confirmed by its proof, 1 to 25 listings at once, all into one place that the seller's setup names. What was
-   confirmed is kept first. Then each card becomes an item with a draft listing, by
-   [Inventory's rules](../../../../../inventory/features/inventory-items/api/inventory-api/README.md), and what came of
-   it is kept at once. None is begun after 20 seconds, and `finish` goes on with those left. A card whose certificate is
+   confirmed is kept first. Then it is noted which listing each card comes from, and the card becomes an item with a
+   draft listing by [Inventory's rules](../../../../../inventory/features/inventory-items/api/inventory-api/README.md).
+   What came of it is kept at once. None is begun after 20 seconds, and `finish` goes on with those left. A card whose certificate is
    in stock already, or that the seller's last matching check did not see for sale, is left out.
 7. **Photos.** They belong to cards added from the list, and to drafts here with the certificate and the grade of a
    listing on it. The worker brings them. A seller names two photos of a draft as its front and its back, for 1 to 25
@@ -145,7 +145,8 @@ In the database of Channels the login needs, besides what every wait needs:
 - For the matches, `SELECT, INSERT, UPDATE` on `channels_ebay_listing_checks` and
   `channels_ebay_listing_census_reservations`.
 - For cards that become stock and for photos, `SELECT, INSERT, UPDATE` on `channels_ebay_stock_runs`, and these with
-  `DELETE` on `channels_ebay_listing_stock` and `channels_ebay_listing_photos`.
+  `DELETE` on `channels_ebay_listing_stock` and `channels_ebay_listing_photos`. For those cards,
+  `SELECT, INSERT, UPDATE` on `channels_ebay_card_origins`.
 - For the setup, `INSERT, UPDATE` on `channels_ebay_seller_setup`, `UPDATE` on `channels_ebay_setup_cycles`, `INSERT` on
   `event_store_streams` and `event_store_events`, `USAGE` on the sequence of its positions, `SELECT, INSERT, UPDATE` on
   `channel_connection_health`, `channel_connection_attention` and `event_configuration_journal_heads`, `SELECT, INSERT` on

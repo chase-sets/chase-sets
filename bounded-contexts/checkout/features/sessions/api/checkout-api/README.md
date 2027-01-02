@@ -321,9 +321,11 @@ there. A confirmed Sell List and Marketplace's own route count together.
 ## Database access
 
 The host needs `DATABASE_URL_CHECKOUT`, `DATABASE_URL_ORDERING`, `DATABASE_URL_COMMERCIAL_TERMS`,
-`DATABASE_URL_INVENTORY`, `DATABASE_URL_MARKETPLACE`, `DATABASE_URL_IDENTITY`, `DATABASE_URL_PRICING`,
-`DATABASE_URL_FULFILLMENT`, `DATABASE_URL_SETTLEMENT`, `DATABASE_URL_PAYMENTS`, `DATABASE_URL_AUTH` and
-`PLATFORM_CONTROL_DATABASE_URL` to start, besides what every context needs. In Checkout its login needs `SELECT` on:
+`DATABASE_URL_INVENTORY`, `DATABASE_URL_CATALOG`, `DATABASE_URL_MARKETPLACE`, `DATABASE_URL_IDENTITY`,
+`DATABASE_URL_PRICING`, `DATABASE_URL_CHANNELS`, `DATABASE_URL_FULFILLMENT`, `DATABASE_URL_SETTLEMENT`,
+`DATABASE_URL_PAYMENTS`, `DATABASE_URL_AUTH` and `PLATFORM_CONTROL_DATABASE_URL` to start, besides what every context needs. Pricing's,
+Channels' and the platform's own are only asked by changes, so not where the TypeScript API makes all of them. In
+Checkout its login needs `SELECT` on:
 
 1. `checkout_sell_list_line_pages`, `checkout_sell_list_confirmation_pages`,
    `checkout_sell_payout_readiness_pages` and `checkout_ship_from_addresses`.
