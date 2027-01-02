@@ -137,13 +137,14 @@ const reverseFoilLookBySet: ReadonlyMap<string, "set-logo" | "firework" | null> 
   ["swsh1", null] as const,
 ]);
 
-const trainerGalleryRarities = (lastHolo: number, lastV: number) =>
-  [
-    [lastHolo, "Trainer Gallery Holo Rare"],
-    [lastV, "Trainer Gallery Holo Rare V or VMAX"],
-    [28, "Trainer Gallery Ultra Rare"],
-    [30, "Trainer Gallery Secret Rare"],
-  ] as const;
+type GalleryRarities = readonly (readonly [lastNumber: number, rarity: string])[];
+
+const trainerGalleryRarities = (lastHolo: number, lastV: number): GalleryRarities => [
+  [lastHolo, "Trainer Gallery Holo Rare"],
+  [lastV, "Trainer Gallery Holo Rare V or VMAX"],
+  [28, "Trainer Gallery Ultra Rare"],
+  [30, "Trainer Gallery Secret Rare"],
+];
 
 /**
  * The rarities of the galleries' own cards, by the last number of each. TCGdex has the main set's words for
@@ -152,7 +153,7 @@ const trainerGalleryRarities = (lastHolo: number, lastV: number) =>
  * https://bulbapedia.bulbagarden.net/wiki/Crown_Zenith_(TCG), but for `swsh10tg`, whose numbers follow from the
  * cards: V and VMAX, then Supporters, then the two golden ones. Only English names are known.
  */
-const galleryRarities: ReadonlyMap<string, readonly (readonly [number, string])[]> = new Map([
+const galleryRarities = new Map<string, GalleryRarities>([
   ["swsh9tg", trainerGalleryRarities(12, 23)],
   ["swsh10tg", trainerGalleryRarities(12, 23)],
   ["swsh11tg", trainerGalleryRarities(11, 22)],
