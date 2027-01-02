@@ -19170,7 +19170,7 @@ const SELLER_LISTINGS: &str = "/api/marketplace/account/listings/";
 /// `lst_bare` is a draft that needs no photos and has none, only the catalog's picture;
 /// `lst_bare_active` is on sale so. `lst_counted` is a draft that needs three photos of any view and has
 /// two; `lst_counted_enough` needs one. `lst_views` is a draft that needs a front and a back view and
-/// has three photos nobody matched to one; `lst_view_left` has its back and one photo without a view.
+/// has three photos nobody matched to one, and `lst_views_active` is on sale so; `lst_view_left` has its back and one photo without a view.
 fn seller_listing(id: &str) -> Value {
     let draft = id == "lst_draft";
     let photo = |id: &str, order: i64, slot: Value| json!({ "photoId": id, "altText": null, "slotId": slot, "viewKind": slot, "status": "active", "sortOrder": order });
@@ -19266,9 +19266,9 @@ fn seller_listing(id: &str) -> Value {
             "coverage": { "complete": true, "slots": [], "activePhotoCount": 0, "minimumPhotoCount": 0 },
         });
     }
-    if id == "lst_views" || id == "lst_view_left" {
+    if id.starts_with("lst_views") || id == "lst_view_left" {
         let slot = |view: &str| json!({ "slotId": view, "viewKind": view, "satisfied": false, "unmetCode": "slot-missing" });
-        listing["status"] = json!("draft");
+        listing["status"] = json!(if id == "lst_views_active" { "active" } else { "draft" });
         listing["evidence"] =
             json!([photo("ph_1", 0, Value::Null), photo("ph_2", 1, Value::Null), photo("ph_3", 2, Value::Null)]);
         let readiness = &mut listing["evidence_readiness"];
@@ -20502,6 +20502,27 @@ async fn several_photos_are_matched_to_the_needed_views_with_one_save() {
         json!({ "views": [
             { "photoId": "ph_2", "slotId": "front", "viewKind": "front" },
             { "photoId": "ph_3", "slotId": "back", "viewKind": "back" },
+        ] })
+    );
+}
+
+/// A rule can come to ask for a front and a back of a card that is on sale, as it does of a Damaged one.
+#[tokio::test]
+async fn the_front_and_the_back_of_a_card_on_sale_can_be_named() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get("/account/listings/lst_views_active", Some("lister"))).await;
+    let (words, _) = name_photos_form(&html).expect("the form");
+    assert!(words.contains("Photo 1 What this photo shows Something else Back Front"), "{words}");
+
+    let sent = "intent=name-photos&photoViews=ph_1%3Dfront&photoViews=ph_2%3Dback&photoViews=ph_3%3D";
+    let (status, _, html) = pilot.send(post("/account/listings/lst_views_active", "lister", sent, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let [call] = &listing_writes(&pilot, "lst_views_active")[..] else { panic!("one write") };
+    assert_eq!(
+        serde_json::from_str::<Value>(&call.body).unwrap(),
+        json!({ "views": [
+            { "photoId": "ph_1", "slotId": "front", "viewKind": "front" },
+            { "photoId": "ph_2", "slotId": "back", "viewKind": "back" },
         ] })
     );
 }

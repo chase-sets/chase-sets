@@ -1,5 +1,6 @@
 import { listingTestCommand } from "./listing-attempt-test-support";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import { bootstrapContextDatabase, eventSubscriptionSchemaSql } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -291,6 +292,92 @@ describeDb("inventory capacity recovery through stored events and projections", 
         inventoryCapacityRecoveryBlock: "publication-unavailable",
       });
     });
+  });
+
+  it("lets the seller name the front and the back of a Damaged card that is already on sale", async () => {
+    const f = await fixture(pools.marketplace, 1);
+    await f.create("lst_damaged", 1);
+    const photo = (photoId: string, sortOrder: number) => {
+      const asset = (role: string) => ({
+        role,
+        width: 1200,
+        height: 1600,
+        density: null,
+        mediaType: "image/webp",
+        storageKey: `key/${photoId}/${role}`,
+        publicUrl: `https://assets.test/${photoId}/${role}.webp`,
+        byteSize: 1000,
+        generatedAt: "2026-07-10T00:00:00.000Z",
+      });
+      return {
+        photoId,
+        originalFilename: null,
+        altText: null,
+        slotId: null,
+        viewKind: null,
+        status: "active",
+        sortOrder,
+        capturedAt: null,
+        uploadedAt: "2026-07-10T00:00:00.000Z",
+        assetRevision: `rev_${photoId}`,
+        replacesPhotoId: null,
+        assetSet: {
+          kind: "listing-photo",
+          sourceHash: `hash_${photoId}`,
+          source: asset("source"),
+          variants: [asset("catalog-detail")],
+        },
+      };
+    };
+    await createPostgresEventStore({ pool: pools.marketplace }).appendToStream({
+      streamId: "marketplace.listing-lst_damaged",
+      expectedVersion: (await f.events("lst_damaged")).length,
+      context,
+      events: [
+        {
+          eventType: "marketplace.listing.photos-added",
+          payload: { evidence: [photo("ph_1", 0), photo("ph_2", 1)] },
+        },
+      ],
+    });
+    // The rule arrives while the Listing is on sale.
+    const { condition } = catalogSeedIds.dimensions;
+    const listings = f.restart({
+      evaluate: async (facts: Parameters<typeof evaluateListingEvidencePolicy>[1]) =>
+        evaluateListingEvidencePolicy(
+          LISTING_EVIDENCE_LAUNCH_POLICY_VALUE,
+          {
+            ...facts,
+            selectedOptions: [{ dimensionId: condition.dimensionId, optionId: condition.optionIds.damaged }],
+          },
+          { policyId: null, policyVersion: null, effectiveFrom: null, effectiveUntil: null },
+        ),
+    });
+    const owned = { accountId: "acc_seller", listingId: "lst_damaged" };
+    expect(await listings.getListingReadiness(owned)).toMatchObject({
+      evidenceReadiness: {
+        ready: false,
+        requirements: {
+          requiredSlots: [
+            { slotId: "back", viewKind: "back" },
+            { slotId: "front", viewKind: "front" },
+          ],
+        },
+      },
+    });
+
+    await listings.classifyListingPhotos(
+      {
+        ...owned,
+        views: [
+          { photoId: "ph_1", slotId: "front", viewKind: "front" },
+          { photoId: "ph_2", slotId: "back", viewKind: "back" },
+        ],
+      },
+      context,
+    );
+    expect(await listings.getListingReadiness(owned)).toMatchObject({ evidenceReadiness: { ready: true } });
+    expect(await listings.loadListingState("lst_damaged")).toMatchObject({ status: "active", pauseReason: null });
   });
 
   it("keeps a partly sold Listing on sale with what is left, and pauses it when nothing is", async () => {
