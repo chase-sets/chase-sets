@@ -24673,7 +24673,9 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
             *reads = json!(reads.as_u64().unwrap_or_default() + 1);
             let status = if reads.as_u64() == Some(1) { "running" } else { "completed" };
             let body = runs.get("repricing-dry-run:new").cloned().unwrap_or_default();
-            Json(run("repricing-dry-run:slow", body, status)).into_response()
+            let mut slow = run("repricing-dry-run:slow", body, status);
+            slow["summary"]["skipReasons"] = json!({ "terminal-hold": 5 });
+            Json(slow).into_response()
         }
         ("GET", "/dry-runs/repricing-dry-run:slow/traces") => Json(json!([])).into_response(),
         ("GET", "/dry-runs/repricing-dry-run:slow/events") => (
@@ -26354,6 +26356,7 @@ async fn a_policys_advanced_editor_changes_its_rules_and_previews_them_in_place(
     let page = "/account/desk/repricing/pol_1";
     let (_, _, html) = pilot.send(get(&format!("{page}?edit=open"), Some("pricer"))).await;
     assert!(!html.contains(r#"value="sealed-wrapper""#), "{html}");
+    assert!(!html.contains("Cards sealed in their original wrappers"), "{html}");
     let body = drawn_body(&html).to_string();
     let with = |extra: &[(&'static str, &'static str)]| {
         let mut fields = vec![("tier", "advanced"), ("body", body.as_str())];
@@ -26389,6 +26392,7 @@ async fn a_policys_advanced_editor_changes_its_rules_and_previews_them_in_place(
     let (_, _, html) = pilot.send(post(wrapped_page, "pricer", &encoded(&fields), false)).await;
     assert_eq!(drawn_body(&html)["rules"][0]["conditions"][0]["grading"], json!("sealed-wrapper"));
     assert!(text(&html).contains("Sealed in original wrapper"), "{html}");
+    assert!(text(&html).contains("Cards sealed in their original wrappers"), "{html}");
     assert!(html.contains(r#"value="sealed-wrapper" checked"#), "{html}");
 
     // A changed choice starts that part again from its defaults; the controls draw over the body.
@@ -26703,6 +26707,7 @@ async fn a_running_dry_run_is_relayed_until_it_finishes() {
     assert_eq!(kinds, ["patch", "patch", "end"], "{events:?}");
     assert!(events[0].2.contains(r#"data-repricing-run="running""#) && events[0].2.contains("Preview running"));
     assert!(events[1].2.contains(r#"data-repricing-run="completed""#));
+    assert!(!events[1].2.contains("Sealed cards with no matching rule"));
 }
 
 const CHECKOUT_SCREEN: &str = "/checkout/buy/session/chk_1";

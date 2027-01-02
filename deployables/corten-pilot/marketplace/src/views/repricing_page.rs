@@ -1099,10 +1099,12 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
                         <dt>{t.editor_preview_held()}</dt>
                         <dd>{count(t, skipped("terminal-hold"))}</dd>
                     </div>
-                    <div>
-                        <dt>{t.editor_preview_wrapped()}</dt>
-                        <dd>{count(t, skipped("no-wrapper-rule"))}</dd>
-                    </div>
+                    if skipped("no-wrapper-rule") > 0 {
+                        <div>
+                            <dt>{t.editor_preview_wrapped()}</dt>
+                            <dd>{count(t, skipped("no-wrapper-rule"))}</dd>
+                        </div>
+                    }
                 </dl>
                 <table class={Table}>
                     <caption class={Strong}>{t.editor_preview_buckets()}</caption>

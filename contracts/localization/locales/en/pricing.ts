@@ -292,7 +292,9 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.editor.openUp": "Change the details",
   "pricing.features.repricingPolicies.ui.editor.openAdvanced": "Open advanced rules",
   "pricing.features.repricingPolicies.ui.editor.firstMatch":
-    "The first rule that fits a listing sets its price. The default rule comes last. Cards sealed in their original wrappers keep their price unless a matching rule specifically includes them.",
+    "The first rule that fits a listing sets its price. The default rule comes last.",
+  "pricing.features.repricingPolicies.ui.editor.wrapperRule":
+    "Cards sealed in their original wrappers keep their price unless a matching rule specifically includes them.",
   "pricing.features.repricingPolicies.ui.editor.defaultRule": "Default rule (always last)",
   "pricing.features.repricingPolicies.ui.editor.rule.number": "Rule {number}",
   "pricing.features.repricingPolicies.ui.editor.addRule": "Add a rule",

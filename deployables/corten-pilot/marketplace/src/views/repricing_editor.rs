@@ -531,6 +531,7 @@ fn ConditionFields<'a>(
                             <input type="radio" name={row.grading} value="sealed-wrapper" checked={grading == "sealed-wrapper"}>
                             <span>{t.editor_grading_wrapped()}</span>
                         </label>
+                        <p class={Muted}>{t.editor_wrapper_rule()}</p>
                     }
                 </fieldset>
             }
