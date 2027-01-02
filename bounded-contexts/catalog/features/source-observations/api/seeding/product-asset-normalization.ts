@@ -528,15 +528,15 @@ export async function normalizePromotionImageAsset(input: {
   assetStorage: CatalogAssetWriter;
   findExisting: FindExistingPicture;
 }): Promise<ProductAssetSet> {
-  if (!isKnownPictureUrl(normalizeProviderKey(input.providerKey), input.sourceUrl)) throw new PictureHostRefusedError();
-  // This read refuses every redirect.
+  const pictureProviderKey = normalizeProviderKey(input.providerKey);
+  if (!isKnownPictureUrl(pictureProviderKey, input.sourceUrl)) throw new PictureHostRefusedError();
   const response = await readBoundedHttpObject({
     fetch: input.fetcher,
     url: input.sourceUrl,
     maxBytes: 10 * 1024 * 1024,
     deadlineMs: 15_000,
     accept: "image/*",
-    category: "asset",
+    pictureProviderKey,
   });
   if (!response.contentType.toLowerCase().startsWith("image/")) {
     throw new Error("Catalog promotion image response must be an image.");

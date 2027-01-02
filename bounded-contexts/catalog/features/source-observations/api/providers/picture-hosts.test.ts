@@ -11,8 +11,10 @@ const known: readonly (readonly [string, string])[] = [
   ["tcgdex", "https://assets.tcgdex.net/en/base/base1/43/high.webp"],
   ["tcgdex", "https://images.pokemontcg.io/smp/SM170_hires.png"],
   ["ygojson", "https://ms.yugipedia.com//placeholder/synthetic.png"],
+  ["ygojson", "https://img.yugipedia.com/placeholder/synthetic.png"],
   ["ygoprodeck", "https://images.ygoprodeck.com/images/cards/1.jpg"],
   ["ygoprodeck", "https://ms.yugipedia.com//7/7a/synthetic.png"],
+  ["ygoprodeck", "https://img.yugipedia.com/7/7a/synthetic.png"],
 ];
 const providers = [...new Set(known.map(([providerKey]) => providerKey)), "tcgplayer", "unheard-of"];
 

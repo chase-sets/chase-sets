@@ -11,9 +11,10 @@ const PICTURE_HOSTS: ReadonlyMap<string, readonly string[]> = new Map([
   ["scryfall", ["cards.scryfall.io"]],
   // The second has the pictures listed in `tcgdex/pokemon-tcg-data-pictures.json`, which TCGdex lacks.
   ["tcgdex", ["assets.tcgdex.net", "images.pokemontcg.io"]],
-  ["ygojson", ["ms.yugipedia.com"]],
-  // The second has the scans listed in `ygoprodeck/ygojson-pictures.json`, of cards with several artworks.
-  ["ygoprodeck", ["images.ygoprodeck.com", "ms.yugipedia.com"]],
+  // The first redirects every address to the second.
+  ["ygojson", ["ms.yugipedia.com", "img.yugipedia.com"]],
+  // The other two have the scans listed in `ygoprodeck/ygojson-pictures.json`, of cards with several artworks.
+  ["ygoprodeck", ["images.ygoprodeck.com", "ms.yugipedia.com", "img.yugipedia.com"]],
 ]);
 
 /** These hosts append a numeric timestamp to an address so that a changed picture is fetched again. */
@@ -57,6 +58,7 @@ export async function fetchKnownPicture(input: {
   providerKey: string;
   url: string;
   fetcher: typeof globalThis.fetch;
+  init?: RequestInit;
 }): Promise<Response> {
   let url = input.url;
   for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
@@ -65,7 +67,7 @@ export async function fetchKnownPicture(input: {
       input.provider,
       input.fetcher,
       url,
-      { redirect: "manual" },
+      { ...input.init, redirect: "manual" },
       "asset",
     );
     const location = response.headers.get("location");
