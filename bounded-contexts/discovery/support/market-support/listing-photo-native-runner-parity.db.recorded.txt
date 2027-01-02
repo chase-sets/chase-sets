@@ -15,28 +15,28 @@ update discovery_market_accounts b58e8705
 insert discovery_market_listings bbe6b0d5
   changed 8
 
-## a, after 10 events 78b79957
+## a, after 10 events fad37320
   9
 select discovery_listing_photo_notification_decisions b668d782
-  {"event_id":"evt_00000000000000000000000001","listing_id":"lst_vis","position":"1","notified":true,"recorded_at":"2099-07-01 00:00:00+00"}
-  {"event_id":"evt_00000000000000000000000002","listing_id":"lst_vis","position":"2","notified":true,"recorded_at":"2099-07-01 00:00:01+00"}
-  {"event_id":"evt_00000000000000000000000003","listing_id":"lst_away","position":"3","notified":true,"recorded_at":"2099-07-01 00:00:02+00"}
-  {"event_id":"evt_00000000000000000000000004","listing_id":"lst_unpriced","position":"4","notified":true,"recorded_at":"2099-07-01 00:00:03+00"}
-  {"event_id":"evt_00000000000000000000000005","listing_id":"lst_paused","position":"5","notified":false,"recorded_at":"2099-07-01 00:00:04+00"}
-  {"event_id":"evt_00000000000000000000000006","listing_id":"lst_gone","position":"6","notified":false,"recorded_at":"2099-07-01 00:00:05+00"}
-  {"event_id":"evt_00000000000000000000000007","listing_id":"lst_held","position":"7","notified":false,"recorded_at":"2099-07-01 00:00:06+00"}
-  {"event_id":"evt_00000000000000000000000008","listing_id":"lst_unmeasured","position":"8","notified":false,"recorded_at":"2099-07-01 00:00:07+00"}
-  {"event_id":"evt_00000000000000000000000009","listing_id":"lst_ghost","position":"9","notified":false,"recorded_at":"2099-07-01 00:00:08+00"}
+  {"event_id":"evt_00000000000000000000000001","listing_id":"lst_vis","position":"1","notified":true,"recorded_at":"2099-07-01 00:00:00.123+00"}
+  {"event_id":"evt_00000000000000000000000002","listing_id":"lst_vis","position":"2","notified":true,"recorded_at":"2099-07-01 00:00:01.123+00"}
+  {"event_id":"evt_00000000000000000000000003","listing_id":"lst_away","position":"3","notified":true,"recorded_at":"2099-07-01 00:00:02.123+00"}
+  {"event_id":"evt_00000000000000000000000004","listing_id":"lst_unpriced","position":"4","notified":true,"recorded_at":"2099-07-01 00:00:03.123+00"}
+  {"event_id":"evt_00000000000000000000000005","listing_id":"lst_paused","position":"5","notified":false,"recorded_at":"2099-07-01 00:00:04.123+00"}
+  {"event_id":"evt_00000000000000000000000006","listing_id":"lst_gone","position":"6","notified":false,"recorded_at":"2099-07-01 00:00:05.123+00"}
+  {"event_id":"evt_00000000000000000000000007","listing_id":"lst_held","position":"7","notified":false,"recorded_at":"2099-07-01 00:00:06.123+00"}
+  {"event_id":"evt_00000000000000000000000008","listing_id":"lst_unmeasured","position":"8","notified":false,"recorded_at":"2099-07-01 00:00:07.123+00"}
+  {"event_id":"evt_00000000000000000000000009","listing_id":"lst_ghost","position":"9","notified":false,"recorded_at":"2099-07-01 00:00:08.123+00"}
 select realtime_projection_outbox_topics ecec03d8
-  {"position":"1","projection_name":"discovery-listing-photo-projection","patch_key":"listing-photos:lst_vis","topics":["item:cat_1","listing:lst_vis"],"payload":{"kind":"projection.patch","topics":["item:cat_1","listing:lst_vis"],"changes":[{"id":"lst_vis","op":"summary","value":{"listing_id":"lst_vis","catalog_catalog_item_id":"cat_1"},"entity":"discovery.listingPhotos"}],"context":"discovery","projection":"discovery-listing-photo-projection"},"payload_text":"{\"kind\": \"projection.patch\", \"topics\": [\"item:cat_1\", \"listing:lst_vis\"], \"changes\": [{\"id\": \"lst_vis\", \"op\": \"summary\", \"value\": {\"listing_id\": \"lst_vis\", \"catalog_catalog_item_id\": \"cat_1\"}, \"entity\": \"discovery.listingPhotos\"}], \"context\": \"discovery\", \"projection\": \"discovery-listing-photo-projection\"}","payload_kind":"projection.patch","payload_context":"discovery","payload_projection":"discovery-listing-photo-projection","payload_bytes":287,"stored_bytes":287,"recorded_at":"2099-07-01 00:00:00+00","expires_at":"2099-07-02 00:00:00+00","topic_rows":["item:cat_1","listing:lst_vis"]}
-  {"position":"2","projection_name":"discovery-listing-photo-projection","patch_key":"listing-photos:lst_vis","topics":["item:cat_1","listing:lst_vis"],"payload":{"kind":"projection.patch","topics":["item:cat_1","listing:lst_vis"],"changes":[{"id":"lst_vis","op":"summary","value":{"listing_id":"lst_vis","catalog_catalog_item_id":"cat_1"},"entity":"discovery.listingPhotos"}],"context":"discovery","projection":"discovery-listing-photo-projection"},"payload_text":"{\"kind\": \"projection.patch\", \"topics\": [\"item:cat_1\", \"listing:lst_vis\"], \"changes\": [{\"id\": \"lst_vis\", \"op\": \"summary\", \"value\": {\"listing_id\": \"lst_vis\", \"catalog_catalog_item_id\": \"cat_1\"}, \"entity\": \"discovery.listingPhotos\"}], \"context\": \"discovery\", \"projection\": \"discovery-listing-photo-projection\"}","payload_kind":"projection.patch","payload_context":"discovery","payload_projection":"discovery-listing-photo-projection","payload_bytes":287,"stored_bytes":287,"recorded_at":"2099-07-01 00:00:01+00","expires_at":"2099-07-02 00:00:01+00","topic_rows":["item:cat_1","listing:lst_vis"]}
-  {"position":"3","projection_name":"discovery-listing-photo-projection","patch_key":"listing-photos:lst_away","topics":["listing:lst_away"],"payload":{"kind":"projection.patch","topics":["listing:lst_away"],"changes":[{"id":"lst_away","op":"summary","value":{"listing_id":"lst_away","catalog_catalog_item_id":"cat_2"},"entity":"discovery.listingPhotos"}],"context":"discovery","projection":"discovery-listing-photo-projection"},"payload_text":"{\"kind\": \"projection.patch\", \"topics\": [\"listing:lst_away\"], \"changes\": [{\"id\": \"lst_away\", \"op\": \"summary\", \"value\": {\"listing_id\": \"lst_away\", \"catalog_catalog_item_id\": \"cat_2\"}, \"entity\": \"discovery.listingPhotos\"}], \"context\": \"discovery\", \"projection\": \"discovery-listing-photo-projection\"}","payload_kind":"projection.patch","payload_context":"discovery","payload_projection":"discovery-listing-photo-projection","payload_bytes":277,"stored_bytes":277,"recorded_at":"2099-07-01 00:00:02+00","expires_at":"2099-07-02 00:00:02+00","topic_rows":["listing:lst_away"]}
-  {"position":"4","projection_name":"discovery-listing-photo-projection","patch_key":"listing-photos:lst_unpriced","topics":["listing:lst_unpriced"],"payload":{"kind":"projection.patch","topics":["listing:lst_unpriced"],"changes":[{"id":"lst_unpriced","op":"summary","value":{"listing_id":"lst_unpriced","catalog_catalog_item_id":"cat_3"},"entity":"discovery.listingPhotos"}],"context":"discovery","projection":"discovery-listing-photo-projection"},"payload_text":"{\"kind\": \"projection.patch\", \"topics\": [\"listing:lst_unpriced\"], \"changes\": [{\"id\": \"lst_unpriced\", \"op\": \"summary\", \"value\": {\"listing_id\": \"lst_unpriced\", \"catalog_catalog_item_id\": \"cat_3\"}, \"entity\": \"discovery.listingPhotos\"}], \"context\": \"discovery\", \"projection\": \"discovery-listing-photo-projection\"}","payload_kind":"projection.patch","payload_context":"discovery","payload_projection":"discovery-listing-photo-projection","payload_bytes":289,"stored_bytes":289,"recorded_at":"2099-07-01 00:00:03+00","expires_at":"2099-07-02 00:00:03+00","topic_rows":["listing:lst_unpriced"]}
+  {"position":"1","projection_name":"discovery-listing-photo-projection","patch_key":"listing-photos:lst_vis","topics":["item:cat_1","listing:lst_vis"],"payload":{"kind":"projection.patch","topics":["item:cat_1","listing:lst_vis"],"changes":[{"id":"lst_vis","op":"summary","value":{"listing_id":"lst_vis","catalog_catalog_item_id":"cat_1"},"entity":"discovery.listingPhotos"}],"context":"discovery","projection":"discovery-listing-photo-projection"},"payload_text":"{\"kind\": \"projection.patch\", \"topics\": [\"item:cat_1\", \"listing:lst_vis\"], \"changes\": [{\"id\": \"lst_vis\", \"op\": \"summary\", \"value\": {\"listing_id\": \"lst_vis\", \"catalog_catalog_item_id\": \"cat_1\"}, \"entity\": \"discovery.listingPhotos\"}], \"context\": \"discovery\", \"projection\": \"discovery-listing-photo-projection\"}","payload_kind":"projection.patch","payload_context":"discovery","payload_projection":"discovery-listing-photo-projection","payload_bytes":287,"stored_bytes":287,"recorded_at":"2099-07-01 00:00:00.123+00","expires_at":"2099-07-02 00:00:00.123+00","topic_rows":["item:cat_1","listing:lst_vis"]}
+  {"position":"2","projection_name":"discovery-listing-photo-projection","patch_key":"listing-photos:lst_vis","topics":["item:cat_1","listing:lst_vis"],"payload":{"kind":"projection.patch","topics":["item:cat_1","listing:lst_vis"],"changes":[{"id":"lst_vis","op":"summary","value":{"listing_id":"lst_vis","catalog_catalog_item_id":"cat_1"},"entity":"discovery.listingPhotos"}],"context":"discovery","projection":"discovery-listing-photo-projection"},"payload_text":"{\"kind\": \"projection.patch\", \"topics\": [\"item:cat_1\", \"listing:lst_vis\"], \"changes\": [{\"id\": \"lst_vis\", \"op\": \"summary\", \"value\": {\"listing_id\": \"lst_vis\", \"catalog_catalog_item_id\": \"cat_1\"}, \"entity\": \"discovery.listingPhotos\"}], \"context\": \"discovery\", \"projection\": \"discovery-listing-photo-projection\"}","payload_kind":"projection.patch","payload_context":"discovery","payload_projection":"discovery-listing-photo-projection","payload_bytes":287,"stored_bytes":287,"recorded_at":"2099-07-01 00:00:01.123+00","expires_at":"2099-07-02 00:00:01.123+00","topic_rows":["item:cat_1","listing:lst_vis"]}
+  {"position":"3","projection_name":"discovery-listing-photo-projection","patch_key":"listing-photos:lst_away","topics":["listing:lst_away"],"payload":{"kind":"projection.patch","topics":["listing:lst_away"],"changes":[{"id":"lst_away","op":"summary","value":{"listing_id":"lst_away","catalog_catalog_item_id":"cat_2"},"entity":"discovery.listingPhotos"}],"context":"discovery","projection":"discovery-listing-photo-projection"},"payload_text":"{\"kind\": \"projection.patch\", \"topics\": [\"listing:lst_away\"], \"changes\": [{\"id\": \"lst_away\", \"op\": \"summary\", \"value\": {\"listing_id\": \"lst_away\", \"catalog_catalog_item_id\": \"cat_2\"}, \"entity\": \"discovery.listingPhotos\"}], \"context\": \"discovery\", \"projection\": \"discovery-listing-photo-projection\"}","payload_kind":"projection.patch","payload_context":"discovery","payload_projection":"discovery-listing-photo-projection","payload_bytes":277,"stored_bytes":277,"recorded_at":"2099-07-01 00:00:02.123+00","expires_at":"2099-07-02 00:00:02.123+00","topic_rows":["listing:lst_away"]}
+  {"position":"4","projection_name":"discovery-listing-photo-projection","patch_key":"listing-photos:lst_unpriced","topics":["listing:lst_unpriced"],"payload":{"kind":"projection.patch","topics":["listing:lst_unpriced"],"changes":[{"id":"lst_unpriced","op":"summary","value":{"listing_id":"lst_unpriced","catalog_catalog_item_id":"cat_3"},"entity":"discovery.listingPhotos"}],"context":"discovery","projection":"discovery-listing-photo-projection"},"payload_text":"{\"kind\": \"projection.patch\", \"topics\": [\"listing:lst_unpriced\"], \"changes\": [{\"id\": \"lst_unpriced\", \"op\": \"summary\", \"value\": {\"listing_id\": \"lst_unpriced\", \"catalog_catalog_item_id\": \"cat_3\"}, \"entity\": \"discovery.listingPhotos\"}], \"context\": \"discovery\", \"projection\": \"discovery-listing-photo-projection\"}","payload_kind":"projection.patch","payload_context":"discovery","payload_projection":"discovery-listing-photo-projection","payload_bytes":289,"stored_bytes":289,"recorded_at":"2099-07-01 00:00:03.123+00","expires_at":"2099-07-02 00:00:03.123+00","topic_rows":["listing:lst_unpriced"]}
 select realtime_projection_topic_heads 6194441a
-  {"topic":"item:cat_1","position":"2","patch_key":"listing-photos:lst_vis","updated_at":"2099-07-01 00:00:01+00"}
-  {"topic":"listing:lst_away","position":"3","patch_key":"listing-photos:lst_away","updated_at":"2099-07-01 00:00:02+00"}
-  {"topic":"listing:lst_unpriced","position":"4","patch_key":"listing-photos:lst_unpriced","updated_at":"2099-07-01 00:00:03+00"}
-  {"topic":"listing:lst_vis","position":"2","patch_key":"listing-photos:lst_vis","updated_at":"2099-07-01 00:00:01+00"}
+  {"topic":"item:cat_1","position":"2","patch_key":"listing-photos:lst_vis","updated_at":"2099-07-01 00:00:01.123+00"}
+  {"topic":"listing:lst_away","position":"3","patch_key":"listing-photos:lst_away","updated_at":"2099-07-01 00:00:02.123+00"}
+  {"topic":"listing:lst_unpriced","position":"4","patch_key":"listing-photos:lst_unpriced","updated_at":"2099-07-01 00:00:03.123+00"}
+  {"topic":"listing:lst_vis","position":"2","patch_key":"listing-photos:lst_vis","updated_at":"2099-07-01 00:00:01.123+00"}
 select event_subscription_applications 6e8f1a69
   {"projection_key":"discovery-listing-photo-projection:marketplace:v1","event_id":"evt_00000000000000000000000001","stream_id":"marketplace.listing-lst_vis","stream_version":"1","global_position":"1","event_type":"marketplace.listing.photos-added","status":"applied","output_global_positions":null}
   {"projection_key":"discovery-listing-photo-projection:marketplace:v1","event_id":"evt_00000000000000000000000002","stream_id":"marketplace.listing-lst_vis","stream_version":"2","global_position":"2","event_type":"marketplace.listing.photo-classified","status":"applied","output_global_positions":null}
@@ -54,21 +54,21 @@ select event_projection_group_generations 0b569bc2
 select event_projection_blocked_streams 42b64cab
 select event_projection_poison_events 62bc95e2
 
-## b, after 12 events 814fe6d4
+## b, after 12 events 297a8cb9
   2
 select discovery_listing_photo_notification_decisions b668d782
   = 1-9
-  {"event_id":"evt_00000000000000000000000011","listing_id":"lst_vis","position":"11","notified":true,"recorded_at":"2099-07-01 00:00:10+00"}
-  {"event_id":"evt_00000000000000000000000012","listing_id":"lst_away","position":"12","notified":true,"recorded_at":"2099-07-01 00:00:11+00"}
+  {"event_id":"evt_00000000000000000000000011","listing_id":"lst_vis","position":"11","notified":true,"recorded_at":"2099-07-01 00:00:10.123+00"}
+  {"event_id":"evt_00000000000000000000000012","listing_id":"lst_away","position":"12","notified":true,"recorded_at":"2099-07-01 00:00:11.123+00"}
 select realtime_projection_outbox_topics ecec03d8
   = 1-4
-  {"position":"11","projection_name":"discovery-listing-photo-projection","patch_key":"listing-photos:lst_vis","topics":["item:cat_1","listing:lst_vis"],"payload":{"kind":"projection.patch","topics":["item:cat_1","listing:lst_vis"],"changes":[{"id":"lst_vis","op":"summary","value":{"listing_id":"lst_vis","catalog_catalog_item_id":"cat_1"},"entity":"discovery.listingPhotos"}],"context":"discovery","projection":"discovery-listing-photo-projection"},"payload_text":"{\"kind\": \"projection.patch\", \"topics\": [\"item:cat_1\", \"listing:lst_vis\"], \"changes\": [{\"id\": \"lst_vis\", \"op\": \"summary\", \"value\": {\"listing_id\": \"lst_vis\", \"catalog_catalog_item_id\": \"cat_1\"}, \"entity\": \"discovery.listingPhotos\"}], \"context\": \"discovery\", \"projection\": \"discovery-listing-photo-projection\"}","payload_kind":"projection.patch","payload_context":"discovery","payload_projection":"discovery-listing-photo-projection","payload_bytes":287,"stored_bytes":287,"recorded_at":"2099-07-01 00:00:10+00","expires_at":"2099-07-02 00:00:10+00","topic_rows":["item:cat_1","listing:lst_vis"]}
-  {"position":"12","projection_name":"discovery-listing-photo-projection","patch_key":"listing-photos:lst_away","topics":["listing:lst_away"],"payload":{"kind":"projection.patch","topics":["listing:lst_away"],"changes":[{"id":"lst_away","op":"summary","value":{"listing_id":"lst_away","catalog_catalog_item_id":"cat_2"},"entity":"discovery.listingPhotos"}],"context":"discovery","projection":"discovery-listing-photo-projection"},"payload_text":"{\"kind\": \"projection.patch\", \"topics\": [\"listing:lst_away\"], \"changes\": [{\"id\": \"lst_away\", \"op\": \"summary\", \"value\": {\"listing_id\": \"lst_away\", \"catalog_catalog_item_id\": \"cat_2\"}, \"entity\": \"discovery.listingPhotos\"}], \"context\": \"discovery\", \"projection\": \"discovery-listing-photo-projection\"}","payload_kind":"projection.patch","payload_context":"discovery","payload_projection":"discovery-listing-photo-projection","payload_bytes":277,"stored_bytes":277,"recorded_at":"2099-07-01 00:00:11+00","expires_at":"2099-07-02 00:00:11+00","topic_rows":["listing:lst_away"]}
+  {"position":"11","projection_name":"discovery-listing-photo-projection","patch_key":"listing-photos:lst_vis","topics":["item:cat_1","listing:lst_vis"],"payload":{"kind":"projection.patch","topics":["item:cat_1","listing:lst_vis"],"changes":[{"id":"lst_vis","op":"summary","value":{"listing_id":"lst_vis","catalog_catalog_item_id":"cat_1"},"entity":"discovery.listingPhotos"}],"context":"discovery","projection":"discovery-listing-photo-projection"},"payload_text":"{\"kind\": \"projection.patch\", \"topics\": [\"item:cat_1\", \"listing:lst_vis\"], \"changes\": [{\"id\": \"lst_vis\", \"op\": \"summary\", \"value\": {\"listing_id\": \"lst_vis\", \"catalog_catalog_item_id\": \"cat_1\"}, \"entity\": \"discovery.listingPhotos\"}], \"context\": \"discovery\", \"projection\": \"discovery-listing-photo-projection\"}","payload_kind":"projection.patch","payload_context":"discovery","payload_projection":"discovery-listing-photo-projection","payload_bytes":287,"stored_bytes":287,"recorded_at":"2099-07-01 00:00:10.123+00","expires_at":"2099-07-02 00:00:10.123+00","topic_rows":["item:cat_1","listing:lst_vis"]}
+  {"position":"12","projection_name":"discovery-listing-photo-projection","patch_key":"listing-photos:lst_away","topics":["listing:lst_away"],"payload":{"kind":"projection.patch","topics":["listing:lst_away"],"changes":[{"id":"lst_away","op":"summary","value":{"listing_id":"lst_away","catalog_catalog_item_id":"cat_2"},"entity":"discovery.listingPhotos"}],"context":"discovery","projection":"discovery-listing-photo-projection"},"payload_text":"{\"kind\": \"projection.patch\", \"topics\": [\"listing:lst_away\"], \"changes\": [{\"id\": \"lst_away\", \"op\": \"summary\", \"value\": {\"listing_id\": \"lst_away\", \"catalog_catalog_item_id\": \"cat_2\"}, \"entity\": \"discovery.listingPhotos\"}], \"context\": \"discovery\", \"projection\": \"discovery-listing-photo-projection\"}","payload_kind":"projection.patch","payload_context":"discovery","payload_projection":"discovery-listing-photo-projection","payload_bytes":277,"stored_bytes":277,"recorded_at":"2099-07-01 00:00:11.123+00","expires_at":"2099-07-02 00:00:11.123+00","topic_rows":["listing:lst_away"]}
 select realtime_projection_topic_heads 6194441a
-  {"topic":"item:cat_1","position":"11","patch_key":"listing-photos:lst_vis","updated_at":"2099-07-01 00:00:10+00"}
-  {"topic":"listing:lst_away","position":"12","patch_key":"listing-photos:lst_away","updated_at":"2099-07-01 00:00:11+00"}
+  {"topic":"item:cat_1","position":"11","patch_key":"listing-photos:lst_vis","updated_at":"2099-07-01 00:00:10.123+00"}
+  {"topic":"listing:lst_away","position":"12","patch_key":"listing-photos:lst_away","updated_at":"2099-07-01 00:00:11.123+00"}
   = 3-3
-  {"topic":"listing:lst_vis","position":"11","patch_key":"listing-photos:lst_vis","updated_at":"2099-07-01 00:00:10+00"}
+  {"topic":"listing:lst_vis","position":"11","patch_key":"listing-photos:lst_vis","updated_at":"2099-07-01 00:00:10.123+00"}
 select event_subscription_applications 6e8f1a69
   = 1-9
   {"projection_key":"discovery-listing-photo-projection:marketplace:v1","event_id":"evt_00000000000000000000000011","stream_id":"marketplace.listing-lst_vis","stream_version":"4","global_position":"11","event_type":"marketplace.listing.photo-replaced","status":"applied","output_global_positions":null}
@@ -84,7 +84,7 @@ update event_subscription_checkpoints 192b01c1
 update event_projection_recovery_markers ec61df7c
   changed 1
 
-## r, after 12 events 814fe6d4
+## r, after 12 events 297a8cb9
   11
 select discovery_listing_photo_notification_decisions b668d782
   = 1-11
@@ -101,23 +101,23 @@ select event_projection_group_generations 0b569bc2
 select event_projection_blocked_streams 42b64cab
 select event_projection_poison_events 62bc95e2
 
-## c-behind, after 13 events ba31b5e2
+## c-behind, after 13 events df454991
   threw "marketplace-listing-projection has not applied marketplace.listing.photos-added evt_00000000000000000000000013 yet."
 select discovery_listing_photo_notification_decisions b668d782
   = 1-11
 
-## c-behind-resume, after 13 events ba31b5e2
+## c-behind-resume, after 13 events df454991
   1
 select discovery_listing_photo_notification_decisions b668d782
   = 1-11
-  {"event_id":"evt_00000000000000000000000013","listing_id":"lst_vis","position":"13","notified":true,"recorded_at":"2099-07-01 00:00:12+00"}
+  {"event_id":"evt_00000000000000000000000013","listing_id":"lst_vis","position":"13","notified":true,"recorded_at":"2099-07-01 00:00:12.123+00"}
 select realtime_projection_outbox_topics ecec03d8
   = 1-6
-  {"position":"13","projection_name":"discovery-listing-photo-projection","patch_key":"listing-photos:lst_vis","topics":["item:cat_1","listing:lst_vis"],"payload":{"kind":"projection.patch","topics":["item:cat_1","listing:lst_vis"],"changes":[{"id":"lst_vis","op":"summary","value":{"listing_id":"lst_vis","catalog_catalog_item_id":"cat_1"},"entity":"discovery.listingPhotos"}],"context":"discovery","projection":"discovery-listing-photo-projection"},"payload_text":"{\"kind\": \"projection.patch\", \"topics\": [\"item:cat_1\", \"listing:lst_vis\"], \"changes\": [{\"id\": \"lst_vis\", \"op\": \"summary\", \"value\": {\"listing_id\": \"lst_vis\", \"catalog_catalog_item_id\": \"cat_1\"}, \"entity\": \"discovery.listingPhotos\"}], \"context\": \"discovery\", \"projection\": \"discovery-listing-photo-projection\"}","payload_kind":"projection.patch","payload_context":"discovery","payload_projection":"discovery-listing-photo-projection","payload_bytes":287,"stored_bytes":287,"recorded_at":"2099-07-01 00:00:12+00","expires_at":"2099-07-02 00:00:12+00","topic_rows":["item:cat_1","listing:lst_vis"]}
+  {"position":"13","projection_name":"discovery-listing-photo-projection","patch_key":"listing-photos:lst_vis","topics":["item:cat_1","listing:lst_vis"],"payload":{"kind":"projection.patch","topics":["item:cat_1","listing:lst_vis"],"changes":[{"id":"lst_vis","op":"summary","value":{"listing_id":"lst_vis","catalog_catalog_item_id":"cat_1"},"entity":"discovery.listingPhotos"}],"context":"discovery","projection":"discovery-listing-photo-projection"},"payload_text":"{\"kind\": \"projection.patch\", \"topics\": [\"item:cat_1\", \"listing:lst_vis\"], \"changes\": [{\"id\": \"lst_vis\", \"op\": \"summary\", \"value\": {\"listing_id\": \"lst_vis\", \"catalog_catalog_item_id\": \"cat_1\"}, \"entity\": \"discovery.listingPhotos\"}], \"context\": \"discovery\", \"projection\": \"discovery-listing-photo-projection\"}","payload_kind":"projection.patch","payload_context":"discovery","payload_projection":"discovery-listing-photo-projection","payload_bytes":287,"stored_bytes":287,"recorded_at":"2099-07-01 00:00:12.123+00","expires_at":"2099-07-02 00:00:12.123+00","topic_rows":["item:cat_1","listing:lst_vis"]}
 select realtime_projection_topic_heads 6194441a
-  {"topic":"item:cat_1","position":"13","patch_key":"listing-photos:lst_vis","updated_at":"2099-07-01 00:00:12+00"}
+  {"topic":"item:cat_1","position":"13","patch_key":"listing-photos:lst_vis","updated_at":"2099-07-01 00:00:12.123+00"}
   = 2-3
-  {"topic":"listing:lst_vis","position":"13","patch_key":"listing-photos:lst_vis","updated_at":"2099-07-01 00:00:12+00"}
+  {"topic":"listing:lst_vis","position":"13","patch_key":"listing-photos:lst_vis","updated_at":"2099-07-01 00:00:12.123+00"}
 select event_subscription_applications 6e8f1a69
   = 1-11
   {"projection_key":"discovery-listing-photo-projection:marketplace:v1","event_id":"evt_00000000000000000000000013","stream_id":"marketplace.listing-lst_vis","stream_version":"5","global_position":"13","event_type":"marketplace.listing.photos-added","status":"applied","output_global_positions":null}
@@ -128,23 +128,23 @@ select event_projection_group_generations 0b569bc2
 select event_projection_blocked_streams 42b64cab
 select event_projection_poison_events 62bc95e2
 
-## c-blocked, after 14 events 6875a230
+## c-blocked, after 14 events 3101a36a
   threw "marketplace-listing-projection has not applied marketplace.listing.photos-added evt_00000000000000000000000014 yet."
 select discovery_listing_photo_notification_decisions b668d782
   = 1-12
 
-## c-blocked-resume, after 14 events 6875a230
+## c-blocked-resume, after 14 events 3101a36a
   1
 select discovery_listing_photo_notification_decisions b668d782
   = 1-12
-  {"event_id":"evt_00000000000000000000000014","listing_id":"lst_vis","position":"14","notified":true,"recorded_at":"2099-07-01 00:00:13+00"}
+  {"event_id":"evt_00000000000000000000000014","listing_id":"lst_vis","position":"14","notified":true,"recorded_at":"2099-07-01 00:00:13.123+00"}
 select realtime_projection_outbox_topics ecec03d8
   = 1-7
-  {"position":"14","projection_name":"discovery-listing-photo-projection","patch_key":"listing-photos:lst_vis","topics":["item:cat_1","listing:lst_vis"],"payload":{"kind":"projection.patch","topics":["item:cat_1","listing:lst_vis"],"changes":[{"id":"lst_vis","op":"summary","value":{"listing_id":"lst_vis","catalog_catalog_item_id":"cat_1"},"entity":"discovery.listingPhotos"}],"context":"discovery","projection":"discovery-listing-photo-projection"},"payload_text":"{\"kind\": \"projection.patch\", \"topics\": [\"item:cat_1\", \"listing:lst_vis\"], \"changes\": [{\"id\": \"lst_vis\", \"op\": \"summary\", \"value\": {\"listing_id\": \"lst_vis\", \"catalog_catalog_item_id\": \"cat_1\"}, \"entity\": \"discovery.listingPhotos\"}], \"context\": \"discovery\", \"projection\": \"discovery-listing-photo-projection\"}","payload_kind":"projection.patch","payload_context":"discovery","payload_projection":"discovery-listing-photo-projection","payload_bytes":287,"stored_bytes":287,"recorded_at":"2099-07-01 00:00:13+00","expires_at":"2099-07-02 00:00:13+00","topic_rows":["item:cat_1","listing:lst_vis"]}
+  {"position":"14","projection_name":"discovery-listing-photo-projection","patch_key":"listing-photos:lst_vis","topics":["item:cat_1","listing:lst_vis"],"payload":{"kind":"projection.patch","topics":["item:cat_1","listing:lst_vis"],"changes":[{"id":"lst_vis","op":"summary","value":{"listing_id":"lst_vis","catalog_catalog_item_id":"cat_1"},"entity":"discovery.listingPhotos"}],"context":"discovery","projection":"discovery-listing-photo-projection"},"payload_text":"{\"kind\": \"projection.patch\", \"topics\": [\"item:cat_1\", \"listing:lst_vis\"], \"changes\": [{\"id\": \"lst_vis\", \"op\": \"summary\", \"value\": {\"listing_id\": \"lst_vis\", \"catalog_catalog_item_id\": \"cat_1\"}, \"entity\": \"discovery.listingPhotos\"}], \"context\": \"discovery\", \"projection\": \"discovery-listing-photo-projection\"}","payload_kind":"projection.patch","payload_context":"discovery","payload_projection":"discovery-listing-photo-projection","payload_bytes":287,"stored_bytes":287,"recorded_at":"2099-07-01 00:00:13.123+00","expires_at":"2099-07-02 00:00:13.123+00","topic_rows":["item:cat_1","listing:lst_vis"]}
 select realtime_projection_topic_heads 6194441a
-  {"topic":"item:cat_1","position":"14","patch_key":"listing-photos:lst_vis","updated_at":"2099-07-01 00:00:13+00"}
+  {"topic":"item:cat_1","position":"14","patch_key":"listing-photos:lst_vis","updated_at":"2099-07-01 00:00:13.123+00"}
   = 2-3
-  {"topic":"listing:lst_vis","position":"14","patch_key":"listing-photos:lst_vis","updated_at":"2099-07-01 00:00:13+00"}
+  {"topic":"listing:lst_vis","position":"14","patch_key":"listing-photos:lst_vis","updated_at":"2099-07-01 00:00:13.123+00"}
 select event_subscription_applications 6e8f1a69
   = 1-12
   {"projection_key":"discovery-listing-photo-projection:marketplace:v1","event_id":"evt_00000000000000000000000014","stream_id":"marketplace.listing-lst_vis","stream_version":"6","global_position":"14","event_type":"marketplace.listing.photos-added","status":"applied","output_global_positions":null}
@@ -155,23 +155,23 @@ select event_projection_group_generations 0b569bc2
 select event_projection_blocked_streams 42b64cab
 select event_projection_poison_events 62bc95e2
 
-## c-marker, after 15 events a538c652
+## c-marker, after 15 events 9dda827d
   threw "marketplace-listing-projection has not applied marketplace.listing.photos-added evt_00000000000000000000000015 yet."
 select discovery_listing_photo_notification_decisions b668d782
   = 1-13
 
-## c-marker-resume, after 15 events a538c652
+## c-marker-resume, after 15 events 9dda827d
   1
 select discovery_listing_photo_notification_decisions b668d782
   = 1-13
-  {"event_id":"evt_00000000000000000000000015","listing_id":"lst_vis","position":"15","notified":true,"recorded_at":"2099-07-01 00:00:14+00"}
+  {"event_id":"evt_00000000000000000000000015","listing_id":"lst_vis","position":"15","notified":true,"recorded_at":"2099-07-01 00:00:14.123+00"}
 select realtime_projection_outbox_topics ecec03d8
   = 1-8
-  {"position":"15","projection_name":"discovery-listing-photo-projection","patch_key":"listing-photos:lst_vis","topics":["item:cat_1","listing:lst_vis"],"payload":{"kind":"projection.patch","topics":["item:cat_1","listing:lst_vis"],"changes":[{"id":"lst_vis","op":"summary","value":{"listing_id":"lst_vis","catalog_catalog_item_id":"cat_1"},"entity":"discovery.listingPhotos"}],"context":"discovery","projection":"discovery-listing-photo-projection"},"payload_text":"{\"kind\": \"projection.patch\", \"topics\": [\"item:cat_1\", \"listing:lst_vis\"], \"changes\": [{\"id\": \"lst_vis\", \"op\": \"summary\", \"value\": {\"listing_id\": \"lst_vis\", \"catalog_catalog_item_id\": \"cat_1\"}, \"entity\": \"discovery.listingPhotos\"}], \"context\": \"discovery\", \"projection\": \"discovery-listing-photo-projection\"}","payload_kind":"projection.patch","payload_context":"discovery","payload_projection":"discovery-listing-photo-projection","payload_bytes":287,"stored_bytes":287,"recorded_at":"2099-07-01 00:00:14+00","expires_at":"2099-07-02 00:00:14+00","topic_rows":["item:cat_1","listing:lst_vis"]}
+  {"position":"15","projection_name":"discovery-listing-photo-projection","patch_key":"listing-photos:lst_vis","topics":["item:cat_1","listing:lst_vis"],"payload":{"kind":"projection.patch","topics":["item:cat_1","listing:lst_vis"],"changes":[{"id":"lst_vis","op":"summary","value":{"listing_id":"lst_vis","catalog_catalog_item_id":"cat_1"},"entity":"discovery.listingPhotos"}],"context":"discovery","projection":"discovery-listing-photo-projection"},"payload_text":"{\"kind\": \"projection.patch\", \"topics\": [\"item:cat_1\", \"listing:lst_vis\"], \"changes\": [{\"id\": \"lst_vis\", \"op\": \"summary\", \"value\": {\"listing_id\": \"lst_vis\", \"catalog_catalog_item_id\": \"cat_1\"}, \"entity\": \"discovery.listingPhotos\"}], \"context\": \"discovery\", \"projection\": \"discovery-listing-photo-projection\"}","payload_kind":"projection.patch","payload_context":"discovery","payload_projection":"discovery-listing-photo-projection","payload_bytes":287,"stored_bytes":287,"recorded_at":"2099-07-01 00:00:14.123+00","expires_at":"2099-07-02 00:00:14.123+00","topic_rows":["item:cat_1","listing:lst_vis"]}
 select realtime_projection_topic_heads 6194441a
-  {"topic":"item:cat_1","position":"15","patch_key":"listing-photos:lst_vis","updated_at":"2099-07-01 00:00:14+00"}
+  {"topic":"item:cat_1","position":"15","patch_key":"listing-photos:lst_vis","updated_at":"2099-07-01 00:00:14.123+00"}
   = 2-3
-  {"topic":"listing:lst_vis","position":"15","patch_key":"listing-photos:lst_vis","updated_at":"2099-07-01 00:00:14+00"}
+  {"topic":"listing:lst_vis","position":"15","patch_key":"listing-photos:lst_vis","updated_at":"2099-07-01 00:00:14.123+00"}
 select event_subscription_applications 6e8f1a69
   = 1-13
   {"projection_key":"discovery-listing-photo-projection:marketplace:v1","event_id":"evt_00000000000000000000000015","stream_id":"marketplace.listing-lst_vis","stream_version":"7","global_position":"15","event_type":"marketplace.listing.photos-added","status":"applied","output_global_positions":null}
@@ -182,7 +182,7 @@ select event_projection_group_generations 0b569bc2
 select event_projection_blocked_streams 42b64cab
 select event_projection_poison_events 62bc95e2
 
-## d, after 16 events 61556df2
+## d, after 16 events e2b0a502
   1
 select discovery_listing_photo_notification_decisions b668d782
   = 1-14
@@ -200,17 +200,17 @@ select event_projection_group_generations 0b569bc2
 select event_projection_blocked_streams 42b64cab
 select event_projection_poison_events 62bc95e2
 
-## f, after 20 events 5a879052
+## f, after 20 events c8185120
   4
 
-## f-retry, after 20 events 5a879052
+## f-retry, after 20 events c8185120
   "still-blocked"
 select discovery_listing_photo_notification_decisions b668d782
   = 1-14
-  {"event_id":"evt_00000000000000000000000020","listing_id":"lst_away","position":"20","notified":true,"recorded_at":"2099-07-01 00:00:19+00"}
+  {"event_id":"evt_00000000000000000000000020","listing_id":"lst_away","position":"20","notified":true,"recorded_at":"2099-07-01 00:00:19.123+00"}
 select realtime_projection_outbox_topics ecec03d8
   = 1-9
-  {"position":"20","projection_name":"discovery-listing-photo-projection","patch_key":"listing-photos:lst_away","topics":["listing:lst_away"],"payload":{"kind":"projection.patch","topics":["listing:lst_away"],"changes":[{"id":"lst_away","op":"summary","value":{"listing_id":"lst_away","catalog_catalog_item_id":"cat_2"},"entity":"discovery.listingPhotos"}],"context":"discovery","projection":"discovery-listing-photo-projection"},"payload_text":"{\"kind\": \"projection.patch\", \"topics\": [\"listing:lst_away\"], \"changes\": [{\"id\": \"lst_away\", \"op\": \"summary\", \"value\": {\"listing_id\": \"lst_away\", \"catalog_catalog_item_id\": \"cat_2\"}, \"entity\": \"discovery.listingPhotos\"}], \"context\": \"discovery\", \"projection\": \"discovery-listing-photo-projection\"}","payload_kind":"projection.patch","payload_context":"discovery","payload_projection":"discovery-listing-photo-projection","payload_bytes":277,"stored_bytes":277,"recorded_at":"2099-07-01 00:00:19+00","expires_at":"2099-07-02 00:00:19+00","topic_rows":["listing:lst_away"]}
+  {"position":"20","projection_name":"discovery-listing-photo-projection","patch_key":"listing-photos:lst_away","topics":["listing:lst_away"],"payload":{"kind":"projection.patch","topics":["listing:lst_away"],"changes":[{"id":"lst_away","op":"summary","value":{"listing_id":"lst_away","catalog_catalog_item_id":"cat_2"},"entity":"discovery.listingPhotos"}],"context":"discovery","projection":"discovery-listing-photo-projection"},"payload_text":"{\"kind\": \"projection.patch\", \"topics\": [\"listing:lst_away\"], \"changes\": [{\"id\": \"lst_away\", \"op\": \"summary\", \"value\": {\"listing_id\": \"lst_away\", \"catalog_catalog_item_id\": \"cat_2\"}, \"entity\": \"discovery.listingPhotos\"}], \"context\": \"discovery\", \"projection\": \"discovery-listing-photo-projection\"}","payload_kind":"projection.patch","payload_context":"discovery","payload_projection":"discovery-listing-photo-projection","payload_bytes":277,"stored_bytes":277,"recorded_at":"2099-07-01 00:00:19.123+00","expires_at":"2099-07-02 00:00:19.123+00","topic_rows":["listing:lst_away"]}
 select event_projection_blocked_streams 42b64cab
   {"stream_id":"marketplace.listing-lst_bad","first_blocked_global_position":"17","first_blocked_stream_version":"1","last_seen_global_position":"18","deferred_event_count":1,"state":"blocked"}
   {"stream_id":"marketplace.offer-off_1","first_blocked_global_position":"19","first_blocked_stream_version":"1","last_seen_global_position":"19","deferred_event_count":0,"state":"blocked"}
@@ -218,5 +218,5 @@ select event_projection_poison_events 62bc95e2
   {"event_id":"evt_00000000000000000000000017","projection_name":"discovery-listing-photo-projection","projection_kind":"subscription","target_context_name":"discovery","source_context_name":"marketplace","projection_revision":null,"subscription_version":1,"stream_id":"marketplace.listing-lst_bad","stream_version":"1","event_type":"marketplace.listing.photos-added","global_position":"17","failure_kind":"poison","state":"blocked","retry_count":1}
   {"event_id":"evt_00000000000000000000000019","projection_name":"discovery-listing-photo-projection","projection_kind":"subscription","target_context_name":"discovery","source_context_name":"marketplace","projection_revision":null,"subscription_version":1,"stream_id":"marketplace.offer-off_1","stream_version":"1","event_type":"marketplace.listing.photos-added","global_position":"19","failure_kind":"poison","state":"blocked","retry_count":0}
 
-## end, after 20 events 5a879052
+## end, after 20 events c8185120
   null

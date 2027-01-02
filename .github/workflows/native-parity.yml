@@ -262,7 +262,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     needs: parity
-    if: inputs.recorded == 'write'
+    # Said in full, because the host's build is skipped for runner specs, and that alone would skip this job too.
+    if: ${{ !cancelled() && inputs.recorded == 'write' && needs.parity.result == 'success' }}
     permissions:
       contents: read
     steps:

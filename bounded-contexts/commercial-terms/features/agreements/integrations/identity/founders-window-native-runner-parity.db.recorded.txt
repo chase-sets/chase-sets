@@ -21,7 +21,7 @@ insert commercial_terms_account_pages df238404
 insert platform_policy_documents 207ef6e4
   changed 1
 
-## a, after 7 events a413c6c6
+## a, after 7 events 4a94d06c
   6
 select event_store_events 7ca09dfc
   {"global_position":"1","stream_id":"commercial-terms.agreement-cag_fnd_c","stream_version":"1","tenant_id":"tnt_founders_window_fixture","stream_context_name":"commercial-terms","stream_category":"commercial-terms.agreement","event_type":"platform-policy.document.created","payload":"{\"value\": {\"label\": \"Kept\", \"accountId\": \"acc_c\"}, \"status\": \"active\", \"policyKey\": \"commercial-terms.agreement.acc-c\", \"documentId\": \"cag_fnd_c\", \"actorUserId\": \"usr_operator\", \"contextName\": \"commercial-terms\", \"effectiveFrom\": \"2026-07-01T00:00:00.000Z\", \"schemaSummary\": \"x\", \"effectiveUntil\": \"2026-08-30T00:00:00.000Z\"}","metadata":"{}","performed_by_user_id":"usr_founder","for_account_id":"acc_founder","trace_id":null,"span_id":null,"parent_span_id":null,"trace_state":null,"minted":true,"one_time":true,"recent":true}
@@ -77,7 +77,7 @@ insert commercial_terms_account_pages 3a371732
 insert commercial_terms_account_pages 45d94c5b
   changed 1
 
-## b, after 10 events 112c666c
+## b, after 10 events efcd550a
   3
 select event_store_events 7ca09dfc
   = 1-14
@@ -115,7 +115,7 @@ update event_subscription_checkpoints 94b301e9
 update event_projection_recovery_markers aa49e877
   changed 1
 
-## r, after 10 events 112c666c
+## r, after 10 events efcd550a
   9
 select event_store_events 7ca09dfc
   = 1-18
@@ -136,7 +136,7 @@ insert commercial_terms_account_pages cb9a1709
 insert commercial_terms_account_pages 823f712c
   changed 1
 
-## w, after 13 events 2d0b4fb6
+## w, after 13 events 3a8984b9
   [{"schemaVersion":1,"payloadVersion":1,"kind":"event-store.commit","source":"event-core-postgres","correlationId":"commercial-terms.policy-window-commercial-terms.agreement.acc-h@1","payload":{"sourceContextName":"commercial-terms","streamCategory":"commercial-terms.policy-window-commercial-terms.agreement.acc","firstGlobalPosition":"19","lastGlobalPosition":"19","eventCount":1,"eventTypes":["commercial-terms.policy-window.recorded"]},"emitted":"string"},{"schemaVersion":1,"payloadVersion":1,"kind":"event-store.commit","source":"event-core-postgres","correlationId":"commercial-terms.agreement-cag_fnd_h@1","payload":{"sourceContextName":"commercial-terms","streamCategory":"commercial-terms.agreement","firstGlobalPosition":"20","lastGlobalPosition":"20","eventCount":1,"eventTypes":["platform-policy.document.created"]},"emitted":"string"},{"schemaVersion":1,"payloadVersion":1,"kind":"event-store.commit","source":"event-core-postgres","correlationId":"0af7651916cd43dd8448eb211c80319c","payload":{"sourceContextName":"commercial-terms","streamCategory":"commercial-terms.policy-window-commercial-terms.agreement.acc","firstGlobalPosition":"21","lastGlobalPosition":"21","eventCount":1,"eventTypes":["commercial-terms.policy-window.recorded"]},"emitted":"string"},{"schemaVersion":1,"payloadVersion":1,"kind":"event-store.commit","source":"event-core-postgres","correlationId":"0af7651916cd43dd8448eb211c80319c","payload":{"sourceContextName":"commercial-terms","streamCategory":"commercial-terms.agreement","firstGlobalPosition":"22","lastGlobalPosition":"22","eventCount":1,"eventTypes":["platform-policy.document.created"]},"emitted":"string"}]
 select event_store_events 7ca09dfc
   = 1-18
@@ -172,7 +172,7 @@ select event_projection_group_generations 25f3af53
 delete event_projection_recovery_markers b2c8c564
   changed 1
 
-## f, after 13 events 2d0b4fb6
+## f, after 13 events 3a8984b9
   "completed"
 select event_store_events 7ca09dfc
   = 1-22
@@ -204,7 +204,7 @@ insert commercial_terms_account_pages 2825af32
 with event_store_streams 019de723
   changed 1
 
-## i, after 14 events e7ef2246
+## i, after 14 events 9efc8843
   1
 select event_store_events 7ca09dfc
   = 1-22
@@ -236,7 +236,7 @@ select event_projection_group_generations 25f3af53
 insert commercial_terms_account_pages b42bc60e
   changed 1
 
-## j, after 15 events 760823c1
+## j, after 15 events 233656fb
   1
 select event_store_events 7ca09dfc
   = 1-26
@@ -266,7 +266,7 @@ select event_projection_group_generations 25f3af53
 insert commercial_terms_account_pages f2411675
   changed 1
 
-## p, after 16 events 109cd12a
+## p, after 16 events 7a97bbbe
   1
 select event_store_events 7ca09dfc
   = 1-28
@@ -314,7 +314,7 @@ insert platform_policy_documents 7d9b9ae9
 update event_store_events 1a9713a1
   changed 1
 
-## d, after 27 events 5c47e331
+## d, after 27 events a0f36f5b
   11
 select event_store_events 7ca09dfc
   = 1-30
@@ -380,7 +380,7 @@ select event_subscription_checkpoints 4b757c5f
 select event_projection_group_generations 25f3af53
   = 1-1
 
-## d-retry-q2, after 27 events 5c47e331
+## d-retry-q2, after 27 events a0f36f5b
   "still-blocked"
 select event_store_events 7ca09dfc
   = 1-36
@@ -403,7 +403,7 @@ select event_projection_group_generations 25f3af53
 insert commercial_terms_account_pages d0bad109
   changed 1
 
-## d-retry-q1, after 27 events 5c47e331
+## d-retry-q1, after 27 events a0f36f5b
   "resolved"
 select event_store_events 7ca09dfc
   = 1-36
@@ -440,7 +440,7 @@ select event_projection_group_generations 25f3af53
 delete event_projection_recovery_markers b2c8c564
   changed 1
 
-## e, after 27 events 5c47e331
+## e, after 27 events a0f36f5b
   threw "Projection group 'commercial-terms.commercial-terms-founders-window-reaction' cannot complete rebuild with blocked streams."
 select event_store_events 7ca09dfc
   = 1-38
@@ -465,5 +465,5 @@ select event_subscription_checkpoints 4b757c5f
 select event_projection_group_generations 25f3af53
   {"state":"rebuilding","rebuilding":true,"projection_revision":1}
 
-## end, after 27 events 5c47e331
+## end, after 27 events a0f36f5b
   null

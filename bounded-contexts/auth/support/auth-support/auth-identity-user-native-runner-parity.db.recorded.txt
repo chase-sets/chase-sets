@@ -16,22 +16,22 @@ event identity.user.suspended 4
 insert auth_identity_user_emails 74f8c1c7
   changed 2
 
-## a, after 28 events 548ad4b8
+## a, after 28 events 56b50b74
   26
 select auth_identity_users caa79f6d
-  {"user_id":"usr_a","display_name":"Name usr_a","given_name":"Given","family_name":"Family","primary_email":" Ann@X.io ","status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \" Ann@X.io \", \"verifiedAt\": null, \"contactMethodId\": \"usr_a-primary-email\"}, {\"type\": \"email\", \"value\": \"ANN@x.io \", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_a2\"}, {\"type\": \"phone\", \"value\": \"1 (555) 000-1111\", \"verifiedAt\": null, \"contactMethodId\": \"c_a3\"}]","auth_methods":"[\"passkey\", \"password\", null]","password_credential_id":null,"passkey_credential_ids":"[\"pk1\", \"pk2\"]","social_login_links":"[{\"email\": \"g@x.io\", \"linkedAt\": \"2026-12-03T00:00:00.000Z\", \"providerName\": \"github\", \"providerSubject\": \"s2\"}, {\"email\": \"d@x.io\", \"linkedAt\": \"2026-12-03T00:00:00.000Z\", \"providerName\": \"google\", \"providerSubject\": \"dup\"}, {\"email\": \"B@x.io\", \"linkedAt\": \"2026-12-04T00:00:00.000Z\", \"providerName\": \"google\", \"providerSubject\": \"s1\"}]","updated_at":"2026-07-01 00:00:15+00"}
-  {"user_id":"usr_b","display_name":"Bee","given_name":"B","family_name":"Bee","primary_email":"b@x.io","status":"active","contact_methods":"[{\"type\": \"phone\", \"value\": \"(555) 123-4567\", \"verifiedAt\": \"2026-11-01T00:00:00.000Z\", \"contactMethodId\": \"c_b1\"}]","auth_methods":"[]","password_credential_id":"pw_b","passkey_credential_ids":"[]","social_login_links":"[{\"email\": \"bee@x.io\", \"linkedAt\": \"2026-12-03T00:00:00.000Z\", \"providerName\": \"google\", \"providerSubject\": \"s1\"}]","updated_at":"2026-07-01 00:00:21+00"}
-  {"user_id":"usr_c","display_name":"7","given_name":"Given","family_name":"Family","primary_email":"","status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"Shared@X.io\", \"verifiedAt\": null, \"contactMethodId\": \"c_c1\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:00:23+00"}
+  {"user_id":"usr_a","display_name":"Name usr_a","given_name":"Given","family_name":"Family","primary_email":" Ann@X.io ","status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \" Ann@X.io \", \"verifiedAt\": null, \"contactMethodId\": \"usr_a-primary-email\"}, {\"type\": \"email\", \"value\": \"ANN@x.io \", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_a2\"}, {\"type\": \"phone\", \"value\": \"1 (555) 000-1111\", \"verifiedAt\": null, \"contactMethodId\": \"c_a3\"}]","auth_methods":"[\"passkey\", \"password\", null]","password_credential_id":null,"passkey_credential_ids":"[\"pk1\", \"pk2\"]","social_login_links":"[{\"email\": \"g@x.io\", \"linkedAt\": \"2026-12-03T00:00:00.000Z\", \"providerName\": \"github\", \"providerSubject\": \"s2\"}, {\"email\": \"d@x.io\", \"linkedAt\": \"2026-12-03T00:00:00.000Z\", \"providerName\": \"google\", \"providerSubject\": \"dup\"}, {\"email\": \"B@x.io\", \"linkedAt\": \"2026-12-04T00:00:00.000Z\", \"providerName\": \"google\", \"providerSubject\": \"s1\"}]","updated_at":"2026-07-01 00:00:15.123+00"}
+  {"user_id":"usr_b","display_name":"Bee","given_name":"B","family_name":"Bee","primary_email":"b@x.io","status":"active","contact_methods":"[{\"type\": \"phone\", \"value\": \"(555) 123-4567\", \"verifiedAt\": \"2026-11-01T00:00:00.000Z\", \"contactMethodId\": \"c_b1\"}]","auth_methods":"[]","password_credential_id":"pw_b","passkey_credential_ids":"[]","social_login_links":"[{\"email\": \"bee@x.io\", \"linkedAt\": \"2026-12-03T00:00:00.000Z\", \"providerName\": \"google\", \"providerSubject\": \"s1\"}]","updated_at":"2026-07-01 00:00:21.123+00"}
+  {"user_id":"usr_c","display_name":"7","given_name":"Given","family_name":"Family","primary_email":"","status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"Shared@X.io\", \"verifiedAt\": null, \"contactMethodId\": \"c_c1\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:00:23.123+00"}
 select auth_identity_user_emails 8b337a41
-  {"email":"ann@x.io","user_id":"usr_a","contact_method_id":"c_a2","is_verified":true,"updated_at":"2026-07-01 00:00:04+00"}
+  {"email":"ann@x.io","user_id":"usr_a","contact_method_id":"c_a2","is_verified":true,"updated_at":"2026-07-01 00:00:04.123+00"}
   {"email":"shared@x.io","user_id":"usr_reg","contact_method_id":"c_reg","is_verified":true,"updated_at":"2026-12-01 00:00:00+00"}
 select auth_identity_user_phones fda16a3d
-  {"phone":"+15550001111","user_id":"usr_a","contact_method_id":"c_a3","is_verified":false,"updated_at":"2026-07-01 00:00:04+00"}
-  {"phone":"+15551234567","user_id":"usr_b","contact_method_id":"c_b1","is_verified":true,"updated_at":"2026-07-01 00:00:16+00"}
+  {"phone":"+15550001111","user_id":"usr_a","contact_method_id":"c_a3","is_verified":false,"updated_at":"2026-07-01 00:00:04.123+00"}
+  {"phone":"+15551234567","user_id":"usr_b","contact_method_id":"c_b1","is_verified":true,"updated_at":"2026-07-01 00:00:16.123+00"}
 select auth_identity_user_social_login_links 97b9ac10
-  {"provider_name":"github","provider_subject":"s2","user_id":"usr_a","email":"g@x.io","linked_at":"2026-12-03 00:00:00+00","updated_at":"2026-07-01 00:00:14+00"}
+  {"provider_name":"github","provider_subject":"s2","user_id":"usr_a","email":"g@x.io","linked_at":"2026-12-03 00:00:00+00","updated_at":"2026-07-01 00:00:14.123+00"}
   {"provider_name":"google","provider_subject":"dup","user_id":"usr_other","email":"o@x.io","linked_at":"2026-12-01 00:00:00+00","updated_at":"2026-12-01 00:00:00+00"}
-  {"provider_name":"google","provider_subject":"s1","user_id":"usr_a","email":"b@x.io","linked_at":"2026-12-04 00:00:00+00","updated_at":"2026-07-01 00:00:13+00"}
+  {"provider_name":"google","provider_subject":"s1","user_id":"usr_a","email":"b@x.io","linked_at":"2026-12-04 00:00:00+00","updated_at":"2026-07-01 00:00:13.123+00"}
 select event_subscription_applications 6e8f1a69
   {"projection_key":"auth-identity-user-projection:identity:v1","event_id":"evt_00000000000000000000000001","stream_id":"identity.user-usr_a","stream_version":"1","global_position":"1","event_type":"identity.user.created","status":"applied","output_global_positions":null}
   {"projection_key":"auth-identity-user-projection:identity:v1","event_id":"evt_00000000000000000000000002","stream_id":"identity.user-usr_a","stream_version":"2","global_position":"2","event_type":"identity.user.contact-method-added","status":"applied","output_global_positions":null}
@@ -66,11 +66,11 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations ddd6329b
   {"state":"active","rebuilding":false,"projection_revision":1}
 
-## b, after 30 events eee0ee56
+## b, after 30 events 3ceb7f2b
   2
 select auth_identity_users caa79f6d
   = 1-2
-  {"user_id":"usr_c","display_name":"7","given_name":"Given","family_name":"Family","primary_email":"","status":"suspended","contact_methods":"[{\"type\": \"email\", \"value\": \"Shared@X.io\", \"verifiedAt\": null, \"contactMethodId\": \"c_c1\"}]","auth_methods":"[\"magic-link\"]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:00:29+00"}
+  {"user_id":"usr_c","display_name":"7","given_name":"Given","family_name":"Family","primary_email":"","status":"suspended","contact_methods":"[{\"type\": \"email\", \"value\": \"Shared@X.io\", \"verifiedAt\": null, \"contactMethodId\": \"c_c1\"}]","auth_methods":"[\"magic-link\"]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:00:29.123+00"}
 select auth_identity_user_emails 8b337a41
   = 1-2
 select auth_identity_user_phones fda16a3d
@@ -92,7 +92,7 @@ update event_subscription_checkpoints 192b01c1
 update event_projection_recovery_markers ec61df7c
   changed 1
 
-## r, after 30 events eee0ee56
+## r, after 30 events 3ceb7f2b
   28
 select auth_identity_users caa79f6d
   = 1-3
@@ -111,35 +111,35 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations ddd6329b
   = 1-1
 
-## w, after 72 events 1af38370
+## w, after 72 events 9da3e030
   42
 select auth_identity_users caa79f6d
   = 1-3
-  {"user_id":"usr_first0","display_name":"Name usr_first0","given_name":"Given","family_name":"Family","primary_email":null,"status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"held0@x.io\", \"verifiedAt\": null, \"contactMethodId\": \"c_email\"}, {\"type\": \"phone\", \"value\": \"+15557770000\", \"verifiedAt\": null, \"contactMethodId\": \"c_phone\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:00:34+00"}
-  {"user_id":"usr_first1","display_name":"Name usr_first1","given_name":"Given","family_name":"Family","primary_email":null,"status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"held1@x.io\", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_email\"}, {\"type\": \"phone\", \"value\": \"+15557770001\", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_phone\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:00:42+00"}
-  {"user_id":"usr_first2","display_name":"Name usr_first2","given_name":"Given","family_name":"Family","primary_email":null,"status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"held2@x.io\", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_email\"}, {\"type\": \"phone\", \"value\": \"+15557770002\", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_phone\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:00:51+00"}
-  {"user_id":"usr_first3","display_name":"Name usr_first3","given_name":"Given","family_name":"Family","primary_email":null,"status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"held3@x.io\", \"verifiedAt\": null, \"contactMethodId\": \"c_email\"}, {\"type\": \"phone\", \"value\": \"+15557770003\", \"verifiedAt\": null, \"contactMethodId\": \"c_phone\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:00:59+00"}
-  {"user_id":"usr_first4","display_name":"Name usr_first4","given_name":"Given","family_name":"Family","primary_email":null,"status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"held4@x.io\", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_email\"}, {\"type\": \"phone\", \"value\": \"+15557770004\", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_phone\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:01:11+00"}
-  {"user_id":"usr_second0","display_name":"Name usr_second0","given_name":"Given","family_name":"Family","primary_email":null,"status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"held0@x.io\", \"verifiedAt\": null, \"contactMethodId\": \"c_email\"}, {\"type\": \"phone\", \"value\": \"+15557770000\", \"verifiedAt\": null, \"contactMethodId\": \"c_phone\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:00:35+00"}
-  {"user_id":"usr_second1","display_name":"Name usr_second1","given_name":"Given","family_name":"Family","primary_email":null,"status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"held1@x.io\", \"verifiedAt\": null, \"contactMethodId\": \"c_email\"}, {\"type\": \"phone\", \"value\": \"+15557770001\", \"verifiedAt\": null, \"contactMethodId\": \"c_phone\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:00:43+00"}
-  {"user_id":"usr_second2","display_name":"Name usr_second2","given_name":"Given","family_name":"Family","primary_email":null,"status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"held2@x.io\", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_email\"}, {\"type\": \"phone\", \"value\": \"+15557770002\", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_phone\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:00:53+00"}
-  {"user_id":"usr_second3","display_name":"Name usr_second3","given_name":"Given","family_name":"Family","primary_email":null,"status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"held3@x.io\", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_email\"}, {\"type\": \"phone\", \"value\": \"+15557770003\", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_phone\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:01:01+00"}
-  {"user_id":"usr_second4","display_name":"Name usr_second4","given_name":"Given","family_name":"Family","primary_email":null,"status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"held4@x.io\", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_email\"}, {\"type\": \"phone\", \"value\": \"+15557770004\", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_phone\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:01:10+00"}
+  {"user_id":"usr_first0","display_name":"Name usr_first0","given_name":"Given","family_name":"Family","primary_email":null,"status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"held0@x.io\", \"verifiedAt\": null, \"contactMethodId\": \"c_email\"}, {\"type\": \"phone\", \"value\": \"+15557770000\", \"verifiedAt\": null, \"contactMethodId\": \"c_phone\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:00:34.123+00"}
+  {"user_id":"usr_first1","display_name":"Name usr_first1","given_name":"Given","family_name":"Family","primary_email":null,"status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"held1@x.io\", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_email\"}, {\"type\": \"phone\", \"value\": \"+15557770001\", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_phone\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:00:42.123+00"}
+  {"user_id":"usr_first2","display_name":"Name usr_first2","given_name":"Given","family_name":"Family","primary_email":null,"status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"held2@x.io\", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_email\"}, {\"type\": \"phone\", \"value\": \"+15557770002\", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_phone\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:00:51.123+00"}
+  {"user_id":"usr_first3","display_name":"Name usr_first3","given_name":"Given","family_name":"Family","primary_email":null,"status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"held3@x.io\", \"verifiedAt\": null, \"contactMethodId\": \"c_email\"}, {\"type\": \"phone\", \"value\": \"+15557770003\", \"verifiedAt\": null, \"contactMethodId\": \"c_phone\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:00:59.123+00"}
+  {"user_id":"usr_first4","display_name":"Name usr_first4","given_name":"Given","family_name":"Family","primary_email":null,"status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"held4@x.io\", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_email\"}, {\"type\": \"phone\", \"value\": \"+15557770004\", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_phone\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:01:11.123+00"}
+  {"user_id":"usr_second0","display_name":"Name usr_second0","given_name":"Given","family_name":"Family","primary_email":null,"status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"held0@x.io\", \"verifiedAt\": null, \"contactMethodId\": \"c_email\"}, {\"type\": \"phone\", \"value\": \"+15557770000\", \"verifiedAt\": null, \"contactMethodId\": \"c_phone\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:00:35.123+00"}
+  {"user_id":"usr_second1","display_name":"Name usr_second1","given_name":"Given","family_name":"Family","primary_email":null,"status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"held1@x.io\", \"verifiedAt\": null, \"contactMethodId\": \"c_email\"}, {\"type\": \"phone\", \"value\": \"+15557770001\", \"verifiedAt\": null, \"contactMethodId\": \"c_phone\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:00:43.123+00"}
+  {"user_id":"usr_second2","display_name":"Name usr_second2","given_name":"Given","family_name":"Family","primary_email":null,"status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"held2@x.io\", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_email\"}, {\"type\": \"phone\", \"value\": \"+15557770002\", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_phone\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:00:53.123+00"}
+  {"user_id":"usr_second3","display_name":"Name usr_second3","given_name":"Given","family_name":"Family","primary_email":null,"status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"held3@x.io\", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_email\"}, {\"type\": \"phone\", \"value\": \"+15557770003\", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_phone\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:01:01.123+00"}
+  {"user_id":"usr_second4","display_name":"Name usr_second4","given_name":"Given","family_name":"Family","primary_email":null,"status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"held4@x.io\", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_email\"}, {\"type\": \"phone\", \"value\": \"+15557770004\", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_phone\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:01:10.123+00"}
 select auth_identity_user_emails 8b337a41
   = 1-1
-  {"email":"held0@x.io","user_id":"usr_first0","contact_method_id":"c_email","is_verified":false,"updated_at":"2026-07-01 00:00:34+00"}
-  {"email":"held1@x.io","user_id":"usr_first1","contact_method_id":"c_email","is_verified":true,"updated_at":"2026-07-01 00:00:42+00"}
-  {"email":"held2@x.io","user_id":"usr_first2","contact_method_id":"c_email","is_verified":true,"updated_at":"2026-07-01 00:00:51+00"}
-  {"email":"held3@x.io","user_id":"usr_second3","contact_method_id":"c_email","is_verified":true,"updated_at":"2026-07-01 00:01:01+00"}
-  {"email":"held4@x.io","user_id":"usr_second4","contact_method_id":"c_email","is_verified":true,"updated_at":"2026-07-01 00:01:10+00"}
+  {"email":"held0@x.io","user_id":"usr_first0","contact_method_id":"c_email","is_verified":false,"updated_at":"2026-07-01 00:00:34.123+00"}
+  {"email":"held1@x.io","user_id":"usr_first1","contact_method_id":"c_email","is_verified":true,"updated_at":"2026-07-01 00:00:42.123+00"}
+  {"email":"held2@x.io","user_id":"usr_first2","contact_method_id":"c_email","is_verified":true,"updated_at":"2026-07-01 00:00:51.123+00"}
+  {"email":"held3@x.io","user_id":"usr_second3","contact_method_id":"c_email","is_verified":true,"updated_at":"2026-07-01 00:01:01.123+00"}
+  {"email":"held4@x.io","user_id":"usr_second4","contact_method_id":"c_email","is_verified":true,"updated_at":"2026-07-01 00:01:10.123+00"}
   = 2-2
 select auth_identity_user_phones fda16a3d
   = 1-2
-  {"phone":"+15557770000","user_id":"usr_first0","contact_method_id":"c_phone","is_verified":false,"updated_at":"2026-07-01 00:00:34+00"}
-  {"phone":"+15557770001","user_id":"usr_first1","contact_method_id":"c_phone","is_verified":true,"updated_at":"2026-07-01 00:00:42+00"}
-  {"phone":"+15557770002","user_id":"usr_first2","contact_method_id":"c_phone","is_verified":true,"updated_at":"2026-07-01 00:00:51+00"}
-  {"phone":"+15557770003","user_id":"usr_second3","contact_method_id":"c_phone","is_verified":true,"updated_at":"2026-07-01 00:01:01+00"}
-  {"phone":"+15557770004","user_id":"usr_second4","contact_method_id":"c_phone","is_verified":true,"updated_at":"2026-07-01 00:01:10+00"}
+  {"phone":"+15557770000","user_id":"usr_first0","contact_method_id":"c_phone","is_verified":false,"updated_at":"2026-07-01 00:00:34.123+00"}
+  {"phone":"+15557770001","user_id":"usr_first1","contact_method_id":"c_phone","is_verified":true,"updated_at":"2026-07-01 00:00:42.123+00"}
+  {"phone":"+15557770002","user_id":"usr_first2","contact_method_id":"c_phone","is_verified":true,"updated_at":"2026-07-01 00:00:51.123+00"}
+  {"phone":"+15557770003","user_id":"usr_second3","contact_method_id":"c_phone","is_verified":true,"updated_at":"2026-07-01 00:01:01.123+00"}
+  {"phone":"+15557770004","user_id":"usr_second4","contact_method_id":"c_phone","is_verified":true,"updated_at":"2026-07-01 00:01:10.123+00"}
 select auth_identity_user_social_login_links 97b9ac10
   = 1-3
 select event_subscription_applications 6e8f1a69
@@ -195,7 +195,7 @@ select event_projection_group_generations ddd6329b
 delete event_projection_recovery_markers a39e45d3
   changed 1
 
-## f, after 72 events 1af38370
+## f, after 72 events 9da3e030
   "completed"
 select auth_identity_users caa79f6d
   = 1-13
@@ -214,19 +214,19 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations ddd6329b
   = 1-1
 
-## d, after 82 events 4cfb2ff0
+## d, after 82 events 9ddd6053
   10
 select auth_identity_users caa79f6d
-  {"user_id":"q2","display_name":"Name q2","given_name":"Given","family_name":"Family","primary_email":"q2@x.io","status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"q2@x.io\", \"verifiedAt\": null, \"contactMethodId\": \"q2-primary-email\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:01:14+00"}
-  {"user_id":"q4","display_name":"Name q4","given_name":"Given","family_name":"Family","primary_email":"q4@x.io","status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"q4@x.io\", \"verifiedAt\": null, \"contactMethodId\": \"q4-primary-email\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:01:17+00"}
-  {"user_id":"q5","display_name":"Name q5","given_name":"Given","family_name":"Family","primary_email":"q5@x.io","status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"q5@x.io\", \"verifiedAt\": null, \"contactMethodId\": \"q5-primary-email\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:01:19+00"}
-  {"user_id":"usr_a","display_name":"Ann","given_name":"Ann","family_name":"A","primary_email":" Ann@X.io ","status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \" Ann@X.io \", \"verifiedAt\": null, \"contactMethodId\": \"usr_a-primary-email\"}, {\"type\": \"email\", \"value\": \"ANN@x.io \", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_a2\"}, {\"type\": \"phone\", \"value\": \"1 (555) 000-1111\", \"verifiedAt\": null, \"contactMethodId\": \"c_a3\"}]","auth_methods":"[\"passkey\", \"password\", null]","password_credential_id":null,"passkey_credential_ids":"[\"pk1\", \"pk2\"]","social_login_links":"[{\"email\": \"g@x.io\", \"linkedAt\": \"2026-12-03T00:00:00.000Z\", \"providerName\": \"github\", \"providerSubject\": \"s2\"}, {\"email\": \"d@x.io\", \"linkedAt\": \"2026-12-03T00:00:00.000Z\", \"providerName\": \"google\", \"providerSubject\": \"dup\"}, {\"email\": \"B@x.io\", \"linkedAt\": \"2026-12-04T00:00:00.000Z\", \"providerName\": \"google\", \"providerSubject\": \"s1\"}]","updated_at":"2026-07-01 00:01:21+00"}
+  {"user_id":"q2","display_name":"Name q2","given_name":"Given","family_name":"Family","primary_email":"q2@x.io","status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"q2@x.io\", \"verifiedAt\": null, \"contactMethodId\": \"q2-primary-email\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:01:14.123+00"}
+  {"user_id":"q4","display_name":"Name q4","given_name":"Given","family_name":"Family","primary_email":"q4@x.io","status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"q4@x.io\", \"verifiedAt\": null, \"contactMethodId\": \"q4-primary-email\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:01:17.123+00"}
+  {"user_id":"q5","display_name":"Name q5","given_name":"Given","family_name":"Family","primary_email":"q5@x.io","status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \"q5@x.io\", \"verifiedAt\": null, \"contactMethodId\": \"q5-primary-email\"}]","auth_methods":"[]","password_credential_id":null,"passkey_credential_ids":"[]","social_login_links":"[]","updated_at":"2026-07-01 00:01:19.123+00"}
+  {"user_id":"usr_a","display_name":"Ann","given_name":"Ann","family_name":"A","primary_email":" Ann@X.io ","status":"active","contact_methods":"[{\"type\": \"email\", \"value\": \" Ann@X.io \", \"verifiedAt\": null, \"contactMethodId\": \"usr_a-primary-email\"}, {\"type\": \"email\", \"value\": \"ANN@x.io \", \"verifiedAt\": \"2026-12-02T00:00:00.000Z\", \"contactMethodId\": \"c_a2\"}, {\"type\": \"phone\", \"value\": \"1 (555) 000-1111\", \"verifiedAt\": null, \"contactMethodId\": \"c_a3\"}]","auth_methods":"[\"passkey\", \"password\", null]","password_credential_id":null,"passkey_credential_ids":"[\"pk1\", \"pk2\"]","social_login_links":"[{\"email\": \"g@x.io\", \"linkedAt\": \"2026-12-03T00:00:00.000Z\", \"providerName\": \"github\", \"providerSubject\": \"s2\"}, {\"email\": \"d@x.io\", \"linkedAt\": \"2026-12-03T00:00:00.000Z\", \"providerName\": \"google\", \"providerSubject\": \"dup\"}, {\"email\": \"B@x.io\", \"linkedAt\": \"2026-12-04T00:00:00.000Z\", \"providerName\": \"google\", \"providerSubject\": \"s1\"}]","updated_at":"2026-07-01 00:01:21.123+00"}
   = 2-13
 select auth_identity_user_emails 8b337a41
   = 1-6
-  {"email":"q2@x.io","user_id":"q2","contact_method_id":"q2-primary-email","is_verified":false,"updated_at":"2026-07-01 00:01:14+00"}
-  {"email":"q4@x.io","user_id":"q4","contact_method_id":"q4-primary-email","is_verified":false,"updated_at":"2026-07-01 00:01:17+00"}
-  {"email":"q5@x.io","user_id":"q5","contact_method_id":"q5-primary-email","is_verified":false,"updated_at":"2026-07-01 00:01:19+00"}
+  {"email":"q2@x.io","user_id":"q2","contact_method_id":"q2-primary-email","is_verified":false,"updated_at":"2026-07-01 00:01:14.123+00"}
+  {"email":"q4@x.io","user_id":"q4","contact_method_id":"q4-primary-email","is_verified":false,"updated_at":"2026-07-01 00:01:17.123+00"}
+  {"email":"q5@x.io","user_id":"q5","contact_method_id":"q5-primary-email","is_verified":false,"updated_at":"2026-07-01 00:01:19.123+00"}
   = 7-7
 select auth_identity_user_phones fda16a3d
   = 1-7
@@ -260,7 +260,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations ddd6329b
   = 1-1
 
-## d-retry, after 82 events 4cfb2ff0
+## d-retry, after 82 events 9ddd6053
   "still-blocked"
 select auth_identity_users caa79f6d
   = 1-16
@@ -285,7 +285,7 @@ select event_projection_group_generations ddd6329b
 delete event_projection_recovery_markers a39e45d3
   changed 1
 
-## e, after 82 events 4cfb2ff0
+## e, after 82 events 9ddd6053
   threw "Projection group 'auth.auth-identity-user-projection' cannot complete rebuild with blocked streams."
 select auth_identity_users caa79f6d
   = 1-16
@@ -307,5 +307,5 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations ddd6329b
   {"state":"rebuilding","rebuilding":true,"projection_revision":1}
 
-## end, after 82 events 4cfb2ff0
+## end, after 82 events 9ddd6053
   null

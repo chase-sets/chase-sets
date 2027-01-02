@@ -7,7 +7,7 @@ event inventory.item.created 13
 insert channel_fulfillment_item_facts a200036b
   changed 1
 
-## a, after 8 events bd1ab0c3
+## a, after 8 events 5271034c
   6
 select channel_fulfillment_item_facts 2cb91bc4
   {"item_id":"itm_1","account_id":"acc_1","product_id":"prd_itm_1"}
@@ -29,7 +29,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 28e2554f
   {"state":"active","rebuilding":false,"projection_revision":1}
 
-## b, after 10 events 266f196b
+## b, after 10 events e8156620
   2
 select channel_fulfillment_item_facts 2cb91bc4
   = 1-4
@@ -51,7 +51,7 @@ update event_subscription_checkpoints 192b01c1
 update event_projection_recovery_markers ec61df7c
   changed 1
 
-## r, after 10 events 266f196b
+## r, after 10 events e8156620
   8
 select channel_fulfillment_item_facts 2cb91bc4
   = 1-7
@@ -66,7 +66,7 @@ select event_projection_group_generations 28e2554f
 delete event_projection_recovery_markers 04fed309
   changed 1
 
-## f, after 10 events 266f196b
+## f, after 10 events e8156620
   "completed"
 select channel_fulfillment_item_facts 2cb91bc4
   = 1-7
@@ -79,7 +79,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 28e2554f
   = 1-1
 
-## d, after 15 events ac3884e4
+## d, after 15 events 1fa9b578
   5
 select channel_fulfillment_item_facts 2cb91bc4
   = 1-6
@@ -104,7 +104,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 28e2554f
   = 1-1
 
-## d-retry, after 15 events ac3884e4
+## d-retry, after 15 events 1fa9b578
   "still-blocked"
 select channel_fulfillment_item_facts 2cb91bc4
   = 1-8
@@ -123,7 +123,7 @@ select event_projection_group_generations 28e2554f
 delete event_projection_recovery_markers 04fed309
   changed 1
 
-## e, after 15 events ac3884e4
+## e, after 15 events 1fa9b578
   threw "Projection group 'channels.channel-fulfillment-item-facts' cannot complete rebuild with blocked streams."
 select channel_fulfillment_item_facts 2cb91bc4
   = 1-8
@@ -139,5 +139,5 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 28e2554f
   {"state":"rebuilding","rebuilding":true,"projection_revision":1}
 
-## end, after 15 events ac3884e4
+## end, after 15 events 1fa9b578
   null

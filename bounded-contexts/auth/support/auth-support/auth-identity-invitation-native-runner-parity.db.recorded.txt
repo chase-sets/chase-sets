@@ -10,13 +10,13 @@ event identity.invitation.resent 6
 ## setup, after 0 events d41d8cd9
   {"$":"undefined"}
 
-## a, after 13 events 902ffd5b
+## a, after 13 events deb26b0f
   11
 select auth_identity_invitations 9ed76e7d
-  {"invitation_id":"inv_a","account_id":"acc_1","email":"ann.b@example.test","role_key":"member","status":"accepted","expires_at":"2026-12-15 12:30:00+00","accepted_by_user_id":"usr_9","invited_by_user_id":"usr_1","updated_at":"2026-07-01 00:00:03+00"}
-  {"invitation_id":"inv_b","account_id":"acc_1","email":"bob@x.test","role_key":"admin","status":"declined","expires_at":"2026-12-09 08:00:00+00","accepted_by_user_id":null,"invited_by_user_id":"usr_2","updated_at":"2026-07-01 00:00:07+00"}
-  {"invitation_id":"inv_c","account_id":"acc_2","email":"inv_c@example.test","role_key":"7","status":"cancelled","expires_at":"2026-12-08 00:00:00+00","accepted_by_user_id":null,"invited_by_user_id":"usr_3","updated_at":"2026-07-01 00:00:06+00"}
-  {"invitation_id":"inv_d","account_id":"acc_2","email":"dé@über.test","role_key":"member","status":"expired","expires_at":"2026-12-08 00:00:00+00","accepted_by_user_id":null,"invited_by_user_id":"usr_1","updated_at":"2026-07-01 00:00:10+00"}
+  {"invitation_id":"inv_a","account_id":"acc_1","email":"ann.b@example.test","role_key":"member","status":"accepted","expires_at":"2026-12-15 12:30:00+00","accepted_by_user_id":"usr_9","invited_by_user_id":"usr_1","updated_at":"2026-07-01 00:00:03.123+00"}
+  {"invitation_id":"inv_b","account_id":"acc_1","email":"bob@x.test","role_key":"admin","status":"declined","expires_at":"2026-12-09 08:00:00+00","accepted_by_user_id":null,"invited_by_user_id":"usr_2","updated_at":"2026-07-01 00:00:07.123+00"}
+  {"invitation_id":"inv_c","account_id":"acc_2","email":"inv_c@example.test","role_key":"7","status":"cancelled","expires_at":"2026-12-08 00:00:00+00","accepted_by_user_id":null,"invited_by_user_id":"usr_3","updated_at":"2026-07-01 00:00:06.123+00"}
+  {"invitation_id":"inv_d","account_id":"acc_2","email":"dé@über.test","role_key":"member","status":"expired","expires_at":"2026-12-08 00:00:00+00","accepted_by_user_id":null,"invited_by_user_id":"usr_1","updated_at":"2026-07-01 00:00:10.123+00"}
 select event_subscription_applications 6e8f1a69
   {"projection_key":"auth-identity-invitation-projection:identity:v1","event_id":"evt_00000000000000000000000001","stream_id":"identity.invitation-inv_a","stream_version":"1","global_position":"1","event_type":"identity.invitation.created","status":"applied","output_global_positions":null}
   {"projection_key":"auth-identity-invitation-projection:identity:v1","event_id":"evt_00000000000000000000000002","stream_id":"identity.invitation-inv_b","stream_version":"1","global_position":"2","event_type":"identity.invitation.created","status":"applied","output_global_positions":null}
@@ -36,13 +36,13 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations cef80666
   {"state":"active","rebuilding":false,"projection_revision":1}
 
-## b, after 15 events b71703d8
+## b, after 15 events 7b3f7845
   2
 select auth_identity_invitations 9ed76e7d
   = 1-1
-  {"invitation_id":"inv_b","account_id":"acc_1","email":"bob@x.test","role_key":"admin","status":"declined","expires_at":"2026-12-20 00:00:00+00","accepted_by_user_id":null,"invited_by_user_id":"usr_2","updated_at":"2026-07-01 00:00:13+00"}
+  {"invitation_id":"inv_b","account_id":"acc_1","email":"bob@x.test","role_key":"admin","status":"declined","expires_at":"2026-12-20 00:00:00+00","accepted_by_user_id":null,"invited_by_user_id":"usr_2","updated_at":"2026-07-01 00:00:13.123+00"}
   = 3-3
-  {"invitation_id":"inv_d","account_id":"acc_2","email":"dé@über.test","role_key":"member","status":"cancelled","expires_at":"2026-12-08 00:00:00+00","accepted_by_user_id":null,"invited_by_user_id":"usr_1","updated_at":"2026-07-01 00:00:14+00"}
+  {"invitation_id":"inv_d","account_id":"acc_2","email":"dé@über.test","role_key":"member","status":"cancelled","expires_at":"2026-12-08 00:00:00+00","accepted_by_user_id":null,"invited_by_user_id":"usr_1","updated_at":"2026-07-01 00:00:14.123+00"}
 select event_subscription_applications 6e8f1a69
   = 1-11
   {"projection_key":"auth-identity-invitation-projection:identity:v1","event_id":"evt_00000000000000000000000014","stream_id":"identity.invitation-inv_b","stream_version":"3","global_position":"14","event_type":"identity.invitation.resent","status":"applied","output_global_positions":null}
@@ -58,7 +58,7 @@ update event_subscription_checkpoints 192b01c1
 update event_projection_recovery_markers ec61df7c
   changed 1
 
-## r, after 15 events b71703d8
+## r, after 15 events 7b3f7845
   13
 select auth_identity_invitations 9ed76e7d
   = 1-4
@@ -73,7 +73,7 @@ select event_projection_group_generations cef80666
 delete event_projection_recovery_markers bcae6315
   changed 1
 
-## f, after 15 events b71703d8
+## f, after 15 events 7b3f7845
   "completed"
 select auth_identity_invitations 9ed76e7d
   = 1-4
@@ -86,12 +86,12 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations cef80666
   = 1-1
 
-## d, after 25 events 2b21373b
+## d, after 25 events dbbfc48a
   10
 select auth_identity_invitations 9ed76e7d
-  {"invitation_id":"inv_a","account_id":"acc_1","email":"ann.b@example.test","role_key":"member","status":"accepted","expires_at":"2026-12-31 00:00:00+00","accepted_by_user_id":"usr_9","invited_by_user_id":"usr_1","updated_at":"2026-07-01 00:00:24+00"}
+  {"invitation_id":"inv_a","account_id":"acc_1","email":"ann.b@example.test","role_key":"member","status":"accepted","expires_at":"2026-12-31 00:00:00+00","accepted_by_user_id":"usr_9","invited_by_user_id":"usr_1","updated_at":"2026-07-01 00:00:24.123+00"}
   = 2-4
-  {"invitation_id":"q5","account_id":"acc_1","email":"q5@example.test","role_key":"member","status":"pending","expires_at":"2026-12-08 00:00:00+00","accepted_by_user_id":null,"invited_by_user_id":"usr_audit","updated_at":"2026-07-01 00:00:20+00"}
+  {"invitation_id":"q5","account_id":"acc_1","email":"q5@example.test","role_key":"member","status":"pending","expires_at":"2026-12-08 00:00:00+00","accepted_by_user_id":null,"invited_by_user_id":"usr_audit","updated_at":"2026-07-01 00:00:20.123+00"}
 select event_subscription_applications 6e8f1a69
   = 1-13
   {"projection_key":"auth-identity-invitation-projection:identity:v1","event_id":"evt_00000000000000000000000016","stream_id":"identity.invitation-q1","stream_version":"1","global_position":"16","event_type":"identity.invitation.created","status":"poison","output_global_positions":null}
@@ -124,7 +124,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations cef80666
   = 1-1
 
-## d-retry, after 25 events 2b21373b
+## d-retry, after 25 events dbbfc48a
   "still-blocked"
 select auth_identity_invitations 9ed76e7d
   = 1-5
@@ -143,7 +143,7 @@ select event_projection_group_generations cef80666
 delete event_projection_recovery_markers bcae6315
   changed 1
 
-## e, after 25 events 2b21373b
+## e, after 25 events dbbfc48a
   threw "Projection group 'auth.auth-identity-invitation-projection' cannot complete rebuild with blocked streams."
 select auth_identity_invitations 9ed76e7d
   = 1-5
@@ -159,5 +159,5 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations cef80666
   {"state":"rebuilding","rebuilding":true,"projection_revision":1}
 
-## end, after 25 events 2b21373b
+## end, after 25 events dbbfc48a
   null

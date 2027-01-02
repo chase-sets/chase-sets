@@ -10,12 +10,12 @@ event identity.account.suspended 3
 ## setup, after 0 events d41d8cd9
   {"$":"undefined"}
 
-## a, after 15 events 903519b6
+## a, after 15 events a9e24237
   13
 select commercial_terms_account_pages cc51959a
-  {"account_id":"acc_a","name":"Ann B","display_name":"Alice & Co","account_type":"seller","status":"active","founders_window_started_at":"2026-12-01 04:30:00.123456+00","founders_window_ends_at":"2027-01-30 00:00:00+00","updated_at":"2026-07-01 00:00:10+00"}
-  {"account_id":"acc_b","name":"Bobby","display_name":"true","account_type":"buyer","status":"suspended","founders_window_started_at":null,"founders_window_ends_at":null,"updated_at":"2026-07-01 00:00:05+00"}
-  {"account_id":"acc_c","name":"Carol","display_name":"Carol Ann","account_type":"7","status":"closed","founders_window_started_at":null,"founders_window_ends_at":null,"updated_at":"2026-07-01 00:00:09+00"}
+  {"account_id":"acc_a","name":"Ann B","display_name":"Alice & Co","account_type":"seller","status":"active","founders_window_started_at":"2026-12-01 04:30:00.123456+00","founders_window_ends_at":"2027-01-30 00:00:00+00","updated_at":"2026-07-01 00:00:10.123+00"}
+  {"account_id":"acc_b","name":"Bobby","display_name":"true","account_type":"buyer","status":"suspended","founders_window_started_at":null,"founders_window_ends_at":null,"updated_at":"2026-07-01 00:00:05.123+00"}
+  {"account_id":"acc_c","name":"Carol","display_name":"Carol Ann","account_type":"7","status":"closed","founders_window_started_at":null,"founders_window_ends_at":null,"updated_at":"2026-07-01 00:00:09.123+00"}
 select event_subscription_applications 6e8f1a69
   {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000001","stream_id":"identity.account-acc_a","stream_version":"1","global_position":"1","event_type":"identity.account.created","status":"applied","output_global_positions":null}
   {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000002","stream_id":"identity.account-acc_b","stream_version":"1","global_position":"2","event_type":"identity.account.created","status":"applied","output_global_positions":null}
@@ -37,11 +37,11 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 0c177aac
   {"state":"active","rebuilding":false,"projection_revision":1}
 
-## b, after 17 events 5dd8438c
+## b, after 17 events a1f00f68
   2
 select commercial_terms_account_pages cc51959a
   = 1-2
-  {"account_id":"acc_c","name":"Carol","display_name":"Cee","account_type":"7","status":"suspended","founders_window_started_at":null,"founders_window_ends_at":null,"updated_at":"2026-07-01 00:00:16+00"}
+  {"account_id":"acc_c","name":"Carol","display_name":"Cee","account_type":"7","status":"suspended","founders_window_started_at":null,"founders_window_ends_at":null,"updated_at":"2026-07-01 00:00:16.123+00"}
 select event_subscription_applications 6e8f1a69
   = 1-13
   {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000016","stream_id":"identity.account-acc_c","stream_version":"5","global_position":"16","event_type":"identity.account.profile-updated","status":"applied","output_global_positions":null}
@@ -57,7 +57,7 @@ update event_subscription_checkpoints 192b01c1
 update event_projection_recovery_markers ec61df7c
   changed 1
 
-## r, after 17 events 5dd8438c
+## r, after 17 events a1f00f68
   15
 select commercial_terms_account_pages cc51959a
   = 1-3
@@ -72,11 +72,11 @@ select event_projection_group_generations 0c177aac
 delete event_projection_recovery_markers cbbd744d
   changed 1
 
-## f, after 17 events 5dd8438c
+## f, after 17 events a1f00f68
   "completed"
 select commercial_terms_account_pages cc51959a
   = 1-2
-  {"account_id":"acc_c","name":"Carol","display_name":"Cee","account_type":"7","status":"suspended","founders_window_started_at":"2026-12-01 04:30:00.123456+00","founders_window_ends_at":"2027-01-30 00:00:00+00","updated_at":"2026-07-01 00:00:16+00"}
+  {"account_id":"acc_c","name":"Carol","display_name":"Cee","account_type":"7","status":"suspended","founders_window_started_at":"2026-12-01 04:30:00.123456+00","founders_window_ends_at":"2027-01-30 00:00:00+00","updated_at":"2026-07-01 00:00:16.123+00"}
 select event_subscription_applications 6e8f1a69
   = 1-15
 select event_projection_blocked_streams 75ba797b
@@ -86,13 +86,13 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 0c177aac
   = 1-1
 
-## d, after 25 events 3e4bdf20
+## d, after 25 events cd71b3b9
   8
 select commercial_terms_account_pages cc51959a
-  {"account_id":"acc_a","name":"Ann C","display_name":"Alice Again","account_type":"seller","status":"active","founders_window_started_at":"2026-12-01 04:30:00.123456+00","founders_window_ends_at":"2027-01-30 00:00:00+00","updated_at":"2026-07-01 00:00:24+00"}
+  {"account_id":"acc_a","name":"Ann C","display_name":"Alice Again","account_type":"seller","status":"active","founders_window_started_at":"2026-12-01 04:30:00.123456+00","founders_window_ends_at":"2027-01-30 00:00:00+00","updated_at":"2026-07-01 00:00:24.123+00"}
   = 2-3
-  {"account_id":"q3","name":"Q","display_name":"Q Three","account_type":"buyer","status":"active","founders_window_started_at":null,"founders_window_ends_at":null,"updated_at":"2026-07-01 00:00:20+00"}
-  {"account_id":"q4","name":"Q","display_name":"Q Four","account_type":"buyer","status":"active","founders_window_started_at":null,"founders_window_ends_at":null,"updated_at":"2026-07-01 00:00:22+00"}
+  {"account_id":"q3","name":"Q","display_name":"Q Three","account_type":"buyer","status":"active","founders_window_started_at":null,"founders_window_ends_at":null,"updated_at":"2026-07-01 00:00:20.123+00"}
+  {"account_id":"q4","name":"Q","display_name":"Q Four","account_type":"buyer","status":"active","founders_window_started_at":null,"founders_window_ends_at":null,"updated_at":"2026-07-01 00:00:22.123+00"}
 select event_subscription_applications 6e8f1a69
   = 1-15
   {"projection_key":"commercial-terms-account-projection:identity:v1","event_id":"evt_00000000000000000000000018","stream_id":"identity.account-q1","stream_version":"1","global_position":"18","event_type":"identity.account.created","status":"poison","output_global_positions":null}
@@ -117,7 +117,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 0c177aac
   = 1-1
 
-## d-retry, after 25 events 3e4bdf20
+## d-retry, after 25 events cd71b3b9
   "still-blocked"
 select commercial_terms_account_pages cc51959a
   = 1-5
@@ -136,7 +136,7 @@ select event_projection_group_generations 0c177aac
 delete event_projection_recovery_markers cbbd744d
   changed 1
 
-## e, after 25 events 3e4bdf20
+## e, after 25 events cd71b3b9
   threw "Projection group 'commercial-terms.commercial-terms-account-projection' cannot complete rebuild with blocked streams."
 select commercial_terms_account_pages cc51959a
   = 1-5
@@ -152,5 +152,5 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 0c177aac
   {"state":"rebuilding","rebuilding":true,"projection_revision":1}
 
-## end, after 25 events 3e4bdf20
+## end, after 25 events cd71b3b9
   null

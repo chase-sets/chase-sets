@@ -7,7 +7,7 @@ event channels.ebay-seller-setup.selected 34
 ## setup, after 0 events d41d8cd9
   {"$":"undefined"}
 
-## a, after 40 events 36c1b8e3
+## a, after 40 events 5b76f5ca
   28
 select channels_ebay_setup_lifecycle ede96d94
   {"page":"cycle chn_a@1 {\"due_at\": \"2026-12-04T00:00:00+00:00\", \"attempt\": 0, \"retired\": false, \"lease_id\": null, \"account_id\": \"acc_1\", \"eligibility\": null, \"lease_until\": null, \"selected_at\": \"2026-12-03T00:00:00+00:00\", \"connection_id\": \"chn_a\", \"policy_revision\": \"fallback\", \"setup_generation\": 1, \"schedule_generation\": 1}"}
@@ -60,7 +60,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 521d1705
   {"state":"active","rebuilding":false,"projection_revision":1}
 
-## b, after 43 events 7d5de0bf
+## b, after 43 events feefab22
   3
 select channels_ebay_setup_lifecycle ede96d94
   = 1-2
@@ -90,7 +90,7 @@ update event_subscription_checkpoints 192b01c1
 update event_projection_recovery_markers ec61df7c
   changed 1
 
-## r, after 43 events 7d5de0bf
+## r, after 43 events feefab22
   31
 select channels_ebay_setup_lifecycle ede96d94
   = 1-15
@@ -111,7 +111,7 @@ delete channels_ebay_setup_cycles 45f1a936
 delete event_projection_recovery_markers 7a788b20
   changed 1
 
-## f, after 43 events 7d5de0bf
+## f, after 43 events feefab22
   "completed"
 select channels_ebay_setup_lifecycle ede96d94
   {"page":"cycle chn_a@1 {\"due_at\": \"2026-12-04T00:00:00+00:00\", \"attempt\": 0, \"retired\": false, \"lease_id\": null, \"account_id\": \"acc_1\", \"eligibility\": null, \"lease_until\": null, \"selected_at\": \"2026-12-03T00:00:00+00:00\", \"connection_id\": \"chn_a\", \"policy_revision\": \"fallback\", \"setup_generation\": 1, \"schedule_generation\": 4}"}
@@ -127,7 +127,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 521d1705
   = 1-1
 
-## h-free, after 44 events 1fb66d38
+## h-free, after 44 events 03d7fae0
   1
 select channels_ebay_setup_lifecycle ede96d94
   = 1-15
@@ -142,7 +142,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 521d1705
   = 1-1
 
-## d, after 67 events fd5202d2
+## d, after 67 events 6bc2b41a
   21
 select channels_ebay_setup_lifecycle ede96d94
   = 1-9
@@ -216,7 +216,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 521d1705
   = 1-1
 
-## d-retry, after 67 events fd5202d2
+## d-retry, after 67 events 6bc2b41a
   "still-blocked"
 select channels_ebay_setup_lifecycle ede96d94
   = 1-18
@@ -233,7 +233,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 521d1705
   = 1-1
 
-## d-retry-opening, after 67 events fd5202d2
+## d-retry-opening, after 67 events 6bc2b41a
   "still-blocked"
 select channels_ebay_setup_lifecycle ede96d94
   = 1-18
@@ -249,7 +249,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 521d1705
   = 1-1
 
-## d-repaired, after 67 events 09260457
+## d-repaired, after 67 events e73aa28f
   "resolved"
 select channels_ebay_setup_lifecycle ede96d94
   = 1-10
@@ -282,7 +282,7 @@ delete channels_ebay_setup_cycles 45f1a936
 delete event_projection_recovery_markers 7a788b20
   changed 1
 
-## e, after 67 events 09260457
+## e, after 67 events e73aa28f
   threw "Projection group 'channels.ebay-seller-setup-reconciliation' cannot complete rebuild with blocked streams."
 select event_projection_group_generations 521d1705
   {"state":"rebuilding","rebuilding":true,"projection_revision":1}
@@ -299,5 +299,5 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 521d1705
   = 1-1
 
-## end, after 67 events 09260457
+## end, after 67 events e73aa28f
   null

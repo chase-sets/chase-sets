@@ -51,12 +51,12 @@ insert channel_order_history_scans ca9c12f8
 insert channel_tcgplayer_seller_bindings 779f93c4
   changed 1
 
-## a, after 7 events 6593dcbf
+## a, after 7 events 5de0fbc7
   5
 select channel_tcgplayer_seller_binding_accounts bc8c50c2
-  {"row":{"closed_at":"2026-07-01T00:00:00+00:00","account_id":"acc_a"}}
-  {"row":{"closed_at":"2026-07-01T00:00:01+00:00","account_id":"acc_c"}}
-  {"row":{"closed_at":"2026-07-01T00:00:02+00:00","account_id":"acc_d"}}
+  {"row":{"closed_at":"2026-07-01T00:00:00.123+00:00","account_id":"acc_a"}}
+  {"row":{"closed_at":"2026-07-01T00:00:01.123+00:00","account_id":"acc_c"}}
+  {"row":{"closed_at":"2026-07-01T00:00:02.123+00:00","account_id":"acc_d"}}
   {"row":{"closed_at":"2026-11-01T00:00:00+00:00","account_id":"acc_e"}}
   {"row":{"closed_at":null,"account_id":"acc_b"}}
 select channel_seller_market_evidence_requests 5c79e89d
@@ -100,12 +100,12 @@ insert channel_order_history_scans 06f18c18
 insert channel_tcgplayer_seller_bindings bd9a2990
   changed 1
 
-## b, after 9 events a307eab4
+## b, after 9 events 8662bcd5
   2
 select channel_tcgplayer_seller_binding_accounts bc8c50c2
   = 1-3
-  {"row":{"closed_at":"2026-07-01T00:00:07+00:00","account_id":"acc_f"}}
-  {"row":{"closed_at":"2026-07-01T00:00:08+00:00","account_id":"acc_1"}}
+  {"row":{"closed_at":"2026-07-01T00:00:07.123+00:00","account_id":"acc_f"}}
+  {"row":{"closed_at":"2026-07-01T00:00:08.123+00:00","account_id":"acc_1"}}
   = 4-5
 select channel_seller_market_evidence_requests 5c79e89d
   = 1-1
@@ -134,7 +134,7 @@ update event_subscription_checkpoints 192b01c1
 update event_projection_recovery_markers ec61df7c
   changed 1
 
-## r, after 9 events a307eab4
+## r, after 9 events 8662bcd5
   7
 select channel_tcgplayer_seller_binding_accounts bc8c50c2
   = 1-7
@@ -165,11 +165,11 @@ insert channel_order_history_scans 7bf64863
 insert channel_tcgplayer_seller_bindings d14b0140
   changed 1
 
-## l-lock, after 10 events 29de78b7
+## l-lock, after 10 events 98ce13e0
   1
 select channel_tcgplayer_seller_binding_accounts bc8c50c2
   = 1-5
-  {"row":{"closed_at":"2026-07-01T00:00:09+00:00","account_id":"acc_2"}}
+  {"row":{"closed_at":"2026-07-01T00:00:09.123+00:00","account_id":"acc_2"}}
   = 6-7
 select channel_seller_market_evidence_requests 5c79e89d
   = 1-1
@@ -201,7 +201,7 @@ insert channel_order_history_scans 95f800b3
 insert channel_tcgplayer_seller_bindings 5a1a25da
   changed 1
 
-## f, after 10 events 29de78b7
+## f, after 10 events 98ce13e0
   "completed"
 select channel_tcgplayer_seller_binding_accounts bc8c50c2
   = 1-8
@@ -231,11 +231,11 @@ insert channel_order_history_scans dc8c5cc1
 insert channel_tcgplayer_seller_bindings 592eb382
   changed 1
 
-## d, after 13 events e4c31bb4
+## d, after 13 events 03268e60
   3
 select channel_tcgplayer_seller_binding_accounts bc8c50c2
   = 1-6
-  {"row":{"closed_at":"2026-07-01T00:00:12+00:00","account_id":"acc_3"}}
+  {"row":{"closed_at":"2026-07-01T00:00:12.123+00:00","account_id":"acc_3"}}
   = 7-8
 select channel_seller_market_evidence_requests 5c79e89d
   = 1-1
@@ -260,7 +260,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 567d9258
   = 1-1
 
-## d-retry, after 13 events e4c31bb4
+## d-retry, after 13 events 03268e60
   "still-blocked"
 select channel_tcgplayer_seller_binding_accounts bc8c50c2
   = 1-9
@@ -285,7 +285,7 @@ select event_projection_group_generations 567d9258
 delete event_projection_recovery_markers 26a6fdc6
   changed 1
 
-## e, after 13 events e4c31bb4
+## e, after 13 events 03268e60
   threw "Projection group 'channels.channel-seller-market-evidence-erasure' cannot complete rebuild with blocked streams."
 select channel_tcgplayer_seller_binding_accounts bc8c50c2
   = 1-9
@@ -308,5 +308,5 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 567d9258
   {"state":"rebuilding","rebuilding":true,"projection_revision":1}
 
-## end, after 13 events e4c31bb4
+## end, after 13 events 03268e60
   null

@@ -9,17 +9,17 @@ event identity.consent.withdrawn 6
 ## setup current, after 0 events d41d8cd9
   {"$":"undefined"}
 
-## a consent, after 11 events d95812c6
+## a consent, after 11 events a024e060
   9
 
-## a current, after 11 events d95812c6
+## a current, after 11 events a024e060
   9
 select identity_consents aaef3699
-  {"consent_id":" con_4 ","subject_type":"account","user_id":null,"account_id":"acc_4","policy_key":"marketing","policy_version":"legacy","status":"recorded","recorded_at":"2026-07-01 00:00:03+00","withdrawn_at":null,"updated_at":"2026-07-01 00:00:03+00"}
-  {"consent_id":"con_1","subject_type":"user","user_id":"usr_1","account_id":null,"policy_key":"terms","policy_version":"2026-01","status":"withdrawn","recorded_at":"2026-12-01 00:00:00+00","withdrawn_at":"2026-12-06 00:00:00+00","updated_at":"2026-07-01 00:00:05+00"}
-  {"consent_id":"con_2","subject_type":"account","user_id":null,"account_id":"acc_2","policy_key":"legacy-consent","policy_version":"legacy","status":"withdrawn","recorded_at":"2026-12-08 00:00:00+00","withdrawn_at":"2026-12-07 00:00:00+00","updated_at":"2026-07-01 00:00:07+00"}
-  {"consent_id":"con_3","subject_type":"account","user_id":"usr_3","account_id":"acc_3","policy_key":"legacy-consent","policy_version":"legacy","status":"recorded","recorded_at":"2026-12-02 00:00:00+00","withdrawn_at":null,"updated_at":"2026-07-01 00:00:02+00"}
-  {"consent_id":"con_5","subject_type":"user","user_id":"usr_1","account_id":null,"policy_key":"terms","policy_version":"2026-06","status":"recorded","recorded_at":"2026-12-05 00:00:00+00","withdrawn_at":null,"updated_at":"2026-07-01 00:00:04+00"}
+  {"consent_id":" con_4 ","subject_type":"account","user_id":null,"account_id":"acc_4","policy_key":"marketing","policy_version":"legacy","status":"recorded","recorded_at":"2026-07-01 00:00:03.123+00","withdrawn_at":null,"updated_at":"2026-07-01 00:00:03.123+00"}
+  {"consent_id":"con_1","subject_type":"user","user_id":"usr_1","account_id":null,"policy_key":"terms","policy_version":"2026-01","status":"withdrawn","recorded_at":"2026-12-01 00:00:00+00","withdrawn_at":"2026-12-06 00:00:00+00","updated_at":"2026-07-01 00:00:05.123+00"}
+  {"consent_id":"con_2","subject_type":"account","user_id":null,"account_id":"acc_2","policy_key":"legacy-consent","policy_version":"legacy","status":"withdrawn","recorded_at":"2026-12-08 00:00:00+00","withdrawn_at":"2026-12-07 00:00:00+00","updated_at":"2026-07-01 00:00:07.123+00"}
+  {"consent_id":"con_3","subject_type":"account","user_id":"usr_3","account_id":"acc_3","policy_key":"legacy-consent","policy_version":"legacy","status":"recorded","recorded_at":"2026-12-02 00:00:00+00","withdrawn_at":null,"updated_at":"2026-07-01 00:00:02.123+00"}
+  {"consent_id":"con_5","subject_type":"user","user_id":"usr_1","account_id":null,"policy_key":"terms","policy_version":"2026-06","status":"recorded","recorded_at":"2026-12-05 00:00:00+00","withdrawn_at":null,"updated_at":"2026-07-01 00:00:04.123+00"}
 select event_subscription_applications 3e459410
   {"projection_key":"identity-consent-projection:identity:v1","event_id":"evt_00000000000000000000000001","stream_id":"identity.consent-con_1","stream_version":"1","global_position":"1","event_type":"identity.consent.recorded","status":"applied","output_global_positions":null}
   {"projection_key":"identity-consent-projection:identity:v1","event_id":"evt_00000000000000000000000002","stream_id":"identity.consent-con_2","stream_version":"1","global_position":"2","event_type":"identity.consent.recorded","status":"applied","output_global_positions":null}
@@ -35,10 +35,10 @@ select event_projection_poison_events f8c9f911
 select event_projection_group_generations 36c3a6eb
   {"state":"active","rebuilding":false,"projection_revision":1}
 select identity_consent_current_states e62cdf97
-  {"subject_type":"account","subject_id":"acc_2","user_id":null,"account_id":"acc_2","policy_key":"legacy-consent","consent_id":"con_2","policy_version":"legacy","status":"recorded","recorded_at":"2026-12-08 00:00:00+00","withdrawn_at":null,"position":"8","updated_at":"2026-07-01 00:00:07+00"}
-  {"subject_type":"account","subject_id":"acc_3","user_id":"usr_3","account_id":"acc_3","policy_key":"legacy-consent","consent_id":"con_3","policy_version":"legacy","status":"recorded","recorded_at":"2026-12-02 00:00:00+00","withdrawn_at":null,"position":"3","updated_at":"2026-07-01 00:00:02+00"}
-  {"subject_type":"account","subject_id":"acc_4","user_id":null,"account_id":"acc_4","policy_key":"marketing","consent_id":" con_4 ","policy_version":"legacy","status":"recorded","recorded_at":"2026-07-01 00:00:03+00","withdrawn_at":null,"position":"4","updated_at":"2026-07-01 00:00:03+00"}
-  {"subject_type":"user","subject_id":"usr_1","user_id":"usr_1","account_id":null,"policy_key":"terms","consent_id":"con_5","policy_version":"2026-06","status":"recorded","recorded_at":"2026-12-05 00:00:00+00","withdrawn_at":null,"position":"5","updated_at":"2026-07-01 00:00:04+00"}
+  {"subject_type":"account","subject_id":"acc_2","user_id":null,"account_id":"acc_2","policy_key":"legacy-consent","consent_id":"con_2","policy_version":"legacy","status":"recorded","recorded_at":"2026-12-08 00:00:00+00","withdrawn_at":null,"position":"8","updated_at":"2026-07-01 00:00:07.123+00"}
+  {"subject_type":"account","subject_id":"acc_3","user_id":"usr_3","account_id":"acc_3","policy_key":"legacy-consent","consent_id":"con_3","policy_version":"legacy","status":"recorded","recorded_at":"2026-12-02 00:00:00+00","withdrawn_at":null,"position":"3","updated_at":"2026-07-01 00:00:02.123+00"}
+  {"subject_type":"account","subject_id":"acc_4","user_id":null,"account_id":"acc_4","policy_key":"marketing","consent_id":" con_4 ","policy_version":"legacy","status":"recorded","recorded_at":"2026-07-01 00:00:03.123+00","withdrawn_at":null,"position":"4","updated_at":"2026-07-01 00:00:03.123+00"}
+  {"subject_type":"user","subject_id":"usr_1","user_id":"usr_1","account_id":null,"policy_key":"terms","consent_id":"con_5","policy_version":"2026-06","status":"recorded","recorded_at":"2026-12-05 00:00:00+00","withdrawn_at":null,"position":"5","updated_at":"2026-07-01 00:00:04.123+00"}
 select event_subscription_applications 89666ef2
   {"projection_key":"identity-consent-current-state-projection:identity:v1","event_id":"evt_00000000000000000000000001","stream_id":"identity.consent-con_1","stream_version":"1","global_position":"1","event_type":"identity.consent.recorded","status":"applied","output_global_positions":null}
   {"projection_key":"identity-consent-current-state-projection:identity:v1","event_id":"evt_00000000000000000000000002","stream_id":"identity.consent-con_2","stream_version":"1","global_position":"2","event_type":"identity.consent.recorded","status":"applied","output_global_positions":null}
@@ -57,15 +57,15 @@ select event_subscription_checkpoints f8382290
   {"checkpoint_key":"identity-consent-current-state-projection:identity:v1","pos":"11","marker":"11"}
   {"checkpoint_key":"identity-consent-projection:identity:v1","pos":"11","marker":"11"}
 
-## b consent, after 13 events e3fc50c1
+## b consent, after 13 events beaca6f0
   2
 
-## b current, after 13 events e3fc50c1
+## b current, after 13 events beaca6f0
   2
 select identity_consents aaef3699
   = 1-4
-  {"consent_id":"con_5","subject_type":"user","user_id":"usr_1","account_id":null,"policy_key":"terms","policy_version":"2026-06","status":"withdrawn","recorded_at":"2026-12-05 00:00:00+00","withdrawn_at":"2026-07-01 00:00:11+00","updated_at":"2026-07-01 00:00:11+00"}
-  {"consent_id":"con_6","subject_type":"account","user_id":null,"account_id":"acc_6","policy_key":"legacy-consent","policy_version":"legacy","status":"recorded","recorded_at":"2026-07-01 00:00:12+00","withdrawn_at":null,"updated_at":"2026-07-01 00:00:12+00"}
+  {"consent_id":"con_5","subject_type":"user","user_id":"usr_1","account_id":null,"policy_key":"terms","policy_version":"2026-06","status":"withdrawn","recorded_at":"2026-12-05 00:00:00+00","withdrawn_at":"2026-07-01 00:00:11.123+00","updated_at":"2026-07-01 00:00:11.123+00"}
+  {"consent_id":"con_6","subject_type":"account","user_id":null,"account_id":"acc_6","policy_key":"legacy-consent","policy_version":"legacy","status":"recorded","recorded_at":"2026-07-01 00:00:12.123+00","withdrawn_at":null,"updated_at":"2026-07-01 00:00:12.123+00"}
 select event_subscription_applications 3e459410
   = 1-9
   {"projection_key":"identity-consent-projection:identity:v1","event_id":"evt_00000000000000000000000012","stream_id":"identity.consent-con_5","stream_version":"2","global_position":"12","event_type":"identity.consent.withdrawn","status":"applied","output_global_positions":null}
@@ -76,8 +76,8 @@ select event_projection_group_generations 36c3a6eb
   = 1-1
 select identity_consent_current_states e62cdf97
   = 1-3
-  {"subject_type":"account","subject_id":"acc_6","user_id":null,"account_id":"acc_6","policy_key":"legacy-consent","consent_id":"con_6","policy_version":"legacy","status":"recorded","recorded_at":"2026-07-01 00:00:12+00","withdrawn_at":null,"position":"13","updated_at":"2026-07-01 00:00:12+00"}
-  {"subject_type":"user","subject_id":"usr_1","user_id":"usr_1","account_id":null,"policy_key":"terms","consent_id":"con_5","policy_version":"2026-06","status":"withdrawn","recorded_at":"2026-12-05 00:00:00+00","withdrawn_at":"2026-07-01 00:00:11+00","position":"12","updated_at":"2026-07-01 00:00:11+00"}
+  {"subject_type":"account","subject_id":"acc_6","user_id":null,"account_id":"acc_6","policy_key":"legacy-consent","consent_id":"con_6","policy_version":"legacy","status":"recorded","recorded_at":"2026-07-01 00:00:12.123+00","withdrawn_at":null,"position":"13","updated_at":"2026-07-01 00:00:12.123+00"}
+  {"subject_type":"user","subject_id":"usr_1","user_id":"usr_1","account_id":null,"policy_key":"terms","consent_id":"con_5","policy_version":"2026-06","status":"withdrawn","recorded_at":"2026-12-05 00:00:00+00","withdrawn_at":"2026-07-01 00:00:11.123+00","position":"12","updated_at":"2026-07-01 00:00:11.123+00"}
 select event_subscription_applications 89666ef2
   = 1-9
   {"projection_key":"identity-consent-current-state-projection:identity:v1","event_id":"evt_00000000000000000000000012","stream_id":"identity.consent-con_5","stream_version":"2","global_position":"12","event_type":"identity.consent.withdrawn","status":"applied","output_global_positions":null}
@@ -94,10 +94,10 @@ update event_subscription_checkpoints 192b01c1
 update event_projection_recovery_markers ec61df7c
   changed 2
 
-## r consent, after 13 events e3fc50c1
+## r consent, after 13 events beaca6f0
   11
 
-## r current, after 13 events e3fc50c1
+## r current, after 13 events beaca6f0
   11
 select identity_consents aaef3699
   = 1-6
@@ -126,10 +126,10 @@ insert identity_consents daa8da57
 insert identity_consent_current_states ceed451e
   changed 1
 
-## f consent, after 13 events e3fc50c1
+## f consent, after 13 events beaca6f0
   "completed"
 
-## f current, after 13 events e3fc50c1
+## f current, after 13 events beaca6f0
   "completed"
 select identity_consents aaef3699
   = 1-6
@@ -150,16 +150,16 @@ select event_projection_group_generations 55e20ab9
 select event_subscription_checkpoints f8382290
   = 1-2
 
-## d consent, after 20 events f1a0697c
+## d consent, after 20 events 1941ebf4
   7
 
-## d current, after 20 events f1a0697c
+## d current, after 20 events 1941ebf4
   7
 select identity_consents aaef3699
   = 1-3
-  {"consent_id":"con_3","subject_type":"account","user_id":"usr_3","account_id":"acc_3","policy_key":"legacy-consent","policy_version":"legacy","status":"withdrawn","recorded_at":"2026-12-02 00:00:00+00","withdrawn_at":"2026-12-09 00:00:00+00","updated_at":"2026-07-01 00:00:16+00"}
+  {"consent_id":"con_3","subject_type":"account","user_id":"usr_3","account_id":"acc_3","policy_key":"legacy-consent","policy_version":"legacy","status":"withdrawn","recorded_at":"2026-12-02 00:00:00+00","withdrawn_at":"2026-12-09 00:00:00+00","updated_at":"2026-07-01 00:00:16.123+00"}
   = 5-6
-  {"consent_id":"con_7","subject_type":"user","user_id":"usr_7","account_id":null,"policy_key":"legacy-consent","policy_version":"legacy","status":"recorded","recorded_at":"2026-12-10 00:00:00+00","withdrawn_at":null,"updated_at":"2026-07-01 00:00:19+00"}
+  {"consent_id":"con_7","subject_type":"user","user_id":"usr_7","account_id":null,"policy_key":"legacy-consent","policy_version":"legacy","status":"recorded","recorded_at":"2026-12-10 00:00:00+00","withdrawn_at":null,"updated_at":"2026-07-01 00:00:19.123+00"}
 select event_subscription_applications 3e459410
   = 1-11
   {"projection_key":"identity-consent-projection:identity:v1","event_id":"evt_00000000000000000000000014","stream_id":"identity.consent-con_q1","stream_version":"1","global_position":"14","event_type":"identity.consent.recorded","status":"poison","output_global_positions":null}
@@ -182,7 +182,7 @@ select event_projection_group_generations 36c3a6eb
   = 1-1
 select identity_consent_current_states e62cdf97
   = 1-5
-  {"subject_type":"user","subject_id":"usr_7","user_id":"usr_7","account_id":null,"policy_key":"legacy-consent","consent_id":"con_7","policy_version":"legacy","status":"recorded","recorded_at":"2026-12-10 00:00:00+00","withdrawn_at":null,"position":"20","updated_at":"2026-07-01 00:00:19+00"}
+  {"subject_type":"user","subject_id":"usr_7","user_id":"usr_7","account_id":null,"policy_key":"legacy-consent","consent_id":"con_7","policy_version":"legacy","status":"recorded","recorded_at":"2026-12-10 00:00:00+00","withdrawn_at":null,"position":"20","updated_at":"2026-07-01 00:00:19.123+00"}
 select event_subscription_applications 89666ef2
   = 1-11
   {"projection_key":"identity-consent-current-state-projection:identity:v1","event_id":"evt_00000000000000000000000014","stream_id":"identity.consent-con_q1","stream_version":"1","global_position":"14","event_type":"identity.consent.recorded","status":"poison","output_global_positions":null}
@@ -209,10 +209,10 @@ select event_subscription_checkpoints f8382290
   {"checkpoint_key":"identity-consent-current-state-projection:identity:v1","pos":"20","marker":"20"}
   {"checkpoint_key":"identity-consent-projection:identity:v1","pos":"20","marker":"20"}
 
-## d-retry consent, after 20 events f1a0697c
+## d-retry consent, after 20 events 1941ebf4
   "still-blocked"
 
-## d-retry current, after 20 events f1a0697c
+## d-retry current, after 20 events 1941ebf4
   "still-blocked"
 select identity_consents aaef3699
   = 1-7
@@ -243,14 +243,14 @@ select event_subscription_checkpoints f8382290
 delete event_projection_recovery_markers 113353c5
   changed 1
 
-## e consent, after 20 events f1a0697c
+## e consent, after 20 events 1941ebf4
   threw "Projection group 'identity.identity-consent-projection' cannot complete rebuild with blocked streams."
 select event_projection_group_generations 36c3a6eb
   {"state":"rebuilding","rebuilding":true,"projection_revision":1}
 delete event_projection_recovery_markers ea5fd906
   changed 1
 
-## e current, after 20 events f1a0697c
+## e current, after 20 events 1941ebf4
   threw "Projection group 'identity.identity-consent-current-state-projection' cannot complete rebuild with blocked streams."
 select event_projection_group_generations 55e20ab9
   {"state":"rebuilding","rebuilding":true,"projection_revision":1}
@@ -281,5 +281,5 @@ select event_projection_group_generations 55e20ab9
 select event_subscription_checkpoints f8382290
   = 1-2
 
-## end, after 20 events f1a0697c
+## end, after 20 events 1941ebf4
   null

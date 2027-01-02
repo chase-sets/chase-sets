@@ -5,7 +5,7 @@ event identity.founders-cohort.founder-number-claimed 18
 ## setup, after 0 events d41d8cd9
   {"$":"undefined"}
 
-## a, after 9 events 9d1127e5
+## a, after 9 events 9dc027b1
   7
 select identity_founder_claims bc466430
   {"account_id":"acc_a","founder_number":6,"qualifying_act_type":"listing-created","qualifying_act_id":"lst_1","claimed_at":"2026-12-02 00:00:00+00","version":"6"}
@@ -28,7 +28,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 2e6c6b42
   {"state":"active","rebuilding":false,"projection_revision":1}
 
-## b, after 11 events a3657d1c
+## b, after 11 events 4e195383
   2
 select identity_founder_claims bc466430
   = 1-5
@@ -49,7 +49,7 @@ update event_subscription_checkpoints 192b01c1
 update event_projection_recovery_markers ec61df7c
   changed 1
 
-## r, after 11 events a3657d1c
+## r, after 11 events 4e195383
   9
 select identity_founder_claims bc466430
   = 1-7
@@ -66,7 +66,7 @@ delete event_projection_recovery_markers 764e2b1f
 insert identity_founder_claims bf1341b0
   changed 1
 
-## f, after 11 events a3657d1c
+## f, after 11 events 4e195383
   "completed"
 select identity_founder_claims bc466430
   = 1-7
@@ -79,7 +79,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 2e6c6b42
   = 1-1
 
-## d, after 19 events 07977ad3
+## d, after 19 events adc4269c
   8
 select identity_founder_claims bc466430
   = 1-7
@@ -112,7 +112,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 2e6c6b42
   = 1-1
 
-## d-retry, after 19 events 07977ad3
+## d-retry, after 19 events adc4269c
   "still-blocked"
 select identity_founder_claims bc466430
   = 1-8
@@ -131,7 +131,7 @@ select event_projection_group_generations 2e6c6b42
 delete event_projection_recovery_markers 764e2b1f
   changed 1
 
-## e, after 19 events 07977ad3
+## e, after 19 events adc4269c
   threw "Projection group 'identity.identity-founders-cohort-projection' cannot complete rebuild with blocked streams."
 select event_projection_group_generations 2e6c6b42
   {"state":"rebuilding","rebuilding":true,"projection_revision":1}
@@ -149,5 +149,5 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 2e6c6b42
   = 1-1
 
-## end, after 19 events 07977ad3
+## end, after 19 events adc4269c
   null

@@ -12,7 +12,7 @@ insert channels_connection_shipped_message_settings c5018cba
 insert channels_connection_shipped_message_settings de8627e9
   changed 1
 
-## a, after 11 events 181b59db
+## a, after 11 events 34806b02
   10
 select channel_tracking_writeback_operations 2ddb8812
   {"operation_id":"ctw_0326e5fc0cef78bb8a4eb28aed492af515907aee","connection_id":"con_1","tenant_id":"tnt_channel_tracking_writeback_fixture","seller_account_id":"acc_1","package_id":"p1","record_id":"rec_a2","external_order_reference":"ORD-a2","operation_kind":"tcgplayer-ship-without-tracking","payload":{"kind":"ship-without-tracking","version":2,"recordId":"rec_a2","packageId":"p1","publicUrl":"https://track.easypost.com/abc","attemptKey":"a2","providerKey":"tcgplayer","connectionId":"con_1","labelReference":"lbl_p1","shippedMessage":"Your order has shipped. Track it here: https://track.easypost.com/abc","externalOrderReference":"ORD-a2"},"payload_digest":"14a6a05860ca979a61f9f39d39a958a68da05f117aae57c7fd61ae5c748436cc","status":"pending","revision":"1","attempt_id":null,"claim_generation":"0","claimant_kind":null,"claim_owner_id":null,"reservation_id":null,"claimed_until":null,"attempt_count":0,"outcome":null,"enqueued_at":{"$":"date","is":"2026-12-01T10:00:00.000Z"},"first_claimed_at":null,"terminal_at":null}
@@ -63,7 +63,7 @@ update channel_tracking_writeback_operations 9e1943f6
 update channels_ebay_shipments 423c5205
   changed 1
 
-## r, after 19 events 0439eadc
+## r, after 19 events b0c26cb3
   8
 select channel_tracking_writeback_operations 2ddb8812
   = 1-1
@@ -104,7 +104,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 5a95965d
   = 1-1
 
-## b, after 21 events c15ca46d
+## b, after 21 events 8ed67528
   2
 select channel_tracking_writeback_operations 2ddb8812
   = 1-20
@@ -132,7 +132,7 @@ update event_subscription_checkpoints 192b01c1
 update event_projection_recovery_markers ec61df7c
   changed 1
 
-## again, after 21 events c15ca46d
+## again, after 21 events 8ed67528
   20
 select channel_tracking_writeback_operations 2ddb8812
   = 1-26
@@ -155,7 +155,7 @@ delete channel_tracking_writeback_operations 1ed4bbb2
 delete event_projection_recovery_markers 796a4550
   changed 1
 
-## f, after 21 events c15ca46d
+## f, after 21 events 8ed67528
   "completed"
 select channel_tracking_writeback_operations 2ddb8812
   = 1-13
@@ -172,7 +172,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 5a95965d
   = 1-1
 
-## d, after 29 events 33149910
+## d, after 29 events 96ec17b3
   8
 select channel_tracking_writeback_operations 2ddb8812
   = 1-3
@@ -208,7 +208,7 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 5a95965d
   = 1-1
 
-## d-retry, after 29 events 33149910
+## d-retry, after 29 events 96ec17b3
   "still-blocked"
 select channel_tracking_writeback_operations 2ddb8812
   = 1-27
@@ -229,7 +229,7 @@ select event_projection_group_generations 5a95965d
 delete event_projection_recovery_markers 796a4550
   changed 1
 
-## e, after 29 events 33149910
+## e, after 29 events 96ec17b3
   threw "Projection group 'channels.channel-tracking-writeback' cannot complete rebuild with blocked streams."
 select channel_tracking_writeback_operations 2ddb8812
   = 1-27
@@ -247,5 +247,5 @@ select event_subscription_checkpoints f8382290
 select event_projection_group_generations 5a95965d
   {"state":"rebuilding","rebuilding":true,"projection_revision":1}
 
-## end, after 29 events 33149910
+## end, after 29 events 96ec17b3
   null
