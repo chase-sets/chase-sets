@@ -3,7 +3,7 @@
 //! sorting of its `held-raises.ts`. A reservation is one export of the seller's Live inventory, one order that has
 //! shipped, or changes of listings that are all of one kind.
 
-use super::{Connector, Refusal, finish, grants};
+use super::{Connector, Refusal, finish, grants, unavailable};
 use crate::{
     NAME as CHANNELS, Row, column, count,
     holds::Held,
@@ -119,16 +119,17 @@ pub const WAITING: &str = "SELECT operation.operation_id, operation.revision, op
                WHERE link.connection_id=operation.connection_id AND link.listing_id=operation.listing_id
                  AND link.channel_listing_id=operation.channel_listing_id AND link.publish_state='blocked'
              ))
-             AND operation.operation_id = (
-               SELECT earliest.operation_id FROM channel_outbound_operations AS earliest
-               WHERE earliest.connection_id=operation.connection_id
-                 AND earliest.channel_listing_id=operation.channel_listing_id
-                 AND earliest.status='pending'
-               ORDER BY earliest.enqueued_at,
+             -- Only the first waiting change of each listing. They are read once per query: asked for each
+             -- change, the whole queue was read again every time while the server's statistics were older than a burst.
+             -- As an array the server always expects few of them and looks them up by hash, whatever its statistics say.
+             AND (operation.operation_id IN (SELECT unnest(ARRAY(
+               SELECT DISTINCT ON (earliest.channel_listing_id) earliest.operation_id
+               FROM channel_outbound_operations AS earliest
+               WHERE earliest.connection_id=$1 AND earliest.status='pending'
+               ORDER BY earliest.channel_listing_id, earliest.enqueued_at,
                         CASE earliest.operation_origin WHEN 'reconciliation-repair' THEN 1 ELSE 0 END,
                         earliest.operation_id
-               LIMIT 1
-             )
+             )))) IS TRUE
              AND NOT EXISTS (
                SELECT 1 FROM channel_outbound_operations AS active
                WHERE active.connection_id = operation.connection_id
@@ -259,9 +260,18 @@ const fn flag(is: bool) -> &'static str {
     if is { "true" } else { "false" }
 }
 
+/// What there was to take.
+pub enum Taken {
+    /// None where nothing may be taken now.
+    Given(Option<Value>),
+    /// The connection's own events let the extension in, but its row is not written yet, for example during a release.
+    /// Nothing can be handed out until it is there, and the extension asks again.
+    TooSoon,
+}
+
 impl Connector {
-    /// None where nothing may be taken now. What the connection's health was found to be stays either way.
-    pub async fn take(&self, wanted: &Wanted<'_>) -> Result<Option<Value>, Refusal> {
+    /// What the connection's health was found to be stays, whatever is taken.
+    pub async fn take(&self, wanted: &Wanted<'_>) -> Result<Taken, Refusal> {
         let of = [Bind::Text(wanted.account)];
         let switching = rows::all(&self.inventory, CUTOVER, &of).await?;
         let is_switching = match switching.first() {
@@ -271,7 +281,17 @@ impl Connector {
         let mut db = self.db.session().await?;
         db.begin().await?;
         let environment = match standing(&mut db, wanted.connection).await {
-            Ok(environment) => environment,
+            Ok(Some(environment)) => environment,
+            Ok(None) => {
+                // It passes, unless what writes the rows has stopped.
+                let connection = wanted.connection;
+                tracing::warn!(
+                    r#type = "channel-connector.too-soon",
+                    connection,
+                    "An extension came before its connection's row."
+                );
+                return finish(db, Ok(Taken::TooSoon)).await;
+            }
             Err(refusal) => return finish(db, Err(refusal)).await,
         };
         let connection = wanted.connection.to_owned();
@@ -288,25 +308,28 @@ impl Connector {
         let given = match sources {
             Ok(mut sources) => {
                 sources.extend(is_switching.then_some(Source::Cutover));
-                given(&mut db, wanted, &environment, &sources).await
+                let given = given(&mut db, wanted, &environment, &sources).await;
+                given.map(Taken::Given)
             }
-            Err(_) => Err(Refusal::Unavailable),
+            Err(why) => Err(unavailable(format_args!("{why:?}"))),
         };
         finish(db, given).await
     }
 }
 
-/// The environment of a connection that works. Only TCGplayer's are for an extension.
-async fn standing(db: &mut Session, connection: &str) -> Result<String, Refusal> {
+/// The environment of a connection that works, or none of one without a row. Only TCGplayer's are for an extension.
+async fn standing(db: &mut Session, connection: &str) -> Result<Option<String>, Refusal> {
     let found = read_on(db, CONNECTION, &Said::all(&[connection.into()])).await?;
-    let row = found.first().ok_or(Refusal::Unavailable)?;
+    let Some(row) = found.first() else {
+        return Ok(None);
+    };
     if text(row, "status")? != "active" {
         return Err(Refusal::NotAllowed);
     }
     if text(row, "provider_key")? != TCGPLAYER {
-        return Err(Refusal::Unavailable);
+        return Err(unavailable("the connection is not one of TCGplayer's"));
     }
-    Ok(text(row, "environment")?.to_owned())
+    Ok(Some(text(row, "environment")?.to_owned()))
 }
 
 /// `reserveClaimedOutboundOperations`. Under some holds the inventory is still read, which is how they end.
@@ -361,7 +384,9 @@ async fn export(db: &mut Session, of: &Reservation<'_>) -> Result<Option<Value>,
         return Ok(None);
     };
     if !live_export::is_as_asked(row) {
-        return Err(Refusal::Unavailable);
+        return Err(unavailable(
+            "an export that waits is not as it was asked for",
+        ));
     }
     if !live_export::fits_lease(of.wanted.lease_ms) {
         return Ok(None);
@@ -381,7 +406,7 @@ async fn export(db: &mut Session, of: &Reservation<'_>) -> Result<Option<Value>,
     ]
     .map(Said::from);
     if db.query(TAKE_EXPORT, &Said::all(&params)).await?.len() != 1 {
-        return Err(Refusal::Unavailable);
+        return Err(unavailable("an export changed while it was taken"));
     }
     Ok(Some(json!({
         "operationId": operation,
@@ -414,10 +439,12 @@ async fn shipped(
         return Ok(None);
     };
     if WriteBack::read(row).is_none() {
-        return Err(Refusal::Unavailable);
+        return Err(unavailable("how an order is sent cannot be read"));
     }
     let payload = column(row, "payload")?.as_object();
-    let mut payload = payload.ok_or(Refusal::Unavailable)?.clone();
+    let mut payload = payload
+        .ok_or_else(|| unavailable("how an order is sent cannot be read"))?
+        .clone();
     let kind = text(row, "operation_kind")?;
     if kind == UNTRACKED && !of.wanted.has_letter_messages {
         payload = write_back::without_message(payload);
@@ -440,7 +467,9 @@ async fn shipped(
     ]
     .map(Said::from);
     if db.query(TAKE_SHIPPED, &Said::all(&params)).await?.len() != 1 {
-        return Err(Refusal::Unavailable);
+        return Err(unavailable(
+            "how an order is sent changed while it was taken",
+        ));
     }
     Ok(Some(json!({
         "operationId": operation,
@@ -709,7 +738,9 @@ async fn taken(
     .map(Said::from);
     let claimed = read_on(db, TAKE, &Said::all(&params)).await?;
     if claimed.len() != sent.len() {
-        return Err(Refusal::Unavailable);
+        return Err(unavailable(
+            "a change of a listing changed while it was taken",
+        ));
     }
     let mut told = Vec::with_capacity(claimed.len());
     for mut row in claimed {

@@ -106,7 +106,7 @@ pub async fn current(
         told.closed.push(closed);
         return Ok(Some(told));
     }
-    if !is_wanted(handler, settings, &payload).await? {
+    if wanted(handler, settings, &payload).await?.is_none() {
         let closed = close(handler, of, "extension-request-stale", "recheck-refused").await?;
         told.closed.push(closed);
         return Ok(Some(told));
@@ -139,39 +139,40 @@ async fn has_parts(handler: &Handler<'_>, request: &str) -> Result<bool, Error> 
     at(rows.first().ok_or(Error::State)?, 0)
 }
 
-/// Whether a request is for what the Catalog wants still: its scope, the mapping that says where a set is
-/// found, and the profile have not changed since. For products all of that stays so until the transaction
-/// ends.
-pub(super) async fn is_wanted(
+/// The record of the scope a request is for, if the Catalog wants it still: that scope, the mapping that
+/// says where a set is found, and the profile have not changed since. For products all of that stays so
+/// until the transaction ends.
+pub(super) async fn wanted(
     handler: &Handler<'_>,
     settings: &Settings,
     payload: &Value,
-) -> Result<bool, Error> {
+) -> Result<Option<String>, Error> {
     let scope = Scope::read(&payload["scope"]);
     let is_of_products = Wanted::of(&scope) == Wanted::Products;
     let parent = handler
         .rows(PARENT, &[&payload["syncRunId"].as_str()])
         .await?;
     let Some(parent) = parent.first() else {
-        return Ok(false);
+        return Ok(None);
     };
     let parent = at::<Value>(parent, 0)?["scope"].take();
     if !is_active(handler, &parent, is_of_products).await? {
-        return Ok(false);
+        return Ok(None);
     }
     let record = parent["reference"]["scopeRecordId"].as_str();
-    let mappings = of_scope(handler, record.unwrap_or_default(), is_of_products).await?;
+    let record = record.unwrap_or_default();
+    let mappings = of_scope(handler, record, is_of_products).await?;
     let Some(unit) = scope.of("ingestionUnitKey") else {
-        return Ok(false);
+        return Ok(None);
     };
     let mut of_unit = mappings.iter().filter(|one| one.unit == unit);
     if is_of_products {
         let mut own = of_unit.filter(|one| one.mapping.provider_key == TCGPLAYER);
         let (Some(only), None) = (own.next(), own.next()) else {
-            return Ok(false);
+            return Ok(None);
         };
         if !finds_the_set(handler, &scope, only).await? || !is_reviewed(handler, only).await? {
-            return Ok(false);
+            return Ok(None);
         }
     } else {
         let line = scope.of("productLineId");
@@ -180,10 +181,12 @@ pub(super) async fn is_wanted(
             own.is_some() && own != line
         };
         if of_unit.any(is_elsewhere) {
-            return Ok(false);
+            return Ok(None);
         }
     }
-    is_profile_current(handler, settings, payload, (&scope, unit, is_of_products)).await
+    let of = (&scope, unit, is_of_products);
+    let is_current = is_profile_current(handler, settings, payload, of).await?;
+    Ok(is_current.then(|| record.to_owned()))
 }
 
 /// Whether the mapping is the one that the request was made with, and names the same set as then.

@@ -65,9 +65,8 @@ const ROOT_CAUSES = Object.freeze({
     affectedComponent: "staging-platform-worker",
   },
   "staging-advisory-seed-or-e2e": {
-    summary: "A staging advisory seed or end-to-end check failed.",
-    remediation:
-      "Inspect the redacted seed or E2E evidence and repair the advisory check without weakening blocking gates.",
+    summary: "A staging advisory end-to-end check failed.",
+    remediation: "Inspect the redacted E2E evidence and repair the advisory check without weakening blocking gates.",
     phase: "staging-advisory",
     affectedComponent: "staging-advisory",
   },
@@ -199,6 +198,7 @@ export function redactDeployDiagnosticText(value) {
 export const STAGING_VERIFICATION_STEPS = Object.freeze([
   "Smoke check",
   "Staging Stripe money smoke",
+  "Check that staging's projections applied the release",
   "Await staging projection convergence",
   "Staging Buy Now freshness probes",
 ]);

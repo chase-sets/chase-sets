@@ -679,7 +679,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "seller" => actor(&["inventory.view", "inventory.manage"]),
             "shop_floor" => actor(&["fulfillment.view", "inventory.view", "listings.view", "orders.view"]),
             // A seller who said some TCGplayer listings are graded slabs and is marking them.
-            "slab_seller" | "unlinked_seller" | "printing_seller" | "printing_mixed" | "printing_reading" | "printing_many" | "printing_open" | "printing_lost" | "printing_gone" => actor(&["inventory.view", "inventory.manage"]),
+            "slab_seller" | "answered_seller" | "unlinked_seller" | "printing_seller" | "printing_mixed" | "printing_reading" | "printing_many" | "printing_open" | "printing_lost" | "printing_gone" => actor(&["inventory.view", "inventory.manage"]),
             // A seller who brings the slabs they list on eBay into their inventory.
             // `slab_shelves` keeps them in more than one place.
             // `gone_cards`' eBay listings of some are gone, `gone_none`'s of none, and `gone_dark`'s can't be read.
@@ -4995,7 +4995,8 @@ async fn guest_theme_is_resolved_on_the_first_paint_without_an_identity_lookup()
 /// `printing_reading` a listing of them that is still being matched, `printing_many` sixty more on the
 /// full page, `printing_open` has not said whether their listings are raw cards,
 /// `printing_lost`'s answers fail without saying whether they were saved, and `printing_gone`'s are
-/// saved but the review cannot be read.
+/// saved but the review cannot be read. `answered_seller` said that one listing is graded and not yet by
+/// whom, and answered for 51 linked ones.
 fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let path = uri.path().strip_prefix("/api/inventory/channel-skus")?;
     let item = |sku: &str, name: &str, reason: &str, action: Value| {
@@ -5053,6 +5054,36 @@ fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
             }
             _ => refusal(StatusCode::CONFLICT, "channel_sku_another_printing", ""),
         });
+    }
+    if *method == Method::GET && session == "answered_seller" {
+        let answered = |mut item: Value, answers: &[&str]| {
+            item["answers"] = json!(answers);
+            item
+        };
+        if path.is_empty() {
+            let company = choose("Grading Company", &[("opt_psa", "PSA")]);
+            return Some(
+                Json(json!({"review": {
+                    "status": "needs-you",
+                    "counts": {"matched": 412, "needsYou": 1, "awaitingForm": 0, "excluded": 1, "matching": 0, "answered": 51},
+                    "form": {"assertion": "all-raw", "assertedAt": null, "revision": 4, "awaiting": 0},
+                    "needsYou": {"items": [answered(item("7005001", "Bellsprout", "choose-details", company), &["Graded"])],
+                        "nextCursor": null},
+                }}))
+                .into_response(),
+            );
+        }
+        let linked = json!({"kind": "ignore"});
+        let (items, next) = match uri.query().unwrap_or_default() {
+            "group=answered&limit=50" => {
+                (vec![answered(item("7005002", "Kuriboh", "linked", linked), &["1st Edition"])], json!("7005002"))
+            }
+            "group=answered&limit=50&cursor=7005002" => {
+                (vec![answered(item("7005003", "Feral Imp", "linked", linked), &["Raw"])], Value::Null)
+            }
+            _ => (vec![item("7003001", "Pikachu", "printing-not-in-catalog", linked)], Value::Null),
+        };
+        return Some(Json(json!({"items": items, "nextCursor": next})).into_response());
     }
     if *method == Method::GET && path.is_empty() && session == "unlinked_seller" {
         return Some(
@@ -5140,6 +5171,7 @@ fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
             assert!(sent["optionId"].is_string(), "{sent}");
             json!({"kind": "answered", "state": "matched", "revision": 4})
         }
+        _ if path.ends_with("/start-over") => json!({"kind": "answered", "state": "matched", "revision": 4}),
         _ if path.ends_with("/ignore") => {
             assert!(sent["ignored"].is_boolean(), "{sent}");
             json!({"kind": "saved", "ignored": sent["ignored"], "revision": 4})
@@ -5806,6 +5838,56 @@ async fn tcgplayer_listing_review_tells_another_printing_and_an_unknown_answer_f
     let (status, _, page) = pilot.send(post(SKU_REVIEW, "printing_gone", "intent=printings&skus=7004001%3A3", true)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{page}");
     assert!(page.contains("Your answer may have been saved") && !page.contains("listed here"), "{page}");
+}
+
+#[tokio::test]
+async fn tcgplayer_listing_review_starts_a_wrongly_answered_listing_over() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(SKU_REVIEW, Some("answered_seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    for text in ["Your answer: Graded", r#"value="start-over""#, "PSA", "Show linked listings you answered (51)"] {
+        assert!(html.contains(text), "{text}: {html}");
+    }
+    assert!(!html.contains("Kuriboh"), "the linked ones stay folded: {html}");
+    // Only a listing with an answer can be started over.
+    let (_, _, plain) = pilot.send(get(SKU_REVIEW, Some("printing_seller"))).await;
+    assert!(!plain.contains(r#"value="start-over""#) && !plain.contains("Show linked listings"), "{plain}");
+
+    // The linked list says once that it is linked, shows each answer and turns its own pages.
+    let (_, _, linked) = pilot.send(get(&format!("{SKU_REVIEW}?show=linked"), Some("answered_seller"))).await;
+    for text in ["Linked listings you answered", "Your answer: 1st Edition", "linked=7005002", "check that item"] {
+        assert!(linked.contains(text), "{text}: {linked}");
+    }
+    assert!(!linked.contains("Pikachu") && !linked.contains("link this listing yet."), "{linked}");
+    let paged = format!("{SKU_REVIEW}?show=linked&linked=7005002");
+    let (_, _, second) = pilot.send(get(&paged, Some("answered_seller"))).await;
+    assert!(second.contains("Your answer: Raw") && !second.contains("Kuriboh"), "{second}");
+    // The other folded list closes this one.
+    let (_, _, held) = pilot.send(get(&format!("{SKU_REVIEW}?show=held"), Some("answered_seller"))).await;
+    assert!(held.contains("Pikachu") && !held.contains("Your answer: 1st Edition"), "{held}");
+
+    let body = "intent=start-over&sku=7005003&revision=3&show=linked&linked=7005002";
+    let (status, _, page) = pilot.send(post(SKU_REVIEW, "answered_seller", body, true)).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("We took back your answer") && page.contains("Feral Imp"), "the list stays open: {page}");
+    let (status, headers, _) = pilot.send(post(SKU_REVIEW, "answered_seller", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], paged);
+    let stale = "intent=start-over&sku=7005001&revision=99";
+    let (status, _, page) = pilot.send(post(SKU_REVIEW, "answered_seller", stale, true)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(page.contains("This changed since you opened the page.") && !page.contains("We took back"), "{page}");
+    let sent: Vec<(String, Value)> =
+        pilot.writes().iter().map(|c| (c.path.clone(), serde_json::from_str(&c.body).unwrap())).collect();
+    let path = |sku: &str| format!("/api/inventory/channel-skus/tcgplayer/{sku}/start-over");
+    assert_eq!(
+        sent,
+        vec![
+            (path("7005003"), json!({"revision": 3})),
+            (path("7005003"), json!({"revision": 3})),
+            (path("7005001"), json!({"revision": 99})),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -7751,6 +7833,55 @@ fn discovery_item(stand: &Stand, id: &str) -> Response {
             let mut item = item();
             item["slug"] = json!("unpictured");
             item["image_fallback"] = Value::Null;
+            Json(item).into_response()
+        }
+        // A box with a card in every copy and perhaps once more, a pack that may hold something else, and what the page leaves out: a part
+        // nothing is known to be, a draft and one version's own part. Some of their pictures are not as they should be.
+        "box" => {
+            let end = |id: &str, status: &str| {
+                json!({
+                    "catalog_item_id": format!("cat_{id}"), "slug": id, "title": format!("The {id}"), "subtitle": "Base Set",
+                    "status": status, "image_urls": [format!("/fake-cdn/{id}.png")], "product_asset_sets": [], "image_fallback": null,
+                })
+            };
+            let odd = |id: &str| {
+                let mut item = end(id, "active");
+                item["image_fallback"] = json!({ "shape": "box" });
+                item["product_asset_sets"] = json!([{ "variants": [{ "role": "search-card", "density": null }] }]);
+                item
+            };
+            let optional = json!({ "id": "pcp_seed_optional", "label": "Optional" });
+            let line = |container: Value, contained: Value, quantity: Value, policy: Value, options: Value| {
+                json!({
+                    "line_id": "pcl", "container_catalog_item_id": "cat_a", "container_product_id": null,
+                    "contained_catalog_item_id": null, "contained_product_id": null, "contained_selected_options": null,
+                    "container_selected_options": options, "container_item": container, "contained_item": contained,
+                    "quantity": quantity, "content_type_id": "pct_seed_card", "content_type_label": "Card",
+                    "inclusion_policy_id": policy["id"], "inclusion_policy_label": policy["label"],
+                    "resolution_status": "resolved", "target_lifecycle_status": "active", "updated_at": "2027-01-01",
+                })
+            };
+            let sure = json!({ "id": "pcp_seed_guaranteed", "label": "Guaranteed" });
+            let perhaps = json!({ "id": "pcp_seed_randomized", "label": "Randomized" });
+            let mut item = item();
+            item["slug"] = json!("box");
+            item["contents"] = json!([
+                line(end("box", "active"), end("promo", "active"), json!(2), sure.clone(), Value::Null),
+                line(end("box", "active"), odd("pack"), Value::Null, perhaps.clone(), json!([])),
+                line(end("box", "active"), end("promo", "active"), json!(1), perhaps.clone(), Value::Null),
+                line(end("box", "active"), end("coin", "active"), json!(1), sure.clone(), Value::Null),
+                line(end("box", "active"), end("dice", "active"), Value::Null, sure.clone(), Value::Null),
+                json!("not a line"),
+                line(end("box", "active"), Value::Null, json!(1), sure.clone(), Value::Null),
+                line(end("box", "active"), end("hidden", "draft"), json!(1), sure.clone(), Value::Null),
+                line(end("box", "active"), end("other", "active"), json!(1), sure.clone(), json!([{ "dimensionId": "d", "optionId": "o" }])),
+            ]);
+            item["included_in"] = json!([
+                line(odd("case"), end("box", "active"), json!(6), sure.clone(), Value::Null),
+                line(end("tin", "active"), end("box", "active"), json!(1), sure, Value::Null),
+                line(end("bundle", "active"), end("box", "active"), json!(2), optional, Value::Null),
+                line(end("old-case", "archived"), end("box", "active"), json!(6), perhaps, Value::Null),
+            ]);
             Json(item).into_response()
         }
         // The same card as two printings, one whose subtitle already says it, and a sealed product,
@@ -10206,6 +10337,56 @@ async fn similar_items_are_cards_under_the_market_book_and_a_failed_read_leaves_
     let (status, _, html) = pilot.send(get("/items/unlisted", None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(!html.contains("similar-items"), "{html}");
+}
+
+#[tokio::test]
+async fn a_product_shows_what_is_inside_and_a_part_shows_the_products_it_comes_in() {
+    let pilot = Pilot::printed(Printings::Known).await;
+    let (status, _, html) = pilot.send(get("/items/box", None)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let part = |id: &str| {
+        let at = html.find(&format!(r#"aria-labelledby="{id}""#)).unwrap_or_else(|| panic!("{id}: {html}"));
+        (at, &html[at..at + html[at..].find("</section>").unwrap()])
+    };
+    let book = html.find(r#"id="market-book""#).unwrap();
+    let (above, inside) = part("item-contents");
+    let (below, products) = part("item-included-in");
+    assert!(above < book && book < below, "around the market book: {html}");
+    // Each known, public part once, with everything that is known of how many there are.
+    assert_eq!(inside.matches("<li").count(), 4, "{inside}");
+    assert_eq!(hrefs(inside, "The promo"), ["/items/promo"], "{inside}");
+    assert_eq!(hrefs(inside, "The pack"), ["/items/pack"], "{inside}");
+    let words = text(inside);
+    assert!(words.contains("What&#39;s inside") && words.contains("There may be more in the package."), "{words}");
+    let notes = |part: &str, name: &str| {
+        let tile = part.split("<li").find(|tile| text(tile).contains(name)).unwrap();
+        let words = text(tile);
+        words.split_once("Base Set").unwrap().1.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    // Each says its printing, asked for once for all of them.
+    let of =
+        |name: &str| notes(inside, name).strip_prefix(LONGEST).unwrap_or_else(|| panic!("{name}: {inside}")).trim().to_owned();
+    assert_eq!(of("The promo"), "Quantity: 2 Randomized: 1 when included");
+    assert_eq!(of("The pack"), "Randomized");
+    assert_eq!(of("The coin"), "Quantity: 1");
+    assert_eq!(of("The dice"), "", "nobody knows how many");
+    let asked = printing_reads(&pilot);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(products.matches("<li").count(), 3, "{products}");
+    assert_eq!(hrefs(products, "The case"), ["/items/case"], "{products}");
+    assert!(text(products).contains("Comes in"), "{products}");
+    assert_eq!(notes(products, "The case"), "6 in each");
+    assert_eq!(notes(products, "The tin"), "1 in each");
+    assert_eq!(notes(products, "The bundle"), "Optional: 2 when included");
+    assert!(!inside.contains("similarItem") && !products.contains("similarItem"), "no recommendation: {html}");
+    // A refused form draws the page again, its cards still told apart.
+    let (status, _, again) = pilot.send(post("/items/box/watch", "buyer", "", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{again}");
+    let refused = &again[again.find(r#"aria-labelledby="item-contents""#).unwrap()..];
+    assert_eq!(text(&refused[..refused.find("</section>").unwrap()]), words, "{refused}");
+    // Neither part when the catalog has nothing to say.
+    let (_, _, html) = pilot.send(get(ITEM_PAGE, None)).await;
+    assert!(!html.contains("item-contents") && !html.contains("item-included-in"), "{html}");
 }
 
 #[tokio::test]

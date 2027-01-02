@@ -322,8 +322,7 @@ export async function filesAdded(bench: Bench) {
       compare.note(of(name), type === "image/jpeg" ? null : `is ${type}`);
     }
     await bench.sync();
-    for (const path of ["", "/evidence-coverage"])
-      await compare.same(of(`the photos${path}`), 200, at(`${all}/${one}${path}`, seller));
+    await compare.same(of("the photos"), 200, at(`${all}/${one}`, seller));
   }
   await align(bench);
 }

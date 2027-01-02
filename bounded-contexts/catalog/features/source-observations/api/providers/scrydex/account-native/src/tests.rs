@@ -211,9 +211,11 @@ async fn a_check_goes_with_the_estimate_of_its_import() {
 }
 
 #[test]
-fn only_staging_keeps_checks() {
-    assert!(account::slot("staging").is_some());
-    for environment in ["production", "preview", "runtime", ""] {
+fn only_staging_and_production_keep_checks() {
+    for environment in ["staging", "production"] {
+        assert!(account::slot(environment).is_some());
+    }
+    for environment in ["preview", "runtime", ""] {
         assert!(account::slot(environment).is_none());
     }
 }

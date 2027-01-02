@@ -287,6 +287,39 @@ describeDb("connector-feed-steady-state / connector-feed-connection-state-matrix
     expect(reserve).not.toHaveBeenCalled();
     expect(hold).not.toHaveBeenCalled();
   });
+  it("has no work for a connection whose row isn't written yet, and has it once the row is there", async () => {
+    await h.enqueue("early");
+    const body = { capabilities: ["publish", "update", "delist"], history: "granted", newOrders: true };
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await h.db.query("DELETE FROM channel_connections WHERE connection_id=$1", [target.connectionId]);
+    const before = await h.effects();
+    const early = await h.request("claim", body);
+    expect(early.status).toBe(200);
+    expect(await early.json()).toEqual({ reservation: null, pollWindowSeconds: 60 });
+    expect(early.headers.get("X-Channel-Connection-State")).toBe("active");
+    expect(early.headers.get("X-Channel-History")).toBeNull();
+    const after = await h.effects();
+    expect(after.e1).toEqual(before.e1);
+    expect(after.e2).not.toEqual(before.e2);
+    expect(after.e3).toHaveLength(before.e3.length + 1);
+    expect(warned.mock.calls).toEqual([
+      ["[channels] a connector claim came before its connection's row", { connectionId: target.connectionId }],
+    ]);
+    await h.projectConnection();
+    const later = await h.request("claim", body);
+    expect(later.status).toBe(200);
+    expect((await later.json()).reservation.operations).toHaveLength(1);
+    expect(warned).toHaveBeenCalledTimes(1);
+  });
+  it("still refuses a paused connection's work and another account's pairing while the row is missing", async () => {
+    await h.pause();
+    await h.db.query("DELETE FROM channel_connections WHERE connection_id=$1", [target.connectionId]);
+    const paused = await h.request("claim");
+    expect(paused.status).toBe(200);
+    expect(paused.headers.get("X-Channel-Connection-State")).toBe("inactive");
+    expect((await h.request("claim", {}, { token: "unknown" })).status).toBe(401);
+    expect((await h.request("claim", {}, { connectionId: "connection_other" })).status).toBe(401);
+  });
   it("serves a valid active policy and refuses malformed active values rather than falling back", async () => {
     const documentId = await h.connectorPolicy({
       ...connectorPolicyDefaults,

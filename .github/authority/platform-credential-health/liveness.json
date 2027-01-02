@@ -3,13 +3,15 @@
     "DIGITALOCEAN_ACCESS_TOKEN": "credential-rotation",
     "DIGITALOCEAN_READONLY_TOKEN": "credential-rotation",
     "DIGITALOCEAN_REGISTRY_TOKEN": "credential-rotation",
-    "ENVIRONMENT_SECRETS_TOKEN": "credential-rotation",
-    "PROJECTS_TOKEN": "credential-rotation",
+    "PREVIEW_RUNTIME_SPACES_ACCESS_ID": "credential-rotation",
+    "PREVIEW_RUNTIME_SPACES_SECRET_KEY": "credential-rotation",
     "RELEASE_EVIDENCE_SPACES_ACCESS_ID": "credential-rotation",
     "RELEASE_EVIDENCE_SPACES_SECRET_KEY": "credential-rotation",
     "SEED_PACKS_SPACES_ACCESS_ID": "credential-rotation",
     "SEED_PACKS_SPACES_SECRET_KEY": "credential-rotation",
     "SPACES_ACCESS_ID": "credential-rotation",
-    "SPACES_SECRET_KEY": "credential-rotation"
+    "SPACES_SECRET_KEY": "credential-rotation",
+    "STAGING_RUNTIME_SPACES_ACCESS_ID": "credential-rotation",
+    "STAGING_RUNTIME_SPACES_SECRET_KEY": "credential-rotation"
   }
 }

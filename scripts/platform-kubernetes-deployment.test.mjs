@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { YAMLParseError, parse as parseYaml, parseDocument } from "yaml";
 import { describe, expect, it, vi } from "vitest";
 import {
-  PLATFORM_KUBERNETES_SCENARIO_SEED_VERSION,
   abortPlatformRollouts,
   assertExclusiveProductionHelmWriter,
   assertOciIndexPlatformManifestMembership,
@@ -27,8 +26,6 @@ import {
   buildNamespaceGetArgs,
   buildPreviewWildcardSecretApplyArgs,
   buildPreviewWildcardSecretGetArgs,
-  buildScenarioSeedAccessManifest,
-  buildScenarioSeedJobManifest as buildScenarioSeedJobManifestUnderTest,
   copyPreviewWildcardTlsSecret,
   assertManagedPostgresCaMountFloor,
   captureKubernetesRollbackTarget,
@@ -42,13 +39,10 @@ import {
   readGitHubProductionWriterCensus,
   readHelmOperationCensus,
   recoverStableStalePendingUpgrade,
-  releaseScenarioSeedQuiesce,
   reconcileManagedPostgresCaOnKubernetes,
   rollbackPlatformOnKubernetes,
-  runScenarioSeedOnKubernetes as runScenarioSeedOnKubernetesUnderTest,
   tellNativeSchemaLook,
   sanitizeCopiedSecretManifest,
-  scenarioSeedMaxActiveDeadlineSeconds,
   selectFailedRollbackRecoveryTarget,
   selectStableDeployedHelmSource,
   selectStableStalePendingUpgrade,
@@ -56,6 +50,7 @@ import {
   verifyKubernetesDeploymentTransition,
   verifyStalePendingRecoveryTransition,
 } from "./platform-kubernetes-deployment.mjs";
+import { admissionResources } from "./agent-grant-revocation-release.mjs";
 import { managedPostgresPodCaPath } from "./platform-kubernetes-secret.mjs";
 import { isDatabaseSecretKey, platformHelmPreviewPostgresName } from "./render-platform-helm-values.mjs";
 import {
@@ -314,17 +309,10 @@ function buildHelmUpgradeArgs(options) {
   return buildHelmUpgradeArgsUnderTest(withManagedPostgresCa(options));
 }
 
-function buildScenarioSeedJobManifest(options) {
-  return buildScenarioSeedJobManifestUnderTest(withManagedPostgresCa(options));
-}
-
 function deployPlatformToKubernetes(options) {
   return deployPlatformToKubernetesUnderTest(withManagedPostgresCa(options));
 }
 
-function runScenarioSeedOnKubernetes(options) {
-  return runScenarioSeedOnKubernetesUnderTest(withManagedPostgresCa(options));
-}
 // Every captured rollback target is at or above the #7512 managed-Postgres CA mount floor.
 const rollbackValues = {
   global: {
@@ -500,10 +488,17 @@ function successfulSpawn(calls) {
   };
 }
 
-function completedSpawn(calls, completions) {
+// The read of the Agent Grant admission policy answers `floor`, by default as where revocation was never activated. A
+// list answers one read after the other.
+function completedSpawn(calls, completions, floor = { code: 0 }) {
   return (command, args, options) => {
     calls.push({ command, args, options });
-    const completion = completions.shift() ?? { code: 0 };
+    const completion =
+      args[1] === "validatingadmissionpolicy"
+        ? Array.isArray(floor)
+          ? floor.shift()
+          : floor
+        : (completions.shift() ?? { code: 0 });
     const child = new EventEmitter();
     child.stdout = new EventEmitter();
     child.stderr = new EventEmitter();
@@ -540,625 +535,6 @@ describe("platform Kubernetes deployment", () => {
       digest: `sha256:${"a".repeat(64)}`,
     });
     expect(() => parsePlatformImageRef("chase-sets-platform:abc123")).toThrow("Platform image must look like");
-  });
-
-  it("builds a staging-only post-deploy scenario seed Job that quiesces workers", () => {
-    const manifest = buildScenarioSeedJobManifest({
-      release: "chase-sets-platform",
-      namespace: "chase-sets-platform",
-      image: `registry.digitalocean.com/chase-sets/chase-sets-platform@sha256:${"a".repeat(64)}`,
-      imagePullSecret: "chase-sets",
-      timeout: "60m",
-      jobName: "staging-scenario-seed-proof",
-      envOverrides: {
-        DEPLOYMENT_ENVIRONMENT: "staging",
-        CHASE_SETS_RUNTIME_PROFILE: "public",
-        CATALOG_ASSET_PUBLIC_BASE_URL: "https://assets.staging.chasesets.com",
-        CATALOG_ASSET_S3_BUCKET: "staging-assets",
-      },
-    });
-    const container = manifest.spec.template.spec.containers[0];
-    const env = new Map(container.env.map((entry) => [entry.name, entry]));
-
-    expect(manifest.spec.activeDeadlineSeconds).toBe(scenarioSeedMaxActiveDeadlineSeconds);
-    expect(manifest.spec.backoffLimit).toBe(0);
-    expect(manifest.spec.template.spec.imagePullSecrets).toEqual([{ name: "chase-sets" }]);
-    expect(manifest.spec.template.metadata.annotations["chase-sets.com/managed-postgres-ca-sha256"]).toBe(
-      managedPostgresCaSha256,
-    );
-    expect(manifest.spec.template.spec.volumes).toEqual([
-      {
-        name: "managed-postgres-ca",
-        secret: {
-          secretName: "chase-sets-platform-runtime",
-          items: [{ key: "managed-postgres-ca.crt", path: "ca.crt" }],
-        },
-      },
-    ]);
-    expect(container.volumeMounts).toEqual([
-      {
-        name: "managed-postgres-ca",
-        mountPath: "/var/run/secrets/chase-sets/managed-postgres",
-        readOnly: true,
-      },
-    ]);
-    const access = buildScenarioSeedAccessManifest({
-      release: "chase-sets-platform",
-      namespace: "chase-sets-platform",
-      jobName: "staging-scenario-seed-proof",
-    });
-    expect(manifest.spec.template.spec.serviceAccountName).toBe(access.items[0].metadata.name);
-    expect(container.args).toEqual([
-      "node ./infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs -- node --enable-source-maps deployables/platform-api/dist/bootstrap.js",
-    ]);
-    expect(env.get("PLATFORM_DATA_PROFILES")).toEqual({ name: "PLATFORM_DATA_PROFILES", value: "scenario-seed" });
-    expect(env.get("CHASE_SETS_QUIESCE_MODE")?.value).toBe("scenario-seed");
-    expect(env.get("CHASE_SETS_QUIESCE_OWNER")?.value).toBe("scenario-seed:staging-scenario-seed-proof");
-    expect(env.get("DATABASE_POOL_MAX")).toEqual({ name: "DATABASE_POOL_MAX", value: "1" });
-    expect(env.get("CHASE_SETS_QUIESCE_RESTORE_ON_SUCCESS")).toEqual({
-      name: "CHASE_SETS_QUIESCE_RESTORE_ON_SUCCESS",
-      value: "true",
-    });
-    expect(env.get("DEPLOYMENT_ENVIRONMENT")).toEqual({ name: "DEPLOYMENT_ENVIRONMENT", value: "staging" });
-    expect(env.get("CHASE_SETS_QUIESCE_DEPLOYMENTS")).toEqual({
-      name: "CHASE_SETS_QUIESCE_DEPLOYMENTS",
-      value: "chase-sets-platform-chase-sets-platform-platform-worker",
-    });
-    expect(env.get("CHASE_SETS_BOOTSTRAP_COMMAND_TIMEOUT_SECONDS")).toEqual({
-      name: "CHASE_SETS_BOOTSTRAP_COMMAND_TIMEOUT_SECONDS",
-      value: "3000",
-    });
-    expect(env.get("CHASE_SETS_QUIESCE_RESTORE_ON_FAILURE")).toEqual({
-      name: "CHASE_SETS_QUIESCE_RESTORE_ON_FAILURE",
-      value: "true",
-    });
-    expect(env.get("DATABASE_URL_IDENTITY")).toEqual({
-      name: "DATABASE_URL_IDENTITY",
-      valueFrom: {
-        secretKeyRef: {
-          name: "chase-sets-platform-runtime",
-          key: "BOOTSTRAP_DATABASE_URL_IDENTITY",
-        },
-      },
-    });
-
-    expect(() =>
-      buildScenarioSeedJobManifest({
-        image: "registry.digitalocean.com/chase-sets/chase-sets-platform:proof",
-        envOverrides: { DEPLOYMENT_ENVIRONMENT: "production" },
-      }),
-    ).toThrow("staging-only");
-  });
-
-  it("limits scenario seed quiesce access to worker scaling and KEDA pause", () => {
-    const manifest = buildScenarioSeedAccessManifest({
-      release: "chase-sets-platform",
-      namespace: "chase-sets-platform",
-      jobName: "staging-scenario-seed-proof",
-    });
-    const [serviceAccount, role, roleBinding] = manifest.items;
-
-    expect(serviceAccount).toMatchObject({
-      kind: "ServiceAccount",
-      imagePullSecrets: [{ name: "chase-sets" }],
-    });
-    expect(role.rules).toEqual([
-      {
-        apiGroups: ["apps"],
-        resources: ["deployments", "deployments/scale"],
-        resourceNames: ["chase-sets-platform-chase-sets-platform-platform-worker"],
-        verbs: ["get", "patch"],
-      },
-      {
-        apiGroups: [""],
-        resources: ["pods"],
-        verbs: ["list"],
-      },
-      {
-        apiGroups: ["keda.sh"],
-        resources: ["scaledobjects"],
-        resourceNames: ["chase-sets-platform-chase-sets-platform-platform-worker"],
-        verbs: ["get", "patch"],
-      },
-    ]);
-    expect(roleBinding.roleRef.name).toBe(role.metadata.name);
-    expect(roleBinding.subjects).toEqual([
-      { kind: "ServiceAccount", name: serviceAccount.metadata.name, namespace: "chase-sets-platform" },
-    ]);
-    expect(serviceAccount.metadata.labels["chase-sets.com/scenario-seed-job"]).toBe("staging-scenario-seed-proof");
-    expect(
-      buildScenarioSeedAccessManifest({
-        release: "chase-sets-platform",
-        namespace: "chase-sets-platform",
-        jobName: "staging-scenario-seed-another-attempt",
-      }).items[0].metadata.name,
-    ).not.toBe(serviceAccount.metadata.name);
-  });
-
-  it("builds advisory scenario seed Jobs without pausing projection workers", () => {
-    const manifest = buildScenarioSeedJobManifest({
-      release: "chase-sets-platform",
-      namespace: "chase-sets-platform",
-      image: `registry.digitalocean.com/chase-sets/chase-sets-platform@sha256:${"a".repeat(64)}`,
-      imagePullSecret: "chase-sets",
-      timeout: "60m",
-      jobName: "staging-advisory-scenario-seed",
-      quiesceWorkers: false,
-      envOverrides: { DEPLOYMENT_ENVIRONMENT: "staging" },
-    });
-    const container = manifest.spec.template.spec.containers[0];
-    const env = new Map(container.env.map((entry) => [entry.name, entry]));
-
-    expect(manifest.spec.template.spec.serviceAccountName).toBeUndefined();
-    expect(manifest.spec.template.spec.imagePullSecrets).toEqual([{ name: "chase-sets" }]);
-    expect(container.args).toEqual(["node --enable-source-maps deployables/platform-api/dist/bootstrap.js"]);
-    expect(env.has("CHASE_SETS_QUIESCE_DEPLOYMENTS")).toBe(false);
-    expect(env.has("CHASE_SETS_QUIESCE_RESTORE_ON_FAILURE")).toBe(false);
-    expect(env.get("DATABASE_POOL_MAX")).toEqual({ name: "DATABASE_POOL_MAX", value: "1" });
-  });
-
-  it("applies, streams, and verifies the post-deploy scenario seed Job", async () => {
-    const calls = [];
-    const result = await runScenarioSeedOnKubernetes({
-      release: "chase-sets-platform",
-      namespace: "chase-sets-platform",
-      image: "registry.digitalocean.com/chase-sets/chase-sets-platform:proof",
-      timeout: "60m",
-      jobName: "staging-scenario-seed-proof",
-      envOverrides: { DEPLOYMENT_ENVIRONMENT: "staging" },
-      spawn: completedSpawn(calls, [
-        { code: 0 },
-        { code: 0 },
-        { code: 0 },
-        { code: 0, stdout: JSON.stringify({ status: { succeeded: 1 } }) },
-        { code: 0 },
-      ]),
-    });
-
-    expect(result).toMatchObject({
-      action: "scenario-seed",
-      result: "success",
-      jobName: "staging-scenario-seed-proof",
-    });
-    expect(calls.map((call) => [call.command, call.args[0]])).toEqual([
-      ["kubectl", "apply"],
-      ["kubectl", "apply"],
-      ["kubectl", "logs"],
-      ["kubectl", "get"],
-      ["kubectl", "delete"],
-    ]);
-    const accessManifest = JSON.parse(calls[0].stdin);
-    const appliedManifest = JSON.parse(calls[1].stdin);
-    expect(accessManifest.kind).toBe("List");
-    expect(appliedManifest.metadata.labels["app.kubernetes.io/component"]).toBe("scenario-seed");
-    expect(calls.at(-1).args).toContain(`serviceaccount/${accessManifest.items[0].metadata.name}`);
-  });
-
-  it("removes scenario seed quiesce access when the Job fails", async () => {
-    const calls = [];
-    await expect(
-      runScenarioSeedOnKubernetes({
-        release: "chase-sets-platform",
-        namespace: "chase-sets-platform",
-        image: "registry.digitalocean.com/chase-sets/chase-sets-platform:proof",
-        timeout: "60m",
-        jobName: "staging-scenario-seed-proof",
-        envOverrides: { DEPLOYMENT_ENVIRONMENT: "staging" },
-        spawn: completedSpawn(calls, [
-          { code: 0 },
-          { code: 0 },
-          { code: 0 },
-          { code: 0, stdout: JSON.stringify({ status: { failed: 1 } }) },
-          { code: 0 },
-        ]),
-      }),
-    ).rejects.toThrow("Post-deploy scenario seed Job staging-scenario-seed-proof failed");
-
-    expect(calls.at(-1).args[0]).toBe("delete");
-  });
-
-  // Advisory run 49042648714: the seed printed success 483 s after the Job was created, near its 480 s active
-  // deadline, and the Job had counted a failed pod with no Failed condition yet.
-  it.each([
-    [
-      "a FailureTarget condition",
-      {
-        failed: 1,
-        conditions: [
-          {
-            type: "FailureTarget",
-            status: "True",
-            reason: "DeadlineExceeded",
-            message: "Job was active longer than specified deadline",
-          },
-        ],
-      },
-      "DeadlineExceeded",
-    ],
-    [
-      "a Failed condition",
-      {
-        failed: 1,
-        conditions: [
-          {
-            type: "Failed",
-            status: "True",
-            reason: "DeadlineExceeded",
-            message: "Job was active longer than specified deadline",
-          },
-        ],
-      },
-      "DeadlineExceeded",
-    ],
-    [
-      "a failed pod observed after the active deadline",
-      { failed: 1, startTime: "2026-12-12T23:57:55Z" },
-      "container-exited",
-    ],
-    ["a failed pod before the active deadline", { failed: 1, startTime: "2026-12-13T00:05:00Z" }, "container-exited"],
-    ["a failed pod with no start time", { failed: 1 }, "container-exited"],
-  ])("reports the scenario seed Job failure reason from %s", async (label, status, reason) => {
-    const failure = await runScenarioSeedOnKubernetes({
-      release: "chase-sets-platform",
-      namespace: "chase-sets-platform",
-      image: "registry.digitalocean.com/chase-sets/chase-sets-platform:proof",
-      timeout: "9m",
-      jobName: "staging-scenario-seed-proof",
-      envOverrides: { DEPLOYMENT_ENVIRONMENT: "staging" },
-      now: () => Date.parse("2026-12-13T00:06:19Z"),
-      spawn: completedSpawn(
-        [],
-        [
-          { code: 0 },
-          { code: 0 },
-          { code: 0 },
-          { code: 0, stdout: JSON.stringify({ spec: { activeDeadlineSeconds: 480 }, status }) },
-          { code: 0, stdout: "[bootstrap-quiesce] scenario-seed result=success\n" },
-          { code: 0 },
-        ],
-      ),
-    }).catch((error) => error);
-    expect(failure).toBeInstanceOf(Error);
-    expect(failure.evidence).toMatchObject({ result: "failure", reason });
-    expect(failure.message).toContain(`failed: ${reason}`);
-    // A runner-clock comparison is only a note; it never becomes the recorded reason.
-    const unconfirmed = "active deadline of 480s had elapsed when observed; termination cause not confirmed";
-    if (label === "a failed pod observed after the active deadline") expect(failure.message).toContain(unconfirmed);
-    else expect(failure.message).not.toContain(unconfirmed);
-  });
-
-  it("leaves run-specific quiesce access in place when a Job is still active at CLI timeout", async () => {
-    const calls = [];
-    let clock = 0;
-    await expect(
-      runScenarioSeedOnKubernetes({
-        release: "chase-sets-platform",
-        namespace: "chase-sets-platform",
-        image: "registry.digitalocean.com/chase-sets/chase-sets-platform:proof",
-        timeout: "2m",
-        jobName: "staging-scenario-seed-proof",
-        envOverrides: { DEPLOYMENT_ENVIRONMENT: "staging" },
-        now: () => (clock += 120_000),
-        spawn: completedSpawn(calls, [
-          { code: 0 },
-          { code: 0 },
-          { code: 0 },
-          { code: 0, stdout: JSON.stringify({ status: { active: 1 } }) },
-        ]),
-      }),
-    ).rejects.toThrow("Timed out after 2m");
-    expect(calls.map((call) => call.args[0])).toEqual(["apply", "apply", "logs", "get"]);
-  });
-
-  it("scenario seed failure record carries the pod's bootstrap error text", async () => {
-    const calls = [];
-    // backoffLimit: 0 means the Failed pod is the only place the bootstrap cause exists, and the
-    // streamed --follow logs are already gone from the step's stdout by the time evidence is written.
-    const podLogs = [
-      "Listening on port 3000",
-      'Platform API bootstrap failed. Error: relation "source_observation_events" does not exist',
-      "    at Object.seedCatalogBrowserFixtures (/app/dist/seeding/seed.js:120:11)",
-    ].join("\n");
-
-    const failure = await runScenarioSeedOnKubernetes({
-      release: "chase-sets-platform",
-      namespace: "chase-sets-platform",
-      image: "registry.digitalocean.com/chase-sets/chase-sets-platform:proof",
-      timeout: "60m",
-      jobName: "staging-advisory-scenario-seed",
-      quiesceWorkers: false,
-      envOverrides: { DEPLOYMENT_ENVIRONMENT: "staging" },
-      spawn: completedSpawn(calls, [
-        { code: 0 },
-        { code: 0 },
-        {
-          code: 0,
-          stdout: JSON.stringify({
-            status: {
-              failed: 1,
-              conditions: [
-                {
-                  type: "Failed",
-                  status: "True",
-                  reason: "BackoffLimitExceeded",
-                  message: "Job has reached the specified backoff limit",
-                },
-              ],
-            },
-          }),
-        },
-        { code: 1, stdout: podLogs },
-      ]),
-    }).then(
-      () => null,
-      (error) => error,
-    );
-
-    expect(failure).toBeInstanceOf(Error);
-    expect(failure.evidence).toEqual({
-      schemaVersion: PLATFORM_KUBERNETES_SCENARIO_SEED_VERSION,
-      action: "scenario-seed",
-      result: "failure",
-      release: "chase-sets-platform",
-      namespace: "chase-sets-platform",
-      jobName: "staging-advisory-scenario-seed",
-      reason: "BackoffLimitExceeded",
-      bootstrapError: 'Platform API bootstrap failed. Error: relation "source_observation_events" does not exist',
-    });
-    expect(failure.message).toContain("Post-deploy scenario seed Job staging-advisory-scenario-seed failed");
-    expect(failure.message).toContain('relation "source_observation_events" does not exist');
-
-    const tailCall = calls.at(-1);
-    expect([tailCall.command, ...tailCall.args]).toEqual([
-      "kubectl",
-      "logs",
-      "job/staging-advisory-scenario-seed",
-      "--namespace",
-      "chase-sets-platform",
-      "--tail=50",
-    ]);
-    // Piped stdio is what makes the tail readable; an inherited stream would only reach the step log.
-    expect(tailCall.options.stdio).toEqual(["ignore", "pipe", "pipe"]);
-  });
-
-  it.each(["refused", "preempted"])("carries actual wrapper %s markers as non-success Job evidence", async (status) => {
-    const calls = [];
-    const failure = await runScenarioSeedOnKubernetes({
-      image: "registry.digitalocean.com/chase-sets/chase-sets-platform:proof",
-      jobName: "synthetic-seed",
-      envOverrides: { DEPLOYMENT_ENVIRONMENT: "staging" },
-      spawn: completedSpawn(calls, [
-        { code: 0 },
-        { code: 0 },
-        { code: 0 },
-        { code: 0, stdout: JSON.stringify({ status: { failed: 1 } }) },
-        { code: 0, stdout: `[bootstrap-quiesce] scenario-seed result=${status}\n` },
-        { code: 0 },
-      ]),
-    }).catch((error) => error);
-    expect(failure).toBeInstanceOf(Error);
-    expect(failure.evidence.result).toBe(status);
-  });
-
-  const workerTimeout =
-    "[bootstrap-quiesce] Error: Timed out waiting for chase-sets-platform-chase-sets-platform-platform-worker to reach 0 replicas.";
-  const safeObservation =
-    " Last Deployment observation: desired=0, reported=1, available=0, generation=12, observedGeneration=unknown.";
-  it.each([
-    ["the deployed timeout", workerTimeout, true, workerTimeout],
-    ["the bounded observation", workerTimeout + safeObservation, true, workerTimeout + safeObservation],
-    ["a different Deployment", workerTimeout.replace("platform-worker to", "other-worker to"), true, null],
-    [
-      "an unexpected observation field",
-      workerTimeout + safeObservation.replace("reported=1", "reported=opaque"),
-      true,
-      null,
-    ],
-    ["an unexpected suffix", workerTimeout + " unrelated output", true, null],
-    ["a non-quiescing job", workerTimeout, false, null],
-  ])(
-    "scenario seed failure captures only trusted worker timeout shapes: %s",
-    async (_label, line, quiesceWorkers, expected) => {
-      const calls = [];
-      const failure = await runScenarioSeedOnKubernetes({
-        image: "registry.digitalocean.com/chase-sets/chase-sets-platform:proof",
-        jobName: "synthetic-seed",
-        quiesceWorkers,
-        envOverrides: { DEPLOYMENT_ENVIRONMENT: "staging" },
-        spawn: completedSpawn(calls, [
-          ...(quiesceWorkers ? [{ code: 0 }] : []),
-          { code: 0 },
-          { code: 0 },
-          { code: 0, stdout: JSON.stringify({ status: { failed: 1 } }) },
-          { code: 0, stderr: `${line}\n    at Object.waitForReplicas (synthetic path)\n` },
-          ...(quiesceWorkers ? [{ code: 0 }] : []),
-        ]),
-      }).catch((error) => error);
-      expect(failure).toBeInstanceOf(Error);
-      expect(failure.evidence).toMatchObject({ result: "failure", bootstrapError: expected });
-      expect(failure.message).not.toContain("synthetic path");
-    },
-  );
-
-  const bootstrapPayload = "synthetic-payload-".repeat(500);
-  it.each([
-    [
-      "a worker timeout beside a bootstrap failure",
-      `Platform API bootstrap failed. ${bootstrapPayload}\n${workerTimeout}`,
-      workerTimeout,
-    ],
-    [
-      "a long bootstrap failure",
-      `Platform API bootstrap failed. ${bootstrapPayload}`,
-      `${`Platform API bootstrap failed. ${bootstrapPayload}`.slice(0, 500)} [truncated]`,
-    ],
-  ])("scenario seed failure keeps the incident line bounded: %s", async (_label, logText, expected) => {
-    const failure = await runScenarioSeedOnKubernetes({
-      image: "registry.digitalocean.com/chase-sets/chase-sets-platform:proof",
-      jobName: "synthetic-seed",
-      quiesceWorkers: true,
-      envOverrides: { DEPLOYMENT_ENVIRONMENT: "staging" },
-      spawn: completedSpawn(
-        [],
-        [
-          { code: 0 },
-          { code: 0 },
-          { code: 0 },
-          { code: 0, stdout: JSON.stringify({ status: { failed: 1 } }) },
-          { code: 0, stderr: `${logText}\n` },
-          { code: 0 },
-        ],
-      ),
-    }).catch((error) => error);
-    expect(failure).toBeInstanceOf(Error);
-    expect(failure.evidence.bootstrapError).toBe(expected);
-    expect(failure.evidence.bootstrapError.length).toBeLessThanOrEqual(512);
-  });
-
-  it.each(["helm-hook:pod", "scenario-seed:foreign", null])(
-    "cleanup refuses foreign/unowned authority %s",
-    async (owner) => {
-      const calls = [];
-      const result = await releaseScenarioSeedQuiesce({
-        jobName: "synthetic-seed",
-        spawn: completedSpawn(calls, [
-          {
-            code: 0,
-            stdout: JSON.stringify({
-              metadata: {
-                resourceVersion: "1",
-                annotations: {
-                  "autoscaling.keda.sh/paused-replicas": "0",
-                  ...(owner ? { "chase-sets.com/quiesce-owner": owner } : {}),
-                },
-              },
-            }),
-          },
-        ]),
-      });
-      expect(result.result).toBe("refused");
-      expect(calls).toHaveLength(1);
-    },
-  );
-
-  it.each(["active", "pending", "ambiguous-pod", "live-pod", "missing-job", "terminal", "conflict"])(
-    "reclaim proves an inactive terminal Job and CAS ownership: %s",
-    async (state) => {
-      const calls = [];
-      const resource = {
-        metadata: {
-          resourceVersion: "17",
-          annotations: {
-            "chase-sets.com/quiesce-owner": "scenario-seed:synthetic-seed",
-            "autoscaling.keda.sh/paused-replicas": "0",
-          },
-        },
-      };
-      const job = {
-        metadata: { name: "synthetic-seed", uid: "synthetic-uid" },
-        status: {
-          active: state === "active" ? 1 : 0,
-          conditions: state === "pending" ? [] : [{ type: "Complete", status: "True" }],
-        },
-      };
-      const pods = {
-        items: [
-          {
-            metadata: {
-              ownerReferences: [{ kind: "Job", uid: state === "ambiguous-pod" ? "foreign" : "synthetic-uid" }],
-            },
-            status: { phase: state === "live-pod" ? "Running" : "Succeeded" },
-          },
-        ],
-      };
-      const outputs = [
-        { code: 0, stdout: JSON.stringify(resource) },
-        state === "missing-job" ? { code: 1, stderr: "NotFound" } : { code: 0, stdout: JSON.stringify(job) },
-        { code: 0, stdout: JSON.stringify(pods) },
-        state === "conflict" ? { code: 1, stderr: "Error from server (Conflict)" } : { code: 0, stdout: "{}" },
-        {
-          code: 0,
-          stdout: JSON.stringify({
-            metadata: { resourceVersion: "18", annotations: { "chase-sets.com/quiesce-owner": "helm-hook:pod" } },
-          }),
-        },
-      ];
-      const result = await releaseScenarioSeedQuiesce({
-        jobName: "synthetic-seed",
-        reclaim: true,
-        spawn: completedSpawn(calls, outputs),
-      });
-      expect(result.result).toBe(state === "terminal" ? "released" : "refused");
-      const patch = calls.find((call) => call.args[0] === "patch");
-      if (["terminal", "conflict"].includes(state)) {
-        expect(JSON.parse(patch.args[patch.args.indexOf("--patch") + 1])).toEqual({
-          metadata: {
-            resourceVersion: "17",
-            annotations: { "chase-sets.com/quiesce-owner": null, "autoscaling.keda.sh/paused-replicas": null },
-          },
-        });
-      } else expect(patch).toBeUndefined();
-      expect(calls.every((call) => call.args.includes("--request-timeout=2s"))).toBe(true);
-    },
-  );
-
-  it("release clears only its own owner and exposes a single release/reclaim CLI", async () => {
-    const calls = [];
-    expect(parseArgs(["scenario-seed-release", "--job-name", "synthetic-seed", "--reclaim", "true"], {})).toMatchObject(
-      { command: "scenario-seed-release", jobName: "synthetic-seed", reclaim: true },
-    );
-    const result = await releaseScenarioSeedQuiesce({
-      jobName: "synthetic-seed",
-      spawn: completedSpawn(calls, [
-        {
-          code: 0,
-          stdout: JSON.stringify({
-            metadata: {
-              resourceVersion: "1",
-              annotations: { "chase-sets.com/quiesce-owner": "scenario-seed:synthetic-seed" },
-            },
-          }),
-        },
-        { code: 0, stdout: "{}" },
-      ]),
-    });
-    expect(result.result).toBe("released");
-    expect(calls.map((call) => call.args[0])).toEqual(["get", "patch"]);
-  });
-
-  it("runs advisory scenario seed without creating worker-scaling access", async () => {
-    const calls = [];
-    const result = await runScenarioSeedOnKubernetes({
-      release: "chase-sets-platform",
-      namespace: "chase-sets-platform",
-      image: "registry.digitalocean.com/chase-sets/chase-sets-platform:proof",
-      timeout: "60m",
-      jobName: "staging-advisory-scenario-seed",
-      quiesceWorkers: false,
-      envOverrides: { DEPLOYMENT_ENVIRONMENT: "staging" },
-      spawn: completedSpawn(calls, [
-        { code: 0 },
-        { code: 0 },
-        { code: 0, stdout: JSON.stringify({ status: { succeeded: 1 } }) },
-      ]),
-    });
-
-    expect(result).toMatchObject({ result: "success", jobName: "staging-advisory-scenario-seed" });
-    expect(calls.map((call) => [call.command, call.args[0]])).toEqual([
-      ["kubectl", "apply"],
-      ["kubectl", "logs"],
-      ["kubectl", "get"],
-    ]);
-    expect(JSON.parse(calls[0].stdin).kind).toBe("Job");
-  });
-
-  it("parses the advisory worker-quiesce override", () => {
-    const parsed = parseArgs(["scenario-seed", "--quiesce-workers", "false"], {});
-
-    expect(parsed.quiesceWorkers).toBe(false);
-    expect(() => parseArgs(["scenario-seed", "--quiesce-workers", "sometimes"], {})).toThrow(
-      "--quiesce-workers must be true or false.",
-    );
   });
 
   it("builds Helm upgrade arguments for atomic rollout-based deploys", () => {
@@ -6088,6 +5464,101 @@ describe("platform Kubernetes deployment", () => {
     expect(calls.filter((call) => call.args[0] === "get" && call.args[1]?.startsWith("rollout/"))).toHaveLength(2);
   });
 
+  describe("Agent Grant admission policy", () => {
+    const other = `sha256:${"b".repeat(64)}`;
+    const policy = (imageDigests, frozen = false) => ({
+      code: 0,
+      stdout: JSON.stringify(
+        admissionResources({ namespace: "production", minimumCommit: rollbackTag, imageDigests, frozen })[0],
+      ),
+    });
+    const withDigests = (stored) => {
+      const resource = JSON.parse(policy([rollbackDigest]).stdout);
+      resource.metadata.annotations["chase-sets.com/revocation-image-digests"] = stored;
+      return { code: 0, stdout: JSON.stringify(resource) };
+    };
+    const before = [
+      { revision: 3, status: "superseded", description: "Upgrade complete" },
+      { revision: 4, status: "failed", description: "Upgrade failed" },
+    ];
+    const after = [...before, { revision: 5, status: "deployed", description: "Rollback to 3" }];
+    const rollBack = async (floor) => {
+      const calls = [];
+      const result = await rollbackPlatformOnKubernetes({
+        release: "proof",
+        namespace: "production",
+        timeout: "30s",
+        revision: "3",
+        releaseExists: true,
+        sleep: async () => {},
+        spawn: completedSpawn(
+          calls,
+          [
+            { code: 0, stdout: helmHistory(before) },
+            { code: 0, stdout: JSON.stringify(rollbackValues) },
+            { code: 0, stdout: helmHistory(before) },
+            { code: 0 },
+            { code: 0 },
+            { code: 0, stdout: helmHistory(after) },
+            { code: 0, stdout: JSON.stringify(rollbackValues) },
+            { code: 0, stdout: rollbackWorkloadList() },
+            { code: 0, stdout: helmHistory(after) },
+          ],
+          floor,
+        ),
+      });
+      return { result, calls };
+    };
+    const changes = (calls) =>
+      calls.filter(({ args }) => ["rollback", "upgrade", "apply", "delete", "patch", "scale"].includes(args[0]));
+
+    it.each([
+      ["does not exist", { code: 0, stdout: "" }],
+      ["lists the image", policy([other, rollbackDigest])],
+    ])("allows a rollback when it %s", async (_, floor) => {
+      const { result, calls } = await rollBack(floor);
+      expect(result.result).toBe("success");
+      expect(calls.filter(({ args }) => args[1] === "validatingadmissionpolicy")).toEqual([
+        expect.objectContaining({
+          command: "kubectl",
+          args: [
+            "get",
+            "validatingadmissionpolicy",
+            "agent-grant-revocation-production",
+            "--ignore-not-found",
+            "-o",
+            "json",
+          ],
+        }),
+      ]);
+      expect(changes(calls)).toHaveLength(1);
+    });
+
+    it("asks a second time when the first read fails", async () => {
+      const failed = { code: 1, stderr: "timeout" };
+      expect((await rollBack([failed, policy([rollbackDigest])])).result.result).toBe("success");
+      const denied = await rollBack([failed, policy([other])]);
+      expect(denied.result.reason).toContain("revocation_rollback_floor");
+      expect(changes(denied.calls)).toEqual([]);
+    });
+
+    it.each([
+      ["denies the image", policy([other]), "revocation_rollback_floor: Helm revision 3 runs an image"],
+      ["is fenced", policy([rollbackDigest], true), "revocation_rollback_floor: an unfinished Agent Grant activation"],
+      ["cannot be read", { code: 1, stderr: "secret detail" }, "revocation_status_unavailable"],
+      ["is not JSON", { code: 0, stdout: "{" }, "revocation_floor_invalid"],
+      ["lists nothing", withDigests("[]"), "revocation_floor_invalid"],
+      ["lists something else", withDigests('["latest"]'), "revocation_floor_invalid"],
+      ["has lost its list", withDigests(undefined), "revocation_floor_invalid"],
+    ])("refuses a rollback before any change when it %s", async (_, floor, reason) => {
+      const { result, calls } = await rollBack(floor);
+      expect(result).toMatchObject({ result: "failure", rollbackIdentity: { resultingRevision: null } });
+      expect(result.reason).toContain(reason);
+      expect(result.reason).not.toContain("secret detail");
+      expect(changes(calls)).toEqual([]);
+    });
+  });
+
   it("records rollback command failures as a separate failure outcome", async () => {
     const calls = [];
     const result = await rollbackPlatformOnKubernetes({
@@ -6118,7 +5589,7 @@ describe("platform Kubernetes deployment", () => {
       namespace: "production",
     });
     expect(result.reason).toContain("helm rollback proof");
-    expect(calls).toHaveLength(5);
+    expect(calls).toHaveLength(6);
   });
 
   it("keeps readiness failure blocking after an exact-revision rollback command succeeds", async () => {

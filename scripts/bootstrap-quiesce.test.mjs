@@ -8,62 +8,12 @@ import {
   parseDeploymentList,
   parseQuiesceOptions,
   runQuiescedBootstrap,
-  changeSeedOwnership,
   spawnShellCommand,
-  QUIESCE_PROTOCOL_VERSION,
 } from "../infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs";
 
 const ownerKey = "chase-sets.com/quiesce-owner";
 const pauseKey = "autoscaling.keda.sh/paused-replicas";
-function ownershipHarness(annotations = {}) {
-  let version = 1;
-  const state = { metadata: { resourceVersion: String(version), annotations } };
-  const calls = [];
-  const take = (owner) => {
-    state.metadata = { resourceVersion: String(++version), annotations: { [ownerKey]: owner, [pauseKey]: "0" } };
-  };
-  const kubernetes = {
-    readScaledObject: vi.fn(async () => structuredClone(state)),
-    patchScaledObject: vi.fn(async (_name, patch) => {
-      if (patch.metadata.resourceVersion !== state.metadata.resourceVersion) {
-        throw Object.assign(new Error("Conflict"), { statusCode: 409 });
-      }
-      calls.push(patch);
-      state.metadata.resourceVersion = String(++version);
-      for (const [key, value] of Object.entries(patch.metadata.annotations)) {
-        if (value === null) delete state.metadata.annotations[key];
-        else state.metadata.annotations[key] = value;
-      }
-    }),
-    readScale: async () => ({ specReplicas: 3 }),
-    scaleDeployment: vi.fn(async () => {}),
-    waitForReplicas: async () => {},
-    waitForNoPods: vi.fn(async () => true),
-    pauseScaledObject: async (_name, owner) => {
-      take(owner);
-      return true;
-    },
-    resumeScaledObject: async () => {
-      state.metadata.annotations = {};
-      state.metadata.resourceVersion = String(++version);
-    },
-  };
-  const log = vi.fn();
-  const options = {
-    mode: "scenario-seed",
-    owner: "scenario-seed:synthetic-job",
-    deployments: ["worker"],
-    command: ["true"],
-    timeoutMs: 1000,
-    pollIntervalMs: 2000,
-    kubernetes,
-    log,
-    spawnCommand: vi.fn(async () => 0),
-  };
-  return { state, calls, take, kubernetes, options, log };
-}
-
-describe("owner-fenced seed yield", () => {
+describe("the hook's ownership", () => {
   it("passes the full parsed CLI options to the Kubernetes client", async () => {
     const createClient = vi.fn(() => ({ synthetic: true }));
     const run = vi.fn(async (options) => {
@@ -75,8 +25,8 @@ describe("owner-fenced seed yield", () => {
     await main({
       argv: ["node", "bootstrap-quiesce.mjs", "--", "true"],
       env: {
-        CHASE_SETS_QUIESCE_MODE: "scenario-seed",
-        CHASE_SETS_QUIESCE_OWNER: "scenario-seed:synthetic-job",
+        CHASE_SETS_QUIESCE_MODE: "helm-hook",
+        CHASE_SETS_QUIESCE_OWNER: "helm-hook:synthetic-pod",
         CHASE_SETS_QUIESCE_DEPLOYMENTS: "worker",
       },
       createClient,
@@ -87,8 +37,8 @@ describe("owner-fenced seed yield", () => {
     });
     expect(createClient).toHaveBeenCalledWith(
       expect.objectContaining({
-        mode: "scenario-seed",
-        owner: "scenario-seed:synthetic-job",
+        mode: "helm-hook",
+        owner: "helm-hook:synthetic-pod",
         deployments: ["worker"],
         command: ["true"],
       }),
@@ -96,243 +46,76 @@ describe("owner-fenced seed yield", () => {
     expect(setExitCode).toHaveBeenCalledWith(0);
   });
 
-  it("exports the capability marker and parses owner mode", () => {
-    expect(QUIESCE_PROTOCOL_VERSION).toBe("owner-fenced-seed-yield/v1");
-    expect(
-      parseQuiesceOptions(["--", "true"], {
-        CHASE_SETS_QUIESCE_MODE: "scenario-seed",
-        CHASE_SETS_QUIESCE_OWNER: "scenario-seed:job",
-      }),
-    ).toMatchObject({ mode: "scenario-seed", owner: "scenario-seed:job" });
-  });
-  it.each([{ [pauseKey]: "0" }, { [ownerKey]: "helm-hook:pod" }, { [ownerKey]: "scenario-seed:stale" }])(
-    "refuses any existing pause or owner before spawn: %j",
-    async (annotations) => {
-      const h = ownershipHarness(annotations);
-      expect(await runQuiescedBootstrap(h.options)).toBe(75);
-      expect(h.options.spawnCommand).not.toHaveBeenCalled();
-      expect(h.calls).toEqual([]);
-      expect(h.log).toHaveBeenCalledWith("scenario-seed result=refused");
-    },
-  );
-  it.each([404, 403, 500])("refuses missing/unreadable carrier (%s)", async (statusCode) => {
-    const h = ownershipHarness();
-    h.kubernetes.readScaledObject.mockRejectedValue(Object.assign(new Error("unreadable"), { statusCode }));
-    expect(await runQuiescedBootstrap(h.options)).toBe(75);
-    expect(h.options.spawnCommand).not.toHaveBeenCalled();
-  });
-  it.each([0, 17, 124])("CAS-resumes normal seed completion with exit %s, never restoring replicas", async (code) => {
-    const h = ownershipHarness();
-    h.options.spawnCommand.mockResolvedValue(code);
-    expect(await runQuiescedBootstrap(h.options)).toBe(code);
-    expect(h.state.metadata.annotations).toEqual({});
-    expect(h.calls).toHaveLength(2);
-    expect(h.kubernetes.scaleDeployment).not.toHaveBeenCalled();
-  });
-  it.each(["gone", "remaining", "unreadable"])(
-    "records a scenario-seed worker quiesce only after confirmed pod drain: %s",
-    async (state) => {
-      const h = ownershipHarness();
-      if (state === "unreadable") h.kubernetes.waitForNoPods.mockRejectedValue(new Error("pod list unavailable"));
-      else h.kubernetes.waitForNoPods.mockResolvedValue(state === "gone");
-      expect(await runQuiescedBootstrap(h.options)).toBe(0);
-      expect(h.kubernetes.waitForNoPods).toHaveBeenCalledWith(
-        "worker",
-        expect.objectContaining({ timeoutMs: expect.any(Number), pollIntervalMs: 2000 }),
-      );
-      expect(h.options.spawnCommand).toHaveBeenCalledWith(
-        ["true"],
-        expect.objectContaining({ env: { CHASE_SETS_QUIESCED_DEPLOYMENTS: state === "gone" ? "worker" : "" } }),
-      );
-      if (state !== "gone") {
-        expect(h.log).toHaveBeenCalledWith(
-          "Pods of worker may still be running; the bootstrap will not record a worker quiesce.",
-        );
-      }
-    },
-  );
-  it("re-reads an acquisition conflict and never overwrites the arriving hook", async () => {
-    const h = ownershipHarness();
-    h.kubernetes.patchScaledObject.mockImplementationOnce(async () => {
-      h.take("helm-hook:arrived");
-      throw Object.assign(new Error("Conflict"), { statusCode: 409 });
-    });
-    expect(await runQuiescedBootstrap(h.options)).toBe(75);
-    expect(h.options.spawnCommand).not.toHaveBeenCalled();
-    expect(h.state.metadata.annotations[ownerKey]).toBe("helm-hook:arrived");
-  });
-  it("seed finally observes 409 then foreign owner and never resumes the hook", async () => {
-    const h = ownershipHarness();
-    h.options.spawnCommand.mockImplementation(async () => {
-      h.kubernetes.patchScaledObject.mockImplementationOnce(async () => {
-        h.take("helm-hook:arrived");
-        throw Object.assign(new Error("Conflict"), { statusCode: 409 });
-      });
-      return 0;
-    });
-    expect(await runQuiescedBootstrap(h.options)).toBe(76);
-    expect(h.state.metadata.annotations).toEqual({ [ownerKey]: "helm-hook:arrived", [pauseKey]: "0" });
-    expect(h.calls).toHaveLength(1);
-  });
-  it("the CAS double rejects an unconditional resume mutant", async () => {
-    const h = ownershipHarness({ [ownerKey]: "helm-hook:pod", [pauseKey]: "0" });
+  it.each([
+    ["another mode", "scenario-seed", "scenario-seed:synthetic-job", "Unknown quiesce mode."],
+    ["no owner", "helm-hook", undefined, "Helm hook requires a helm-hook:<pod> owner."],
+    ["another's name", "helm-hook", "scenario-seed:synthetic-job", "Helm hook requires a helm-hook:<pod> owner."],
+  ])("refuses %s before anything is paused", async (_label, mode, owner, message) => {
+    const pauseScaledObject = vi.fn();
+    const readScale = vi.fn();
+    const spawn = vi.fn();
     await expect(
-      h.kubernetes.patchScaledObject("worker", {
-        metadata: { annotations: { [pauseKey]: null, [ownerKey]: null } },
+      main({
+        argv: ["node", "bootstrap-quiesce.mjs", "--", "true"],
+        env: {
+          CHASE_SETS_QUIESCE_MODE: mode,
+          CHASE_SETS_QUIESCE_OWNER: owner,
+          CHASE_SETS_QUIESCE_DEPLOYMENTS: "worker",
+        },
+        createClient: () => ({ readScale, pauseScaledObject }),
+        spawn,
+        log: vi.fn(),
+        setExitCode: vi.fn(),
       }),
-    ).rejects.toMatchObject({ statusCode: 409 });
-    expect(await changeSeedOwnership(h.kubernetes, "worker", "scenario-seed:job", "release")).toBe(false);
+    ).rejects.toThrow(message);
+    for (const call of [readScale, pauseScaledObject, spawn]) expect(call).not.toHaveBeenCalled();
   });
-  it("hook takes stale seed ownership unconditionally and clears both on exit", async () => {
-    const h = ownershipHarness({ [ownerKey]: "scenario-seed:stale", [pauseKey]: "0" });
-    await runQuiescedBootstrap({
-      ...h.options,
+
+  it("takes over a pause another owner left, and clears both annotations when it ends", async () => {
+    const ownerKey = "chase-sets.com/quiesce-owner";
+    const pauseKey = "autoscaling.keda.sh/paused-replicas";
+    const annotations = { [ownerKey]: "helm-hook:earlier", [pauseKey]: "0" };
+    const kubernetes = createKubernetesClient({
+      namespace: "test",
+      host: "synthetic.invalid",
+      token: "synthetic",
+      ca: "synthetic",
+      request: async (method, path, body) => {
+        if (method === "PATCH" && path.includes("/scaledobjects/"))
+          Object.assign(annotations, body.metadata.annotations);
+        if (path.includes("/pods?")) return { items: [] };
+        return { spec: { replicas: 0, selector: { matchLabels: { app: "worker" } } }, status: {} };
+      },
+    });
+    const result = await runQuiescedBootstrap({
       mode: "helm-hook",
       owner: "helm-hook:pod",
+      deployments: ["worker"],
+      command: ["true"],
+      timeoutMs: 1000,
+      pollIntervalMs: 1,
+      kubernetes,
+      log: vi.fn(),
       spawnCommand: async () => {
-        expect(h.state.metadata.annotations[ownerKey]).toBe("helm-hook:pod");
+        expect(annotations).toEqual({ [ownerKey]: "helm-hook:pod", [pauseKey]: "0" });
         return 0;
       },
     });
-    expect(h.state.metadata.annotations).toEqual({});
-    expect(h.kubernetes.readScaledObject).not.toHaveBeenCalled();
-  });
-  it.each(["hook", "unreadable", "stalled-request"])(
-    "kills during %s within the bounded ownership window",
-    async (loss) => {
-      vi.useFakeTimers();
-      const h = ownershipHarness();
-      let started;
-      let commandSignal;
-      const ready = new Promise((resolve) => {
-        started = resolve;
-      });
-      h.options.spawnCommand.mockImplementation(async (_command, { signal }) => {
-        commandSignal = signal;
-        started();
-        await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
-        return 76;
-      });
-      try {
-        const running = runQuiescedBootstrap(h.options);
-        await ready;
-        if (loss === "hook") h.take("helm-hook:pod");
-        else
-          h.kubernetes.readScaledObject.mockImplementation(async () => {
-            if (loss === "stalled-request") await new Promise((resolve) => setTimeout(resolve, 2000));
-            throw new Error("unreadable");
-          });
-        await vi.advanceTimersByTimeAsync(loss === "hook" ? 4000 : 6000);
-        expect(commandSignal.aborted).toBe(true);
-        // Killing meets the deadline even if the final bounded GET has not settled.
-        await vi.advanceTimersByTimeAsync(2000);
-        expect(await running).toBe(76);
-        expect(h.calls).toHaveLength(1);
-        expect(h.log).toHaveBeenCalledWith("scenario-seed result=preempted");
-      } finally {
-        vi.useRealTimers();
-      }
-    },
-  );
-  it("bounds real Kubernetes requests, including an unresponsive server, to two seconds", async () => {
-    const https = await import("node:https");
-    const { EventEmitter } = await import("node:events");
-    const request = new EventEmitter();
-    request.end = () => {};
-    request.destroy = (error) => {
-      request.emit("error", error);
-      request.emit("close");
-    };
-    const spy = vi.spyOn(https.default, "request").mockReturnValue(request);
-    vi.useFakeTimers();
-    try {
-      const client = createKubernetesClient({
-        mode: "scenario-seed",
-        host: "synthetic.invalid",
-        namespace: "test",
-        token: "synthetic",
-        ca: "synthetic",
-      });
-      const result = expect(client.readScaledObject("worker")).rejects.toThrow("2000ms");
-      await vi.advanceTimersByTimeAsync(2000);
-      await result;
-    } finally {
-      spy.mockRestore();
-      vi.useRealTimers();
-    }
+    expect(result).toBe(0);
+    expect(annotations).toEqual({ [ownerKey]: null, [pauseKey]: null });
   });
 });
 
 describe("Kubernetes replica wait diagnostics", () => {
-  it.each([
-    ["the worker is still desired", { generation: 12 }, { replicas: 1 }, { observedGeneration: 12 }],
-    ["the scale-down is unobserved", { generation: 12 }, { replicas: 0 }, { observedGeneration: 11 }],
-    ["the generation is missing", {}, { replicas: 0 }, {}],
-    ["the desired count is missing", { generation: 12 }, {}, { observedGeneration: 12 }],
-  ])("waits for current zero replicas when %s", async (_reason, metadata, spec, status) => {
-    vi.useFakeTimers();
-    try {
-      const request = vi
-        .fn()
-        .mockResolvedValueOnce({ metadata, spec, status })
-        .mockResolvedValue({ metadata: { generation: 13 }, spec: { replicas: 0 }, status: { observedGeneration: 13 } });
-      const client = createKubernetesClient({
-        mode: "scenario-seed",
-        request,
-        namespace: "test",
-        host: "synthetic.invalid",
-        token: "synthetic",
-        ca: "synthetic",
-      });
-
-      const result = client.waitForReplicas("worker", 0, { timeoutMs: 20, pollIntervalMs: 10 });
-      await vi.advanceTimersByTimeAsync(10);
-      await expect(result).resolves.toBeUndefined();
-      expect(request).toHaveBeenCalledTimes(2);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it.each([
-    [
-      "scenario-seed",
-      {
-        metadata: { generation: 12 },
-        spec: { replicas: 3 },
-        status: { replicas: 2, availableReplicas: 1, observedGeneration: 12 },
-      },
-      " Last Deployment observation: desired=3, reported=2, available=1, generation=12, observedGeneration=12.",
-    ],
-    [
-      "scenario-seed",
-      {
-        metadata: { generation: 12 },
-        spec: { replicas: 0 },
-        status: { replicas: 2, availableReplicas: 0, observedGeneration: 11 },
-      },
-      " Last Deployment observation: desired=0, reported=2, available=0, generation=12, observedGeneration=11.",
-    ],
-    [
-      "scenario-seed",
-      {
-        metadata: { generation: -1, privateAnnotation: "never-log-deployment-data" },
-        spec: { replicas: "never-log-deployment-data" },
-        status: { replicas: 2, observedGeneration: Number.MAX_SAFE_INTEGER + 1 },
-      },
-      " Last Deployment observation: desired=unknown, reported=2, available=unknown, generation=unknown, observedGeneration=unknown.",
-    ],
-    ["helm-hook", { spec: { replicas: 0 }, status: { replicas: 2 } }, ""],
-  ])("keeps %s replica timeout diagnostics bounded", async (mode, lastDeployment, suffix) => {
+  it("keeps replica timeout diagnostics bounded", async () => {
     vi.useFakeTimers();
     try {
       const request = vi
         .fn()
         .mockResolvedValue({ spec: { replicas: 9 }, status: { replicas: 9, availableReplicas: 9 } })
         .mockResolvedValueOnce({ spec: { replicas: 7 }, status: { replicas: 7, availableReplicas: 7 } })
-        .mockResolvedValueOnce(lastDeployment);
+        .mockResolvedValueOnce({ spec: { replicas: 0 }, status: { replicas: 2 } });
       const client = createKubernetesClient({
-        mode,
         request,
         namespace: "test",
         host: "synthetic.invalid",
@@ -343,7 +126,7 @@ describe("Kubernetes replica wait diagnostics", () => {
         .waitForReplicas("worker", 0, { timeoutMs: 15, pollIntervalMs: 10 })
         .catch((error) => error.message);
       await vi.advanceTimersByTimeAsync(20);
-      expect(await result).toBe(`Timed out waiting for worker to reach 0 replicas.${suffix}`);
+      expect(await result).toBe(`Timed out waiting for worker to reach 0 replicas.`);
       expect(request.mock.calls).toEqual(
         Array.from({ length: 2 }, () => ["GET", "/apis/apps/v1/namespaces/test/deployments/worker"]),
       );
@@ -353,49 +136,8 @@ describe("Kubernetes replica wait diagnostics", () => {
   });
 });
 
-describe("scenario-seed drain deadline", () => {
-  it.each([
-    ["on time", 0, true],
-    ["after the deadline", 6, false],
-  ])("accepts a zero-replica observation that arrives %s only within the budget", async (_label, lateMs, accepted) => {
-    vi.useFakeTimers();
-    try {
-      const drained = { metadata: { generation: 3 }, spec: { replicas: 0 }, status: { observedGeneration: 3 } };
-      const request = vi
-        .fn()
-        .mockResolvedValueOnce({
-          metadata: { generation: 3 },
-          spec: { replicas: 1 },
-          status: { replicas: 1, observedGeneration: 3 },
-        })
-        .mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve(drained), lateMs)));
-      const client = createKubernetesClient({
-        mode: "scenario-seed",
-        request,
-        namespace: "test",
-        host: "synthetic.invalid",
-        token: "synthetic",
-        ca: "synthetic",
-      });
-      const result = client.waitForReplicas("worker", 0, { timeoutMs: 12, pollIntervalMs: 10 }).then(
-        () => "ready",
-        (error) => error.message,
-      );
-      await vi.advanceTimersByTimeAsync(30);
-      expect(await result).toBe(
-        accepted
-          ? "ready"
-          : "Timed out waiting for worker to reach 0 replicas. Last Deployment observation: desired=0, reported=unknown, available=unknown, generation=3, observedGeneration=3.",
-      );
-      expect(request).toHaveBeenCalledTimes(2);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-});
-
-describe("synthetic mode-specific Kubernetes request deadlines", () => {
-  async function requestHarness(mode, responseDelayMs) {
+describe("a first install's missing deployment", () => {
+  async function requestHarness(responseDelayMs) {
     const https = await import("node:https");
     const { EventEmitter } = await import("node:events");
     const request = new EventEmitter();
@@ -405,7 +147,6 @@ describe("synthetic mode-specific Kubernetes request deadlines", () => {
     });
     const requestSpy = vi.spyOn(https.default, "request").mockImplementation((_options, respond) => {
       request.end = () => {
-        if (responseDelayMs === undefined) return;
         setTimeout(() => {
           const response = new EventEmitter();
           response.statusCode = 404;
@@ -417,8 +158,8 @@ describe("synthetic mode-specific Kubernetes request deadlines", () => {
       return request;
     });
     const parsed = parseQuiesceOptions(["--", "true"], {
-      CHASE_SETS_QUIESCE_MODE: mode,
-      CHASE_SETS_QUIESCE_OWNER: `${mode}:synthetic-job`,
+      CHASE_SETS_QUIESCE_MODE: "helm-hook",
+      CHASE_SETS_QUIESCE_OWNER: "helm-hook:synthetic-pod",
       CHASE_SETS_QUIESCE_DEPLOYMENTS: "worker",
       CHASE_SETS_KUBERNETES_NAMESPACE: "synthetic",
     });
@@ -437,7 +178,7 @@ describe("synthetic mode-specific Kubernetes request deadlines", () => {
     ["T2 prompt", 0],
   ])("synthetic %s helm-hook 404 skips the missing deployment and spawns", async (_label, responseDelayMs) => {
     vi.useFakeTimers();
-    const h = await requestHarness("helm-hook", responseDelayMs);
+    const h = await requestHarness(responseDelayMs);
     try {
       const result = runQuiescedBootstrap(h.options).catch((error) => error);
       await vi.advanceTimersByTimeAsync(responseDelayMs);
@@ -453,38 +194,13 @@ describe("synthetic mode-specific Kubernetes request deadlines", () => {
       vi.useRealTimers();
     }
   });
-
-  it("synthetic T3 scenario-seed stalled request rejects at 2000ms and refuses before spawn", async () => {
-    vi.useFakeTimers();
-    const h = await requestHarness("scenario-seed");
-    const read = vi.spyOn(h.options.kubernetes, "readScaledObject");
-    try {
-      const result = runQuiescedBootstrap(h.options);
-      await vi.advanceTimersByTimeAsync(1999);
-      expect(h.request.destroy).not.toHaveBeenCalled();
-      expect(h.options.log).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(1);
-      expect(h.request.destroy).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ message: "Kubernetes request timed out after 2000ms." }),
-      );
-      await expect(read.mock.results[0].value).rejects.toThrow("2000ms");
-      expect(await result).toBe(75);
-      expect(h.options.log).toHaveBeenCalledWith("scenario-seed result=refused");
-      expect(h.options.spawnCommand).not.toHaveBeenCalled();
-      expect(h.requestSpy).toHaveBeenCalledOnce();
-    } finally {
-      read.mockRestore();
-      h.requestSpy.mockRestore();
-      vi.useRealTimers();
-    }
-  });
 });
 
 // The deployed wrapper is POSIX-only. Linux hosted CI executes this real process-tree
 // control; Windows still executes every synthetic protocol/request control above.
 if (process.platform !== "win32") {
   describe("real command process group", () => {
-    it.each(["yield", "timeout"])("kills a real grandchild heartbeat on %s", async (cause) => {
+    it("kills a real grandchild heartbeat on timeout", async () => {
       const directory = mkdtempSync(join(tmpdir(), "seed-group-"));
       const heartbeat = join(directory, "heartbeat");
       const childScript = join(directory, "child.cjs");
@@ -498,22 +214,17 @@ if (process.platform !== "win32") {
         childScript,
         `require('node:child_process').spawn(process.execPath, [${JSON.stringify(grandchildScript)}], {stdio: 'ignore'}); setInterval(() => {}, 1000);`,
       );
-      const controller = new AbortController();
       try {
         const running = spawnShellCommand([`'${process.execPath}'`, `'${childScript}'`], {
-          signal: controller.signal,
-          // No limit on yield: the limit also kills the group, and would hide an abort that does not.
-          timeoutMs: cause === "timeout" ? 5_000 : undefined,
+          timeoutMs: 5_000,
         });
         // Two Node processes start before the first heartbeat, which takes seconds on a busy runner.
         await vi.waitFor(() => expect(readFileSync(heartbeat, "utf8").length).toBeGreaterThan(1), { timeout: 30_000 });
-        if (cause === "yield") controller.abort();
-        expect(await running).toBe(cause === "yield" ? 76 : 124);
+        expect(await running).toBe(124);
         const stopped = readFileSync(heartbeat, "utf8");
         await new Promise((resolve) => setTimeout(resolve, 150));
         expect(readFileSync(heartbeat, "utf8")).toBe(stopped);
       } finally {
-        controller.abort();
         // Also clean the deliberately surviving descendant in a shell-only-kill mutation run.
         if (existsSync(pidFile)) {
           try {
@@ -649,7 +360,7 @@ describe("bootstrap quiesce wrapper", () => {
     expect(calls).not.toContainEqual(["resumeScaledObject", "release-platform-worker"]);
   });
 
-  it("restores a directly managed worker after a successful advisory Job", async () => {
+  it("restores a directly managed worker after a successful bootstrap", async () => {
     const calls = [];
     const result = await runQuiescedBootstrap({
       deployments: ["release-platform-worker"],

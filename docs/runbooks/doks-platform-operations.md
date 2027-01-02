@@ -147,7 +147,7 @@ Activation needs a deploy. When the target commit is already serving, dispatch w
 
 The registry-mutation concurrency group coalesces pending runs, not the running release. Before staging mutation, an automatic candidate that is still an ancestor of `origin/main` activates its immutable commit and image even if main has advanced. Staging gates and production promotion then run for that same release; the latest pending run follows it. This prevents a busy merge queue from starving both environments. Only a candidate no longer on main's lineage is recorded as superseded before mutation, without claiming that the replacement deployed. Git fetch or ancestry errors fail closed rather than becoming successful no-ops.
 
-Every staging and production deploy runs `agent-grant-revocation-release.mjs prepare` before its Helm upgrade. While the environment is dormant, `prepare` changes nothing except to remove a fence left by an unfinished activation. After activation it appends the new image digest to the admission floor, and it refuses any release that does not descend from the floor's minimum commit. The floor keeps the newest 1,000 digests, because Kubernetes refuses an object with more than 256 KiB of annotations. `prepare` counts the digests of the pods now serving as newest, so failed deploys never push them out. Production also runs `check-rollback` before the admission retry, the Argo abort and the workflow rollback. Staging has no captured rollback commit. Its Argo abort and Helm `--atomic` rollback therefore rely on the admission floor alone, and the floor admits only its listed digests. The operator rollback workflows also skip `check-rollback`: the staging rollback drill, staging Helm recovery and production stale-Helm recovery. After activation, give them a target revision that was deployed after activation and whose digest the floor still lists, because the floor denies the pods of any other.
+Every staging and production deploy runs `agent-grant-revocation-release.mjs prepare` before its Helm upgrade. While the environment is dormant, `prepare` changes nothing except to remove a fence left by an unfinished activation. After activation it appends the new image digest to the admission floor, and it refuses any release that does not descend from the floor's minimum commit. The floor keeps the newest 1,000 digests, because Kubernetes refuses an object with more than 256 KiB of annotations. `prepare` counts the digests of the pods now serving as newest, so failed deploys never push them out. Production also runs `check-rollback` before the admission retry, the Argo abort and the workflow rollback. Staging has no captured rollback commit. Its Argo abort and Helm `--atomic` rollback therefore rely on the admission floor alone, and the floor admits only its listed digests. The operator rollback workflows also skip `check-rollback`: the staging rollback drill, staging Helm recovery and production stale-Helm recovery. After activation, give them a target revision that was deployed after activation and whose digest the floor still lists, because the floor denies the pods of any other. The command that they and an operator roll back with reads the floor itself and refuses such a target before it runs Helm; see [DOKS Emergency Helm Rollback](#4-doks-emergency-helm-rollback).
 
 The activation step runs `activate` twice at the same commit and digest:
 
@@ -196,7 +196,7 @@ The staging activation is the live rehearsal. Production activation is a separat
 
 DigitalOcean's DOKS/DOCR integration is the sole owner of platform image-pull credentials. It owns the source Secret in `kube-system`, reconciles a namespace-local Secret named `chase-sets`, and adds that name to each namespace's default ServiceAccount. GitHub Actions and the platform chart select the stable name `chase-sets`; they never generate, refresh, or select a parallel Docker-config Secret. DigitalOcean owns credential refresh and distribution timing. If that contract stops reconciling, fail closed and escalate to DigitalOcean support instead of creating a fallback credential or extending a credential TTL.
 
-Chart-created ServiceAccounts do not inherit the namespace default ServiceAccount. The platform ServiceAccount, bootstrap-quiesce ServiceAccount, every private-image workload, and both quiescing and non-quiescing scenario-seed Jobs therefore carry `imagePullSecrets: [{name: chase-sets}]` explicitly. Public preview Postgres and observability images do not require DOCR authority.
+Chart-created ServiceAccounts do not inherit the namespace default ServiceAccount. The platform ServiceAccount, bootstrap-quiesce ServiceAccount, and every private-image workload therefore carry `imagePullSecrets: [{name: chase-sets}]` explicitly. Public preview Postgres and observability images do not require DOCR authority.
 
 Disposable preview and ephemeral-verification workflows create their namespace first, then run `scripts/managed-registry-readiness.mjs` with a 120-second deadline. The named checks wait for both `secret/chase-sets` and the default ServiceAccount's `chase-sets` reference. A missing Secret, missing default ServiceAccount, missing reference, or expired deadline stops the deploy; there is no generated credential fallback or unbounded retry.
 
@@ -606,6 +606,16 @@ pnpm run platform:kubernetes-deployment -- rollback \
 jq -e '.result == "success"' artifacts/recovery/production-rollback.json >/dev/null
 ```
 
+Before it runs Helm, the helper reads the Agent Grant admission policy, which exists once revocation was activated. The cluster denies every API and worker pod whose image the policy does not list, and production stops its worker before it starts the restored one, so a rollback to such an image would leave production without a worker. The read needs no running pod and changes nothing. These reasons in `production-rollback.json` mean that nothing was changed:
+
+- `revocation_rollback_floor`: the target's image is not listed. Choose a newer successful revision or fix forward. If the reason names an unfinished activation instead, run `check-rollback` as in step 3 of [Interrupted Helm Client](#interrupted-helm-client). It removes the fence when a running API pod reports that revocation is dormant, and refuses when no such pod runs; that step says what to do then. When revocation is active, the next release's `prepare` or a replay of the activation at the same release lifts the fence.
+- `revocation_status_unavailable`: the policy could not be read. Restore access to the cluster's API and repeat the command.
+- `revocation_floor_invalid`: the policy has no usable list of images. Save it as in that step and take it to the incident owner. The next release's `prepare` needs the same list.
+
+Never delete the policy or call `helm rollback` directly to get past a refusal. Without a policy the helper goes on, because that is how an environment looks where revocation was never activated. If it was activated in this environment (see [Agent Grant Revocation Activation](#agent-grant-revocation-activation-10235)) and the policy is gone, the helper cannot notice that: run `check-rollback` from the same step first. Without a policy, a success while no API pod answers has checked nothing and counts as unknown.
+
+The staging recovery and the staging rollback drill use the same helper, so they refuse in the same way. The drill also checks both of its revisions before it changes anything.
+
 The helper executes `helm rollback chase-sets-platform <revision> --namespace chase-sets-platform --wait --timeout 15m`, rejects failed or missing source revisions, and verifies the resulting history, Helm tag/digest, and every application workload image before returning success. Preserve both histories and the workload image evidence:
 
 ```bash
@@ -761,7 +771,7 @@ For an image from `794c7bb787` or later and before `ccd9662f73`:
      );
    ```
 
-Every item that had measures in production on 2027-01-01 also had them in its events, so this is enough there. On staging, run the scenario seed again if one of its items still has no measures.
+Every item that had measures in production on 2027-01-01 also had them in its events, so this is enough there. On staging an item can lack them in its events too. The worker job `catalog.product-measure-sweep` goes through the active items of each Blueprint once, and again only when its rules, Options or profiles change or an item failed. If an item still has no measures after that, look at the job's errors.
 
 ### Rehearsed Evidence (#4054)
 

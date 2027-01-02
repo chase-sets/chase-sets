@@ -1,6 +1,6 @@
 //! `chase-sets-platform-api workers-stopped -- <command>`: runs a command while no worker does, for the Job that
-//! prepares a release. It follows `bootstrap-quiesce.mjs` in the mode `helm-hook`. The scenario seed's mode stays
-//! there. README.md says what differs.
+//! prepares a release. It follows `bootstrap-quiesce.mjs` in the mode `helm-hook`.
+//! README.md says what differs.
 //!
 //! The worker has to come back whatever happens, so whatever this changes carries its owner's name, and only that
 //! owner takes it back. The log can be public: a line holds names, counts and statuses, never an answer or a token.

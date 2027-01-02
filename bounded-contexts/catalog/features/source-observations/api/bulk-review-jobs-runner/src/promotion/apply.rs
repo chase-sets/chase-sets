@@ -293,7 +293,11 @@ pub async fn go_on<S: Store>(
     let step = match rest {
         Rest::Plan(prepared) => planned(store, unit, prepared, made).await,
         Rest::Bound(bound) => carried_on(store, unit, bound).await,
-        Rest::Backfill(found) => {
+        Rest::Backfill(mut found) => {
+            if let Some(order) = found.instead(made.as_ref()) {
+                let rest = Box::new(Rest::Backfill(found));
+                return Ok(Step::Picture(Box::new(order), rest));
+            }
             let candidate = found.candidate.clone();
             let told = backfill::finish(store, unit, found, made).await;
             told.map(|told| follow(unit, candidate, told))
