@@ -43,6 +43,7 @@ import { buildChannelListingStateProjectionHandlers } from "../../listing-compos
 import { buildChannelOutboundOperationReactionHandlers } from "../../outbound-sync/integrations/listing-composition";
 import { readExpectedReconciliationListings } from "../../reconciliation/read-model/source";
 import { parseTcgplayerFullExport } from "../../tcgplayer-csv/domain/csv";
+import type { TcgplayerCustomListing } from "../../tcgplayer-csv/domain/contracts";
 import type { DerivedTcgplayerSnapshot } from "../../tcgplayer-csv/domain/derived-snapshot";
 import { tcgplayerLiveExportHeader } from "../../tcgplayer-csv/domain/profile";
 
@@ -509,6 +510,31 @@ it.skipIf(!config)(
           capturedAt,
         };
       };
+      /** The same with the listings the seller has photos of, which are kept beside its rows. */
+      const beside = (
+        { parsed, ...sent }: DerivedTcgplayerSnapshot,
+        ...listed: Partial<TcgplayerCustomListing>[]
+      ): DerivedTcgplayerSnapshot => ({
+        ...sent,
+        parsed: {
+          ...parsed,
+          customListings: listed.map((told, n) => ({
+            externalId: "C-" + n,
+            productLine: "Pokemon",
+            setName: "Scarlet and Violet 151",
+            productName: "Mew",
+            title: 'Graded "9"',
+            number: "232",
+            conditionText: "Near Mint",
+            quantity: 1,
+            priceAmountText: "120.00",
+            priceAmountMinor: 12_000,
+            photoUrl: "https://pictures.example.test/1.jpg",
+            rowNumber: 1_000 + n,
+            ...told,
+          })),
+        },
+      });
       type Envelope = Parameters<typeof admitConnectorInbound>[2];
       /** An export the connector already sent to Chase Sets, by the event it is admitted as. */
       const sent = async (connection: string, reference: string, payload: unknown) => {
@@ -718,13 +744,21 @@ it.skipIf(!config)(
         note("b-checks", await checks("b"), await checks("b-none"));
         note("b-keeps", await keeps("b"), await keeps("b-unread"), await keeps("b-code"));
         await again("b-same");
-        await sent("b", "second", live(ago(2), { sku: "101" }, { sku: "102", name: "Renamed" }, { sku: "104" }));
+        // The listings with photos are kept with it, and are none of its rows.
+        const unknown = { conditionText: null, quantity: null, priceAmountMinor: null, photoUrl: null };
+        const withTwo = live(ago(2), { sku: "101" }, { sku: "102", name: "Renamed" }, { sku: "104" });
+        await sent("b", "second", beside(withTwo, {}, { ...unknown, title: "", priceAmountText: "" }));
         await again("b-second");
         note("b-later", await skus("b"), await checks("b"), await keeps("b"));
         // The same inventory once more is an export of its own.
         await sent("b", "third", live(ago(1.5), { sku: "101" }, { sku: "102", name: "Renamed" }, { sku: "104" }));
-        await sent("b", "older", live(ago(4), { sku: "105" }));
+        await sent("b", "older", beside(live(ago(4), { sku: "105" })));
         await again("b-two");
+        const customs =
+          "SELECT custom_listings AS is FROM channel_inventory_snapshots WHERE connection_id='b' ORDER BY snapshot_generation";
+        expect((await all(native.channels, customs)).map(({ is }) => (is as unknown[] | null)?.length ?? null)).toEqual(
+          [null, 2, null, 0],
+        );
         note("b-latest", await skus("b"), await checks("b"), await keeps("b"));
         await retired("b", "b-unread", "b-paused", "b-code", "b-none");
         console.info("b: exports");
@@ -959,7 +993,7 @@ it.skipIf(!config)(
           maxIngestRecords: 2,
         };
         await allowing(policy);
-        await sent("h", "large", live(ago(5), { sku: "801" }, { sku: "802" }, { sku: "803" }));
+        await sent("h", "large", beside(live(ago(5), { sku: "801" }, { sku: "802" }), {}));
         await again("h-large");
         await sent("h", "small", live(ago(4), { sku: "804" }, { sku: "805" }));
         await again("h-small");

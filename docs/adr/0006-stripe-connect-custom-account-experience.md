@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted for launch with Accounts v1 controller-property compatibility until Accounts v2 approval
+Accepted. Accounts v2 is the version in use; [Stripe Connect Accounts v2](../runbooks/stripe-connect-accounts-v2-migration.md) says where each environment stands.
 
 ## Context
 
@@ -30,7 +30,7 @@ Chase Sets chooses Stripe embedded components over full raw API onboarding becau
 
 Target Stripe connected account configuration:
 
-- Accounts are created and managed through the selected `STRIPE_CONNECT_ACCOUNTS_API` posture: `v1` for launch compatibility until Accounts v2 approval, `v2` after provider approval and migration readiness.
+- Accounts are created and managed through the selected `STRIPE_CONNECT_ACCOUNTS_API`, which is `v2` in production.
 - Payout accounts use the recipient configuration required for Stripe balance transfers and payouts.
 - `dashboard` is `none`; accounts do not receive Stripe Dashboard or Express Dashboard access.
 - Responsibility/controller proof must resolve losses, fees, and requirement collection to `application`.

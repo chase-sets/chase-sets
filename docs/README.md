@@ -145,7 +145,7 @@ When a doc, the glossary and the code disagree, settle on one term or fact and n
 - [Platform Loop Rollback](./runbooks/platform-loop-rollback.md): historical reference only. The platform and controller loops are retired.
 - [Operator Boundary And Target Reachability](./runbooks/operator-boundary.md): which operational steps agents own, which need a human, and how an operator package proves its targets are reachable.
 - [Money Operations](./runbooks/money-operations.md): checkout, wallet, Stripe payments, Connect payouts, launch checks, and smoke tests.
-- [Stripe Connect Accounts v2 Migration](./runbooks/stripe-connect-accounts-v2-migration.md): Accounts v1 compatibility selector, v2 rollout, existing-account disposition, and cleanup handoff for #3203.
+- [Stripe Connect Accounts v2](./runbooks/stripe-connect-accounts-v2-migration.md): where each environment stands, what differs from v1, the events, and the steps for moving an environment.
 - [Fraud Operations](./runbooks/fraud-operations.md): fraud-control operator policy, including negative-balance collections thresholds and recovery behavior.
 - [Rate Limit Operations](./runbooks/rate-limit-operations.md): auth, offer, payment, and card-decline limiter defaults, env overrides, kill switches, and where attempts are counted.
 - [Checkout Fresh-State Release](./runbooks/checkout-fresh-state-release.md): Shopify-simple checkout route activation, disablement, smoke validation, and release-note template.

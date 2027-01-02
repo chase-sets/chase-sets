@@ -36,6 +36,11 @@ const context = {
   },
 };
 
+/** Payout setup whose provider says again what is recorded. */
+function answeredAgain(recorded: { getPayoutReadiness: () => Promise<unknown> }) {
+  return { ...recorded, refreshProviderReadiness: recorded.getPayoutReadiness } as unknown as PayoutReadinessServices;
+}
+
 describeDb("payout-fee-concurrency real Postgres wallet interleaving", () => {
   let pool: PgTransactionalPool;
   let pools: Readonly<Record<(typeof contextNames)[number], PgTransactionalPool>> | undefined;
@@ -83,7 +88,7 @@ describeDb("payout-fee-concurrency real Postgres wallet interleaving", () => {
           planPayoutDebits: unwrittenPayoutDebits,
           listNegativeBalanceAccounts: async () => ({ items: [], total: 0 }),
         } as unknown as WalletServices,
-        payoutReadiness: {
+        payoutReadiness: answeredAgain({
           getPayoutReadiness: async () => ({
             account_id: "acc_payout_fee_concurrency",
             status: "ready" as const,
@@ -105,7 +110,7 @@ describeDb("payout-fee-concurrency real Postgres wallet interleaving", () => {
             requirements_collector: "application" as const,
             updated_at: "2026-08-31T23:59:59.000Z",
           }),
-        } as unknown as PayoutReadinessServices,
+        }),
         moneyMovementGateway: createFakeMoneyMovementGateway(),
         policies: {
           resolvePolicy: async (definition: { policyKey: string }, input?: { at?: string }) => ({
@@ -213,7 +218,7 @@ describeDb("payout-fee-concurrency real Postgres wallet interleaving", () => {
           planPayoutDebits: unwrittenPayoutDebits,
           listNegativeBalanceAccounts: async () => ({ items: [], total: 0 }),
         } as unknown as WalletServices,
-        payoutReadiness: {
+        payoutReadiness: answeredAgain({
           getPayoutReadiness: async () => ({
             account_id: "acc_payout_fee_concurrency",
             status: "ready" as const,
@@ -235,7 +240,7 @@ describeDb("payout-fee-concurrency real Postgres wallet interleaving", () => {
             requirements_collector: "application" as const,
             updated_at: "2026-09-11T02:00:00.000Z",
           }),
-        } as unknown as PayoutReadinessServices,
+        }),
         moneyMovementGateway: createFakeMoneyMovementGateway(),
         policies: {
           resolvePolicy: async (definition: { policyKey: string }, input?: { at?: string }) => ({
@@ -349,7 +354,7 @@ describeDb("payout-fee-concurrency real Postgres wallet interleaving", () => {
         updated_at: "2026-09-11T00:00:00.000Z",
       }),
     } satisfies WalletServices;
-    const readiness = {
+    const readiness = answeredAgain({
       getPayoutReadiness: async () => ({
         account_id: "acc_payout_fee_concurrency",
         status: "ready" as const,
@@ -371,7 +376,7 @@ describeDb("payout-fee-concurrency real Postgres wallet interleaving", () => {
         requirements_collector: "application" as const,
         updated_at: new Date().toISOString(),
       }),
-    } as unknown as PayoutReadinessServices;
+    });
     const payouts = createPayoutRuntime({
       eventStore,
       checkpointStore: { loadCheckpoint: async () => "0" as never, saveCheckpoint: async () => undefined },

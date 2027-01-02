@@ -833,6 +833,40 @@ describe("matching listings made outside the Inventory API", () => {
     expect(scan([], [stock("item-x", null)], census(mine, unknown), confirmed.scan).scan.unidentified).toBe(false);
   });
 
+  it("lets the seller answer for one unknown listing and keeps asking about the others", () => {
+    const [first, second] = ["first", "second"].map((id) => legacyListing(id, {}, { product: null }));
+    const listed = census(first!, second!);
+    const asked = scan([], [stock("item-x", null)], listed);
+    const keys = asked.screen.legacy.rows.map((row) => row.dismissKey);
+    expect(keys).toEqual([expect.stringMatching(/^[a-f0-9]{64}$/), expect.stringMatching(/^[a-f0-9]{64}$/)]);
+    expect(new Set(keys).size).toBe(2);
+    const answer = (prior: typeof asked, choices: string[], confirmUnknown = false) =>
+      matchEbayListings(
+        scope,
+        [],
+        [stock("item-x", null)],
+        prior.scan,
+        { intent: "review", proof: prior.scan.proof, choices, confirmUnknown },
+        listed,
+      );
+    const one = answer(asked, [keys[0]!]);
+    expect(one.screen.legacy.rows).toMatchObject([
+      { match: "unmatched", dismissKey: null },
+      { match: "unknown", dismissKey: expect.any(String) },
+    ]);
+    expect(one.screen).toMatchObject({ unknown: 1, canReview: true, held: true });
+    expect(one.scan.unidentified).toBe(true);
+    // The answer lasts over the next check.
+    expect(scan([], [stock("item-x", null)], listed, one.scan).screen.unknown).toBe(1);
+    const both = answer(one, [one.screen.legacy.rows[1]!.dismissKey!]);
+    expect(both.scan.unidentified).toBe(false);
+    // One confirmation for all still works, also beside single answers.
+    expect(answer(asked, [keys[0]!], true).scan.unidentified).toBe(false);
+    // The same answer sent twice changes nothing, and one that fits no listing is refused.
+    expect(answer(one, [keys[0]!]).scan).toEqual(one.scan);
+    expect(() => answer(one, [sha("another listing")])).toThrow("generation-conflict");
+  });
+
   it("recognizes a slab by its certificate, whatever eBay's product and custom label say", () => {
     const slab = (certificate: string, change: Partial<Stock> = {}) =>
       stock("slab-" + certificate, null, { certificate, graded: true, ...change });

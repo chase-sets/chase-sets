@@ -842,6 +842,7 @@ async function runSellerChecks(baseUrl, { env, fetchImpl, headers, registered, r
     env,
     fetchImpl,
     headers,
+    adminHeaders,
     registered,
     // Where another seller had to try again, this one's email may not be confirmed.
     mayList: sellerChanges.status === "ok" && !sellerChanges.firstTry,

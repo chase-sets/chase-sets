@@ -465,7 +465,7 @@ fn the_typescript_is_the_one_this_follows() {
             DERIVED,
             "export function assertDerivedTcgplayerSnapshot(",
             whole,
-            0xdfca_6635_026f_053d,
+            0xd407_8df9_0efa_34d5,
         ),
         (
             CLAIMS,

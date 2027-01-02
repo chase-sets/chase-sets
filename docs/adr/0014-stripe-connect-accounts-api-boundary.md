@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted and implemented for launch compatibility
+Accepted and implemented. Since 2027-01-02 Accounts v2 is the version in use and v1 remains only until staging has moved; see [Stripe Connect Accounts v2](../runbooks/stripe-connect-accounts-v2-migration.md).
 
 ## Context
 
@@ -28,4 +28,4 @@ The selected strategy owns connected-account provisioning, account retrieval, co
 
 The current implementation accepts `v1` and `v2` through runtime config. Accounts v1 is launch-compatible only when proof shows dashboard-none controller posture, application-owned losses, application-paid fees, application-owned requirement collection, embedded Account Sessions, platform-held transfers, connected-account payouts, and Connect webhook readiness handling. Accounts v2 remains the preferred migration target because it represents the same responsibilities through first-class recipient configuration.
 
-Go-live webhook requirements follow the selected Accounts API: v2 requires `v2.core.account[requirements].updated` and `v2.core.account.updated`; v1 requires `account.updated`.
+Accounts made through either API send `account.updated` and the `account.external_account` events to the endpoint for connected accounts, so that endpoint is required for both. The `v2.core.account` events come in addition, through a v2 event destination. Accounts v2 does not report bank accounts; the v2 strategy reads them from the v1 list of the same account.
