@@ -728,6 +728,7 @@ async function runDev(targetName = "all") {
     : selectedProcesses;
   if (nativeApi) {
     prefixedConsole("dev", `platform-api answers through its native host: ${nativeApi.contexts.join(", ")}.`);
+    if (nativeApi.isAlone) prefixedConsole("dev", "The TypeScript API is not started.");
   }
 
   for (const definition of launchedProcesses) {

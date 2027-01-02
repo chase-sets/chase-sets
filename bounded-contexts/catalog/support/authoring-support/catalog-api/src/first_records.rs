@@ -16,7 +16,10 @@ use crate::{
     templates::Template,
 };
 use chase_sets_api_mounts::{Commits, Failed};
-use chase_sets_catalog_admin_item_runner::sql::ENQUEUE_SQL;
+use chase_sets_catalog_admin_item_runner::{
+    Target, blueprints,
+    sql::{ALL_ITEMS_SQL, ENQUEUE_SQL, ITEMS_OF_BLUEPRINTS_SQL},
+};
 use chase_sets_event_store::{
     Context, Pool, Session, Stored, Type, column, create_id, read_stream,
 };
@@ -34,7 +37,6 @@ const KEYS: &str = "SELECT stream_id, event_type, payload->>'key', payload->>'ty
 /// What was last decided about each name a provider has for a record. The read model may not have all of them.
 const MAPPINGS: &str = "SELECT count(*)::integer FROM (SELECT DISTINCT ON (stream_id) payload->>'reviewStatus' AS status FROM event_store_events WHERE stream_id IN (SELECT stream_id FROM event_store_events WHERE event_type = 'catalog.provider-scope-mapping.proposed' AND payload->>'scopeRecordId' = $1) ORDER BY stream_id, stream_version DESC) AS mapping WHERE status IN ('accepted', 'auto-accepted')";
 const DEPRECATED: &str = "catalog.reference-record.deprecated";
-const ITEMS: &str = "SELECT catalog_item_id FROM catalog_items ORDER BY catalog_item_id";
 const TEMPLATE: &str = "Display Template";
 
 #[derive(Deserialize)]
@@ -186,8 +188,8 @@ async fn one(
     }
     if first.one == TEMPLATE {
         // As the TypeScript bootstrap does, but before the change. An item the worker takes in between keeps its old
-        // name until the projection of items queues them all once more, which it does for each template's event.
-        name_again(db).await?;
+        // name until the projection of items queues it once more, which it does for each template's event.
+        name_again(db, &targets(&history, &events)).await?;
     }
     let version = history.last().map_or(0, |event| event.version);
     let stored = commands.append_on(db, &first.stream, version, events);
@@ -195,10 +197,35 @@ async fn one(
     Ok(true)
 }
 
-/// Queues every item for its name to be put together anew, which the worker does some minutes later:
-/// `enqueueAllCatalogItemDisplayIdentityRecomputeWork`.
-async fn name_again(db: &mut Session) -> Result<(), Failed> {
-    let items = db.query(ITEMS, &[]).await?;
+/// What a template is for after these events, and before them too if one revises it.
+fn targets(history: &[Stored], events: &[Event]) -> Vec<Target> {
+    let mut of: Vec<(&str, &Value)> = Vec::new();
+    of.extend(
+        history
+            .iter()
+            .map(|event| (event.kind.as_str(), &event.payload)),
+    );
+    of.extend(events.iter().map(|(kind, payload)| (*kind, payload)));
+    of.retain(|(kind, _)| kind.ends_with(".created") || kind.ends_with(".revised"));
+    let is_revised = events.iter().any(|(kind, _)| kind.ends_with(".revised"));
+    let latest = of.iter().rev().take(if is_revised { 2 } else { 1 });
+    let member = |target: &Value, name: &str| target[name].as_str().map(str::to_owned);
+    latest
+        .map(|(_, payload)| &payload["target"])
+        .map(|target| (member(target, "kind"), member(target, "id")))
+        .collect()
+}
+
+/// Queues the items templates with these targets can name, for their names to be put together anew, which the worker
+/// does some minutes later: `enqueueDisplayTemplateTargetRecomputeWork`.
+async fn name_again(db: &mut Session, targets: &[Target]) -> Result<(), Failed> {
+    let items = match blueprints(targets) {
+        Some(of) => {
+            let binds = [(&of as _, Type::TEXT_ARRAY)];
+            db.query(ITEMS_OF_BLUEPRINTS_SQL, &binds).await?
+        }
+        None => db.query(ALL_ITEMS_SQL, &[]).await?,
+    };
     let items = items.iter().map(|row| column(row, 0));
     let items: Vec<String> = items.collect::<Result<_, _>>()?;
     let sql = ENQUEUE_SQL.replace("$3, $4, $5", "NULL, NULL, NULL");

@@ -60,6 +60,33 @@ fn an_empty_database_gets_them_all_and_nothing_twice() {
     }
 }
 
+/// The items whose names are put together anew.
+#[test]
+fn a_template_is_for_what_it_says_and_one_that_is_revised_for_what_it_said_too() {
+    let of_blueprint = |first: &First| first.said("target")["kind"] == "blueprint";
+    let template = first(TEMPLATE, of_blueprint);
+    let all = all_of(template);
+    let own = template.said("target")["id"].as_str().unwrap().to_owned();
+    let of = |history: &[Event]| {
+        let history = stored(history);
+        let events = needed(template, &history).unwrap();
+        assert!(!events.is_empty());
+        blueprints(&targets(&history, &events))
+    };
+    assert_eq!(of(&[]), Some(vec![own.clone()]));
+    assert_eq!(of(&all[..1]), Some(vec![own.clone()]));
+    let mut other = all.clone();
+    other[0].1["target"] = json!({ "kind": "blueprint", "id": "bpr_other" });
+    for had in [1, 2] {
+        let both = vec![own.clone(), "bpr_other".into()];
+        assert_eq!(of(&other[..had]), Some(both));
+    }
+    other[0].1["target"] = json!({ "kind": "global" });
+    assert_eq!(of(&other), None);
+    let wider = first(TEMPLATE, |first| !of_blueprint(first));
+    assert_eq!(blueprints(&targets(&[], &all_of(wider))), None);
+}
+
 #[test]
 fn a_record_out_of_use_or_that_is_another_stops_the_run() {
     for first in firsts().filter(|first| first.one != "Alias") {

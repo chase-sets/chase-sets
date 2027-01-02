@@ -9,12 +9,13 @@ const workflow = parse(readFileSync(new URL("../.github/workflows/platform-produ
 const step = workflow.jobs["deploy-staging"].steps.find(
   ({ name }) => name === "Say which API host answered the staging seller changes",
 );
+const byTypeScript = "- /api/marketplace/listing-evidence-policy/selectors";
 const bash =
   process.platform === "win32"
     ? resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
     : "bash";
 
-describe("the count of the changes each API host answered", () => {
+describe("the count of what each API host answered", () => {
   let directory;
   afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
@@ -24,6 +25,13 @@ describe("the count of the changes each API host answered", () => {
     const native =
       'INFO HTTP request completed. type="http.request.completed" method=PUT route="/api/inventory/items/:id"';
     const typescript = '{"type":"http.request.completed","method":"POST","route":"/api/collections/saved-lists"}';
+    const read = (route) => native.replace("PUT", "GET").replace("/api/inventory/items/:id", route);
+    const reads = {
+      native: ["/api/marketplace/reviews/:id", "/api/marketplace/reviews/written", "/api/catalog/items"].map(read),
+      typescript: ["/api/marketplace/listing-evidence-policy/selectors", "/api/auth/session"].map((route) =>
+        typescript.replace("POST", "GET").replace("/api/collections/saved-lists", route),
+      ),
+    };
     const stub = [
       "kubectl() {",
       `  if [ "$1" = get ]; then echo '${pods.map((containers, index) => `pod-${index} ${containers.join(" ")}`).join("\n")}'; return; fi`,
@@ -33,7 +41,7 @@ describe("the count of the changes each API host answered", () => {
       ...pods.flatMap((containers, index) => containers.map((container) => `    "pod-${index} ${container}") ;;`)),
       '    *) echo "container $2 is not valid for pod $pod" >&2; return 1 ;;',
       "  esac",
-      `  case "$2" in platform-api-native) echo '${native}' ;; *) echo '${typescript}' ;; esac`,
+      `  case "$2" in platform-api-native) echo '${[native, ...reads.native].join("\n")}' ;; *) echo '${[typescript, ...reads.typescript].join("\n")}' ;; esac`,
       "}",
     ];
     writeFileSync(join(directory, "step.sh"), [...stub, step.run].join("\n"));
@@ -59,18 +67,25 @@ describe("the count of the changes each API host answered", () => {
       const line = summary.split("\n").find((line) => line.startsWith(`Changes of ${what} `));
       return /: (\d+) answered by the native host, (\d+) by/.exec(line).slice(1).map(Number);
     };
-    return { stock: count("its stock"), lists: count("saved lists"), absent: summary.match(/^No API pod .*$/gm) };
+    const [, routes, left] = /^Marketplace reads .*: (\d+) routes answered .*:\n\n((?:- .*\n)+)/m.exec(summary) ?? [];
+    return {
+      stock: count("its stock"),
+      lists: count("saved lists"),
+      reads: [Number(routes), left?.trimEnd()],
+      absent: summary.match(/^No API pod .*$/gm),
+    };
   }
 
   it("counts both while both are there", () => {
     const both = ["platform-api", "platform-api-native"];
-    expect(counted([both, both])).toEqual({ stock: [2, 0], lists: [0, 2], absent: null });
+    expect(counted([both, both])).toEqual({ stock: [2, 0], lists: [0, 2], reads: [2, byTypeScript], absent: null });
   });
 
   it("counts each pod by what it has while a release takes the TypeScript API away", () => {
     expect(counted([["platform-api", "platform-api-native"], ["platform-api-native"]])).toEqual({
       stock: [2, 0],
       lists: [0, 1],
+      reads: [2, byTypeScript],
       absent: null,
     });
   });
@@ -82,8 +97,8 @@ describe("the count of the changes each API host answered", () => {
   });
 
   it.each([
-    ["platform-api-native", "platform-api", { stock: [2, 0], lists: [0, 0] }],
-    ["platform-api", "platform-api-native", { stock: [0, 0], lists: [0, 2] }],
+    ["platform-api-native", "platform-api", { stock: [2, 0], lists: [0, 0], reads: [2, "- none"] }],
+    ["platform-api", "platform-api-native", { stock: [0, 0], lists: [0, 2], reads: [0, byTypeScript] }],
   ])("counts %s alone and says that %s is not there", (there, gone, counts) => {
     const absent = [`No API pod has the container ${gone}, so it answered none of these.`];
     expect(counted([[there], [there]])).toEqual({ ...counts, absent });
