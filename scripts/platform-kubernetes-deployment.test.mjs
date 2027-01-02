@@ -8036,12 +8036,49 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
     ).toThrow(/global.affinity cannot be set when global.previewStackColocation is enabled/);
   });
 
-  it("does not add pod affinity or anti-affinity to staging or production", () => {
-    for (const environment of ["staging", "production"]) {
-      const rendered = helmTemplate(templateArgs(deployArgs(environment, "chase-sets-platform")));
-      expect(rendered).not.toContain("podAffinity:");
-      expect(rendered).not.toContain("podAntiAffinity:");
+  it("places the API and the worker by each other in production only", () => {
+    const staging = helmTemplate(templateArgs(deployArgs("staging", "chase-sets-platform")));
+    for (const text of ["podAffinity:", "podAntiAffinity:", "PriorityClass", "priorityClassName:"]) {
+      expect(staging).not.toContain(text);
     }
+
+    const args = templateArgs(deployArgs("production", "chase-sets-platform"));
+    const rendered = documents(helmTemplate(args)).filter(Boolean);
+    const priorityClass = rendered.find(({ kind }) => kind === "PriorityClass");
+    const template = (component) =>
+      rendered.find(
+        ({ kind, metadata }) => kind === "Deployment" && metadata.labels["app.kubernetes.io/component"] === component,
+      ).spec.template;
+    const api = template("platform-api");
+    const worker = template("platform-worker");
+    const onApiNode = {
+      topologyKey: "kubernetes.io/hostname",
+      labelSelector: {
+        matchLabels: {
+          "app.kubernetes.io/name": "chase-sets-platform",
+          "app.kubernetes.io/instance": "chase-sets-platform",
+          "app.kubernetes.io/component": "platform-api",
+        },
+      },
+    };
+
+    expect(api.metadata.labels).toMatchObject(onApiNode.labelSelector.matchLabels);
+    expect(worker.spec.affinity).toEqual({
+      podAntiAffinity: { requiredDuringSchedulingIgnoredDuringExecution: [onApiNode] },
+    });
+    expect(api.spec.affinity).toEqual({
+      podAffinity: {
+        preferredDuringSchedulingIgnoredDuringExecution: [{ weight: 100, podAffinityTerm: onApiNode }],
+      },
+    });
+    expect(priorityClass).toMatchObject({ value: -10, preemptionPolicy: "Never" });
+    expect(priorityClass).not.toHaveProperty("globalDefault");
+    expect(worker.spec.priorityClassName).toBe(priorityClass.metadata.name);
+    expect(api.spec).not.toHaveProperty("priorityClassName");
+
+    expect(() => helmTemplate([...args, "--set", "components.platform-worker.priorityClass=null"])).toThrow(
+      /neverBeside needs a priorityClass with a value below 0/,
+    );
   });
 
   it("refuses a preview render without max_connections", () => {

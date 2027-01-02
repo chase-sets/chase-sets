@@ -9,6 +9,7 @@ use crate::{
     must, sent,
 };
 use chase_sets_api_mounts::{Answer, Body, Failed, coerce};
+use chase_sets_event_store::{Type, column};
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde::Serialize;
@@ -133,14 +134,13 @@ impl Decision<'_> {
     ) -> Result<Option<Event>, Refused> {
         let now = now.ok_or_else(|| Refused(of.unproposed.into()))?;
         let (many, one, status) = (of.many, of.one, &now.status);
-        let (event, decided) = match self.intent {
+        match self.intent {
             Intent::Accept if now.is_accepted() => return Ok(None),
             Intent::Accept => {
                 must(
                     [of.waiting, "rejected", "revoked"].contains(&status.as_str()),
                     &format!("{} '{status}' state.", of.unacceptable),
                 )?;
-                (of.accepted, "accepted")
             }
             Intent::Reject if status == "rejected" => return Ok(None),
             Intent::Reject => {
@@ -148,7 +148,6 @@ impl Decision<'_> {
                     of.always_rejects || status == of.waiting,
                     &format!("Only proposed {many} can be rejected; {one} is '{status}'."),
                 )?;
-                (of.rejected, "rejected")
             }
             Intent::Revoke if status == "revoked" => return Ok(None),
             Intent::Revoke => {
@@ -158,8 +157,16 @@ impl Decision<'_> {
                         "Only accepted or auto-accepted {many} can be revoked; {one} is '{status}'."
                     ),
                 )?;
-                (of.revoked, "revoked")
             }
+        }
+        Ok(Some(self.event(of, actor)))
+    }
+
+    fn event(&self, of: &Kind, actor: &str) -> Event {
+        let (event, decided) = match self.intent {
+            Intent::Accept => (of.accepted, "accepted"),
+            Intent::Reject => (of.rejected, "rejected"),
+            Intent::Revoke => (of.revoked, "revoked"),
         };
         let payload = json!({
             "reviewStatus": decided,
@@ -167,7 +174,7 @@ impl Decision<'_> {
             "reason": filled(self.reason),
             "policyVersion": of.policy,
         });
-        Ok(Some((event, payload)))
+        (event, payload)
     }
 }
 
@@ -183,23 +190,24 @@ impl Told {
     }
 }
 
-/// Carries out one command. One that has nothing to change writes nothing and tells what there is.
-async fn carry_out(
+/// Writes what was decided on one of them as it was seen. Nothing to change writes nothing and tells what
+/// there is.
+async fn store(
     commands: &Commands<'_>,
     stream: &str,
-    decide: impl FnOnce(Option<&Review>) -> Result<Option<Event>, Refused>,
+    seen: Seen<Review>,
+    events: Vec<Event>,
 ) -> Result<Told, Stop> {
-    let seen: Seen<Review> = commands.look(stream).await?;
-    let Some(event) = decide(seen.now.as_ref())? else {
+    let Some((_, last)) = events.last() else {
         let now = seen.now.ok_or_else(unread)?;
         return Ok(Told {
             status: now.status,
             version: seen.version,
         });
     };
-    let status = event.1["reviewStatus"].as_str().ok_or_else(unread)?;
+    let status = last["reviewStatus"].as_str().ok_or_else(unread)?;
     let status = status.to_owned();
-    let stored = commands.append(stream, seen.version, [event]).await?;
+    let stored = commands.append(stream, seen.version, events).await?;
     commands.commits.record(NAME, &stored);
     let version = stored.last().ok_or_else(unread)?.version;
     Ok(Told { status, version })
@@ -217,7 +225,9 @@ async fn review(
 ) -> Result<Told, Stop> {
     let actor = &commands.context.performed_by_user_id;
     let stream = format!("{}{id}", of.stream);
-    carry_out(commands, &stream, |now| decision.on(of, now, actor)).await
+    let seen: Seen<Review> = commands.look(&stream).await?;
+    let event = decision.on(of, seen.now.as_ref(), actor)?;
+    store(commands, &stream, seen, event.into_iter().collect()).await
 }
 
 /// Each of the three. None for a path that is none of them.
@@ -397,17 +407,6 @@ fn no_reason() -> Stop {
     )
 }
 
-/// `Boolean(value)`
-fn is_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::Number(number) => number.as_f64() != Some(0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}
-
 /// `computeProviderScopeMappingId` of what is normalized already.
 pub fn mapping_id(scope: &str, provider: &str, unit: &str) -> String {
     let id = json!({ "scopeRecordId": scope, "providerKey": provider, "unitKey": unit });
@@ -432,6 +431,10 @@ fn proposal(sent: &Value) -> Result<(String, Value), Stop> {
     if has_none && said(sent, "dispositionReason")?.is_empty() {
         return Err(no_reason());
     }
+    must(
+        sent["autoAccept"].is_null() || sent["autoAccept"].is_boolean(),
+        "autoAccept must be true or false.",
+    )?;
     let (provider, unit) = (provider.to_lowercase(), unit.to_lowercase());
     let id = mapping_id(&scope, &provider, &unit);
 
@@ -511,13 +514,9 @@ fn words(field: &str, proposal: &Value) -> String {
     js::identity(&value)
 }
 
-/// Whether a proposal says anything new. One that was decided about stays as it is.
+/// Whether a proposal says anything else than the one that waits: `isIdenticalProposal`.
 fn says_more(now: Option<&Review>, proposal: &Value) -> bool {
     let Some(now) = now else { return true };
-    if now.is_accepted() || ["rejected", "revoked"].contains(&now.status.as_str()) {
-        return false;
-    }
-    // `isIdenticalProposal`
     let compared = [
         "mappingId",
         "confidence",
@@ -532,29 +531,137 @@ fn says_more(now: Option<&Review>, proposal: &Value) -> bool {
     compared.any(|name| words(name, &now.proposal) != words(name, proposal))
 }
 
+/// The product line and the language are the provider unit's, so an operator's mapping keeps those it had.
+/// An operator's own proposal names no language.
+fn complete(proposal: &mut Value, held: &Value) {
+    if !held.is_object() || !proposal["disposition"].is_null() {
+        return;
+    }
+    let given = &mut proposal["coordinates"];
+    if given["productLineId"].is_null() {
+        given["productLineId"] = held["productLineId"].clone();
+    }
+    given["language"] = held["language"].clone();
+}
+
+/// Whether a mapping that was decided about names the operator's set already: `saysTheSame`. A series that
+/// was not sent is not compared.
+fn says_the_same(held: &Value, proposal: &Value) -> bool {
+    let is_same = |name: &str| held[name] == proposal[name];
+    if !is_same("disposition") || !is_same("dispositionReason") {
+        return false;
+    }
+    let (had, given) = (&held["coordinates"], &proposal["coordinates"]);
+    let mut all = ["productLineId", "setId", "setName", "language"].into_iter();
+    !proposal["disposition"].is_null()
+        || all.all(|name| had[name] == given[name])
+            && (given["seriesId"].is_null() || given["seriesId"] == had["seriesId"])
+}
+
+/// A set can be held by its id and its name. Where only the one it has already is sent, the other is asked
+/// for, as that may be what is wrong: `refuseHalfASet`.
+fn must_name_both(held: &Value, proposal: &Value) -> Result<(), Refused> {
+    if !proposal["disposition"].is_null() {
+        return Ok(());
+    }
+    let (held, given) = (&held["coordinates"], &proposal["coordinates"]);
+    for (sent, sent_as, missing, missing_as) in [
+        ("setName", "name", "setId", "id"),
+        ("setId", "id", "setName", "name"),
+    ] {
+        let is_half = given[missing].is_null() && given[sent].is_string();
+        if let Some(other) = held[missing].as_str()
+            && is_half
+            && given[sent] == held[sent]
+        {
+            return Err(Refused(format!(
+                "The mapping has this set {sent_as} with the set {missing_as} '{other}'. Enter the set {missing_as} too."
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// What an operator's own mapping changes: `correctProviderScopeMapping`. It may replace one that was
+/// decided about, if it is accepted at once wherever that one is in use.
+fn corrected(
+    now: Option<&Review>,
+    mut proposal: Value,
+    accept: Option<&Decision<'_>>,
+    actor: &str,
+) -> Result<Vec<Event>, Refused> {
+    let scope = proposal["scopeRecordId"].as_str().unwrap_or_default();
+    must(
+        !scope.starts_with("proposed-scope-"),
+        "This Scope Record is only proposed. Accept its proposal first, then map the Scope Record.",
+    )?;
+    if let Some(now) = now {
+        complete(&mut proposal, &now.proposal["coordinates"]);
+    }
+    let accepted = accept.map(|decision| decision.event(&MAPPING, actor));
+    let is_new = if let Some(decided) = now.filter(|now| now.status != MAPPING.waiting) {
+        let is_used = decided.is_accepted();
+        if says_the_same(&decided.proposal, &proposal) && (is_used || accepted.is_some()) {
+            return Ok(accepted.filter(|_| !is_used).into_iter().collect());
+        }
+        must_name_both(&decided.proposal, &proposal)?;
+        must(
+            !is_used || accepted.is_some(),
+            "This provider unit has a mapping that is already accepted. Accept the new one at once to replace it.",
+        )?;
+        true
+    } else {
+        says_more(now, &proposal)
+    };
+    let mut events = Vec::new();
+    if is_new {
+        proposal["actor"] = js::trim(actor).into();
+        proposal["policyVersion"] = MAPPING.policy.into();
+        events.push((MAPPING_PROPOSED, proposal));
+    }
+    events.extend(accepted);
+    Ok(events)
+}
+
+/// How many items that came from a set hold an id of a provider: `countScopeItemsWithProviderReference`.
+const WITH_AN_ID: &str = "SELECT COUNT(DISTINCT reference.catalog_item_id)::int AS items FROM catalog_merge_candidates candidate JOIN catalog_external_catalog_item_references reference ON reference.catalog_item_id = candidate.applied_catalog_item_id AND reference.provider_key = $2 WHERE candidate.scope_record_id = $1 AND candidate.status = 'promoted'";
+
+async fn with_an_id(commands: &Commands<'_>, scope: &str, provider: &str) -> Result<i32, Stop> {
+    let mut db = commands.db.session().await?;
+    let binds = [(&scope as _, Type::TEXT), (&provider as _, Type::TEXT)];
+    let found = db.query(WITH_AN_ID, &binds).await?;
+    Ok(match found.first() {
+        Some(row) => column(row, 0)?,
+        None => 0,
+    })
+}
+
 async fn propose(commands: &Commands<'_>, sent: &Value) -> Result<Answer, Stop> {
     let (id, proposal) = proposal(sent)?;
+    let [scope, provider] = ["scopeRecordId", "providerKey"]
+        .map(|name| proposal[name].as_str().unwrap_or_default().to_owned());
+    let decision = Decision {
+        intent: Intent::Accept,
+        reason: sent["reason"].as_str().unwrap_or_default(),
+    };
+    let accept = (sent["autoAccept"] == true).then_some(&decision);
+    let actor = &commands.context.performed_by_user_id;
     let stream = format!("{}{id}", MAPPING.stream);
-    let mut told = carry_out(commands, &stream, |now| {
-        Ok(says_more(now, &proposal).then(|| {
-            let mut payload = proposal;
-            payload["actor"] = js::trim(&commands.context.performed_by_user_id).into();
-            payload["policyVersion"] = MAPPING.policy.into();
-            (MAPPING_PROPOSED, payload)
-        }))
-    })
-    .await?;
-    if is_truthy(&sent["autoAccept"]) {
-        let decision = Decision {
-            intent: Intent::Accept,
-            reason: sent["reason"].as_str().unwrap_or_default(),
-        };
-        told = review(commands, &MAPPING, &id, &decision).await?;
-    }
-    Ok(Answer::new(
-        StatusCode::CREATED,
-        told.as_answer("mappingId", &id),
-    ))
+    let seen: Seen<Review> = commands.look(&stream).await?;
+    let events = corrected(seen.now.as_ref(), proposal, accept, actor)?;
+    let is_changed = !events.is_empty();
+    let mut kinds = events.iter().map(|(kind, _)| *kind);
+    let is_replaced = seen.version > 0 && kinds.any(|kind| kind == MAPPING_PROPOSED);
+    let mut told = store(commands, &stream, seen, events)
+        .await?
+        .as_answer("mappingId", &id);
+    told["changed"] = is_changed.into();
+    told["replaced"] = is_replaced.into();
+    told["itemsWithProductId"] = match is_replaced {
+        true => with_an_id(commands, &scope, &provider).await?.into(),
+        false => 0.into(),
+    };
+    Ok(Answer::new(StatusCode::CREATED, told))
 }
 
 #[cfg(test)]
@@ -750,6 +857,14 @@ mod tests {
                 json!({ "providerKey": { "toString": 1 } }),
                 "providerKey must be text.",
             ),
+            (
+                json!({ "autoAccept": 0, "coordinates": {} }),
+                "autoAccept must be true or false.",
+            ),
+            (
+                json!({ "autoAccept": null, "coordinates": {} }),
+                "Provider Scope Mapping requires at least one provider coordinate.",
+            ),
         ] {
             assert_eq!(told(sent), reason);
         }
@@ -777,8 +892,163 @@ mod tests {
         assert!(!says_more(Some(&now), &observed("b", "Alpha")));
         assert!(says_more(Some(&now), &observed("b", "Beta")));
         assert!(says_more(Some(&now), &same));
-        now.status = "rejected".into();
-        assert!(!says_more(Some(&now), &surer));
+    }
+
+    /// What an operator's mapping changes of one in a state: the status after each event, or why it is refused.
+    fn corrects(status: &str, held: &Value, sent: Value, accept: bool) -> Result<String, String> {
+        let now = (!status.is_empty()).then(|| Review {
+            status: status.into(),
+            proposal: held.clone(),
+        });
+        let (_, proposal) = proposal(&given(sent)).unwrap();
+        let decision = Decision {
+            intent: Intent::Accept,
+            reason: " ",
+        };
+        let accept = accept.then_some(&decision);
+        let events = corrected(now.as_ref(), proposal, accept, " usr_1 ");
+        let events = events.map_err(|refused| refused.0)?;
+        let told = events.iter().map(|(kind, payload)| {
+            assert_eq!(payload["actor"], "usr_1");
+            assert_eq!(payload["policyVersion"], MAPPING.policy);
+            assert!(kind.ends_with(payload["reviewStatus"].as_str().unwrap()));
+            payload["reviewStatus"].as_str().unwrap()
+        });
+        Ok(told.collect::<Vec<_>>().join(" "))
+    }
+
+    fn of_a_set(coordinates: Value) -> Value {
+        json!({ "coordinates": coordinates })
+    }
+
+    #[test]
+    fn an_operator_s_mapping_replaces_one_that_was_decided_about() {
+        let by_id = || of_a_set(json!({ "setId": "base1" }));
+        let (_, mut held) = proposal(&given(by_id())).unwrap();
+        held["coordinates"]["productLineId"] = json!("3");
+        held["coordinates"]["language"]["languageCode"] = json!("en");
+        let other = || of_a_set(json!({ "setId": "base2" }));
+        let both = "proposed accepted";
+        let used = "This provider unit has a mapping that is already accepted. Accept the new one at once to replace it.";
+        for (status, same, alone) in [
+            ("", both, Ok("proposed")),
+            ("proposed", "accepted", Ok("proposed")),
+            ("accepted", "", Err(used)),
+            ("auto-accepted", "", Err(used)),
+            ("rejected", "accepted", Ok("proposed")),
+            ("revoked", "accepted", Ok("proposed")),
+        ] {
+            let told = |told: Result<&str, &str>| told.map(str::to_owned).map_err(str::to_owned);
+            let does = |sent: Value, accept| corrects(status, &held, sent, accept);
+            assert_eq!(does(by_id(), true), told(Ok(same)), "{status}");
+            assert_eq!(does(other(), false), told(alone), "{status}");
+            assert_eq!(does(other(), true), told(Ok(both)), "{status}");
+        }
+        // The same again without accepting it: nothing where it waits or is used, else it waits again.
+        for (status, told) in [
+            ("proposed", ""),
+            ("accepted", ""),
+            ("auto-accepted", ""),
+            ("rejected", "proposed"),
+            ("revoked", "proposed"),
+        ] {
+            let same = corrects(status, &held, by_id(), false);
+            assert_eq!(same, Ok(told.into()), "{status}");
+        }
+        let odd = json!({ "scopeRecordId": " proposed-scope-1", "coordinates": { "setId": "a" } });
+        let refused = "This Scope Record is only proposed. Accept its proposal first, then map the Scope Record.";
+        for status in ["", "accepted"] {
+            let told = corrects(status, &held, odd.clone(), true);
+            assert_eq!(told, Err(refused.into()), "{status}");
+        }
+    }
+
+    #[test]
+    fn a_mapping_keeps_the_line_and_the_language_of_its_unit() {
+        let (_, mut held) = proposal(&given(of_a_set(json!({
+            "productLineId": "3", "seriesId": "s1", "setId": "base1", "setName": "Base",
+        }))))
+        .unwrap();
+        held["coordinates"]["language"]["languageCode"] = json!("en");
+        let now = Review {
+            status: "accepted".into(),
+            proposal: held.clone(),
+        };
+        let decision = Decision {
+            intent: Intent::Accept,
+            reason: "",
+        };
+        let after = |sent: Value| {
+            let (_, proposal) = proposal(&given(sent)).unwrap();
+            let events = corrected(Some(&now), proposal, Some(&decision), "usr_1").unwrap();
+            events
+                .first()
+                .map(|(_, payload)| payload["coordinates"].clone())
+        };
+        let mut moved = held["coordinates"].clone();
+        moved["setId"] = json!("base2");
+        moved["seriesId"] = Value::Null;
+        moved["setName"] = Value::Null;
+        assert_eq!(
+            after(of_a_set(json!({ "setId": "base2" }))),
+            Some(moved.clone())
+        );
+        moved["productLineId"] = json!("4");
+        let elsewhere = json!({ "productLineId": "4", "setId": "base2" });
+        assert_eq!(after(of_a_set(elsewhere)), Some(moved));
+        // A series that is not sent is no change. Another one is.
+        let set = json!({ "setId": "base1", "setName": "Base" });
+        assert_eq!(after(of_a_set(set.clone())), None);
+        let mut series = set;
+        series["seriesId"] = json!("s2");
+        assert!(after(of_a_set(series)).is_some());
+        // One the provider has no equivalent for takes nothing over.
+        let none = json!({
+            "coordinates": {}, "disposition": "no-equivalent", "dispositionReason": "a",
+        });
+        let none = after(none).unwrap();
+        assert_eq!(
+            (&none["productLineId"], &none["language"]["languageCode"]),
+            (&Value::Null, &Value::Null)
+        );
+    }
+
+    #[test]
+    fn half_of_a_set_is_not_taken_for_all_of_it() {
+        let both = json!({ "setId": "base1", "setName": "Base" });
+        let (_, held) = proposal(&given(of_a_set(both))).unwrap();
+        let told = |sent: Value| corrects("accepted", &held, of_a_set(sent), true);
+        let name = "The mapping has this set name with the set id 'base1'. Enter the set id too.";
+        let id = "The mapping has this set id with the set name 'Base'. Enter the set name too.";
+        assert_eq!(told(json!({ "setName": "Base" })), Err(name.into()));
+        assert_eq!(told(json!({ "setId": "base1" })), Err(id.into()));
+        for sent in [
+            json!({ "setName": "Base 2" }),
+            json!({ "setId": "base2" }),
+            json!({ "setId": "base2", "setName": "Base" }),
+            json!({ "seriesId": "s1" }),
+        ] {
+            assert_eq!(told(sent.clone()), Ok("proposed accepted".into()), "{sent}");
+        }
+        // One that waits is replaced as it is.
+        let waits = corrects(
+            "proposed",
+            &held,
+            of_a_set(json!({ "setId": "base1" })),
+            false,
+        );
+        assert_eq!(waits, Ok("proposed".into()));
+    }
+
+    #[test]
+    fn the_same_reason_why_there_is_none_is_no_change() {
+        let none = |why: &str| json!({ "coordinates": {}, "disposition": "no-equivalent", "dispositionReason": why });
+        let (_, held) = proposal(&given(none("a"))).unwrap();
+        let told = |sent: Value, accept| corrects("accepted", &held, sent, accept);
+        assert_eq!(told(none("a"), false), Ok(String::new()));
+        assert_eq!(told(none("b"), true), Ok("proposed accepted".into()));
+        let set = of_a_set(json!({ "setId": "base1" }));
+        assert_eq!(told(set, true), Ok("proposed accepted".into()));
     }
 
     #[test]
@@ -814,16 +1084,6 @@ mod tests {
             ),
         ] {
             assert_eq!(code(sent.clone()), told, "{sent}");
-        }
-    }
-
-    #[test]
-    fn a_value_counts_as_yes_as_it_does_in_javascript() {
-        for no in [json!(null), json!(false), json!(0), json!(-0.0), json!("")] {
-            assert!(!is_truthy(&no), "{no}");
-        }
-        for yes in [json!(true), json!(1), json!("false"), json!([]), json!({})] {
-            assert!(is_truthy(&yes), "{yes}");
         }
     }
 }

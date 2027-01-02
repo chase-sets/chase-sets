@@ -212,7 +212,7 @@ impl Heard {
                 }
                 None
             }
-            "status" | "completed" => None,
+            "status" | "completed" | "recovering" => None,
             "failed" => {
                 let group = of("group")?;
                 let health = self.health_of(&group, now());

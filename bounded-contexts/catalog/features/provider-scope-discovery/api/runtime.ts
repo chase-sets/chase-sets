@@ -198,6 +198,7 @@ export function createProviderScopeDiscoveryRuntime(
   async function writeObservations(input: {
     target: ProviderScopeDiscoveryTarget;
     observations: readonly ProviderScopeObservationInput[];
+    scanned: readonly ProviderScopeObservationRecord[];
     scanId: string;
     scannedAt: Date;
     context: EventStoreContext;
@@ -216,6 +217,7 @@ export function createProviderScopeDiscoveryRuntime(
           ports: writePorts,
           target: input.target,
           written,
+          scanned: input.scanned,
           scanId: input.scanId,
           context: input.context,
         }),
@@ -340,6 +342,7 @@ export function createProviderScopeDiscoveryRuntime(
           const written = await writeObservations({
             target: pending.target,
             observations,
+            scanned: currentScanObservations.get(currentScanKey(pending.target, pending.target.providerScope)) ?? [],
             scanId: input.scanId,
             scannedAt: input.now,
             context: input.context,
@@ -758,6 +761,7 @@ async function proposeMappingsForTarget(input: {
   ports: ProviderScopeDiscoveryPorts;
   target: ProviderScopeDiscoveryTarget;
   written: readonly ProviderScopeObservationRecord[];
+  scanned?: readonly ProviderScopeObservationRecord[];
   scanId: string;
   context: EventStoreContext;
   actor?: string;
@@ -765,6 +769,7 @@ async function proposeMappingsForTarget(input: {
   const candidates = await matchScopeObservationsToScopeRecords(input.db, {
     target: input.target,
     observations: input.written,
+    scanned: input.scanned,
     scanId: input.scanId,
   });
 

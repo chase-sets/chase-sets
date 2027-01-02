@@ -244,3 +244,21 @@ export async function getProviderScopeMapping(
 
   return result.rows[0] ?? null;
 }
+
+/** The Items promoted from a scope that hold a product id of one provider. */
+export async function countScopeItemsWithProviderReference(
+  db: PgQueryable,
+  scopeRecordId: string,
+  providerKey: string,
+): Promise<number> {
+  const result = await db.query<{ items: number }>(
+    `SELECT COUNT(DISTINCT reference.catalog_item_id)::int AS items
+     FROM catalog_merge_candidates candidate
+     JOIN catalog_external_catalog_item_references reference
+       ON reference.catalog_item_id = candidate.applied_catalog_item_id
+      AND reference.provider_key = $2
+     WHERE candidate.scope_record_id = $1 AND candidate.status = 'promoted'`,
+    [scopeRecordId, providerKey],
+  );
+  return result.rows[0]?.items ?? 0;
+}

@@ -1682,6 +1682,18 @@ jobs:
             --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
             --release "$CHASE_SETS_HELM_RELEASE"
 
+      # The check that a release runs in staging and production, with the same script and the same kind of login.
+      - name: Check the groups only the native host runs
+        timeout-minutes: 8
+        env:
+          PREVIEW_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          node ./scripts/native-only-groups-check.mjs \
+            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            --release "$CHASE_SETS_HELM_RELEASE" \
+            --image-digest "$PREVIEW_IMAGE_DIGEST"
+
       - name: Capture preview Kubernetes deploy diagnostics
         if: failure()
         run: |
