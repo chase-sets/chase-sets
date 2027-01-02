@@ -12,6 +12,7 @@ import {
   buildSellerMarketEvidenceRequest,
   isSellerMarketEvidenceSubmission,
   marketProductChecks,
+  marketProductsWithFiveSales,
   parseSellerMarketEvidenceBatch,
   sellerMarketEvidenceLimits,
   sellerMarketEvidencePayload,
@@ -118,11 +119,11 @@ describe("what a card's read adds", () => {
       }),
     );
     const { product, state } = settleMarketRead(batch.products[0], { full: false, known, capturedAt, now, ...rest });
-    return { sales: product.sales.rows.map((row) => row.orderDate), state };
+    return { sales: product.sales.rows.map((row) => row.orderDate), coverage: product.sales.coverage, state };
   }
 
   it("keeps every sale of a full read and plans the next full one", () => {
-    expect(settle([30, 60, 900], { full: true, known: null })).toEqual({
+    expect(settle([30, 60, 900], { full: true, known: null })).toMatchObject({
       sales: dates([30, 60, 900]),
       state: { latestSaleAt: new Date(ago(30)), fullReadAfter: new Date(now.getTime() + marketFullReadAfterMs) },
     });
@@ -131,7 +132,7 @@ describe("what a card's read adds", () => {
   });
 
   it("drops from a later read the sales already recorded, except a day of overlap", () => {
-    expect(settle([1, 20, 44, 45, 90])).toEqual({
+    expect(settle([1, 20, 44, 45, 90, 91])).toMatchObject({
       sales: dates([1, 20, 44]),
       state: { latestSaleAt: new Date(ago(1)), fullReadAfter: known.fullReadAfter },
     });
@@ -153,6 +154,16 @@ describe("what a card's read adds", () => {
 
   it("does not let a sale dated after the read hide later sales", () => {
     expect(settle([-48, 1, 30]).state!.latestSaleAt).toEqual(new Date(ago(1)));
+  });
+
+  it("never takes exactly five sales for all of them, because a signed-out browser may see no more", () => {
+    const five = [1, 20, 44, 45, 90];
+    for (const read of [{ full: true, known: null }, {}])
+      expect(settle(five, read)).toEqual({ sales: dates(five), coverage: "unknown", state: null });
+    expect(settle(five.slice(1)).coverage).toBe("complete");
+    expect(settle([...five, 91]).coverage).toBe("complete");
+    // Five of more is a page that says so, not a whole answer.
+    expect(settle(five, { coverage: "page-budget-truncated" }).coverage).toBe("page-budget-truncated");
   });
 
   it("remembers nothing of a read TCGplayer did not answer in full", () => {
@@ -206,6 +217,16 @@ describe("seller market evidence admission rules", () => {
       ).toEqual({ 101: issuedAt });
     }
     expect(marketProductChecks([first], new Date(issuedAt))).toEqual({ 101: issuedAt });
+  });
+  it("counts no check for a product with exactly five sales, and names it", () => {
+    const [first, second] = JSON.parse(evidenceBatch(request)).products as [SecondaryProduct, SecondaryProduct];
+    const sales = { ...first.sales, ...evidenceSales([1, 2, 3, 4, 5].map((day) => now.getTime() - day * 86_400_000)) };
+    const five = { ...first, sales } as SecondaryProduct;
+    expect(Object.keys(marketProductChecks([five, second], now))).toEqual(["202"]);
+    expect(marketProductsWithFiveSales([five, second])).toEqual(["101"]);
+    expect(
+      marketProductsWithFiveSales([{ ...five, sales: { ...five.sales, status: "unavailable" } } as SecondaryProduct]),
+    ).toEqual([]);
   });
   it("issues a secondary request in product order with the endpoint policy it will hold the answer to", () => {
     expect(request.phase).toBe("secondary");

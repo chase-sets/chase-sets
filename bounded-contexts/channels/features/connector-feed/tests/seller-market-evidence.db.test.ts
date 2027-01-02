@@ -676,6 +676,7 @@ describeDb("seller market evidence admission", () => {
       fresh: 0,
       notChecked: 0,
       unmatched: 0,
+      fiveSales: 0,
       latestMinutes: null,
       windowHours: 24,
     });
@@ -689,7 +690,15 @@ describeDb("seller market evidence admission", () => {
       [target.accountId],
     );
     const request = await issue();
-    const none = { total: 3, fresh: 0, notChecked: 1, unmatched: 2, latestMinutes: null, windowHours: 24 };
+    const none = {
+      total: 3,
+      fresh: 0,
+      notChecked: 1,
+      unmatched: 2,
+      fiveSales: 0,
+      latestMinutes: null,
+      windowHours: 24,
+    };
     expect(await coverage()).toEqual(none);
     expect((await ingest(evidenceSubmission(request))).status).toBe(202);
     expect(await coverage(minutes(17))).toEqual({ ...none, fresh: 1, notChecked: 0, latestMinutes: 17 });
@@ -708,6 +717,28 @@ describeDb("seller market evidence admission", () => {
     expect(await readMarketCoverage(h.db, target.accountId, other.connectionId, new Date())).toEqual(none);
     await h.db.query("DELETE FROM channels_external_catalog_item_reference_facts WHERE external_key='product:101'");
     expect(await coverage()).toEqual({ ...none, notChecked: 0, unmatched: 3 });
+  });
+
+  it("uses no sales of a card that shows exactly five, says so, and reads it again in full", async () => {
+    const coverage = () => readMarketCoverage(h.db, target.accountId, target.connectionId, new Date());
+    await stock("cat_claim_a", 101, [1011]);
+    const ago = (days: number) => Date.now() - days * 86_400_000;
+    const sold = (count: number) => () => ({
+      sales: evidenceSales(Array.from({ length: count }, (_, index) => ago(index + 1))),
+    });
+    const first = await read(sold(5));
+    const sales = async (request: TcgplayerMarketObservationRequest) =>
+      (await facts(request)).flatMap((event) =>
+        (event.payload as ChannelSellerMarketEvidenceAdmittedPayload).products.map((product) => product.sales.coverage),
+      );
+    expect(await sales(first)).toEqual(["unknown"]);
+    expect(await coverage()).toMatchObject({ total: 1, fresh: 0, notChecked: 1, fiveSales: 1 });
+    // It did not count as read, so it is due again, with its full history.
+    const second = await read(sold(6));
+    expect(second.products).toEqual(first.products);
+    expect(second.posture).toEqual(first.posture);
+    expect(await sales(second)).toEqual(["complete"]);
+    expect(await coverage()).toMatchObject({ total: 1, fresh: 1, notChecked: 0, fiveSales: 0 });
   });
 
   it("issues the next request once the last one is answered, at the pace of the pages it read", async () => {

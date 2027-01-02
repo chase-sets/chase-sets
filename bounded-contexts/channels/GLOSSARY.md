@@ -333,9 +333,13 @@ contradicts itself, which also leaves that item unread. A request without an
 answer expires fifteen minutes after it was issued. All these numbers are in
 `connector-feed/domain/seller-market-evidence-pace.ts`. The Connector reads the
 signed-in seller from TCGplayer, stops if it is not the bound seller, then reads
-recent sales and the cheapest live asks without the TCGplayer session; price
-history is never requested. Its own spacing, limits and stop on a refusal or
-slow-down apply on top.
+recent sales with the TCGplayer session and the cheapest live asks without it;
+the session never leaves the browser. Listings with their own photo, and their
+sales, are not asked for, because such a listing is often another card under this
+one's name. An answer with exactly five sales counts as no read of the sales:
+TCGplayer may show no more to someone who is not signed in. Price history is
+never requested. Its own spacing, limits and stop on a refusal or slow-down apply
+on top.
 
 ## External Order Reference
 

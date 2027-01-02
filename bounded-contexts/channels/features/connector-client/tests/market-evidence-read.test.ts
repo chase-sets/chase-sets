@@ -102,7 +102,7 @@ function harness(
 }
 
 describe("seller market evidence reader", () => {
-  it("answers the issued request with public prices, other sellers only, and no price history", async () => {
+  it("answers the issued request with sales read signed in, other sellers' asks, and no price history", async () => {
     const h = harness({});
     const result = await readSellerMarketEvidence({ request, seller: null }, connectionId, h.ports);
     expect(result.kind).toBe("submission");
@@ -117,7 +117,8 @@ describe("seller market evidence reader", () => {
     // The server's own admission parser accepts it, inside the request window.
     const batch = parseSellerMarketEvidenceBatch(submission, request, h.at());
     const [first] = batch.products as Extract<(typeof batch.products)[number], { sales: unknown }>[];
-    expect(first.sales).toMatchObject({ status: "observed", coverage: "complete", credentialsMode: "omit" });
+    expect(first.sales).toMatchObject({ status: "observed", coverage: "complete", credentialsMode: "include" });
+    expect(first.listings.credentialsMode).toBe("omit");
     expect(first.sales.rows).toEqual([
       {
         condition: "Near Mint",
@@ -137,18 +138,24 @@ describe("seller market evidence reader", () => {
     ]);
     expect(JSON.stringify(first.listings.rows)).not.toContain("own-key");
     expect(first.history).toMatchObject({ status: "not-requested", rows: [] });
-    // Only the seller lookup carries the TCGplayer session; prices are read without it.
+    // The seller lookup and the sales carry the TCGplayer session; listings are read without it.
     expect(h.reads.map((read) => [new URL(read.url).host, read.credentials])).toEqual([
       ["sp-api.tcgplayer.com", "include"],
-      ["mpapi.tcgplayer.com", "omit"],
+      ["mpapi.tcgplayer.com", "include"],
       ["mp-search-api.tcgplayer.com", "omit"],
-      ["mpapi.tcgplayer.com", "omit"],
+      ["mpapi.tcgplayer.com", "include"],
       ["mp-search-api.tcgplayer.com", "omit"],
     ]);
     // Each read names its endpoint, so the request budget can pace and back off each one.
     expect(h.slots).toEqual(["session", "sales", "listings", "sales", "listings"]);
-    expect(h.reads[1]!.body).toMatchObject({ listingType: "All", offset: 0, limit: 25 });
-    expect(h.reads[2]!.body).toMatchObject({ from: 0, size: 50, sort: { field: "price+shipping", order: "asc" } });
+    // Neither read asks for listings with their own photo, which are often another card.
+    expect(h.reads[1]!.body).toMatchObject({ listingType: "ListingWithoutPhotos", offset: 0, limit: 25 });
+    expect(h.reads[2]!.body).toMatchObject({
+      from: 0,
+      size: 50,
+      sort: { field: "price+shipping", order: "asc" },
+      filters: { term: { listingType: ["standard"] } },
+    });
   });
 
   it("reads nothing past the session when another TCGplayer seller is signed in", async () => {

@@ -163,7 +163,7 @@ describe("connector-transport-origin-allowlist", () => {
     await request(read(), { beforeSend: () => true });
     expect(network).toHaveBeenCalledOnce();
   });
-  it("reads market prices only through their registered endpoints, without the TCGplayer session", async () => {
+  it("reads market prices only through their registered endpoints, and only sales with the TCGplayer session", async () => {
     const network = vi.fn(async () => new Response("{}"));
     vi.stubGlobal("fetch", network);
     vi.stubGlobal("chrome", { permissions: { contains: vi.fn(async () => true) } });
@@ -189,7 +189,8 @@ describe("connector-transport-origin-allowlist", () => {
         body: "{}",
         ...init,
       });
-    await request(post(sales + "/v2/product/101/latestsales"));
+    const signedIn: RequestInit = { credentials: "include" };
+    await request(post(sales + "/v2/product/101/latestsales", signedIn));
     await request(post(shared + "/v1/product/101/listings"));
     await request(
       new Request(shared + "/account/auth-detail?api-version=1.0", { redirect: "error", credentials: "include" }),
@@ -197,15 +198,15 @@ describe("connector-transport-origin-allowlist", () => {
     expect(network).toHaveBeenCalledTimes(3);
     network.mockClear();
     for (const refused of [
-      post(sales + "/v2/product/101/latestsales", { credentials: "include" }),
-      post(sales + "/v2/product/101/latestsales?mpfev=1"),
-      post(sales + "/v2/product/0/latestsales"),
-      post(sales + "/v2/product/101/details"),
-      post(sales + "/v1/product/101/listings"),
-      post(sales + "/v2/product/101/latestsales", { headers: { "content-type": "text/plain" } }),
-      new Request(sales + "/v2/product/101/latestsales", { redirect: "error", credentials: "omit" }),
+      post(sales + "/v2/product/101/latestsales"),
+      post(sales + "/v2/product/101/latestsales?mpfev=1", signedIn),
+      post(sales + "/v2/product/0/latestsales", signedIn),
+      post(sales + "/v2/product/101/details", signedIn),
+      post(sales + "/v1/product/101/listings", signedIn),
+      post(sales + "/v2/product/101/latestsales", { ...signedIn, headers: { "content-type": "text/plain" } }),
+      new Request(sales + "/v2/product/101/latestsales", { redirect: "error", ...signedIn }),
       post(shared + "/v1/product/101/listings", { credentials: "include" }),
-      post(shared + "/v2/product/101/latestsales"),
+      post(shared + "/v2/product/101/latestsales", signedIn),
       new Request(shared + "/account/auth-detail?api-version=1.0", { redirect: "error", credentials: "omit" }),
     ])
       await expect(request(refused)).rejects.toThrow("connector-transport-origin-refused");
