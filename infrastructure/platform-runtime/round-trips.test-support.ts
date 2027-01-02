@@ -40,7 +40,8 @@ export async function startRoundTripLog(port: number) {
         const body = pending.subarray(5, end).toString("utf8").split("\0");
         pending = pending.subarray(end);
         // A statement comes as a text (Q), or as a name and a text (P). Binding a prepared one names it.
-        const text = type === "Q" ? body[0] : type === "P" ? body[1] : type === "B" && body[1] ? "(prepared)" : undefined;
+        const text =
+          type === "Q" ? body[0] : type === "P" ? body[1] : type === "B" && body[1] ? "(prepared)" : undefined;
         if (text === undefined) continue;
         if (answered) own.push([]);
         answered = false;
