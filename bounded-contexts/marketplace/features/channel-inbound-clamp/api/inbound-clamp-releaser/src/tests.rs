@@ -446,3 +446,29 @@ fn the_decisions_are_the_incumbents() {
         assert_eq!(digest, pin, "{name}");
     }
 }
+
+/// The worker's host keeps an object's members as written, and so do these tests.
+#[test]
+fn a_hash_does_not_depend_on_the_order_its_members_are_written_in() {
+    let request = json!({ "reason": DARK, "listingId": "lst_1" });
+    assert!(request.to_string().starts_with(r#"{"reason""#));
+    assert_eq!(
+        sha256(&request),
+        "6161b6b264b86a550359def776780a1277abb97bc6ebc875cdc1e4001ee4dca4"
+    );
+    let key = sha256(&json!([
+        "channel-inbound-clamp",
+        "pause",
+        "acc_1",
+        "chc_1",
+        "csr_1",
+        "lst_1",
+        3
+    ]));
+    let key = format!("channel_clamp_pause_{}", &key[..48]);
+    let target = json!({ "kind": "listing", "id": "lst_1" });
+    assert_eq!(
+        sha256(&json!(["acc_1", "listing.pause", target, key])),
+        "1338a497dfc057c939e0ecd870ee9714d31611a96c5235bfcf3a58639653d6bd"
+    );
+}
