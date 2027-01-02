@@ -89,6 +89,26 @@ describe("inventory holds", () => {
     });
   });
 
+  it("holds stock for another channel's sale without an end of its own", () => {
+    const place = (sourceRef: unknown, expiresAt: string | null = null) =>
+      decideInventoryHold(initialInventoryHoldState, {
+        type: "PlaceInventoryHold",
+        holdId: "hold_1" as never,
+        accountId: "acc_1" as never,
+        itemId: "inv_1",
+        quantity: 1,
+        reason: "Waiting",
+        purpose: "channel",
+        sourceRef: sourceRef as never,
+        expiresAt,
+      });
+    const [placed] = place({ channelSaleId: " sale_1 " });
+    expect(placed?.data).toMatchObject({ purpose: "channel", sourceRef: { channelSaleId: "sale_1" }, expiresAt: null });
+    for (const sourceRef of [null, { orderId: "ord_1", reservationRequestId: "rsv_1" }, { channelSaleId: " " }])
+      expect(() => place(sourceRef)).toThrow("Channel inventory holds require a");
+    expect(() => place({ channelSaleId: "sale_1" }, "2026-04-30T00:00:00.000Z")).toThrow("do not expire automatically");
+  });
+
   it("rejects invalid purpose source reference and release reason combinations", () => {
     expect(() =>
       decideInventoryHold(initialInventoryHoldState, {

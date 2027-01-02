@@ -22,7 +22,10 @@ import {
   releaseInventoryAdjustmentIdempotency,
 } from "../../../support/runtime-support/inventory-adjustment-idempotency";
 import { externalChannelSaleStreamId } from "../domain/validation";
-import { createInventoryExternalChannelSaleCancellationForPool } from "../../../support/runtime-support/services";
+import {
+  createInventoryChannelSaleHoldsForPool,
+  createInventoryExternalChannelSaleCancellationForPool,
+} from "../../../support/runtime-support/services";
 import { externalChannelSaleCancellationStreamId } from "./cancellation";
 import type { RecordExternalChannelSaleCommand } from "./contracts";
 import { createInventoryExternalChannelSaleRuntime, externalChannelSaleCommandFingerprint } from "./runtime";
@@ -775,5 +778,101 @@ describeDb("external-channel-sale real event-store authority", () => {
       await countEvents("inventory.external-channel-sale.recorded", externalChannelSaleStreamId(saleCommand.saleKey)),
     ).toBe(1);
     expect(await countEvents("inventory.item.adjusted")).toBe(1);
+  });
+
+  describe("when nobody can say which item was sold", () => {
+    const accountId = "acc_seller";
+    const held = () => createInventoryChannelSaleHoldsForPool(pool, context);
+    const hold = (line: string, itemId: string, quantity = 1) =>
+      held().hold({ accountId, saleKey: command(line).saleKey, itemId, quantity });
+    const releases = async () =>
+      (
+        await pool.query<{ reason: string }>(
+          "SELECT payload ->> 'releaseReason' AS reason FROM event_store_events WHERE event_type = 'inventory.hold.released' ORDER BY global_position",
+        )
+      ).rows.map(({ reason }) => reason);
+
+    beforeEach(async () => {
+      await seedItem("inv_slab", 1);
+    });
+
+    it("keeps both candidates back once, then takes the sale from the one that was sold", async () => {
+      for (let repeat = 0; repeat < 2; repeat += 1) {
+        expect(await hold("unclear", "inv_slab")).toEqual({ status: "active", heldQuantity: 1 });
+        expect(await hold("unclear", "inv_external")).toEqual({ status: "active", heldQuantity: 1 });
+      }
+      expect(await countEvents("inventory.hold.placed")).toBe(2);
+      // Another line finds nothing free, and the slab cannot be held for anything else.
+      expect(await hold("other", "inv_slab")).toEqual({ status: "nothing-free", heldQuantity: 0 });
+
+      const sold = command("unclear", { inventoryItemId: "inv_slab" });
+      const first = await services.channelSales.record(sold, context);
+      expect(first).toMatchObject({ status: "committed", sale: { appliedQuantity: 1, refusedQuantity: 0 } });
+      expect(await services.channelSales.record(sold, context)).toEqual(first);
+      const order = await pool.query<{ event_type: string }>(
+        "SELECT event_type FROM event_store_events WHERE event_type IN ('inventory.item.adjusted', 'inventory.hold.released') ORDER BY global_position",
+      );
+      expect(order.rows.map((row) => row.event_type)).toEqual(["inventory.item.adjusted", "inventory.hold.released"]);
+
+      const rest = { accountId, saleKey: sold.saleKey, itemIds: ["inv_slab", "inv_external", "inv_never"] };
+      await held().release({ ...rest, because: "another-item-sold" });
+      await held().release({ ...rest, because: "another-item-sold" });
+      expect(await releases()).toEqual(["superseded", "superseded"]);
+      expect(await countEvents("inventory.item.adjusted", "inventory.item-inv_external")).toBe(0);
+
+      // A late repeat of the first step holds nothing again.
+      expect(await hold("unclear", "inv_external")).toEqual({ status: "ended", heldQuantity: 0 });
+      await seedItem("inv_later", 1);
+      expect(await hold("unclear", "inv_later")).toEqual({ status: "recorded", heldQuantity: 0 });
+    });
+
+    it("gives both back when the order is cancelled, and never to a seller's own release", async () => {
+      await hold("cancelled", "inv_slab");
+      await hold("cancelled", "inv_external");
+      const placed = await pool.query<{ hold_id: string }>(
+        "SELECT payload ->> 'holdId' AS hold_id FROM event_store_events WHERE event_type = 'inventory.hold.placed'",
+      );
+      for (const { hold_id: holdId } of placed.rows)
+        await expect(
+          services.holds.releaseHold({ accountId, holdId, releaseReason: "manual" }, context),
+        ).rejects.toThrow("Only manual inventory holds can be released by sellers.");
+      await held().release({
+        accountId,
+        saleKey: command("cancelled").saleKey,
+        itemIds: ["inv_slab", "inv_external"],
+        because: "order-cancelled",
+      });
+      expect(await releases()).toEqual(["order-cancelled", "order-cancelled"]);
+      expect(await hold("next", "inv_slab")).toEqual({ status: "active", heldQuantity: 1 });
+    });
+
+    it("holds only what is free and leaves another line's hold alone when its sale is recorded", async () => {
+      await seedItem("inv_two", 2);
+      expect(await hold("first", "inv_two")).toEqual({ status: "active", heldQuantity: 1 });
+      expect(await hold("second", "inv_two", 2)).toEqual({ status: "active", heldQuantity: 1 });
+      expect(
+        await services.channelSales.record(
+          command("second", { inventoryItemId: "inv_two", requestedQuantity: 2 }),
+          context,
+        ),
+      ).toMatchObject({ status: "committed", sale: { appliedQuantity: 1, refusedQuantity: 1 } });
+      expect(await releases()).toEqual(["superseded"]);
+      expect(await hold("first", "inv_two")).toEqual({ status: "active", heldQuantity: 1 });
+    });
+
+    it("refuses another account and another tenant", async () => {
+      await expect(
+        held().hold({ accountId: "acc_other", saleKey: command("x").saleKey, itemId: "inv_slab", quantity: 1 }),
+      ).rejects.toThrow("scoped to the command account");
+      await expect(
+        createInventoryChannelSaleHoldsForPool(pool, { ...context, tenantId: "tnt_other" as never }).hold({
+          accountId,
+          saleKey: command("x").saleKey,
+          itemId: "inv_slab",
+          quantity: 1,
+        }),
+      ).rejects.toThrow("reconciliation is required");
+      expect(await countEvents("inventory.hold.placed")).toBe(0);
+    });
   });
 });

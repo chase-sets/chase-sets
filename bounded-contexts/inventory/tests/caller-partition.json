@@ -31,6 +31,14 @@
     "consumer": "checkout",
     "status": "cutover"
   },
+  "bounded-contexts/inventory/features/channel-sales/api/holds.ts": {
+    "families": ["hold-create", "hold-read", "hold-release"],
+    "authority": "trusted Inventory external-channel-sale context, scoped to the seller's account",
+    "attempt": "no mutation receipt; one hold id per sale line and item, so a repeat finds the hold it placed or ended",
+    "read": "the Hold's own stream, scoped to the seller's account",
+    "consumer": "Channels",
+    "status": "cutover"
+  },
   "bounded-contexts/inventory/features/channel-sales/api/runtime.ts": {
     "families": ["item-adjust"],
     "authority": "trusted Inventory external-channel-sale context",

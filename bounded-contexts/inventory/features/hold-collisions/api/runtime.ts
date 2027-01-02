@@ -22,6 +22,7 @@ import {
 import {
   loadInventoryStockHolds,
   validateInventoryItemStockHistory,
+  type InventoryStockHold,
 } from "../../../support/runtime-support/stock-history";
 import {
   claimInventoryAdjustmentIdempotency,
@@ -56,7 +57,6 @@ import {
   evolveInventoryHoldCollision,
   initialInventoryHoldCollisionState,
   planInventoryHoldCollision,
-  type ActiveInventoryHoldForCollision,
   type InventoryHoldCollisionMode,
   type InventoryHoldCollisionPlan,
   type InventoryHoldCollisionRecordedEvent,
@@ -262,10 +262,15 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
               throw new InventoryDomainError("Inventory quantity cannot fall below zero.");
             }
 
-            const activeHolds = await loadActiveHolds(deps, { accountId: params.accountId, itemId }, context);
-            const retainedHeldQuantity = activeHolds.reduce((total, hold) => total + hold.quantity, 0);
+            const itemHolds = await loadActiveHolds(deps, { accountId: params.accountId, itemId }, context);
+            const retainedHeldQuantity = itemHolds.reduce((total, hold) => total + hold.quantity, 0);
             if (!Number.isSafeInteger(retainedHeldQuantity) || retainedHeldQuantity > item.state.totalQuantity)
               throw new InventoryDomainError("Inventory stock history is unavailable; reconciliation is required.");
+            // What was held for this very sale is what it takes: the hold ends in the same write.
+            const ownHolds = itemHolds.filter(
+              (hold) => externalChannelSale && hold.channelSaleId === externalChannelSale.saleStreamId,
+            );
+            const activeHolds = itemHolds.filter((hold) => !ownHolds.includes(hold));
             if (mode === "honor-offline" && params.reasonCode !== undefined && params.reasonCode !== "sold-offline") {
               throw new InventoryDomainError("Honor offline requires reasonCode sold-offline.");
             }
@@ -363,6 +368,22 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
                   },
                 );
               }
+            }
+
+            // After the stock change, so no reader sees the card free between the two.
+            for (const own of ownHolds) {
+              const hold = await holdRepository.load(`inventory.hold-${own.holdId}`);
+              const holdEvents = decideInventoryHold(hold.state, {
+                type: "ReleaseInventoryHold",
+                releasedAt: new Date().toISOString(),
+                releaseReason: "superseded",
+              });
+              appends.push({
+                streamId: `inventory.hold-${own.holdId}`,
+                expectedVersion: hold.version,
+                events: holdEvents.map((event) => holdCodec.encode(event)),
+                context,
+              });
             }
 
             if (collision) {
@@ -509,7 +530,7 @@ async function loadActiveHolds(
   deps: InventoryRuntimeDeps,
   params: Readonly<{ accountId: string; itemId: string }>,
   context: EventStoreContext,
-): Promise<readonly ActiveInventoryHoldForCollision[]> {
+): Promise<readonly InventoryStockHold[]> {
   const holds = await loadInventoryStockHolds({ ...params, context, db: deps.db, eventStore: deps.eventStore });
   return holds
     .filter((hold) => hold.active)

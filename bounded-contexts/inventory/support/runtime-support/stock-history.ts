@@ -17,8 +17,10 @@ export type InventoryStockHold = Readonly<{
   itemId: string;
   quantity: number;
   active: boolean;
-  purpose: "manual" | "checkout" | "order";
+  purpose: "manual" | "checkout" | "order" | "channel";
   sourceRef: InventoryHoldOrderSourceRef | null;
+  /** The other channel's sale a `channel` hold waits for. */
+  channelSaleId: string | null;
   committedAt: string;
 }>;
 
@@ -164,9 +166,15 @@ export function foldInventoryStockHold(input: {
   reason(placed.reason);
   requireHistory(placed.notes === null || placed.notes === undefined || typeof placed.notes === "string");
   const initialPurpose = placed.purpose;
-  requireHistory(initialPurpose === "manual" || initialPurpose === "checkout" || initialPurpose === "order");
+  requireHistory(
+    initialPurpose === "manual" ||
+      initialPurpose === "checkout" ||
+      initialPurpose === "order" ||
+      initialPurpose === "channel",
+  );
   let purpose: InventoryStockHold["purpose"] = initialPurpose;
   let sourceRef: InventoryHoldOrderSourceRef | null = null;
+  let channelSaleId: string | null = null;
   let expiresAt: string | null = null;
   if (purpose === "order") {
     sourceRef = orderSource(placed.sourceRef);
@@ -177,6 +185,11 @@ export function foldInventoryStockHold(input: {
     text(source.checkoutSessionId);
     text(source.lineKey);
     expiresAt = instant(placed.expiresAt);
+  } else if (purpose === "channel") {
+    const source = record(placed.sourceRef);
+    requireHistory(Object.keys(source).length === 1);
+    channelSaleId = text(source.channelSaleId);
+    requireHistory(placed.expiresAt === null);
   } else {
     requireHistory(placed.sourceRef === null && (placed.expiresAt === null || placed.expiresAt === undefined));
   }
@@ -239,6 +252,7 @@ export function foldInventoryStockHold(input: {
     active,
     purpose,
     sourceRef,
+    channelSaleId,
     committedAt,
   };
 }
