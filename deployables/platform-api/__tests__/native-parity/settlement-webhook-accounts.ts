@@ -19,17 +19,20 @@ import {
   type Row,
 } from "./settlement-webhook";
 import { comesBack } from "./settlement-webhook-payouts";
-import { keys, type Reply } from "./stripe";
+import { keys, page, type Reply } from "./stripe";
 import { event, outcomeOf, statusOf, type Outcome } from "./stripe-deliveries";
 import { crowded, deaths, writesIn, type Death } from "./writes";
 
 const email = "seller-contact@example.test";
 const same = "ba_1:bank_account:US:usd:6789:new";
 
-/** What an interface of Stripe's calls the news of an account, and where it names it. */
+/**
+ * What an interface of Stripe's calls the news of an account, and what of it is not taken in there. Accounts of the
+ * second one send the names of the first as well.
+ */
 const news = {
-  v1: ["account.updated", "v2.core.account.updated"],
-  v2: ["v2.core.account[requirements].updated", "account.updated"],
+  v1: ["account.updated", "v2.core.account.updated", "v2.core.account[requirements].updated"],
+  v2: ["v2.core.account[requirements].updated", "v2.core.account[identity].updated"],
 } as const;
 const newsOf = (api: StripeConnectAccountsApi, reference: string, more: Row = {}) =>
   api === "v1"
@@ -128,6 +131,20 @@ export async function accounts(bench: Bench) {
       await hears(bench, `${api}: ${name} to the second look`, n, second, "handler-failure", [is(api, n), reply]);
       await hears(bench, `${api}: ${name}, and sent again`, n, second, "taken", again(is(api, n)));
     }
+    // The second interface is asked for the bank accounts by themselves, after each look at the account.
+    for (const [name, banks] of api === "v2"
+      ? ([
+          ["a list of bank accounts that fails", [refusal(500)]],
+          ["a list of bank accounts that breaks off", [page([bank], true), { ends: "unsaid" }]],
+          ["a list of bank accounts without its end", [{ body: { data: [] } }]],
+        ] as const satisfies readonly (readonly [string, readonly Reply[]])[])
+      : []) {
+      const unsaid = (n: number): Reply => ({ ...is(api, n), banks });
+      await case_(name, "handler-failure", {}, unsaid);
+      const second = newsOf(api, namesOf(n).connected);
+      await hears(bench, `${api}: ${name} to the second look`, n, second, "handler-failure", [is(api, n), unsaid(n)]);
+      await hears(bench, `${api}: ${name}, and sent again`, n, second, "taken", again(is(api, n)));
+    }
     const other = is(api, n, { metadata: { chase_sets_account_id: callers.owner } });
     const gone = newsOf(api, namesOf(n).connected);
     await hears(bench, `${api}: somebody else's by the second look`, n, gone, "handler-failure", [is(api, n), other]);
@@ -139,7 +156,7 @@ export async function accounts(bench: Bench) {
     n += 1;
     await setup(bench, n);
     for (const kind of [
-      news[api][1],
+      ...news[api].slice(1),
       "v2.core.account[configuration.recipient].updated",
       "account.application.deauthorized",
     ])
@@ -152,29 +169,44 @@ export async function accounts(bench: Bench) {
       );
     await hears(bench, `${api}: news of no account`, n, event(news[api][0], { id: " " }), "schema-mismatch");
     await hears(bench, `${api}: news without data`, n, event(news[api][0], undefined), "schema-mismatch");
+    for (const what of ["created", "updated", "deleted"]) {
+      const kind = `account.external_account.${what}`;
+      const card = { id: "ba_1", object: "bank_account", account: "acct_else" };
+      const told = event(kind, card, { account: ` ${namesOf(n).connected} ` });
+      await hears(bench, `${api}: ${kind}`, n, told, "taken", again(is(api, n)));
+      const unnamed = event(kind, card, { related_object: { id: namesOf(n).connected } });
+      await hears(bench, `${api}: ${kind} of no account`, n, unnamed, "schema-mismatch");
+    }
+    const old = newsOf("v1", namesOf(n).connected);
+    await hears(bench, `${api}: news by the name of the first interface`, n, old, "taken", again(is(api, n)));
     const named = event(news[api][0], undefined, { account: namesOf(n).connected });
     await hears(bench, `${api}: news of who sent them`, n, named, "taken", again(is(api, n)));
   }
 
-  // Only the first interface tells where payouts go.
-  await bench.keepAccountsWith("v1");
-  const goes = async (name: string, own: Row, change: Row, times: number, page: Row = own) => {
-    n += 1;
-    await setup(bench, n, page, own);
-    const report = newsOf("v1", namesOf(n).connected);
-    await hears(bench, name, n, report, "taken", again(is("v1", n, change)));
-    await letters(bench, name, namesOf(n).account, times);
-  };
-  await goes("the first bank account", {}, {}, 0);
-  await goes("the same bank account", known, {}, 0);
-  await goes("another bank account", known, elsewhere, 2);
-  await goes("another bank account, by the address on record", known, { ...elsewhere, email: null }, 2);
-  await goes("another bank account and no address", { ...known, contact_email: null }, { ...elsewhere, email: " " }, 1);
-  await goes("no bank account any more", known, { external_accounts: null }, 0);
-  await goes("a card", known, { external_accounts: { data: [{ object: "card", id: "card_1", last4: "4242" }] } }, 2);
-  await goes("another bank account than on a page behind", known, {}, 0, { payout_destination_fingerprint: "ba_0" });
-  await goes("another bank account, and none on the page", known, elsewhere, 2, {});
-  await bench.keepAccountsWith("v2");
+  const card = { object: "card", id: "card_1", country: null, currency: "usd", last4: "4242" };
+  for (const api of ["v1", "v2"] as const) {
+    await bench.keepAccountsWith(api);
+    const goes = async (what: string, own: Row, change: Row, times: number, shown: Row = own) => {
+      const name = `${api}: ${what}`;
+      n += 1;
+      await setup(bench, n, shown, own);
+      const report = newsOf(api, namesOf(n).connected);
+      await hears(bench, name, n, report, "taken", again(is(api, n, change)));
+      await letters(bench, name, namesOf(n).account, times);
+    };
+    const nowhere = { ...known, contact_email: null };
+    await goes("the first bank account", {}, {}, 0);
+    await goes("the same bank account", known, {}, 0);
+    await goes("the same, verified", known, { external_accounts: { data: [{ ...bank, status: "verified" }] } }, 0);
+    await goes("another bank account", known, elsewhere, 2);
+    await goes("another bank account, by the address on record", known, { ...elsewhere, email: null }, 2);
+    await goes("another bank account, by the other name", known, { ...elsewhere, contact_email: "a@example.test" }, 2);
+    await goes("another bank account and no address", nowhere, { ...elsewhere, email: " " }, 1);
+    await goes("no bank account any more", known, { external_accounts: null }, 0);
+    await goes("a card", known, { external_accounts: { data: [card] } }, 2);
+    await goes("another bank account than on a page behind", known, {}, 0, { payout_destination_fingerprint: "ba_0" });
+    await goes("another bank account, and none on the page", known, elsewhere, 2, {});
+  }
 
   for (const text of [bench.hosts.logs(), bench.hosts.exported()]) {
     for (const hidden of [words, email, "at-stripe@example.test", "acct_parity_"])
@@ -233,7 +265,6 @@ export async function overtaken(bench: Bench) {
 /** The host dies or its caller leaves while a report is stored. Sent again, it ends as if nothing had been. */
 export async function interruptions(bench: Bench) {
   let n = 6_000;
-  // Only the first interface tells where payouts go.
   await bench.keepAccountsWith("v1");
   const { dies, leaves, gaps } = writesIn("settlement");
   const stripe = stripeOf(bench);

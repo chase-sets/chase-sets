@@ -8,6 +8,7 @@ import {
   gaps,
   has,
   kept,
+  look,
   on,
   paying,
   pays,
@@ -46,24 +47,24 @@ export async function failures(bench: Bench) {
   const operations = "settlement_provider_operations";
   for (const [name, write, status, replies, words] of [
     ["the key", row("settlement_payout_request_idempotency", "INSERT"), 503, [], "payout_request_unconfirmed"],
-    ["the payout", event, 400, [plenty], unstoredWords],
-    ["the fee", { ...event, when: "NEW.payload->>'kind' = 'fee'" }, 400, [plenty], unstoredWords],
-    ["the commit", commit, 400, [plenty], unstoredWords],
-    ["the hold", row("settlement_work_claims", "INSERT"), 201, [plenty], null],
-    ["what is asked", row(operations, "INSERT"), 201, [plenty], null],
-    ["what was made", row(operations, "UPDATE", "NEW.status = 'succeeded'"), 201, [plenty, transferred], null],
+    ["the payout", event, 400, [look, plenty], unstoredWords],
+    ["the fee", { ...event, when: "NEW.payload->>'kind' = 'fee'" }, 400, [look, plenty], unstoredWords],
+    ["the commit", commit, 400, [look, plenty], unstoredWords],
+    ["the hold", row("settlement_work_claims", "INSERT"), 201, [look, plenty], null],
+    ["what is asked", row(operations, "INSERT"), 201, [look, plenty], null],
+    ["what was made", row(operations, "UPDATE", "NEW.status = 'succeeded'"), 201, [look, plenty, transferred], null],
     [
       "its name",
       { ...event, when: "NEW.event_type = 'settlement.payout.provider-references-recorded'" },
       201,
-      [plenty, transferred],
+      [look, plenty, transferred],
       null,
     ],
     [
       "that it is on its way",
       { ...event, when: "NEW.event_type = 'settlement.payout.in-transit-recorded'" },
       201,
-      [plenty, transferred, kept, paying],
+      [look, plenty, transferred, kept, paying],
       null,
     ],
   ] as const) {
@@ -91,8 +92,8 @@ export async function lost(bench: Bench) {
   for (const [name, key, ends, tries, status, replies] of [
     ["lost once", undefined, 1, 2, 201, allWell],
     ["lost four times", undefined, 4, 5, 201, allWell],
-    ["lost each time", undefined, 99, 5, 400, [plenty]],
-    ["lost with a key", "a key", 1, 1, 400, [plenty]],
+    ["lost each time", undefined, 99, 5, 400, [look, plenty]],
+    ["lost with a key", "a key", 1, 1, 400, [look, plenty]],
   ] as const) {
     await has(bench);
     for (const side of sides)

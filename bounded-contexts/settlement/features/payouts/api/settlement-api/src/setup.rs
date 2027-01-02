@@ -6,7 +6,7 @@
 //! everything that is on record, and asked again otherwise. No connection to the database waits for it.
 
 use crate::{
-    account::{Account, Kept},
+    account::{Account, Kept, is_same_destination},
     notice,
     readiness::{self, Readiness},
     reported::{self, Books, TRIES, Write},
@@ -60,6 +60,8 @@ pub struct Answered {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Trouble {
     Stripe(Error),
+    /// Stripe did not say where the account can be paid out to.
+    Unsaid,
     /// Stripe has another account for its owner.
     Owner,
     /// Stripe may have an account for the seller already, and which one cannot be told.
@@ -104,6 +106,9 @@ impl From<Trouble> for reported::Trouble {
     }
 }
 
+/// `payoutReconciliationErrorCode` of an answer without the bank accounts and cards of an account.
+pub const UNSAID: &str = "provider:provider_unavailable";
+
 /// `payoutReconciliationErrorCode` of what went wrong at Stripe. Only its status says what kind it is, and never
 /// its words.
 pub fn category(error: Error) -> String {
@@ -135,6 +140,7 @@ impl Trouble {
             Self::Stripe(Error::Refused(500..)) => "provider_unavailable",
             Self::Stripe(Error::Unreachable) => "provider_timeout",
             Self::Stripe(error) => return category(*error),
+            Self::Unsaid => UNSAID,
             Self::Unstored(_) | Self::Other => "internal",
         };
         known.into()
@@ -147,10 +153,13 @@ fn known_destination(before: &Readiness) -> Option<&str> {
     known.map(js::trim).filter(|known| !known.is_empty())
 }
 
-/// Whether payouts go somewhere else than before. The first destination is no change.
+/// Whether payouts go somewhere else than before. The first destination is no change, and neither is what Stripe thinks
+/// of the same one.
 fn has_moved(told: &Account, before: &Readiness) -> bool {
     let (known, now) = (known_destination(before), told.destination.as_deref());
-    known.is_some() && now.is_some() && known != now
+    known
+        .zip(now)
+        .is_some_and(|(known, now)| !is_same_destination(known, now))
 }
 
 /// Where the seller is reached: as Stripe says, else at the address they have now, which is not made up for by the one
@@ -180,8 +189,13 @@ fn kept(told: &Account, before: &Readiness, email: Option<&str>, at: &str) -> Ke
     }
 }
 
-/// Whether what Stripe said is of the account it was asked for, where it has to be, and that one the seller's.
+/// Whether what Stripe said is of an account of nobody else, of the one it was asked for where it has to be, and that
+/// one the seller's.
 fn fits(told: &Account, question: &Question<'_>) -> Result<(), Trouble> {
+    let is_others = |owner: &String| owner != question.account;
+    if told.owner.as_ref().is_some_and(is_others) {
+        return Err(Trouble::Owner);
+    }
     let is_another = |recorded: &str| recorded != told.reference;
     if question.is_exact && question.recorded.is_some_and(is_another) {
         return Err(Trouble::Moved);
@@ -199,10 +213,10 @@ pub fn is_sellers(told: &Account, account: &str, recorded: Option<&str>) -> Resu
 }
 
 impl Seller<'_> {
-    /// How the setup is now, or None when that could not be found out or stored. `known` is what the caller was
+    /// How the setup is now, or why that could not be found out or stored. `known` is what the caller was
     /// told before: the account at Stripe has to be the same as then.
-    pub async fn check(&self, known: &Readiness) -> Option<Readiness> {
-        self.counted(self.checked(known).await).ok()
+    pub async fn check(&self, known: &Readiness) -> Result<Readiness, Trouble> {
+        self.counted(self.checked(known).await)
     }
 
     /// Counts what came of asking Stripe how the setup is.
@@ -275,7 +289,8 @@ fn status(history: &[Stored]) -> Result<&str, Trouble> {
 impl Books<'_> {
     /// How Stripe says the payout account `reference` is.
     pub async fn look(&self, reference: &str) -> Result<Account, Trouble> {
-        self.read(&self.stripe.account(reference).await?)
+        let answer = self.stripe.account(reference).await?;
+        self.read(&answer.ok_or(Trouble::Unsaid)?)
     }
 
     pub fn read(&self, answer: &Value) -> Result<Account, Trouble> {
@@ -443,7 +458,7 @@ mod tests {
             (Some("acc_1"), Some("acct_1"), Ok(())),
             (None, Some("acct_1"), Ok(())),
             (Some("acc_2"), Some("acct_1"), Err(Trouble::Owner)),
-            (Some("acc_2"), Some("acct_2"), Err(Trouble::Moved)),
+            (Some("acc_2"), Some("acct_2"), Err(Trouble::Owner)),
             (Some("acc_1"), Some("acct_2"), Err(Trouble::Moved)),
             (None, Some("acct_2"), Err(Trouble::Moved)),
             // One that was just made has to say whose it is.
@@ -493,8 +508,10 @@ mod tests {
                 "contact_email": " a@example.test ",
             }))
         };
+        let verified = card("1").replace(":1:unknown", ":1:verified");
         for (before, last4, after, changed_at) in [
             (json!(card("1")), Some("1"), Some(card("1")), "then"),
+            (json!(verified), Some("1"), Some(card("1")), "then"),
             (json!(card("1")), Some("2"), Some(card("2")), "now"),
             (json!(card("1")), None, Some(card("1")), "then"),
             (json!(" "), Some("2"), Some(card("2")), "then"),
@@ -577,6 +594,7 @@ mod tests {
             assert_eq!(Trouble::Stripe(error).category(), of_setup);
         }
         assert_eq!(Trouble::Moved.category(), "provider_validation");
+        assert_eq!(Trouble::Unsaid.category(), UNSAID);
         assert_eq!(Trouble::Owner.category(), "provider_account_owner_mismatch");
         assert_eq!(Trouble::Other.category(), "internal");
     }

@@ -589,7 +589,9 @@ describe("deployed provider journal J1-J6 (synthetic DB proof)", () => {
     const fetch = vi.fn(async (url: string) =>
       url.endsWith("account_sessions")
         ? Response.json({ client_secret: "SYNTHETIC_ACCOUNT_SESSION", expires_at: Math.floor(Date.now() / 1000) + 600 })
-        : Response.json({ id: "acct_SYNTHETIC_J", requirements: {}, capabilities: {} }),
+        : url.includes("/external_accounts?")
+          ? Response.json({ data: [], has_more: false })
+          : Response.json({ id: "acct_SYNTHETIC_J", requirements: {}, capabilities: {} }),
     );
     vi.stubGlobal("fetch", fetch);
     const connect = createStripeConnectMoneyMovementGateway({
@@ -664,6 +666,7 @@ describe("deployed provider journal J1-J6 (synthetic DB proof)", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
+        if (url.includes("/external_accounts?")) return Response.json({ data: [], has_more: false });
         if (!url.endsWith("account_sessions")) return Response.json({ id: "acct_SYNTHETIC" });
         if (++posts === 1) {
           enter();

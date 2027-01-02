@@ -12,7 +12,7 @@ use crate::{
     readiness::{self, Readiness},
     refused,
     reported::{Books, Counted, Fall, Own, TRIES, Trouble, Write, own, succeeded, undone},
-    setup::Seller,
+    setup::{self, Seller},
     signals::Signal,
     snapshot::Snapshot,
     wallet,
@@ -49,6 +49,13 @@ const AGAIN: Duration = Duration::from_millis(100);
 const STALE: &str = "Payout setup status must be refreshed before requesting a payout.";
 const UNSTORED: &str =
     "Your payout wasn't requested, and nothing was taken from your balance. Try again.";
+/// The code and the words where nobody could say where payouts go: `PayoutDestinationUnavailableError`. Nothing was
+/// started, so the same request can be sent again.
+pub const UNCHECKED: (&str, &str) = (
+    "payout_destination_unavailable",
+    "We can't check where your payouts go right now, so we didn't start this one. Try again in a few minutes, \
+    and contact support if it keeps happening.",
+);
 
 /// `findPayoutRequestIdempotency`
 const KNOWN: &str = "SELECT payout_id, requested_amount::text FROM settlement_payout_request_idempotency \
@@ -357,13 +364,14 @@ impl Requester<'_> {
     async fn made(&self, asked: &Asked, id: &str) -> Result<Option<Snapshot>, Stop> {
         let (db, account) = (self.books.db, self.seller.account);
         let mut session = db.session().await?;
+        let wallet = wallet::read(&mut session, account).await?;
         let readiness = readiness::read(&mut session, account).await?;
         let at = now();
         let (bounds, _) = payouts::policy(&mut session, Policy::Bounds, &now()).await?;
         let (fees, _) = payouts::policy(&mut session, Policy::Fee, &at).await?;
         drop(session);
         let amount = within(&asked.amount, &Bounds::of(&bounds)?)?;
-        let readiness = self.ready(readiness).await?;
+        let readiness = self.ready(readiness, milliseconds(&at)?).await?;
 
         let mut session = db.session().await?;
         let (has_failed, is_unconfirmed) = preview::risk(&mut session, account).await?;
@@ -377,7 +385,7 @@ impl Requester<'_> {
                 "A previous payout request needs reconciliation before requesting another payout.",
             ));
         }
-        covered(&payouts::funds(&mut session, account).await?, amount)?;
+        covered(&payouts::held(&mut session, account, wallet).await?, amount)?;
         drop(session);
         let is_first = preview::is_first(db, account, &at).await?;
         let fee = Fee::of(amount, &fees, is_first)?;
@@ -422,27 +430,40 @@ impl Requester<'_> {
         Ok(Some((reserved, own(&mut db, &payout).await?)))
     }
 
-    /// The setup, looked at again where nothing but its age is wrong with it, or why it does not do.
-    async fn ready(&self, known: Readiness) -> Result<Readiness, Stop> {
+    /// The setup, or why it does not do. Stripe is asked how it is now when nothing is wrong with it but its age: the
+    /// recorded one may not show a destination that was changed a moment ago. Asking stores the change, which starts
+    /// the wait and tells the seller. It is not asked for that while a seller waits already. Whether they do is judged by
+    /// when this was requested, here and below: a wait that ends in between would let a request through unasked.
+    async fn ready(&self, known: Readiness, requested_at: i64) -> Result<Readiness, Stop> {
         let account = Some(self.seller.account);
-        let blocked = |readiness: &Readiness, kind, why| {
+        let blocked = |readiness: &Readiness, kind, why: Stop| {
             let status = readiness.get("status").as_str();
             Signal::PayoutBlocked.record_with(account, Some(kind), status);
-            Err(refused(why))
+            Err(why)
         };
         let today = || milliseconds(&now());
-        let readiness = if known.is_only_stale(today()?)? {
+        let is_asked =
+            known.is_complete() && (!known.is_cooling(requested_at)? || known.is_stale(today()?)?);
+        let readiness = if is_asked {
             match self.seller.check(&known).await {
-                Some(checked) => checked,
-                None => return blocked(&known, "setup_stale", STALE),
+                Ok(checked) => checked,
+                // That is for the seller to settle in payout setup. Anything else may pass by itself.
+                Err(setup::Trouble::Moved) => {
+                    return blocked(&known, "setup_stale", refused(STALE));
+                }
+                Err(_) => {
+                    let (code, words) = UNCHECKED;
+                    let why = Answer::error(StatusCode::SERVICE_UNAVAILABLE, code, words);
+                    return blocked(&known, "destination_unavailable", why.into());
+                }
             }
         } else {
             known
         };
         if let Some((kind, why)) = unready(&readiness, today()?)? {
-            return blocked(&readiness, kind, why);
+            return blocked(&readiness, kind, refused(why));
         }
-        if readiness.is_cooling(today()?)? {
+        if readiness.is_cooling(requested_at)? {
             Signal::PayoutTooSoon.record(account, None);
             return Err(
                 Answer::error(StatusCode::BAD_REQUEST, "step_up_required", COOLING.1).into(),
