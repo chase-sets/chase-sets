@@ -18,9 +18,11 @@ const accepting = () => import("./native-parity/auth-accepting");
 const codes = () => import("./native-parity/auth-codes");
 const links = () => import("./native-parity/auth-links");
 const companies = () => import("./native-parity/auth-companies");
+const agreements = () => import("./native-parity/auth-agreements");
 const consents = () => import("./native-parity/auth-consents");
 const switchedOff = () => import("./native-parity/auth-switched-off");
 const guards = () => import("./native-parity/auth-guards");
+const drills = () => import("./native-parity/auth-drill");
 
 describeParity("the native host answers for Auth", async () => (await import("./native-parity/auth-subject")).auth, {
   "where a user is signed in": async () => (await reads()).own,
@@ -111,6 +113,9 @@ describeParity("the native host answers for Auth", async () => (await import("./
   "somebody who is not registered": async () => (await registering()).refusedRegistering,
   "registrations that are lost": async () => (await registering()).lostRegistering,
   "a host without a key to sign with": async () => (await registering()).withoutAKey,
+  "somebody who registers by a page while texts are in force": async () => (await agreements()).onAPage,
+  "somebody who registers otherwise while texts are in force": async () => (await agreements()).otherwise,
+  "agreements that are lost": async () => (await agreements()).lost,
   "leaving for a company": async () => (await companies()).leaving,
   "coming back from a company": async () => (await companies()).comingBack,
   "a company that lets nobody in": async () => (await companies()).turnedAway,
@@ -150,7 +155,9 @@ describeParity("the native host answers for Auth", async () => (await import("./
   "many who use links at once": async () => (await links()).rushOfLinks,
   "many who make a passkey at once": async () => (await newPasskeys()).rushOfMakings,
   "many who register at once": async () => (await registering()).rushOfRegistering,
+  "many who agree at once": async () => (await agreements()).many,
   "many who come back at once": async () => (await companies()).rushOfLogins,
   "many who leave at once": async () => (await guests()).rushOfGuests,
   "many guests at once": async () => (await guestClaims()).rushOfClaims,
+  "the sign-in of the connector's drill": async () => (await drills()).drill,
 });

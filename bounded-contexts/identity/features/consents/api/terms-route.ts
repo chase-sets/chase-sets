@@ -1,9 +1,10 @@
 import { Hono } from "hono";
 import { t } from "@chase-sets/localization";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import type { ConsentActivationAuthorityReader } from "../domain/consent-bundle";
+import { identityConsentPolicyPublications, type ConsentActivationAuthorityReader } from "../domain/consent-bundle";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { AccountId, UserId } from "@chase-sets/primitives/typed-ids";
+import { isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import type { IdentityApiEnv } from "../../../api";
 import { IdentityDomainError } from "../../../support/runtime-support/common";
 import {
@@ -11,7 +12,7 @@ import {
   ConsentRecordingAuthorizationError,
 } from "../domain/consent-recording-authorization";
 import { resolveTermsAcceptanceStatus } from "../read-model/terms-acceptance";
-import { assertTermsConsentAuthorization, type ConsentServices } from "./runtime";
+import { assertTermsConsentAuthorization, nextConsentTime, type ConsentServices } from "./runtime";
 
 function authenticationRequired() {
   return {
@@ -39,7 +40,8 @@ export type TermsRouteDeps = Readonly<{
  * routing an actor missing acceptance to a policy-review step and for
  * account consent-history display), and `POST /accept` records acceptance
  * of the active version for the current actor. Both always resolve the
- * active version server-side; the client never supplies a version or guard.
+ * active version server-side; the displayed version and fingerprint are
+ * preconditions, never the source of a requirement or guard.
  * Read-side status honors the publication override; recording always uses the
  * compiled publication, so an override can report a version recording rejects.
  */
@@ -61,7 +63,12 @@ export function termsOfServiceConsentRoutes(deps: TermsRouteDeps) {
       },
       deps.publication,
     );
-    return c.json(status);
+    if (!status.requiredVersion) return c.json(status);
+    return c.json({
+      ...status,
+      contentFingerprint: (deps.publication ?? identityConsentPolicyPublications["terms-of-service"])
+        .contentFingerprint,
+    });
   });
 
   app.post("/accept", async (c) => {
@@ -71,6 +78,17 @@ export function termsOfServiceConsentRoutes(deps: TermsRouteDeps) {
       return c.json(authenticationRequired(), 401);
     }
 
+    if (actor.agentGrant)
+      return c.json(
+        {
+          error: {
+            code: "agreement_forbidden",
+            message: t("identity.features.consents.api.agreementsRoute.agent"),
+          },
+        },
+        403,
+      );
+    const shown = await c.req.json<Record<string, unknown>>().catch(() => null);
     const consentId = createId("cns");
     try {
       const authorization = authorizeConsentForActor(context);
@@ -106,8 +124,23 @@ export function termsOfServiceConsentRoutes(deps: TermsRouteDeps) {
             409,
           );
         }
+        if (
+          shown?.version !== before.requiredVersion ||
+          shown.contentFingerprint !==
+            (deps.publication ?? identityConsentPolicyPublications["terms-of-service"]).contentFingerprint
+        ) {
+          return c.json(
+            {
+              error: {
+                code: "agreement_changed",
+                message: t("identity.features.consents.api.termsRoute.changed"),
+              },
+            },
+            409,
+          );
+        }
         try {
-          await deps.consents.recordTermsConsent(input);
+          await deps.consents.recordTermsConsent({ ...input, recordedAt: nextConsentTime(before.acceptedAt) });
           const after = await resolveTermsAcceptanceStatus(
             deps.db,
             deps.policies.consentActivation,
@@ -116,7 +149,7 @@ export function termsOfServiceConsentRoutes(deps: TermsRouteDeps) {
           );
           return c.json(after, 201);
         } catch (error) {
-          if (typeof error === "object" && error !== null && "code" in error && error.code === "concurrency_conflict") {
+          if (isStoreConflict(error)) {
             if (attempt === 1) throw error;
             continue;
           }

@@ -25,7 +25,6 @@ import {
   isCatalogMergeCandidateFailureDiagnosticCode,
 } from "./promotion/catalog-merge-candidate-promotion-diagnostics";
 import { CatalogPromotionReferenceTargetUnresolvedError } from "./promotion/provider-reference-hierarchy-provisioner";
-import { retainProviderSendJobBinding, runProviderSendJob } from "./providers/provider-send-runtime";
 import { recordBulkReviewWorkUnitTelemetry } from "./providers/provider-option-queries";
 import { bulkReviewProgressWhileUnitsAreOpen } from "./source-observation-bulk-review-progress";
 import {
@@ -40,6 +39,7 @@ import {
   throwIfJobRunCancelled,
 } from "./source-observation-job-serialization";
 import type { SourceObservationMergeCandidateRuntime } from "./source-observation-merge-candidate-runtime";
+import { refusePromotionDuringSetImport } from "./source-observation-set-imports";
 import { catalogMergeCandidateReviewActor } from "./source-observation-stream-identity";
 import {
   catalogMergeCandidateBulkJobKinds,
@@ -177,14 +177,14 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
       throw new Error("Catalog Merge Candidate bulk jobs require a scope record ID.");
     }
     const reason = input.reason?.trim() || defaultReasons[input.kind];
+    const applies = input.kind === "merge-candidate-promote";
+    if (applies) await refusePromotionDuringSetImport(deps.db, { scopeRecordId });
     const candidateIds = await listCatalogMergeCandidateIdsForScope(deps.db, {
       scopeRecordId,
       statuses: enumeratedStatuses[input.kind],
     });
-    const applies = input.kind === "merge-candidate-promote";
     const storedKind = applies ? catalogMergeCandidatePromotionApplicationJobKind : input.kind;
     const jobId = createId("job");
-    await retainProviderSendJobBinding(deps, jobId);
     const job = await jobStore.enqueue({
       jobId,
       jobKind: storedKind,
@@ -248,9 +248,7 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
         claimTtlMs: input.claimTtlMs,
         claimedAtMs,
       });
-      const outcome = await runProviderSendJob(deps, job.jobId, () =>
-        runSideEffect(() => reviewCandidate(job, claim.unit.unitId, candidateId, context)),
-      );
+      const outcome = await runSideEffect(() => reviewCandidate(job, claim.unit.unitId, candidateId, context));
       throwIfJobRunCancelled(input);
 
       const terminalState = unitTerminalState(outcome);

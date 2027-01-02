@@ -447,7 +447,12 @@ pub(crate) async fn change(
                 tracing::warn!("a change to {} offers was refused: {error}", ids.len());
                 return refuse(p.submitted_offers_not_changed()).await;
             }
-            _ => return Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
+            // It may be stored. The same change sent again leaves an offer that has it as it is.
+            _ => {
+                tracing::warn!("a change to {} offers has no known result: {error}", ids.len());
+                let said = Some(p.submitted_offers_not_confirmed());
+                return render(&req, &viewer, &config, &headers, place, None, None, said, None, StatusCode::BAD_GATEWAY).await;
+            }
         },
     };
     render(&req, &viewer, &config, &headers, place, receipt, Some(outcomes), None, None, StatusCode::OK).await
@@ -715,7 +720,12 @@ pub(crate) async fn change_one(
                 )
                 .await;
             }
-            _ => return Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
+            _ => {
+                tracing::warn!("a change to the offer {id} has no known result: {error}");
+                let said = Some(p.submitted_offers_not_confirmed());
+                let status = StatusCode::BAD_GATEWAY;
+                return render_offer(&req, &viewer, &config, &headers, &id, None, None, said, None, None, status).await;
+            }
         },
     };
     render_offer(&req, &viewer, &config, &headers, &id, receipt, Some(outcomes), None, None, None, StatusCode::OK).await

@@ -473,6 +473,7 @@ it.skipIf(!config)(
           "unit-off": { CATALOG_INTEGRATION_IMPORT_UNITS_DISABLED: UNIT },
           "provider-off": { CATALOG_INTEGRATION_DISABLED_PROVIDER_ADAPTERS: "scryfall" },
           "emergency-stop": { CATALOG_INTEGRATION_PROVIDER_API_EMERGENCY_STOP: "all" },
+          "emergency-unit": { CATALOG_INTEGRATION_PROVIDER_API_EMERGENCY_STOP_UNITS: UNIT },
         })) {
           await both("d-" + what, await imported(), settings);
           await gone();
@@ -1387,6 +1388,8 @@ const RECEIPTS: readonly string[] = [
   "d-provider-off-says=failed attempt 1 failed 0/0 Provider adapter access is disabled for the configured provider scope. | ",
   "d-emergency-stop=ran 1 1 1 0 | processed 1 |  | asked 0",
   "d-emergency-stop-says=failed attempt 1 failed 0/0 Provider API emergency stop is active for the configured provider scope. | ",
+  "d-emergency-unit=ran 1 1 1 0 | processed 1 |  | asked 0",
+  "d-emergency-unit-says=failed attempt 1 failed 0/0 Provider API emergency stop is active for the configured ingestion-unit scope. | ",
   "d-worker-off=not due | processed 0 | queued attempt 0 queued 0/0",
   "d-unknown-setting=settings refused",
   "e-settled=ran 1 1 1 0 | processed 1 | recorded 3 | asked 1",
@@ -2144,6 +2147,14 @@ const RECEIPTS: readonly string[] = [
   "v2-E1-again=ran 1 1 1 0 | processed 1 | recorded 76; refreshed 15 | asked 21 | completed attempt 1 completed 1/1 imported 1 observed 15 requested 1",
   "v2-E1-again-references=34",
   "v2-E1-again-names=",
+  "v2-sve-en=ran 1 1 1 0 | processed 1 | recorded 5 | asked 5",
+  "v2-sve-en-says=completed attempt 1 completed 1/1 imported 1 observed 5 requested 1 | sve imported 5",
+  "v2-sve-en-references=16",
+  "v2-sve-en-pictures=1 Grass Energy https://images.pokemontcg.io/sve/1_hires.png, 1 Grass Energy https://images.pokemontcg.io/sve/1_hires.png, 1 Fire Energy none, 1 Grass Energy none, 9 Grass Energy https://assets.tcgdex.net/en/any/sve-4",
+  "v2-sve-fr=ran 1 1 1 0 | processed 1 | recorded 10 | asked 11 | completed attempt 1 completed 1/1 imported 1 observed 5 requested 1",
+  "v2-sve-fr-references=18",
+  "v2-sve-fr-names=",
+  "v2-sve-fr-pictures=1 Grass Energy none, 1 Grass Energy none, 1 Fire Energy none, 1 Grass Energy none, 9 Grass Energy https://assets.tcgdex.net/en/any/sve-4",
   "v3-language=ran 1 1 1 0; ran 1 1 1 0; ran 1 1 1 0 | processed 1; processed 1; processed 1 | recorded 3 | asked 9",
   "v3-language-says=completed attempt 1 completed 3/3 failed 1 imported 2 observed 3 requested 3 | sv1 imported 2; sv9 failed 0 TCGdex request failed with 404 for https://api.tcgdex.net/v2/en/sets/sv9.; sv2 imported 1",
   "v3-language-references=18",

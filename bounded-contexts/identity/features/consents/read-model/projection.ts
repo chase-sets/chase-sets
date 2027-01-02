@@ -45,10 +45,8 @@ export function buildConsentProjectionHandlers(db: PgQueryable): ProjectorHandle
              account_id = $4,
              policy_key = $5,
              policy_version = $6,
-             status = 'recorded',
              recorded_at = $7,
-             withdrawn_at = NULL,
-             updated_at = $8`,
+             updated_at = GREATEST(identity_consents.updated_at, $8)`,
         [
           fact.consentId,
           fact.subjectType,

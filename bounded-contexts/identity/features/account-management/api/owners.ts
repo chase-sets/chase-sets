@@ -144,11 +144,7 @@ export function assertOwnerAuthorization(owner: Owner, request: CanonicalRequest
       if (owner.state.id && owner.state.userId !== actor.userId) throw new Error("authorization_forbidden");
       break;
     case "consent":
-      if (
-        !owner.state.id ||
-        owner.state.userId !== actor.userId ||
-        (owner.state.subjectType === "account" && owner.state.accountId !== actor.accountId)
-      )
+      if (!owner.state.id || owner.state.userId !== actor.userId || owner.state.accountId !== actor.accountId)
         throw new Error("authorization_forbidden");
       if (
         owner.state.subjectType === "account" &&

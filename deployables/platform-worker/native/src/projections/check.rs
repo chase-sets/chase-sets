@@ -23,14 +23,6 @@ const UNPORTED: [(&str, Runs); 1] = [("channels.listing-recheck", |settings| {
     settings.rechecks_channel_listings
 })];
 
-/// What else a worker with groups runs, and only in TypeScript: two runners of the projections' own
-/// tables, and what an alert on refunds that wait reads.
-const UNPORTED_CARE: [&str; 3] = [
-    "projection-ledger-compaction",
-    "projection-generation-retention",
-    "waiting-refunds",
-];
-
 /// The durable work whose number of lanes each variable says.
 const LANES: [(&str, &str); 10] = [
     (
@@ -111,10 +103,15 @@ pub async fn check(env: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
             found.push(of("databases", "not-asked"));
         }
     }
+    lines(found)
+}
+
+/// One line for each of them, in order.
+pub fn lines(mut found: Vec<Refused>) -> Vec<String> {
     found.sort();
     found.dedup();
-    let lines = found.iter();
-    lines
+    let found = found.iter();
+    found
         .map(|Refused { part, reason }| format!("{part}: {reason}"))
         .collect()
 }
@@ -125,7 +122,7 @@ fn of(part: impl Into<String>, reason: &'static str) -> Refused {
 }
 
 /// What would run in Node with these settings, and what of them only Node heeds.
-fn held(worker: &Worker<'_>) -> Vec<Refused> {
+pub fn held(worker: &Worker<'_>) -> Vec<Refused> {
     let settings = worker.settings;
     if settings.profile == Profile::Landing {
         return Vec::new();
@@ -145,7 +142,6 @@ fn held(worker: &Worker<'_>) -> Vec<Refused> {
         };
         held.push(of(job, reason));
     }
-    held.extend(UNPORTED_CARE.map(|name| of(name, "typescript-only")));
     let ignored = projections().filter(|name| settings.wakes_ignored_for.contains(name));
     held.extend(ignored.map(|projection| of(projection, "ignored-wakes")));
     held
@@ -166,7 +162,7 @@ fn projections() -> impl Iterator<Item = String> {
 }
 
 /// The jobs the TypeScript worker runs with these settings, by the names of their native runners. Of the
-/// lanes beyond the first it names the second.
+/// lanes beyond the native ones it names the next.
 fn composed(worker: &Worker<'_>) -> BTreeSet<String> {
     let settings = worker.settings;
     // The platform API has a timer for these, and no worker in TypeScript does.
@@ -179,11 +175,11 @@ fn composed(worker: &Worker<'_>) -> BTreeSet<String> {
         .map(str::to_owned)
         .collect();
     for (variable, work) in LANES {
-        let count = settings.lanes.iter().find(|(name, _)| *name == variable);
-        if count.is_some_and(|(_, count)| *count >= 2.0)
-            && composed.contains(&format!("job:{work}.lane-1"))
-        {
-            composed.insert(format!("job:{work}.lane-2"));
+        let lane = |n: usize| format!("job:{work}.lane-{n}");
+        let is_native = |n: &usize| JOBS.iter().any(|job| job.name() == lane(*n));
+        let next = 1 + (1..).take_while(is_native).count();
+        if worker.lanes(variable) >= next as f64 && composed.contains(&lane(1)) {
+            composed.insert(lane(next));
         }
     }
     composed

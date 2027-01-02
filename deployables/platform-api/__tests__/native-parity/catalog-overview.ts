@@ -149,12 +149,6 @@ export const asked = withScrydex(async (bench, scrydex) => {
   const { start, asks, ask } = overview(bench, scrydex);
   scrydex.answer(well);
   await start();
-  const window = await ask("the window alone", "?provider-send-window=true");
-  bench.compare.note(
-    "the window alone",
-    /^\{"providerSendWindow":\{[^{}]*\}\}$/u.test(window.native.text) ? null : "tells more",
-  );
-  asks("the window alone", never);
   await everyCaller(bench, "catalog.view", [["GET", path, 200]], sameHost);
   asks("every caller", once);
   await bench.compare.same("the other page", 200, bench.at(path.replace("overview", "readiness"), admin), {
@@ -168,9 +162,6 @@ export const asked = withScrydex(async (bench, scrydex) => {
     "?audience=",
     "?audience=full&audience=daily",
     "?%61udience=daily",
-    "?provider-send-window=false",
-    "?provider-send-window=1&provider-send-window=true",
-    "?provider-send-window=true&audience=daily",
   ])
     await ask(query, query);
 });
@@ -226,7 +217,7 @@ export const kept = withScrydex(async (bench, scrydex) => {
       `INSERT INTO ${versions} SELECT (jsonb_populate_record(one, jsonb_build_object(
           'profile_version', 'told-' || $1::text, 'lifecycle', $2::text, 'active', false,
           'authoring_audit_json', $3::jsonb))).*
-        FROM ${versions} one WHERE provider_key = 'tcgplayer' ORDER BY profile_version, profile_key LIMIT 1`,
+        FROM ${versions} one WHERE provider_key = 'tcgplayer' ORDER BY one.profile_key, one.profile_version LIMIT 1`,
       [String(n), lifecycle, JSON.stringify(audit)],
     );
   await ask("profiles");

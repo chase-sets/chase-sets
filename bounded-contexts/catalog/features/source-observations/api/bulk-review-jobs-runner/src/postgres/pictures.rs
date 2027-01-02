@@ -3,7 +3,7 @@
 //! pictures from. All of it is safe to repeat: the same picture has the same names and bytes.
 use crate::promotion::{
     list,
-    pictures::{self, Cause, Made, Order, Prepared, SIZES, Size, Unmade, WEBP, Way},
+    pictures::{self, Cause, Made, Order, Prepared, SIZES, Size, Unmade, WEBP, Way, Why},
     text,
 };
 pub use chase_sets_object_storage::Settings as BucketSettings;
@@ -19,6 +19,7 @@ use std::{future::poll_fn, path::PathBuf, process::Stdio, task::Poll, time::Dura
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::Command,
+    sync::Semaphore,
     time::timeout,
 };
 
@@ -28,9 +29,15 @@ mod tests;
 /// Who asks. The hosts of some providers refuse a client that does not say.
 const AGENT: &str = "ChaseSets/1.0 (+https://chasesets.com)";
 const LARGEST: usize = 10 << 20;
-/// How long one request may take, `PICTURE_TIMEOUT_MS` and `LORCANA_PICTURE_TIMEOUT_MS`.
+/// How long a picture may take to come, `PICTURE_TIMEOUT_MS` and `LORCANA_PICTURE_TIMEOUT_MS`.
 const DEADLINE: Duration = Duration::from_secs(15);
+// `BoundedHttpObjectErrorCode`
+const ABSENT: &str = "not-found";
+const INVALID: &str = "response-invalid";
+const ENDLESS: &str = "response-too-large";
 const LATE: &str = "deadline-exceeded";
+const ASTRAY: &str = "redirect-refused";
+const CUT: &str = "transport-failed";
 /// What the incumbent says when a picture takes longer than it waits for one.
 const ABORTED: &str = "The operation was aborted due to timeout";
 /// `MAX_REDIRECTS`
@@ -58,8 +65,11 @@ pub struct Studio {
     library: PathBuf,
     bucket: Bucket,
     base: String,
+    /// One picture is made at a time, however many lanes ask for one: each maker may take as much
+    /// memory as it is allowed.
+    turn: Semaphore,
     limit: Duration,
-    /// How long a picture of TCGdex or of Lorcana may take to come, with every address it leads to.
+    /// How long a picture may take to come, with every address it leads to.
     patience: Duration,
 }
 
@@ -91,15 +101,46 @@ struct Miss {
     code: Option<&'static str>,
     status: Option<u16>,
     cause: Option<Cause>,
+    why: Why,
+}
+
+/// Why no address answered, of those a picture leads to.
+enum Unled {
+    /// The first one is not the provider's.
+    Unknown,
+    /// A later one is not.
+    Away,
+    /// There were too many.
+    Round,
+    Late,
+    Unreached,
 }
 
 impl Miss {
+    /// `BoundedHttpObjectError`
+    fn bounded(code: &'static str, status: Option<u16>) -> Self {
+        let why = match (code, status) {
+            (ABSENT, _) => Why::Absent,
+            (INVALID, Some(status)) => Why::Answered(status),
+            (INVALID, None) => Why::NoPicture,
+            (ENDLESS, _) => Why::TooLarge,
+            (LATE, _) => Why::Late,
+            (ASTRAY, _) => Why::Redirected,
+            _ => Why::Unreached,
+        };
+        Self {
+            why,
+            ..Self::coded(code, status)
+        }
+    }
+
     fn coded(code: &'static str, status: Option<u16>) -> Self {
         Self {
             words: code.into(),
             code: Some(code),
             status,
             cause: None,
+            why: Why::default(),
         }
     }
 
@@ -109,6 +150,21 @@ impl Miss {
             code: None,
             status: None,
             cause: None,
+            why: Why::default(),
+        }
+    }
+
+    /// Asking again would not change it.
+    fn settled(self) -> Self {
+        let why = match (self.why, self.status) {
+            (why @ (Why::Answered(_) | Why::TooLarge), _) => why,
+            (_, Some(status)) => Why::Answered(status),
+            (_, None) => Why::NoPicture,
+        };
+        Self {
+            cause: Some(Cause::Invalid),
+            why,
+            ..self
         }
     }
 
@@ -116,6 +172,7 @@ impl Miss {
     fn passing(self) -> Self {
         Self {
             cause: Some(Cause::Passing),
+            why: Why::Unreached,
             ..self
         }
     }
@@ -125,6 +182,8 @@ impl Miss {
 /// sizes in the order of `SIZES`.
 #[derive(Debug, PartialEq)]
 enum Reply {
+    /// Why it can make nothing of the picture, in its own words.
+    Refused(String),
     Held(String),
     New {
         source: Option<Vec<u8>>,
@@ -171,6 +230,7 @@ impl Studio {
             library,
             bucket: Bucket::new(bucket)?,
             base: public_url.into(),
+            turn: Semaphore::new(1),
             limit: LIMIT,
             patience: DEADLINE,
         })
@@ -182,7 +242,13 @@ impl Studio {
             Ok(made) => made,
             Err(_) => Err(Miss::coded(LATE, None)),
         };
-        let is_tcgdex = matches!(order, Order::Fetch { way, .. } if *way == Way::Tcgdex);
+        let is_tcgdex = matches!(
+            order,
+            Order::Fetch {
+                way: Way::Tcgdex | Way::PokemonTcgData,
+                ..
+            }
+        );
         made.map(Some).or_else(|miss| {
             let (item, provider) = match order {
                 Order::Fetch { item, provider, .. } => (item, Some(provider.as_str())),
@@ -196,6 +262,7 @@ impl Studio {
                 _ => Err(Unmade {
                     words: miss.words,
                     cause: miss.cause.filter(|_| is_tcgdex),
+                    why: miss.why,
                 }),
             }
         })
@@ -214,12 +281,19 @@ impl Studio {
                 ..
             } => {
                 let body = self.fetched(*way, provider, address).await?;
-                // One of TCGdex is kept as it came, and nothing is looked for.
+                // TCGdex's own is kept as it came. Of its cards, no picture is looked for among the held ones.
                 let is_encoded = *way == Way::Tcgdex;
-                let known = held.iter().filter(|_| !is_encoded);
+                let is_looked_for = !matches!(way, Way::Tcgdex | Way::PokemonTcgData);
+                let known = held.iter().filter(|_| is_looked_for);
                 let known: Vec<_> = known.filter_map(|set| text(set, "sourceHash")).collect();
                 let (hash, mut prepared, source, sizes) =
                     match self.process(&body, is_encoded, *corner, &known).await? {
+                        Reply::Refused(_) if *way == Way::PokemonTcgData => {
+                            let words =
+                                format!("Pokemon TCG Data picture cannot be read for {address}.");
+                            return Err(Miss::told(words).settled());
+                        }
+                        Reply::Refused(words) => return Err(Miss::told(words)),
                         Reply::Held(hash) => {
                             let set = pictures::holds(held, &hash).cloned();
                             return set.ok_or_else(|| Miss::told(FAILED));
@@ -246,14 +320,15 @@ impl Studio {
                 let kept = self.bucket.get(name, KEPT).await.map_err(unkept)?;
                 let missing = "Product asset source image is not in storage.";
                 let body = kept.ok_or_else(|| Miss::told(missing))?;
-                let Reply::New {
-                    hash,
-                    prepared,
-                    sizes,
-                    ..
-                } = self.process(&body, true, *corner, &[]).await?
-                else {
-                    return Err(Miss::told(FAILED));
+                let (hash, prepared, sizes) = match self.process(&body, true, *corner, &[]).await? {
+                    Reply::New {
+                        hash,
+                        prepared,
+                        sizes,
+                        ..
+                    } => (hash, prepared, sizes),
+                    Reply::Refused(words) => return Err(Miss::told(words)),
+                    Reply::Held(_) => return Err(Miss::told(FAILED)),
                 };
                 if current["sourceHash"] != hash {
                     let words = "Stored product asset source does not match its source hash.";
@@ -271,31 +346,33 @@ impl Studio {
         }
     }
 
-    /// Where a picture is asked for, if that is its provider's own address.
-    fn address(&self, provider: &str, address: &str) -> Result<Url, Miss> {
-        let url = Url::parse(address).ok();
-        let url = url.filter(|_| pictures::is_known(provider, address));
-        let url = url.ok_or_else(|| Miss::coded(pictures::REFUSED, None))?;
+    /// Where a picture is asked for at an address its provider may be asked at.
+    fn address(&self, address: &str) -> Result<Url, Unled> {
+        let url = Url::parse(address).map_err(|_| Unled::Unknown)?;
         let Some(base) = &self.stand_in else {
             return Ok(url);
         };
         let path = url.as_str().strip_prefix("https://").unwrap_or_default();
-        Url::parse(&format!("{base}/{path}")).map_err(|_| Miss::told(UNREACHED))
+        Url::parse(&format!("{base}/{path}")).map_err(|_| Unled::Unreached)
     }
 
     /// `fetchKnownPicture`: the answer of an address or of one it leads to, each looked at before it is
     /// asked.
-    async fn led(&self, provider: &str, address: &str) -> Result<Response, Miss> {
+    async fn led(&self, provider: &str, address: &str, accept: &str) -> Result<Response, Unled> {
         let unread = |error: reqwest::Error| match error.is_timeout() {
-            true => Miss::coded(LATE, None),
-            false => Miss::told(UNREACHED),
+            true => Unled::Late,
+            false => Unled::Unreached,
         };
         let mut address = address.to_owned();
-        for _ in 0..=REDIRECTS {
-            let url = self.address(provider, &address)?;
-            let request = self.client.get(url).header(ACCEPT, "*/*");
-            let reply = request.send().await;
-            let reply = reply.map_err(|error| unread(error).passing())?;
+        for redirects in 0..=REDIRECTS {
+            match redirects {
+                0 if !pictures::is_known(provider, &address) => return Err(Unled::Unknown),
+                1.. if !pictures::is_followed(provider, &address) => return Err(Unled::Away),
+                _ => {}
+            }
+            let url = self.address(&address)?;
+            let request = self.client.get(url).header(ACCEPT, accept);
+            let reply = request.send().await.map_err(unread)?;
             let to = reply.headers().get(LOCATION);
             let to = to.filter(|to| reply.status().is_redirection() && !to.is_empty());
             let Some(to) = to else {
@@ -305,20 +382,34 @@ impl Studio {
             let next = Url::parse(&address).and_then(|from| from.join(&to));
             address = next.map(String::from).unwrap_or_default();
         }
-        Err(Miss::told("A picture address redirected too many times."))
+        Err(Unled::Round)
     }
 
     async fn fetched(&self, way: Way, provider: &str, address: &str) -> Result<Vec<u8>, Miss> {
         match way {
-            Way::Bounded => self.bounded(self.address(provider, address)?).await,
-            Way::Lorcana | Way::Tcgdex => {
+            Way::Bounded => {
+                let asked = timeout(self.patience, self.bounded(provider, address)).await;
+                asked.unwrap_or_else(|_| Err(Miss::bounded(LATE, None)))
+            }
+            Way::Lorcana | Way::Tcgdex | Way::PokemonTcgData => {
                 let asked = timeout(self.patience, self.asked(way, provider, address)).await;
                 let asked = asked.unwrap_or_else(|_| Err(Miss::coded(LATE, None)));
-                asked.map_err(|miss| match miss.code {
+                let asked = asked.map_err(|miss| match miss.code {
                     Some(LATE) => Miss {
                         words: ABORTED.into(),
                         ..miss.passing()
                     },
+                    _ => miss,
+                });
+                asked.map_err(|miss| match way {
+                    // Only the pictures of TCGdex's cards are told apart.
+                    Way::Lorcana => Miss {
+                        why: Why::default(),
+                        ..miss
+                    },
+                    Way::PokemonTcgData if miss.cause.is_some() || miss.code == Some(ENDLESS) => {
+                        miss.settled()
+                    }
                     _ => miss,
                 })
             }
@@ -326,42 +417,54 @@ impl Studio {
     }
 
     async fn asked(&self, way: Way, provider: &str, address: &str) -> Result<Vec<u8>, Miss> {
-        let reply = self.led(provider, address).await?;
+        let reply = self.led(provider, address, "*/*").await;
+        let reply = reply.map_err(|unled| match unled {
+            Unled::Unknown | Unled::Away => Miss::coded(pictures::REFUSED, None),
+            Unled::Round => Miss::told("A picture address redirected too many times."),
+            Unled::Late => Miss::coded(LATE, None).passing(),
+            Unled::Unreached => Miss::told(UNREACHED).passing(),
+        })?;
         let status = reply.status();
         let of = match way {
-            Way::Tcgdex => "TCGdex asset",
+            Way::Tcgdex | Way::PokemonTcgData => "TCGdex asset",
             _ => "Lorcana image asset",
         };
         if !status.is_success() {
             let status = status.as_u16();
             let words = format!("{of} request failed with {status} for {address}.");
-            let cause = match status {
-                404 => Cause::NotFound,
-                408 | 429 | 500.. => Cause::Passing,
-                _ => Cause::Invalid,
+            let (cause, why) = match status {
+                404 => (Cause::NotFound, Why::Absent),
+                408 | 429 | 500.. => (Cause::Passing, Why::Unreached),
+                _ => (Cause::Invalid, Why::Answered(status)),
             };
             return Err(Miss {
                 status: Some(status),
                 cause: Some(cause),
+                why,
                 ..Miss::told(words)
             });
         }
         let kind = kind_of(&reply);
         let is_lorcana = way == Way::Lorcana;
+        let wanted = match way {
+            Way::PokemonTcgData => "image/png",
+            _ => WEBP,
+        };
         if is_lorcana && !kind.to_lowercase().starts_with("image/") {
             let words = format!("{of} response must be an image for {address}.");
             return Err(Miss::told(words));
         }
         let body = body(reply).await.map_err(|unread| match unread {
-            Unread::Endless => Miss::coded("response-too-large", None),
+            Unread::Endless => Miss::bounded(ENDLESS, None),
             Unread::Late => Miss::coded(LATE, None),
             Unread::Cut => Miss::told("terminated").passing(),
         })?;
         // Without a type it is taken for what it should be.
-        if !is_lorcana && !["", WEBP].contains(&kind.as_str()) {
-            let words = format!("TCGdex high quality asset must be image/webp for {address}.");
+        if !is_lorcana && !["", wanted].contains(&kind.as_str()) {
+            let words = format!("TCGdex high quality asset must be {wanted} for {address}.");
             return Err(Miss {
                 cause: Some(Cause::Invalid),
+                why: Why::Answered(status.as_u16()),
                 ..Miss::told(words)
             });
         }
@@ -369,28 +472,28 @@ impl Studio {
     }
 
     /// `readBoundedHttpObject`, and that it is a picture.
-    async fn bounded(&self, url: Url) -> Result<Vec<u8>, Miss> {
-        let request = self.client.get(url).header(ACCEPT, "image/*");
-        let failed = |error: reqwest::Error| match error.is_timeout() {
-            true => Miss::coded(LATE, None),
-            false => Miss::coded("transport-failed", None),
-        };
-        let reply = request.send().await.map_err(failed)?;
+    async fn bounded(&self, provider: &str, address: &str) -> Result<Vec<u8>, Miss> {
+        let reply = self.led(provider, address, "image/*").await;
+        let reply = reply.map_err(|unled| match unled {
+            Unled::Unknown => Miss::coded(pictures::REFUSED, None),
+            Unled::Away | Unled::Round => Miss::bounded(ASTRAY, None),
+            Unled::Late => Miss::bounded(LATE, None),
+            Unled::Unreached => Miss::bounded(CUT, None),
+        })?;
         let status = reply.status();
         match status.as_u16() {
-            301 | 302 | 303 | 307 | 308 => return Err(Miss::coded("transport-failed", None)),
-            404 => return Err(Miss::coded("not-found", Some(404))),
+            404 => return Err(Miss::bounded(ABSENT, Some(404))),
             // These have no body.
             code if !status.is_success() || [204, 205].contains(&code) => {
-                return Err(Miss::coded("response-invalid", Some(code)));
+                return Err(Miss::bounded(INVALID, Some(code)));
             }
             _ => {}
         }
         let kind = kind_of(&reply);
         let body = body(reply).await.map_err(|unread| match unread {
-            Unread::Endless => Miss::coded("response-too-large", None),
-            Unread::Late => Miss::coded(LATE, None),
-            Unread::Cut => Miss::coded("transport-failed", None),
+            Unread::Endless => Miss::bounded(ENDLESS, None),
+            Unread::Late => Miss::bounded(LATE, None),
+            Unread::Cut => Miss::bounded(CUT, None),
         })?;
         if !kind.to_lowercase().starts_with("image/") {
             let words = "Catalog promotion image response must be an image.";
@@ -399,8 +502,8 @@ impl Studio {
         Ok(body)
     }
 
-    /// Has a process of its own make the sizes of a picture. It is given nothing but the
-    /// picture, and ends with this future.
+    /// Has a process of its own make the sizes of a picture, once no other is at work. It is given
+    /// nothing but the picture, and ends with this future.
     async fn process(
         &self,
         body: &[u8],
@@ -408,6 +511,7 @@ impl Studio {
         corner: Option<f64>,
         held: &[&str],
     ) -> Result<Reply, Miss> {
+        let _turn = self.turn.acquire().await.map_err(|_| Miss::told(FAILED))?;
         let failed = |_: std::io::Error| Miss::told(FAILED);
         let mut child = Command::new(&self.maker)
             .arg(&self.library)
@@ -441,7 +545,7 @@ impl Studio {
         if !status.success() || made.len() > KEPT {
             return Err(Miss::told(FAILED));
         }
-        reply(&made).ok_or_else(|| Miss::told(FAILED))?
+        reply(&made).ok_or_else(|| Miss::told(FAILED))
     }
 
     /// Uploads all of them together, and says which failed first once every one has ended.
@@ -485,19 +589,17 @@ fn unkept(fault: chase_sets_object_storage::Fault) -> Miss {
     }
 }
 
-/// What the maker said, but for the length of a source that it did not write. The outer None is
-/// for what it does not say, and the inner error is the
-/// incumbent's word for a picture that cannot be made.
-fn reply(made: &[u8]) -> Option<Result<Reply, Miss>> {
+/// What the maker said, but for the length of a source that it did not write. None is for what it
+/// does not say.
+fn reply(made: &[u8]) -> Option<Reply> {
     let at = made.iter().position(|byte| *byte == b'\n')?;
     let (line, mut rest) = (&made[..at], &made[at + 1..]);
     let line: Value = serde_json::from_slice(line).ok()?;
     if let Some(words) = text(&line, "error") {
-        let words: String = words.chars().take(LONGEST).collect();
-        return Some(Err(Miss::told(words)));
+        return Some(Reply::Refused(words.chars().take(LONGEST).collect()));
     }
     if let Some(hash) = text(&line, "held") {
-        return Some(Ok(Reply::Held(hash.into())));
+        return Some(Reply::Held(hash.into()));
     }
     let number = |of: &Value| usize::try_from(of.as_u64()?).ok();
     let side = |of: &Value| u32::try_from(of.as_u64()?).ok();
@@ -537,12 +639,12 @@ fn reply(made: &[u8]) -> Option<Result<Reply, Miss>> {
         sizes,
     };
     let hash = said("hash")?.into();
-    rest.is_empty().then_some(Ok(Reply::New {
+    rest.is_empty().then_some(Reply::New {
         source,
         hash,
         prepared,
         sizes: bodies,
-    }))
+    })
 }
 
 enum Unread {

@@ -8,6 +8,8 @@ export const inventoryEnglishTranslations = {
     "An import has to be finished within 24 hours. You can still see what happened to each row here. Choose the file again to start a new import; checking a file never changes your stock.",
   "inventory.import.rows.previous": "Previous 100 rows",
   "inventory.import.rows.next": "Next 100 rows",
+  "inventory.slab.correction.unavailable": "Card details can't be changed right now.",
+  "inventory.slab.correction.invalid": "Choose the grading company and grade again.",
   "inventory.page.invalid": "Ask for a page in whole numbers.",
   "inventory.recovery.editing": "Inventory changes are ready.",
   "inventory.recovery.submitting": "Saving your change.",
@@ -59,6 +61,8 @@ export const inventoryEnglishTranslations = {
     "The column names in row {row} need fixing. Give every column a name, and use each name only once.",
   "inventory.features.importBatches.api.route.csv.columns":
     "Row {row} doesn't have the same number of columns as the first row. Put quotes around any value with a comma in it, then try again.",
+  "inventory.features.importBatches.api.route.csv.size":
+    "Row {row} names more than 2,000 columns or is larger than 256 KiB, the most one row may have. Leave out the columns you don't need, then try again.",
   "inventory.features.importBatches.api.route.csv.quotes":
     "The quotes in row {row} don't match up. Put quotes around the whole value and double any quote inside it, then try again.",
   "inventory.features.importBatches.api.route.csv.empty":

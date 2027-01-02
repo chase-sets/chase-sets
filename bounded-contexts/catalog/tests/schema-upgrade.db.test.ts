@@ -754,6 +754,50 @@ describeDb("catalog schema upgrades", () => {
     expect(migration.rows).toEqual([{ migration_id: "20260718_catalog_scope_sync_state_scope_record_id" }]);
   });
 
+  it("lets one sync run ask the extension for several units, and no longer calls a unit that was never asked settled", async () => {
+    const pool = pools.catalog;
+    const migrationId = "20270102_catalog_sealed_request_links_per_unit";
+    const primaryKey = async () =>
+      (
+        await pool.query<{ definition: string }>(
+          `SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
+            WHERE conrelid = 'catalog_sealed_request_run_links'::regclass AND contype = 'p'`,
+        )
+      ).rows.map((row) => row.definition);
+    await bootstrapContextDatabase(catalogModule, pool);
+    const fresh = await primaryKey();
+    expect(fresh).toEqual(["PRIMARY KEY (sync_run_id, child_job_id)"]);
+
+    // The table and the states as the releases before this one left them.
+    await pool.query(`
+      ALTER TABLE catalog_sealed_request_run_links DROP CONSTRAINT catalog_sealed_request_run_links_pkey;
+      ALTER TABLE catalog_sealed_request_run_links ADD PRIMARY KEY (sync_run_id);
+      INSERT INTO catalog_source_observation_integration_durable_jobs (job_id, job_kind, status, payload, progress, created_at, updated_at)
+      VALUES ('job_run', 'catalog-sync-scope', 'completed', '{}', '{}', now(), now()),
+             ('job_sealed', 'extension-sealed-products', 'completed', '{"scope":{"ingestionUnitKey":"sealed"}}', '{}', now(), now()),
+             ('job_cards', 'extension-sealed-products', 'completed', '{"scope":{"ingestionUnitKey":"cards"}}', '{}', now(), now());
+      INSERT INTO catalog_sealed_request_run_links (sync_run_id, child_job_id) VALUES ('job_run', 'job_sealed');
+      INSERT INTO catalog_scope_sync_state (scope_key, provider_key, unit_key, product_domain, display_name, role,
+        requirement, state, last_job_id, last_operator_status, observed_count, last_completed_at)
+      VALUES ('both', 'tcgplayer', 'sealed', 'pokemon', 'Sealed', 'r', 'optional', 'settled', 'job_sealed', 'completed', 4, now()),
+             ('both', 'tcgplayer', 'cards', 'pokemon', 'Cards', 'r', 'optional', 'settled', 'job_sealed', 'completed', 4, now()),
+             ('own', 'tcgplayer', 'cards', 'pokemon', 'Cards', 'r', 'optional', 'settled', 'job_cards', 'completed', 9, now());`);
+    await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [migrationId]);
+
+    await bootstrapContextDatabase(catalogModule, pool);
+    expect(await primaryKey()).toEqual(fresh);
+    await pool.query(
+      "INSERT INTO catalog_sealed_request_run_links (sync_run_id, child_job_id) VALUES ('job_run', 'job_cards')",
+    );
+    const { rows } = await pool.query(
+      "SELECT scope_key, unit_key, state, last_job_id FROM catalog_scope_sync_state ORDER BY scope_key, unit_key",
+    );
+    expect(rows).toEqual([
+      { scope_key: "both", unit_key: "sealed", state: "settled", last_job_id: "job_sealed" },
+      { scope_key: "own", unit_key: "cards", state: "settled", last_job_id: "job_cards" },
+    ]);
+  });
+
   it("keeps Product Measure Profiles in a logged table on a fresh database and returns a retained one to it", async () => {
     const pool = pools.catalog;
     const loggedMigrationId = "20261122_catalog_product_measure_profiles_logged";
@@ -816,5 +860,86 @@ describeDb("catalog schema upgrades", () => {
 
     await bootstrapContextDatabase(catalogModule, pool);
     expect(await productMeasures.listProductMeasureProfiles()).toEqual(seeded);
+  });
+
+  it("drops the table with one row per product, and nothing that other tables hold", async () => {
+    const pool = pools.catalog;
+    const migrationId = "20270102_catalog_resolved_product_measures_dropped";
+    const relations = async () =>
+      (
+        await pool.query<{ relname: string }>(
+          "SELECT relname FROM pg_class WHERE relnamespace = current_schema()::regnamespace ORDER BY relname",
+        )
+      ).rows.map((row) => row.relname);
+    const constraints = async () =>
+      (
+        await pool.query<{ conname: string }>(
+          "SELECT conname FROM pg_constraint WHERE connamespace = current_schema()::regnamespace ORDER BY conname",
+        )
+      ).rows.map((row) => row.conname);
+
+    await bootstrapContextDatabase(catalogModule, pool);
+    const freshRelations = await relations();
+    const freshConstraints = await constraints();
+    expect(freshRelations).not.toContain("catalog_resolved_product_measures");
+
+    // The table as the releases before this one left it, with a row of an item that also has its measures in one row.
+    await pool.query(
+      `INSERT INTO catalog_items (catalog_item_id, blueprint_id, status) VALUES ('itm_old', 'blp_old', 'active')`,
+    );
+    await pool.query(
+      `INSERT INTO catalog_item_product_measures (catalog_item_id, measures, products) VALUES ('itm_old', '[]', '{}')`,
+    );
+    await pool.query(`
+      CREATE TABLE catalog_resolved_product_measures (
+        product_id text PRIMARY KEY,
+        catalog_item_id text NOT NULL REFERENCES catalog_items(catalog_item_id) ON DELETE CASCADE,
+        selected_options jsonb NOT NULL DEFAULT '[]'::jsonb,
+        measure_snapshot jsonb NULL,
+        missing_reason text NULL,
+        updated_at timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX catalog_resolved_product_measures_item_idx
+        ON catalog_resolved_product_measures (catalog_item_id, updated_at DESC);
+      INSERT INTO catalog_resolved_product_measures (product_id, catalog_item_id) VALUES ('prd_old', 'itm_old');`);
+    await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [migrationId]);
+
+    // While a session reads the table, the drop waits no longer than the bootstrap's own limit. A limit of five
+    // seconds would outlast the retry budget in the first attempt.
+    const reader = await pool.connect();
+    try {
+      await reader.query("BEGIN");
+      await reader.query("SELECT 1 FROM catalog_resolved_product_measures");
+      await expect(
+        bootstrapContextDatabase(catalogModule, pool, {
+          lockTimeoutMs: 100,
+          lockTimeoutRetryBudgetMs: 4_500,
+          lockTimeoutRetryBaseDelayMs: 1,
+          lockTimeoutRetryJitterMs: 0,
+        }),
+      ).rejects.toThrow(/lock_timeout for (?:[2-9]|\d{2,}) attempts/);
+      expect(await relations()).toContain("catalog_resolved_product_measures");
+    } finally {
+      await reader.query("ROLLBACK");
+      reader.release();
+    }
+
+    await bootstrapContextDatabase(catalogModule, pool);
+    expect(await relations()).toEqual(freshRelations);
+    expect(await constraints()).toEqual(freshConstraints);
+    const kept = await pool.query(
+      "SELECT catalog_item_id FROM catalog_items JOIN catalog_item_product_measures USING (catalog_item_id)",
+    );
+    expect(kept.rows).toEqual([{ catalog_item_id: "itm_old" }]);
+
+    // The table is already gone and the migration was not recorded, as after an interrupted bootstrap.
+    await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [migrationId]);
+    await bootstrapContextDatabase(catalogModule, pool);
+    expect(await relations()).toEqual(freshRelations);
+    const recorded = await pool.query(
+      "SELECT migration_id FROM bounded_context_schema_migrations WHERE migration_id = $1",
+      [migrationId],
+    );
+    expect(recorded.rows).toEqual([{ migration_id: migrationId }]);
   });
 });

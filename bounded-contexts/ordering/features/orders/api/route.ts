@@ -2,6 +2,7 @@ import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import { parseCheckoutOrderingSourceType } from "@chase-sets/checkout-order-source";
 import { conflictResponse } from "@chase-sets/http/responses";
+import { isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import { isDomainError } from "@chase-sets/platform-runtime/error-handler";
 import { isUnhandledVariant } from "@chase-sets/primitives/unhandled-variant";
 import { normalizeShippingOption, OrderingDomainError } from "../domain/common";
@@ -119,7 +120,7 @@ function refusalOf(error: unknown): Readonly<{ code: string; message: string }> 
 
 /** A cancellation is one transaction, so when another change of the order was saved first, nothing of it was. */
 function cancellationRefusedResponse(c: { json: (body: unknown, status?: number) => Response }, error: unknown) {
-  if ((error as { code?: unknown } | null)?.code === "concurrency_conflict") {
+  if (isStoreConflict(error)) {
     return c.json(conflictResponse(t("ordering.features.orders.api.route.changed.meanwhile")), 409);
   }
   return c.json({ error: refusalOf(error) }, 400);

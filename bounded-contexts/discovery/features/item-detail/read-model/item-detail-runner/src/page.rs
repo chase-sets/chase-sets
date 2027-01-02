@@ -3,7 +3,7 @@
 use crate::plan::{Bind, json, localized_map, node, text};
 use crate::postgres::Db;
 use crate::sql;
-use chase_sets_projection_runner::postgres::Error;
+use chase_sets_projection_runner::{js, postgres::Error};
 use chrono::{DateTime, SecondsFormat, Utc};
 use icu_collator::{Collator, options::CollatorOptions};
 use icu_locale_core::locale;
@@ -527,6 +527,30 @@ fn rule(value: &Value) -> Result<Rule<'_>, Error> {
         clauses: clauses(value.get("appliesWhen"))?,
         allowed,
     })
+}
+
+/// Gives each item's page its Blueprint's product schema as the mirrors have it now.
+pub(crate) async fn reschema(
+    db: &mut Db<'_, '_>,
+    items: &[(String, String)],
+    schemas: &mut HashMap<String, String>,
+) -> Result<(), Error> {
+    let blueprints = unique(items.iter().map(|(_, blueprint)| blueprint.as_str()));
+    let mut texts = Vec::new();
+    for id in &blueprints {
+        if !schemas.contains_key(*id) {
+            let schema = schema(db, id).await?;
+            schemas.insert((*id).to_owned(), js::stringify(&schema));
+        }
+        texts.push(schemas[*id].clone());
+    }
+    let (ids, of): (Vec<&str>, Vec<&str>) = items
+        .iter()
+        .map(|(id, blueprint)| (id.as_str(), blueprint.as_str()))
+        .unzip();
+    db.query(sql::PAGE_SCHEMAS, &[&ids, &of, &blueprints, &texts])
+        .await?;
+    Ok(())
 }
 
 /// `buildProductSchema`.

@@ -23,7 +23,7 @@ type Unit = Readonly<{
 }>;
 type Told = Readonly<{
   readModel: Readonly<{
-    catalogSync: Readonly<{ preview: Readonly<{ units: readonly Unit[] }> }>;
+    catalogSync: Readonly<{ scope: Row; preview: Readonly<{ units: readonly Unit[] }> }>;
     sourceObservationReview: Readonly<{ rows: readonly unknown[] }>;
     mergeCandidateReview: Readonly<{ rows: readonly unknown[] }>;
     promotionPreview: Readonly<{ currentFingerprint: string | null }>;
@@ -467,7 +467,15 @@ export const dailySync = withScrydex(async (bench, scrydex) => {
         scanned_at: after(1),
       }));
   await add("catalog_provider_scope_observations", names("Daily Set", "DS: Daily Set"));
-  await ask("a set the marketplace lists", set);
+  // The mapping of the sealed products is an English one, and the page names no form that would keep them out.
+  const sealed = "tcgplayer:pokemon:sealed-product:source-observation-import";
+  const hasSealed = (is: boolean) => (told: Told) => {
+    const { scope, preview } = told.readModel.catalogSync;
+    if (scope.productForm) return `names the form ${String(scope.productForm)}`;
+    return preview.units.some((unit) => unit.unitKey === sealed) === is ? null : `has ${is ? "no" : "the"} sealed unit`;
+  };
+  await ask("a set the marketplace lists", set, hasSealed(true));
+  await ask("another language of a set the marketplace lists", `${set}?languageCode=ja`, hasSealed(false));
   await add("catalog_provider_scope_observations", names("Another", "Daily Set"));
   await ask("a set the marketplace lists twice", set);
 
@@ -528,13 +536,17 @@ export const dailySync = withScrydex(async (bench, scrydex) => {
         : { set_id: "LOB", series_id: null, set_name: "LOB" }),
     })),
   );
-  const unitKey = "tcgplayer:yugioh:single-card:source-observation-import";
-  const offered = (is: boolean) => (told: Told) => {
-    const own = told.readModel.catalogSync.preview.units.find((unit) => unit.unitKey === unitKey);
+  const unitOf = (game: string) => `tcgplayer:${game}:single-card:source-observation-import`;
+  const unitKey = unitOf("yugioh");
+  const offeredBy = (unitKey: string, form: string | null, is: boolean) => (told: Told) => {
+    const { scope, preview } = told.readModel.catalogSync;
+    if ((scope.productForm ?? null) !== form) return `names the form ${String(scope.productForm)}`;
+    const own = preview.units.find((unit) => unit.unitKey === unitKey);
     if (!is) return own ? "has the unit for the cards" : null;
     const how = own && `${own.requirement} and ${own.eligibility}`;
     return how === "optional and eligible" ? null : `has the unit for the cards: ${how ?? "no"}`;
   };
+  const offered = (is: boolean) => offeredBy(unitKey, "single-card", is);
   const saysLine = (line: string | null) =>
     both("UPDATE catalog_provider_scope_mappings SET product_line_id = $1 WHERE unit_key = $2", [line, unitKey]);
   // The provider in the address has units that the page selects by itself.
@@ -548,6 +560,17 @@ export const dailySync = withScrydex(async (bench, scrydex) => {
   await saysLine("3");
   await ask("the cards by a mapping of another game", place, offered(false));
   asks("the plans with the cards", never);
+
+  // A set whose import units are of two forms has that unit too, as its page names no form.
+  const twoForms = `${costly}?providerKey=scrydex`;
+  const beside = (is: boolean) => offeredBy(unitOf("one-piece"), null, is);
+  await ask("a set of two forms whose cards nobody can ask for", twoForms, beside(false));
+  const paidFor = rows.filter(({ unit }) => isPaid(unit));
+  await add("catalog_provider_scope_observations", names("Daily Set", "OP: Daily Set", paidFor, "68"));
+  await ask("a set of two forms whose cards can be asked for", twoForms, beside(true));
+  await ask("the cards of two forms in another language", `${twoForms}&languageCode=ja`, beside(false));
+  await ask("all providers of a set of two forms", costly);
+  asks("the plans of two forms", { typescript: 3, native: 0 });
 });
 
 /** Lists that cannot be read, and one that is not all there is. */

@@ -39,7 +39,8 @@ open while eBay is asked.
    to the card. The link has ended from the start, so nothing at eBay is changed through it. A
    sale since the card was added is recorded where the sales still open come to exactly the
    stock there is. Otherwise, or while an earlier question about the card is open, the seller is
-   asked whether it was counted.
+   asked whether it was counted. Every sale of such a listing says that the card sold at eBay,
+   until the seller answers or a listing check sees the listing for sale again.
 
 The result counts the sellers, shipments and listings taken up (`due`), those that did not
 fail (`ran`) and those that came to something (`acted`). A pass in which one failed is not
@@ -105,7 +106,7 @@ The Channels role needs:
   `channel_fulfillment_item_facts`, `channel_order_observations` and
   `channel_fulfillment_observations`;
 - SELECT and UPDATE on `channels_ebay_seller_bindings`, which is only locked,
-  `channels_ebay_order_reads` and `channels_ebay_shipments`;
+  `channels_ebay_order_reads`, `channels_ebay_shipments` and `channels_ebay_card_origins`;
 - SELECT, INSERT and UPDATE on `channels_ebay_sale_links`;
 - SELECT, INSERT, UPDATE and DELETE on `channels_ebay_order_lines`;
 - SELECT, INSERT and UPDATE on `channel_order_attention`, `channel_fulfillment_orders`,

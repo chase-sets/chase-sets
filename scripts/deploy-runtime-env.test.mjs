@@ -237,7 +237,6 @@ describe("ingress pod CIDRs", () => {
 // The stand-in commands are shell scripts, which Windows cannot start by these names.
 describe.skipIf(process.platform === "win32").each(environments)("Deploy %s Kubernetes release", (environment) => {
   const expression = {
-    "${{ inputs.catalog_provider_send_window_enabled == true && 'true' || 'false' }}": "false",
     [`\${{ steps.${environment}_managed_postgres_ca.outputs.managed-postgres-ca-sha256 }}`]: "f".repeat(64),
   };
   const run = Object.entries(expression).reduce(
@@ -329,7 +328,6 @@ describe.skipIf(process.platform === "win32").each(environments)("Deploy %s Kube
     expect(options.admissionRetryRollbackTargetPath).toBeUndefined();
     expect(options.envOverrides).toEqual({
       ...(environment === "staging" && {
-        CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "false",
         CHASE_SETS_RUNTIME_PROFILE: "public",
       }),
       ...read(environment, variables),

@@ -1,8 +1,10 @@
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { storeThatLosesAnswers } from "@chase-sets/platform-runtime/commit-outcome-test-support";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
 import { Hono } from "hono";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { FulfillmentApiEnv } from "../../../api";
 import { RETURN_INTAKE_EVIDENCE_RETENTION_DAYS, type ReturnIntakeEvidenceAttachment } from "../domain/facility-intake";
 import { createFulfillmentReturnIntakeMcpHandlers } from "./mcp";
@@ -42,7 +44,9 @@ const typed = (ms: number) => `${new Date(ms).toISOString().slice(0, 16)}:00Z`;
 
 /** The real routes, tools, aggregates and photo storage, over an in-memory event store and object store. */
 async function station() {
-  const { eventStore, readAllEvents } = createInMemoryEventStore();
+  const memory = createInMemoryEventStore();
+  const { readAllEvents } = memory;
+  const { eventStore, loseNextAnswer } = storeThatLosesAnswers(memory.eventStore);
   const objects = new Map<string, { body: Uint8Array; contentType: string }>();
   const services = createFulfillmentReturnShipmentRuntime({
     eventStore,
@@ -113,6 +117,7 @@ async function station() {
     await next();
   });
   app.route("/", createReturnIntakeRoutes(services));
+  app.onError(errorHandler);
   const tools = createFulfillmentReturnIntakeMcpHandlers(services).toolHandlers;
 
   const post = async (path: string, body: Record<string, unknown>) => {
@@ -135,6 +140,7 @@ async function station() {
     })) as Record<string, unknown>;
 
   return {
+    loseNextAnswer,
     async photo(): Promise<ReturnIntakeEvidenceAttachment> {
       const form = new FormData();
       form.set("facilityId", "fac_east");
@@ -236,6 +242,28 @@ describe("an unidentified package sent twice", () => {
     await expect(other).rejects.toThrow("already recorded a different package");
     await expect(other).rejects.not.toThrow("CUST-1");
     expect(at.events(RECORDED)).toEqual([expect.objectContaining({ evidence: [photo], custodyIdentifier: "CUST-1" })]);
+  });
+});
+
+describe("a receipt whose save got no answer", () => {
+  it.each(["complete", "unidentified"] as const)("is stored once and not called a conflict: %s", async (kind) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const at = await station();
+      const photo = await at.photo();
+      const receivedAt = typed(Date.now());
+      at.loseNextAnswer("stored");
+      const sent =
+        kind === "complete"
+          ? at.route.complete(intake(receivedAt, photo))
+          : at.route.unidentified(unidentified(receivedAt, photo));
+
+      await expect(sent).rejects.toThrow("Internal server error.");
+      expect(at.events(kind === "complete" ? COMPLETED : RECORDED)).toHaveLength(1);
+      expect(at.events(DUPLICATE)).toEqual([]);
+    } finally {
+      log.mockRestore();
+    }
   });
 });
 

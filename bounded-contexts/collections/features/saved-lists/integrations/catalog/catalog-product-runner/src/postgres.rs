@@ -8,7 +8,11 @@ pub use chase_sets_projection_runner::postgres::{
 };
 use chase_sets_projection_runner::{
     Fact, Replay, js,
-    postgres::{self, Handler, Projection, row::node_row},
+    postgres::{
+        self, Handler, Projection,
+        rewrite::{Pages, rewrite},
+        row::node_row,
+    },
     recovery::Reset,
 };
 use serde_json::Value;
@@ -100,16 +104,14 @@ impl Projection for CatalogMirror {
                     write(handler, sql, &binds).await?;
                 }
                 Op::RefreshItem(item) => refresh_item(handler, item).await?,
-                Op::RefreshBlueprint(blueprint) => refresh_blueprint(handler, &blueprint).await?,
+                Op::RefreshBlueprint(blueprint) => refresh(handler, vec![blueprint]).await?,
                 Op::RefreshByDimension(binds) => {
-                    for blueprint in blueprint_ids(handler, SQL.by_dimension, &binds).await? {
-                        refresh_blueprint(handler, &blueprint).await?;
-                    }
+                    let found = blueprint_ids(handler, SQL.by_dimension, &binds).await?;
+                    refresh(handler, found).await?;
                 }
                 Op::RefreshByOption(option) => {
-                    for blueprint in blueprint_ids(handler, SQL.by_option, &[option]).await? {
-                        refresh_blueprint(handler, &blueprint).await?;
-                    }
+                    let found = blueprint_ids(handler, SQL.by_option, &[option]).await?;
+                    refresh(handler, found).await?;
                 }
             }
         }
@@ -128,6 +130,7 @@ fn text_binds<'a>(
     Ok(values.iter().map(|v| TextBind(v.as_deref())).collect())
 }
 
+/// A statement whose answer nobody needs.
 async fn write(
     handler: &Handler<'_>,
     sql: &'static str,
@@ -206,19 +209,21 @@ async fn refresh_item(handler: &Handler<'_>, item: Option<String>) -> Result<(),
     Ok(())
 }
 
-/// `refreshCatalogMirrorItemsByBlueprint`.
-async fn refresh_blueprint(handler: &Handler<'_>, blueprint: &str) -> Result<(), Error> {
-    let schema = version_schema(handler, blueprint).await?;
-    write(
-        handler,
-        SQL.blueprint_schema,
-        &[
-            Some(blueprint.to_owned()),
-            schema.as_ref().map(js::stringify),
-        ],
-    )
-    .await?;
-    Ok(())
+const PAGES: Pages = Pages {
+    ids: SQL.page_items,
+    write: SQL.page_schema,
+};
+
+/// `refreshCatalogMirrorItemsByBlueprint` for each of a fact's blueprints, in pages
+/// (see `rewrite`). The schemas are built before the first page, from rows that only
+/// this fact has changed since the last one was applied.
+async fn refresh(handler: &mut Handler<'_>, blueprints: Vec<String>) -> Result<(), Error> {
+    let mut parts = Vec::with_capacity(blueprints.len());
+    for blueprint in blueprints {
+        let schema = version_schema(handler, &blueprint).await?;
+        parts.push((blueprint, schema.as_ref().map(js::stringify)));
+    }
+    rewrite(handler, &PAGES, &parts).await
 }
 
 /// `buildVersionSchema`: None without the blueprint row.

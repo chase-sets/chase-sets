@@ -2,6 +2,7 @@ import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { UserId } from "@chase-sets/primitives/typed-ids";
+import { isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import type { IdentityRuntimeDeps } from "../../../support/runtime-support";
 import { assert } from "../../../support/runtime-support/common";
 import {
@@ -166,7 +167,7 @@ export function createUserPreferencesRuntime(deps: IdentityRuntimeDeps): UserPre
           preferences: current.preferences,
         };
       } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "concurrency_conflict")) throw error;
+        if (!isStoreConflict(error)) throw error;
         if (attempt === 1) {
           const history = await load(userId);
           throw new PreferenceWriteConflict(history.preferences);

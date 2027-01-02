@@ -249,7 +249,6 @@ export async function closed(bench: Bench) {
     ["CATALOG_INTEGRATION_CONTROL_PLANE_MODE", "read-only", true],
     ["CATALOG_INTEGRATION_ACTIVATION_MODE", "none", false],
     ["CATALOG_INTEGRATION_PROMOTION_DISABLED", "all", false],
-    ["CATALOG_PROVIDER_SEND_WINDOW_ENABLED", "true", false],
   ] as const) {
     await bench.restart({ [name]: value });
     await compare.same(`put in force with ${name}=${value}`, 200, ask(named), { relayed });

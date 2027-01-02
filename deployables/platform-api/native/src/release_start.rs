@@ -1,5 +1,5 @@
 //! `chase-sets-platform-api release-start`: what a release does first in the platform's own database, once its schema
-//! is there and while no worker runs. Nothing runs it yet. The log can be public, so a line holds counts and names of
+//! is there and while no worker runs. The log can be public, so a line holds counts and names of
 //! settings, and never an address.
 
 use crate::config::{PLATFORM_CONTROL, database_address, database_setting};

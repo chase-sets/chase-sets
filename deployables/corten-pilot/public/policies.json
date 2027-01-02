@@ -47,7 +47,7 @@
         ]
       }
     ],
-    "effective_at": null,
+    "effective_at": "2027-01-03T06:00:00.000Z",
     "approved": true,
     "sections": [
       {
@@ -2134,7 +2134,7 @@
   {
     "key": "privacy-policy",
     "href": "/privacy",
-    "version": "v2",
+    "version": "v3",
     "locale": "en",
     "title": "Chase Sets Privacy Policy",
     "intro": [
@@ -2186,7 +2186,7 @@
         ]
       }
     ],
-    "effective_at": null,
+    "effective_at": "2027-01-03T06:00:00.000Z",
     "approved": true,
     "sections": [
       {
@@ -2869,6 +2869,20 @@
                 [
                   {
                     "type": "text",
+                    "text": "Signing up"
+                  }
+                ],
+                [
+                  {
+                    "type": "text",
+                    "text": "The terms you agreed to, for up to 30 minutes while you finish signing up through Google, Facebook or an emailed link."
+                  }
+                ]
+              ],
+              [
+                [
+                  {
+                    "type": "text",
                     "text": "Remembering things before you sign in"
                   }
                 ],
@@ -3428,7 +3442,7 @@
         ]
       }
     ],
-    "effective_at": null,
+    "effective_at": "2027-01-03T06:00:00.000Z",
     "approved": true,
     "sections": [
       {
@@ -3919,7 +3933,7 @@
         ]
       }
     ],
-    "effective_at": null,
+    "effective_at": "2027-01-03T06:00:00.000Z",
     "approved": true,
     "sections": [
       {

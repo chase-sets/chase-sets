@@ -1,6 +1,6 @@
 # Catalog API
 
-The 188 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
+The 189 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
 display templates, reference data and what a sealed product holds with, read what waits for them and
 what providers said in, put aside what can wait with, decide about that, other names, mappings and proposed sets with, follow, stop
 and repeat imports of one set and of many with, give products their sizes with, and keep the versions of how each provider is
@@ -75,6 +75,7 @@ so requests may be split between them.
 | `GET /source-observations/merge-candidates` | `observations.rs` |
 | `GET /source-observations/merge-candidate-bulk-jobs/failed` | `observations.rs` |
 | `GET /source-observations/bulk-jobs/active`, `/bulk-jobs/{jobId}`, `/bulk-jobs/{jobId}/events` and `/bulk-jobs/{jobId}/outcome` | `observations.rs` |
+| `GET /source-observations/scopes/{scopeRecordId}/promotion` | `scope_promotion.rs` |
 | `GET /source-observations/integration-jobs/active`, `/integration-jobs/{jobId}` and `/integration-jobs/{jobId}/events` | `imports.rs` |
 | `GET /source-observations/catalog-sync-scope/runs/{syncRunId}` | `imports.rs` |
 | `POST /source-observations/integration-jobs/{jobId}/cancel`, `/retry` and `/resume` | `import_changes.rs`, `import_unit.rs` |
@@ -105,10 +106,7 @@ Two other crates answer under names of their own:
 
 The host relays everything else under `/api/catalog`, but for `/operator-session`, which has
 [a mount of its own](../../../features/operator-session/api/operator-session-api/README.md). That includes
-the creation of many proposed sets at once, a provider that is read at once, and whatever plans, starts or
-counts a batch of sets. Of source observations it includes how far the promotion of a set is, the start of an
-import or of a sync, the generation of merge candidates and what an import would bring, on the daily page of the
-workbench.
+the generation of merge candidates.
 
 A read needs `catalog.view`. A change needs `catalog.manage`, and so does a preview, which changes
 nothing.
@@ -142,8 +140,9 @@ The answer names no written events in its headers, as the TypeScript route's doe
 Each decision about a name or a mapping is one such change. One that was already made appends nothing.
 A request about many decides about one after the other, in the order they were named in, and what was
 decided before one that is refused stays (`reviews.rs`). A mapping an operator proposes is known by the
-set, the provider and the unit it is for. Proposing one again appends nothing when it says the same, or
-when somebody decided about it. `autoAccept` accepts it in a second change.
+set, the provider and the unit it is for. It is proposed, and with `autoAccept` accepted, in one change,
+also where another mapping of that unit was decided about before. Proposing what is there already appends
+nothing.
 
 A set that was proposed because the Catalog had no record of it is accepted onto a record there is, or
 onto a new one (`acceptance.rs`). A new record gets its id from the proposal, and its key is looked for
@@ -174,7 +173,8 @@ counts units with the code of this crate.
 
 An import is a job as well, and the sync of a set is one that has an import for each of its providers.
 Both are read with [the crate that says how such a sync stands](../../../features/source-observations/read-model/sync-run-status-native/src/lib.rs)
-(`imports.rs`). What its operator does about an import (`import_changes.rs`) is one transaction that
+(`imports.rs`). An import that was asked for another unit than the one it is linked to counts as failed
+and is not told. What its operator does about an import (`import_changes.rs`) is one transaction that
 holds the job: the job, the event that tells its followers, what the sync state of the set says of it
 (`import_unit.rs`) and, for what the browser extension is asked for, the request.
 [The runner](../../../features/source-observations/api/integration-jobs-runner/README.md) or the
@@ -218,7 +218,9 @@ refresh and let it go on, propose and review which set of a provider is which, a
 merge candidates. A mapping is refused by its code, as its route names it.
 
 The tool that takes references from an item belongs to [the routes of promotions](../catalog-promotions-api/README.md).
-Four stay with the TypeScript API, which ask a provider or plan its work: a refresh that is run now, sets made from proposals, and a batch of sets that is previewed or confirmed.
+What asks a provider or plans its work is in
+[the crate of the providers](../catalog-providers-api/README.md#what-agents-take-from-it): a refresh that is run now, sets made
+from proposals, and a batch of sets that is previewed or confirmed.
 
 ## Database access
 
@@ -385,7 +387,8 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     for. What providers offer and the sets proposed from it have 500 rows, and 2,000 at most. A
     `limit` or `offset` that is no whole number above 0 is as if nobody had asked, and one past 63 bits
     is held within them, where the TypeScript API answers 500. A search looks for its first eight words,
-    in the name or the code of a set.
+    in the name or the code of a set. Of a set, `mappings` has those of a provider in every status, by unit
+    and then id, and `unitsWithoutMapping` the units the set needs of it that none of them names.
 30. A job is told only to the user who queued it, in the account it was queued in. To anyone else it is
     404. `active` looks through the 50 oldest jobs that have not ended, whosever they are, and has the
     caller's. A job has its result once it ended. Its events are a
@@ -398,10 +401,16 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     revoked is accepted. A name can be rejected at any time, a mapping only while it waits.
 33. `aliasHashes` is a text with commas, and nothing is decided unless it is known what each name is of.
     `eligibleOnly` accepts only those that need no review, and `skipped` lists the others.
-    `mappingIds` is a list, of which only texts count.
+    `mappingIds` is a list, of which only texts count. With `waitingOnly`, `true` or `false`, an
+    acceptance leaves a mapping that was rejected or revoked as it is, and tells its status and version.
 34. A mapping has at least one of `productLineId`, `seriesId`, `setId` and `setName`, or the
     disposition `no-equivalent` with its reason and none of those. A `confidence` there is none of
-    is `manual`. Whether the set is there is not checked.
+    is `manual`. Whether the set is there is not checked, but one that is only proposed is refused.
+    `autoAccept` is `true`, `false` or null. Where a mapping is in use, another one takes its place only
+    with `autoAccept`. A product line that is not sent, and the language, stay those the unit had. Where a
+    mapping has both `setId` and `setName`, one of the two that is the same does not do for both. The
+    answer says whether anything `changed`, whether a mapping was `replaced`, and then how many items that
+    came from the set have an id of the provider, which stay as they are.
 35. Where these three routes take a text, a number or a list is read as JavaScript writes it. A body
     that is null, and a value JavaScript cannot write as text, are 400. The TypeScript API does so for
     decisions about mappings, and answers 500 for names and for a proposal.
@@ -486,7 +495,9 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     finds nothing, and the job is empty. A rejection needs a reason.
 60. A review of a set's candidates takes all that can still need it just then. Its `kind` is
     `merge-candidate-promote` or `merge-candidate-defer`. Whether a candidate can take it is for the job
-    to tell.
+    to tell. A promotion is 409 `set_import_running` while the set is being imported: while it waits in a
+    batch that is queued or running, or while a provider's import for it is open, one that another sync
+    started and its own only joined included. What the sync says of itself does not count.
 61. A cancelled job begins no other candidate, and the one in progress is finished. Cancelling it again
     counts what ended since. A job that already ended is 409 `bulk_job_already_ended`, and one of another
     user, or about observations, is 404.
@@ -494,53 +505,51 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     a text with the character NUL are 400 for these routes too. So are an update of a candidate without a
     member, as one is that another replaced, and a split whose new candidate exists already. The
     TypeScript API answers 500 to most of them.
-63. The host leaves the four routes that queue a review of many (`/bulk-defer/jobs`, `/bulk-reject`,
-    `/bulk-reject/jobs` and `/merge-candidate-bulk-jobs`) to the TypeScript API unless
-    `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` is `false` or unset. That API binds such a job to the window in
-    which its workers may ask the providers, and this crate does not. A host that answers Catalog has to
-    be given the setting.
-64. A profile version is found by the provider, without the blanks around it and in small letters, and the
+63. A profile version is found by the provider, without the blanks around it and in small letters, and the
     version, without the blanks around it. When several profiles of the provider have that version, the
     query says which one is meant in `profileKey` or `ingestionUnitKey` (or `unitKey`); without them it
     is 409 `profile_version_ambiguous`. A version nobody made is 404 `profile_version_not_found`.
-65. A rollback, a retirement and a deprecation have to be confirmed: `lifecycleConfirmation` is
+64. A rollback, a retirement and a deprecation have to be confirmed: `lifecycleConfirmation` is
     `confirm:provider-profile.{action}:{providerKey}:{profileVersion}`, as the address writes the last
     two. Anything else is 400. While an import, a reapply or a promotion of many is queued or running for the
     provider, or for one it does not name, each of them is 409 `profile_lifecycle_job_conflict`, whoever
     queued it. `blockingJobCount` counts them all, and `blockingJobs` names up to ten of the caller's own.
     Rejecting and deferring many hold nothing up.
-66. A copy is a draft, or a version for tests when `lifecycle` is `test`. It replaces a draft or a version
+65. A copy is a draft, or a version for tests when `lifecycle` is `test`. It replaces a draft or a version
     for tests of the same name, and any other one makes it 409 `profile_version_immutable`. It is made by
     the caller at the time of the copy.
-67. A rollback makes the version the active one of its unit and deprecates the one that was. It needs a
+66. A rollback makes the version the active one of its unit and deprecates the one that was. It needs a
     version that lacks nothing. A version that is active, or that observations were read with, cannot be
     retired. Each of these is 400 `validation_failed` with the reason, as is a copy whose profile names
     another provider.
-68. The TypeScript API answers 500 to what rule 67 refuses, to a rollback or a deprecation of a missing
+67. The TypeScript API answers 500 to what rule 66 refuses, to a rollback or a deprecation of a missing
     version, and to a name with the character NUL or one that cannot be read as text.
-69. A stored version with a unit that cannot be read, or in which a member the rules read is of the wrong
+68. A stored version with a unit that cannot be read, or in which a member the rules read is of the wrong
     kind or, as the key of a dimension, is missing, is 500. The TypeScript API tells some of these. A
     command that would leave such a version stores nothing.
-70. Every version is told whole in the list. When all of them need more memory than the host gives one
+69. Every version is told whole in the list. When all of them need more memory than the host gives one
     answer, it leaves the list to the TypeScript API. By an estimate that is at about 1.2 MB of stored JSON.
     A command reads all versions of its provider and is left to TypeScript at the same size of those.
-71. A Product Measure Profile keeps its id and its key. It names a Blueprint, a Category, a Field value or
+    The history of an observation to reject, and of a container whose contents are to be authored, is read
+    500 events at a time, and only what the answer needs of it is kept. So it may be of any length. A
+    container's page is left to the TypeScript API when 500 events in a row hold more than about 6 MB.
+70. A Product Measure Profile keeps its id and its key. It names a Blueprint, a Category, a Field value or
     an Option, and matches the Products that have everything it names. A new size, weight, flag or way of
     stacking needs `confidence` with it, and counts up the version that Orders and Listings name.
-72. What a change names for the first time has to be there and not be archived. Another profile's key, also
+71. What a change names for the first time has to be there and not be archived. Another profile's key, also
     that of an archived one, is refused.
-73. Of the profiles that match a Product, the one with the lowest `precedence`, then `key`, gives its size.
+72. Of the profiles that match a Product, the one with the lowest `precedence`, then `key`, gives its size.
     A change that moves items between two profiles is 400 with both, unless `acceptedProfileIds` names the
     other one. A preview tells the same moves and stores nothing.
-74. A profile is compared by its values. Creating it again as it is, or revising it to what it already
+73. A profile is compared by its values. Creating it again as it is, or revising it to what it already
     says, stores no event and answers with the profile as it is.
-75. The body of these routes may be something else than JSON, which then says nothing. An archived profile
+74. The body of these routes may be something else than JSON, which then says nothing. An archived profile
     cannot be revised or created again, and archiving it again changes nothing.
-76. An import and the sync of a set are told as in 30. `active` has the caller's 50 oldest imports that
+75. An import and the sync of a set are told as in 30. `active` has the caller's 50 oldest imports that
     have not ended, and says in `completeness` whether there are more. An import whose worker is lost is
     told as `stale` in `operatorStatus`, and a sync tells nothing of an import someone else asked for.
     One that is stored in another shape than the Catalog writes is 500.
-77. Cancelling, repeating and resuming answer 202 with the import. One that already is what is asked for
+76. Cancelling, repeating and resuming answer 202 with the import. One that already is what is asked for
     is told as it is, so sending the same again changes nothing more. An import of another caller, or none,
     is 404. A reapplication, a sync, and an import from TCGplayer that no browser does, are 409
     `unsupported_action`, though such an import can still be cancelled. What has ended cannot be
@@ -548,23 +557,23 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     resumed: 409 `unsupported_state`. An import from Scrydex that would have to wait for a worker again is
     409 `credit_limit_required`: its requests cost credits, and only a batch has a limit of them. The body is
     not read.
-78. A repeated import keeps the outcomes that did not fail. One whose worker is lost goes on where it was,
+77. A repeated import keeps the outcomes that did not fail. One whose worker is lost goes on where it was,
     whether it is repeated or resumed.
-79. What the browser extension is asked for has a request beside its job. Cancelling closes the request,
+78. What the browser extension is asked for has a request beside its job. Cancelling closes the request,
     and an answer that comes later is refused. Repeating makes a new one, unless the same is being asked
     for another job: 409 `unsupported_state`.
-80. An item of the attention queue is put aside for good, until a time, or taken back. An item that is
+79. An item of the attention queue is put aside for good, until a time, or taken back. An item that is
     already as asked stores no event and answers with its version. `itemKey` can be any text, and no one
     looks whether such an item waits.
-81. `deferredUntil` is a time in ISO 8601. The seconds may be left out, the zone too, which is UTC then,
+80. `deferredUntil` is a time in ISO 8601. The seconds may be left out, the zone too, which is UTC then,
     or all but the day. Without one, `deferHours` counts from now. A time written in another way is 400
     `attention_queue_defer_time_required`, where TypeScript reads some of them, and so is one after the
     year 9999.
-82. A batch of sets that are imported together is told to the user who started it, for the account it was
+81. A batch of sets that are imported together is told to the user who started it, for the account it was
     started for, with how far each set is. Another one is 404. `circuitOpenProviders` names the providers
     that failed for as many of its sets as its budget allows. A set that was not imported for want of a
     provider's credits does not count.
-83. Cancelling a batch first cancels the imports of its sets that are under way, each as in 77, and then
+82. Cancelling a batch first cancels the imports of its sets that are under way, each as in 76, and then
     the sets that have not ended and the batch, in one transaction, and after that what the batch still
     imports from Scrydex. An import that cannot be cancelled does not keep the batch from it. Resuming queues
     the sets that were cancelled, and a retry queues one that failed or was cancelled. A batch or a set that
@@ -595,14 +604,14 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
 88. `If-Match` has to name the part as it was read, by its entry in `sectionFingerprints`. Without one it
     is 428 `profile_section_fingerprint_required`. When the part has changed since, it is 409
     `profile_section_changed`. Changes of other parts do not count and are kept: the version is read and
-    written while nobody else can change it. Jobs under way hold an edit up as in 65, and only a draft or
-    a version for tests can be edited, as in 66.
+    written while nobody else can change it. Jobs under way hold an edit up as in 64, and only a draft or
+    a version for tests can be edited, as in 65.
 89. Evidence for a change of how records are read is stamped with who gave it, when, and what tells apart
     how the active version and this one read theirs. A field named as something every JavaScript object
     has, such as `constructor`, is refused in other words than the TypeScript API's.
 90. What an activation, a rollback, a deprecation or a retirement of a version would touch is counted from
     the observations that name it, and what a new reading would touch from the provider's observations that
-    its scope lets through. Each lists the first of what it counts. Jobs under way are counted as in 65,
+    its scope lets through. Each lists the first of what it counts. Jobs under way are counted as in 64,
     and a new reading names up to ten of the caller's own.
 91. A version nobody stored is 404 `profile_version_not_found` in rule 90, and one that several profiles have
     is 409. A preview of a change can tell them apart with `profileKey` or the unit, a new reading cannot.
@@ -622,6 +631,13 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
 97. A set of a file is looked for by its name among the English sets and expansions that were listed for its game,
     without regard to capitals and blanks. It is one of ours when exactly one of them has the name and exactly
     one of our sets was accepted for that. Every other is told with the reason why it is not.
+98. How far the promotion of a set is says the open job that runs first, or else the one that was started last,
+    whoever started it. `ahead` counts the open jobs that run before a queued one. Only to who started it is the
+    job named, in `ownJobId`. A set that was never promoted has `null`. `newerCards` counts the set's promoted
+    cards that need another promotion: an import changed a source record of theirs after the last finished
+    promotion was queued, or that promotion failed for them. Without a finished one, a card counts when a record
+    of it differs from the reviewed one. `importing` is whether an import of the set has to end before it can be
+    promoted.
 
 ## Proof
 

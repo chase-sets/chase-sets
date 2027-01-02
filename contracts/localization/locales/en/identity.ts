@@ -300,11 +300,22 @@ export const identityEnglishTranslations = {
   "identity.features.apiKeys.ui.apiKeyListPage.status.filter.chip": "Status: {status}",
   "identity.features.apiKeys.ui.apiKeyListPage.status.filter.revoked": "Revoked",
   "identity.features.apiKeys.ui.apiKeyListPage.user": "User",
+  "identity.features.consents.api.agreementsRoute.agent":
+    "An agent can't agree for you. Sign in yourself to review Your agreements.",
+  "identity.features.consents.api.agreementsRoute.changed":
+    "This agreement changed. Read the current version on Your agreements before agreeing.",
+  "identity.features.consents.api.agreementsRoute.forbidden":
+    "A person authorized for this account must agree on Your agreements.",
+  "identity.features.consents.api.agreementsRoute.guest": "Sign in to your own account to agree.",
+  "identity.features.consents.api.agreementsRoute.required": "Choose an agreement and check its box.",
+  "identity.features.consents.api.agreementsRoute.unavailable":
+    "We can't confirm the current agreements. Try again later.",
   "identity.features.consents.api.route.authentication.required": "Authentication required.",
   "identity.features.consents.api.route.consent.not.found": "Consent not found.",
   "identity.features.consents.api.route.consent.superseded": "Only the current consent record can be withdrawn.",
   "identity.features.consents.api.route.withdraw.forbidden": "You cannot withdraw this consent.",
   "identity.features.consents.api.termsRoute.authentication.required": "Authentication required.",
+  "identity.features.consents.api.termsRoute.changed": "Review the current Terms of Service on Your agreements.",
   "identity.features.consents.api.termsRoute.no.active.version":
     "No Terms of Service version is currently active for acceptance.",
   "identity.features.consents.readModel.schema.create.table.if.not.exists.identity":

@@ -1,11 +1,5 @@
 //! The incumbent's Marketplace statements, verbatim or as its row helpers
 //! (`upsertRow`, `updateRow`, `transitionStatus`) generate them.
-/// The incumbent selects the `jsonb` value; read here as its text and parsed
-/// as node-postgres parses it.
-pub const PRODUCT_MEASURES: &str = "SELECT measure_snapshot::text AS measure_snapshot
-     FROM discovery_market_product_measures
-     WHERE catalog_item_id = $1
-       AND product_id = $2";
 
 pub const CURRENT_SLUGS: &str = "SELECT listing_slug, product_slug
          FROM discovery_market_listings

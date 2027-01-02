@@ -1,5 +1,4 @@
 import { withBulkReviewRetryPause } from "./bulk-review-retry";
-import { bindCatalogProviderServices, readProviderSendWindow } from "./providers/provider-send-runtime";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createProjectionHandlerSet } from "@chase-sets/event-core/projector";
@@ -48,7 +47,6 @@ import { createYgojsonProviderAdapter } from "./provider-adapters/ygojson";
 import { createScrydexOnePieceProviderAdapter } from "./provider-adapters/scrydex-one-piece";
 import { storeBatchImport } from "../../scope-sync-batches/read-model/import-credits";
 import { createPgCatalogProviderOptionQueryCacheStore } from "./providers/provider-option-query-cache";
-import { runProviderSendRequest } from "./providers/provider-send-admission";
 import { fetchTcgdexSetFacts } from "./providers/tcgdex-client";
 import { staticCatalogProviderIntegrationProfileVersions } from "./source-observation-runtime-contracts";
 import type {
@@ -122,6 +120,7 @@ import {
   toCatalogMergeCandidateBulkJobEventSnapshot,
 } from "./source-observation-merge-candidate-bulk-job-runtime";
 import { countNewerPromotedCards, readCatalogScopePromotion } from "./source-observation-scope-promotion";
+import { isCatalogSetBeingImported } from "./source-observation-set-imports";
 import { createSourceObservationIntegrationEngineRuntime } from "./source-observation-integration-engine-runtime";
 export {
   ensurePokemonReferenceHierarchy,
@@ -610,95 +609,80 @@ export function createSourceObservationRuntime(
     providerImport,
   });
 
-  const services = bindCatalogProviderServices(
-    {
-      commandHandler,
-      getProviderSendWindow: () => readProviderSendWindow(deps.providerSendRuntime ?? null),
-      ...mergeCandidates.services,
-      providerAdapterRegistry,
-      listTcgdexLanguages: () => {
-        assertTcgdexOptionListAllowed(rolloutControlPolicy);
-        return listTcgdexLanguagesThroughAdapter(providerAdapterRegistry);
-      },
-      listTcgdexSeries: ({ languageCode }) => {
-        assertTcgdexOptionListAllowed(rolloutControlPolicy);
-        return listTcgdexSeriesThroughAdapter(providerAdapterRegistry, { languageCode });
-      },
-      listTcgdexExpansions: ({ languageCode, seriesId }) => {
-        assertTcgdexOptionListAllowed(rolloutControlPolicy);
-        return listTcgdexExpansionsThroughAdapter(providerAdapterRegistry, { languageCode, seriesId });
-      },
-      readTcgdexSetFacts: async ({ languageCode, setId }) => {
-        assertTcgdexOptionListAllowed(rolloutControlPolicy);
-        const { profile } = await requireCatalogImportProfileVersion(profileVersions, "tcgdex");
-        return runProviderSendRequest(
-          {
-            provider: "tcgdex",
-            category: "discovery",
-            unitKey: TCGDEX_POKEMON_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
-            language: languageCode,
-            coordinate: setId,
-          },
-          () => fetchTcgdexSetFacts({ profile, languageCode, setId }),
-        );
-      },
-      queryIntegrationOptions: (input) =>
-        queryProviderIntegrationOptions(
-          input,
-          deps.db,
-          rolloutControlPolicy,
-          profileVersions,
-          providerAdapterRegistry,
-          deps.sourceObservationTelemetry,
-        ),
-      listIntegrationOptions: (input) => {
-        rolloutControlPolicy.assertAllowed({
-          capability: "provider-option-query",
-          providerKey: input.providerKey,
-        });
-        return listProviderIntegrationOptions(input, profileVersions, providerAdapterRegistry, rolloutControlPolicy);
-      },
-      getSelectedOptionAuthoringSchema: async () => loadSelectedOptionAuthoringSchema(deps.db),
-      getPromotionTargetAuthoringSchema: async () => loadPromotionTargetAuthoringSchema(deps.db),
-      ...integrationEngine.services,
-      ...promotionReapply.services,
-      ...bulkReviewJobs.services,
-      ...mergeCandidateBulkJobs.services,
-      getCatalogScopePromotion: (input) => readCatalogScopePromotion(deps.db, input),
-      countNewerPromotedCards: (scopeRecordId) => countNewerPromotedCards(deps.db, scopeRecordId),
-      ...scopeSyncState.services,
-      ...catalogSyncRuns.services,
-      ...integrationJobs.services,
-      listSourceObservations: (params) => listSourceObservations(deps.db, params),
-      listCatalogMergeCandidates: (params) => listCatalogMergeCandidates(deps.db, params),
-      listIntegrationScopes: (params) => listSourceObservationIntegrationScopes(deps.db, params),
-      pruneSourceObservationJobRetention: async (input = {}) => {
-        const completedBefore = input.completedBefore ?? sourceObservationRetentionCutoff(7);
-        const [bulkReviewJobsPruned, integrationJobsPruned] = await Promise.all([
-          bulkReviewJobStore.pruneTerminalJobs({ completedBefore, limit: input.limit }),
-          integrationJobStore.pruneTerminalJobs({ completedBefore, limit: input.limit }),
-        ]);
-
-        return { bulkReviewJobs: bulkReviewJobsPruned, integrationJobs: integrationJobsPruned };
-      },
-      getSourceObservationDetail: (observationId) => getSourceObservationDetail(deps.db, observationId),
-      ...(productContents
-        ? {
-            listProductContentsEvidenceLabels: async () => {
-              const [contentTypes, inclusionPolicies] = await Promise.all([
-                productContents.listProductContentTypes(),
-                productContents.listProductContentInclusionPolicies(),
-              ]);
-              return { contentTypes, inclusionPolicies };
-            },
-          }
-        : {}),
-      projectors,
-    },
-    deps.providerSendRuntime ?? null,
-  );
   return {
-    ...services,
+    commandHandler,
+    ...mergeCandidates.services,
+    providerAdapterRegistry,
+    listTcgdexLanguages: () => {
+      assertTcgdexOptionListAllowed(rolloutControlPolicy);
+      return listTcgdexLanguagesThroughAdapter(providerAdapterRegistry);
+    },
+    listTcgdexSeries: ({ languageCode }) => {
+      assertTcgdexOptionListAllowed(rolloutControlPolicy);
+      return listTcgdexSeriesThroughAdapter(providerAdapterRegistry, { languageCode });
+    },
+    listTcgdexExpansions: ({ languageCode, seriesId }) => {
+      assertTcgdexOptionListAllowed(rolloutControlPolicy);
+      return listTcgdexExpansionsThroughAdapter(providerAdapterRegistry, { languageCode, seriesId });
+    },
+    readTcgdexSetFacts: async ({ languageCode, setId }) => {
+      assertTcgdexOptionListAllowed(rolloutControlPolicy);
+      const { profile } = await requireCatalogImportProfileVersion(profileVersions, "tcgdex");
+      return fetchTcgdexSetFacts({ profile, languageCode, setId });
+    },
+    queryIntegrationOptions: (input) =>
+      queryProviderIntegrationOptions(
+        input,
+        deps.db,
+        rolloutControlPolicy,
+        profileVersions,
+        providerAdapterRegistry,
+        deps.sourceObservationTelemetry,
+      ),
+    listIntegrationOptions: (input) => {
+      rolloutControlPolicy.assertAllowed({
+        capability: "provider-option-query",
+        providerKey: input.providerKey,
+      });
+      return listProviderIntegrationOptions(input, profileVersions, providerAdapterRegistry, rolloutControlPolicy);
+    },
+    getSelectedOptionAuthoringSchema: async () => loadSelectedOptionAuthoringSchema(deps.db),
+    getPromotionTargetAuthoringSchema: async () => loadPromotionTargetAuthoringSchema(deps.db),
+    ...integrationEngine.services,
+    ...promotionReapply.services,
+    ...bulkReviewJobs.services,
+    ...mergeCandidateBulkJobs.services,
+    getCatalogScopePromotion: (input) => readCatalogScopePromotion(deps.db, input),
+    countNewerPromotedCards: (scopeRecordId) => countNewerPromotedCards(deps.db, scopeRecordId),
+    isCatalogSetBeingImported: (scopeRecordId) => isCatalogSetBeingImported(deps.db, scopeRecordId),
+    ...scopeSyncState.services,
+    ...catalogSyncRuns.services,
+    ...integrationJobs.services,
+    listSourceObservations: (params) => listSourceObservations(deps.db, params),
+    listCatalogMergeCandidates: (params) => listCatalogMergeCandidates(deps.db, params),
+    listIntegrationScopes: (params) => listSourceObservationIntegrationScopes(deps.db, params),
+    pruneSourceObservationJobRetention: async (input = {}) => {
+      const completedBefore = input.completedBefore ?? sourceObservationRetentionCutoff(7);
+      const [bulkReviewJobsPruned, integrationJobsPruned] = await Promise.all([
+        bulkReviewJobStore.pruneTerminalJobs({ completedBefore, limit: input.limit }),
+        integrationJobStore.pruneTerminalJobs({ completedBefore, limit: input.limit }),
+      ]);
+
+      return { bulkReviewJobs: bulkReviewJobsPruned, integrationJobs: integrationJobsPruned };
+    },
+    getSourceObservationDetail: (observationId) => getSourceObservationDetail(deps.db, observationId),
+    ...(productContents
+      ? {
+          listProductContentsEvidenceLabels: async () => {
+            const [contentTypes, inclusionPolicies] = await Promise.all([
+              productContents.listProductContentTypes(),
+              productContents.listProductContentInclusionPolicies(),
+            ]);
+            return { contentTypes, inclusionPolicies };
+          },
+        }
+      : {}),
+    projectors,
     currentCatalogObservationRequest: setNames?.current,
     answerTcgplayerSetNameRequest: setNames?.answer,
     answerTcgplayerSealedRequest: setNames?.answerSealed,

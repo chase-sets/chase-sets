@@ -17,7 +17,6 @@ import {
   type ReadConsistencyProjectionGroup,
 } from "@chase-sets/bounded-context-runtime";
 import type { BcReadFreshnessRoute } from "@chase-sets/bounded-context-module";
-import { projectionFreshnessWakeEnqueueMetricRecord } from "@chase-sets/observability";
 import { apiContextRegistry } from "../src/context-registry";
 import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING } from "../src/config";
 import { createRouteInventoryRuntime } from "./route-inventory-test-support";
@@ -903,6 +902,55 @@ describe("critical exact read-after-write waits", () => {
     ]);
   });
 
+  it.each([
+    ["payments", "/api/marketplace/account/checkout/status", "personal"],
+    ["payments", "/api/marketplace/account/checkout/preview-status", "personal"],
+    ["payments", "/api/marketplace/account/checkout/recovery", "personal"],
+    ["payments", "/api/marketplace/account/wallet-fundings/availability", "account"],
+    ["identity", "/api/identity/consents/terms-of-service", "personal"],
+    ["identity", "/api/identity/consents/agreements", "both"],
+    ["identity", "/api/identity/consents", "both"],
+  ] as const)("waits for the right consent projection on %s %s", async (target, path, scope) => {
+    for (const historyBehind of [true, false]) {
+      const app = new Hono();
+      const mounts = apiContextRegistry.flatMap((entry) =>
+        entry.module.apiMounts.map((mount) => ({ ...mount, contextName: entry.contextName as string })),
+      );
+      let elapsedMs = 0;
+      const groups = mountedProjectionGroups.map((group) => {
+        if (
+          group.targetContextName !== "identity" ||
+          !["identity-consent-projection", "identity-consent-current-state-projection"].includes(group.projectionName)
+        )
+          return group;
+        const behind = (group.projectionName === "identity-consent-projection") === historyBehind;
+        const refreshStatus = async () => {
+          elapsedMs += 1000;
+          return {
+            lastGlobalPosition: behind ? "11" : "12",
+            sourceHeadGlobalPosition: "12",
+            state: behind ? "behind" : "current",
+            lastError: null,
+          };
+        };
+        return { ...group, subscriptionRunners: [{ sourceContextName: "identity", refreshStatus }] };
+      });
+      attachReadConsistencyMiddleware(app, mounts, groups, { timeoutMs: 0, nowMs: () => elapsedMs });
+      app.get(path, (c) => c.json({ ok: true }));
+      const response = await app.request(path, {
+        headers: {
+          [CHASE_SETS_READ_TARGET_CONTEXT_HEADER]: target,
+          [CHASE_SETS_READ_AFTER_WRITE_HEADER]: encodeFreshWriteReceipt({
+            observedAtMs: Date.now(),
+            sources: [{ sourceContextName: "identity", maxGlobalPosition: "12", eventIds: ["accepted"] }],
+          }),
+        },
+      });
+      const missing = scope === "both" || (scope === "personal" ? historyBehind : !historyBehind);
+      expect(response.status).toBe(missing ? 503 : 200);
+    }
+  });
+
   it("admin waitlist receipted read waits only on the waitlist projection through composed mounts", async () => {
     const app = new Hono();
     const audits: ReadConsistencyAuditRecord[] = [];
@@ -1156,71 +1204,6 @@ describe("critical exact read-after-write waits", () => {
     }
 
     expect(violations).toEqual([]);
-  });
-
-  it("maps every critical route tuning entry into bounded wake enqueue telemetry labels", () => {
-    const violations: string[] = [];
-    const records: unknown[] = [];
-
-    for (const tuning of CRITICAL_READ_CONSISTENCY_ROUTE_TUNING) {
-      const matchingFreshnessRoutes = apiContextRegistry.flatMap((entry) =>
-        entry.module.apiMounts
-          .filter((mount) => mount.mountPath === tuning.mountPath)
-          .flatMap((mount) =>
-            (mount.readFreshnessRoutes ?? [])
-              .filter((route) => route.routePath === tuning.routePath)
-              .map((route) => ({ contextName: entry.contextName as string, route })),
-          ),
-      );
-
-      if (matchingFreshnessRoutes.length === 0) {
-        violations.push(`critical route '${tuning.mountPath}${tuning.routePath}' has no live freshness route`);
-        continue;
-      }
-
-      for (const { contextName, route } of matchingFreshnessRoutes) {
-        const dependencies = (route.dependencies ?? []).flatMap((dependency) =>
-          resolveReadConsistencyDependency(contextName, dependency, mountedProjectionGroups),
-        );
-        if (dependencies.length === 0) {
-          violations.push(
-            `critical route '${tuning.mountPath}${tuning.routePath}' has no exact dependency telemetry target`,
-          );
-          continue;
-        }
-
-        for (const dependency of dependencies) {
-          const record = projectionFreshnessWakeEnqueueMetricRecord({
-            outcome: "completed",
-            priorityLane: "hot",
-            requestCount: 1,
-            enqueuedCount: 1,
-            durationMs: 12.4,
-            sourceContextName: dependency.targetContextName,
-            targetContextName: dependency.targetContextName,
-            projectionName: dependency.projectionName,
-            mountPath: tuning.mountPath,
-            routePath: tuning.routePath,
-          });
-
-          records.push(record);
-          expect(record).toMatchObject({
-            attributes: {
-              mount_path: tuning.mountPath,
-              route_path: tuning.routePath,
-              target_context: dependency.targetContextName,
-              projection: dependency.projectionName,
-            },
-          });
-        }
-      }
-    }
-
-    expect(violations).toEqual([]);
-    expect(records.length).toBeGreaterThanOrEqual(CRITICAL_READ_CONSISTENCY_ROUTE_TUNING.length);
-    expect(JSON.stringify(records)).not.toContain("ord_");
-    expect(JSON.stringify(records)).not.toContain("pay_");
-    expect(JSON.stringify(records)).not.toContain("chk_");
   });
 
   it("covers every critical non-exception checkout inventory route with exact-dependency tuning", () => {

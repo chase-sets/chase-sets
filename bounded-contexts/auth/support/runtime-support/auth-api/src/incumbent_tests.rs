@@ -5,8 +5,8 @@
 use crate::{
     CONTEXT, FORBIDDEN, SIGNED_OUT, accepting, admission, agents, attempts, changes, choosing,
     claiming, companies, guests, invitations, links, passkey_making, passkey_removal,
-    passkey_sign_in, passkeys, password_change, passwords, phone_codes, providers, reached,
-    registering, requests, routes, sessions, social, starting, strength,
+    passkey_sign_in, passkeys, password_change, passwords, persona, phone_codes, providers,
+    reached, registering, requests, routes, sessions, social, starting, strength,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -70,6 +70,10 @@ const CONSENTS: &str =
     include_str!("../../../../../identity/support/runtime-support/registration-consent-signing.ts");
 const PERSONA_ROUTES: &str =
     include_str!("../../../../features/sign-in/api/staging-persona-sign-in.ts");
+const SEEDED: &str = include_str!("../../../../../../contracts/catalog-seed/ids.ts");
+const ORIGINS: &str = include_str!(
+    "../../../../../../infrastructure/platform-runtime/link-intent-origins.generated.ts"
+);
 const SELECTION: &str = include_str!("../../../api-support/account-selection-routes.ts");
 const GUESTS: &str = include_str!("../../../api-support/guest-checkout-routes.ts");
 const INVITATIONS: &str = include_str!("../../../api-support/invitation-routes.ts");
@@ -208,6 +212,18 @@ fn the_typescript_is_the_one_this_follows() {
             "  if (runtimeProfile === \"landing\" && !options.adminRegistrationEnabled) {",
             "\n  }\n",
             0xebfd_3e74_e0c5_4cb2,
+        ),
+        (
+            CONFIG,
+            "function loadStagingPersonaMagicLinkVerifierSha256(",
+            "\n}\n",
+            0x017f_336e_b2e4_b3f6,
+        ),
+        (
+            PERSONA_ROUTES,
+            "export const STAGING_PERSONA_SIGN_IN_PATH = ",
+            "",
+            0x0db5_e776_8d3b_279f,
         ),
         (
             CONFIG,
@@ -731,7 +747,7 @@ fn the_typescript_is_the_one_this_follows() {
             SOCIAL_CAUGHT_UP,
             "export const SOCIAL_SIGN_IN_PROJECTIONS = ",
             "",
-            0xa98b_ddb0_9bb2_80d0,
+            0xc670_511b_4b5e_f798,
         ),
         (
             STORE,
@@ -1514,13 +1530,13 @@ fn the_typescript_is_the_one_this_follows() {
             CAUGHT_UP,
             "function identityCheckpointKey(",
             "",
-            0x5c56_5ed5_7c5c_a692,
+            0x8a9e_3193_04b7_e4d1,
         ),
         (
             INVITED_CAUGHT_UP,
             "export const AUTH_IDENTITY_INVITATION_PROJECTION",
             "",
-            0xde1c_3afe_7735_f0b5,
+            0x28cf_9efd_51e8_c625,
         ),
         (
             USERS,
@@ -1866,9 +1882,6 @@ fn the_typescript_is_the_one_this_follows() {
 
 const BASE: &str = "/api/auth";
 
-/// A write that has not been moved.
-const LEFT_WRITES: [&str; 1] = ["/api/auth/staging-persona-sign-in"];
-
 /// The function that registers the routes of each part, and the file that has it.
 const PARTS: [(&str, &str); 12] = [
     ("registerRegistrationConsentRoutes", CONSENT),
@@ -1966,16 +1979,8 @@ fn rules(method: Method) -> impl Iterator<Item = &'static chase_sets_api_mounts:
 /// A route the TypeScript gains must be moved here, or be left to it on purpose.
 #[test]
 fn every_route_is_here_or_left_on_purpose() {
-    for (method, verb, left) in [
-        (Method::GET, "get", &[][..]),
-        (Method::POST, "post", &LEFT_WRITES[..]),
-    ] {
-        for path in left {
-            let mut rules = rules(method.clone());
-            assert!(!rules.any(|rule| takes(rule.path, path)), "{path}");
-        }
-        let here = rules(method).map(|rule| rule.path);
-        let mut here: Vec<&str> = here.chain(left.iter().copied()).collect();
+    for (method, verb) in [(Method::GET, "get"), (Method::POST, "post")] {
+        let mut here: Vec<&str> = rules(method).map(|rule| rule.path).collect();
         here.sort_unstable();
         assert_eq!(here, offered(verb));
     }
@@ -2676,8 +2681,9 @@ fn nobody_reads_what_is_personal_without_being_known() {
             *path == rule.path || (*is_prefix && rule.path.starts_with(path))
         });
         // Whoever shows who they are may be somebody already, and is then named by what is stored. So may a browser
-        // that another company sends back.
-        let shows = rule.method == Method::POST || routes::COMPANIES.contains(&rule.path);
+        // that another company sends back. The secret of the connector's drill names nobody.
+        let shows = rule.method == Method::POST && rule.path != persona::PERSONA
+            || routes::COMPANIES.contains(&rule.path);
         let access = match (is_open, shows) {
             (true, false) => Access::Open,
             (true, true) => Access::Optional,
@@ -2711,6 +2717,7 @@ fn nobody_reads_what_is_personal_without_being_known() {
             routes::CLAIM_BY_TOKEN,
             routes::CLAIM_BY_LINK,
             routes::CLAIM_BY_PASSKEY,
+            persona::PERSONA,
         ];
         let is_public = is_public.contains(&rule.path) || routes::COMPANIES.contains(&rule.path);
         assert_eq!(is_open, is_public, "{}", rule.path);
@@ -2856,8 +2863,22 @@ fn tries_are_counted_as_the_typescript_counts_them() {
             (max, window, false)
         );
     }
+    let drill = part(
+        PERSONA_ROUTES,
+        "const stagingPersonaRateLimits = ",
+        "\n});\n",
+    );
+    for (limit, max) in persona::MOST.into_iter().zip([3, 10]) {
+        let rule = format!("rule: {{ max: {max}, windowMs: 10 * 60 * 1000 }}");
+        assert_eq!(drill.matches(&rule).count(), 1);
+        assert_eq!(
+            (limit.max, limit.window_ms, limit.disabled),
+            (max, 600_000, false)
+        );
+    }
     let is_set = |name: &str| routes::SETTINGS.iter().any(|setting| setting.name == name);
     assert!(is_set("CHASE_SETS_RATE_LIMITS_DISABLED"));
+    let [persona, persona_from] = persona::TRIES;
     let [link, link_from] = requests::LINKS;
     let [code, code_from] = requests::CODES;
     let [used_code, used_from] = phone_codes::TRIES;
@@ -2889,6 +2910,8 @@ fn tries_are_counted_as_the_typescript_counts_them() {
         (guests::STEPS_OF, &guests_at),
         (guests::READS_OF, &guests_at),
         (guests::READS_FROM, &guests_at),
+        (persona, &drill),
+        (persona_from, &drill),
     ] {
         let named = made.matches(&format!("\"{}\"", surface.name)).count();
         assert_eq!(named, 1, "{}", surface.name);
@@ -2899,6 +2922,31 @@ fn tries_are_counted_as_the_typescript_counts_them() {
             assert!(is_set(&name), "{name}");
         }
     }
+}
+
+/// Who the drill signs in as, where it asks from and where its links lead.
+#[test]
+fn the_drill_signs_in_as_there() {
+    let count = |source: &str, text: String| source.matches(&text).count();
+    for (alias, account, user) in persona::PERSONAS {
+        let listed = format!("alias: \"{alias}\",\n    ...representativePersonaIds[\"{alias}\"],");
+        assert_eq!(count(&PERSONA_ROUTES.replace('\r', ""), listed), 1);
+        let ids = part(
+            SEEDED,
+            "export const representativePersonaIds = {",
+            "\n} as const;",
+        );
+        let of = part(&ids, &format!("\"{alias}\": {{"), "}");
+        assert!(of.contains(&format!("accountId: \"{account}\" as AccountId")));
+        assert!(of.contains(&format!("userId: \"{user}\" as UserId")));
+    }
+    let sites = ["marketplace-web", "admin-web"];
+    for ((name, site, page), web) in persona::DESTINATIONS.into_iter().zip(sites) {
+        let of = part(ORIGINS, &format!("\"{web}\": {{"), "}");
+        assert!(of.contains(&format!("\"staging\": \"{site}\"")), "{name}");
+        assert!(PERSONA_ROUTES.contains(&format!("\"{page}\"")), "{name}");
+    }
+    assert!(CONFIG.contains(&format!("VERIFIER_ENV = \"{}\"", persona::VERIFIER)));
 }
 
 /// What closes registration before the launch, and what Identity signs with.

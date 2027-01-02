@@ -1501,7 +1501,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       expectCatalogPicture(fixture, "scrydex");
       expect(fixture.fetcher).toHaveBeenCalledExactlyOnceWith(
         scrydexYugiohImage,
-        expect.objectContaining({ redirect: "error" }),
+        expect.objectContaining({ redirect: "manual" }),
       );
     },
   );
@@ -1518,7 +1518,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       expectCatalogPicture(fixture, "ygojson");
       expect(fixture.fetcher).toHaveBeenCalledExactlyOnceWith(
         imageUrls.ygojson,
-        expect.objectContaining({ redirect: "error" }),
+        expect.objectContaining({ redirect: "manual" }),
       );
     }
   });
@@ -1861,6 +1861,36 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     expect(fixture.putObject).not.toHaveBeenCalled();
   });
 
+  it.each<[string, () => Response]>([
+    ["its host has no file at the address", () => new Response("gone", { status: 404 })],
+    ["its host answered with HTTP 403 instead of a picture", () => new Response("no", { status: 403 })],
+    [
+      "its host redirects to an address Catalog does not follow",
+      () => new Response(null, { status: 301, headers: { location: "https://synthetic.invalid/card.jpg" } }),
+    ],
+    ["its file is too large", () => new Response("x", { headers: { "content-length": String(11 * 1024 * 1024) } })],
+    [
+      "its host could not be reached",
+      () => {
+        throw new Error("synthetic transport failure");
+      },
+    ],
+    [
+      "its file could not be read as a picture, or not be stored",
+      () => new Response("<html></html>", { headers: { "content-type": "text/html" } }),
+    ],
+  ])("says of a promoted card still without a picture that %s", async (words, answer) => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const fixture = await arrange([member("scryfall", "magic-card-print")]);
+    fixture.fetcher.mockImplementation(async () => answer());
+    await expect(fixture.apply()).resolves.toMatchObject({ diagnosticCode: "asset-processing-failed" });
+    await expect(fixture.apply("job_synthetic_picture_retry")).resolves.toMatchObject({
+      status: "skipped-not-eligible",
+      reason: `Catalog Merge Candidate application is already complete; its picture could not be prepared: ${words}.`,
+      diagnosticCode: "asset-processing-failed",
+    });
+  });
+
   it("fills an already-applied candidate's missing picture without rewriting its retained promotion", async () => {
     const fixture = await arrange([member("scryfall", "magic-card-print")]);
     fixture.fetcher.mockRejectedValueOnce(new Error("synthetic transport failure"));
@@ -2129,6 +2159,35 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
         fixture.fetcher.mockImplementationOnce(page);
         await expect(fixture.apply()).rejects.toMatchObject({ code: "asset-processing-failed" });
         expect(fixture.item().id).toBeNull();
+      });
+
+      it.each<[string, () => Promise<Response>]>([
+        ["has no file", async () => new Response(null, { status: 404 })],
+        ["is unavailable", async () => new Response(null, { status: 503 })],
+        ["is gone", () => Promise.reject(new TypeError("fetch failed"))],
+        ["sends a page as a PNG", async () => new Response("<p>", { headers: { "content-type": "image/png" } })],
+      ])("is left out when pokemon-tcg-data's host %s, and stored as WebP later", async (_what, answer) => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const elsewhere = "https://images.pokemontcg.io/smp/SM170_hires.png";
+        const fixture = await arrange([recorded(elsewhere)]);
+        fixture.fetcher.mockImplementationOnce(answer);
+        await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "create" });
+        expect(fixture.item()).toMatchObject({ productAssetSets: [], imageUrls: [] });
+
+        const png = await sharp({ create: { width: 630, height: 880, channels: 3, background: "#884422" } })
+          .png()
+          .toBuffer();
+        fixture.fetcher.mockResolvedValueOnce(
+          new Response(new Uint8Array(png), { headers: { "content-type": "image/png" } }),
+        );
+        await expect(fixture.apply("job_synthetic_elsewhere")).resolves.toMatchObject({ status: "promoted" });
+        expect(fixture.item().productAssetSets).toMatchObject([
+          { sourcePolicy: { sourceUrlHost: "images.pokemontcg.io", sourceContentType: "image/webp" } },
+        ]);
+        expect(fixture.fetcher.mock.calls.map((call: readonly unknown[]) => String(call[0]))).toEqual([
+          elsewhere,
+          elsewhere,
+        ]);
       });
 
       it("gives way to a picture a later record names", async () => {

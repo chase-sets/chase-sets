@@ -29,7 +29,9 @@ use chase_sets_marketplace_listing_command_runner::{
     fits,
     price::{self, CAPPED},
 };
-use chase_sets_owner_writes::{Failure, Finished, OwnerWrite, Write, predicate};
+use chase_sets_owner_writes::{
+    self as owner_writes, Failure, Finished, OwnerWrite, Write, predicate,
+};
 use chase_sets_projection_runner::{Fact, js};
 use http::{HeaderMap, StatusCode};
 use serde_json::{Value, json};
@@ -94,6 +96,10 @@ pub enum Refused {
     /// Not as many are left as would be on sale.
     Full,
     SoldOut,
+    /// The item may sell in a listing outside Chase Sets.
+    Elsewhere,
+    /// Nothing says whether it may.
+    Unknown,
     Uncertified,
 }
 
@@ -106,10 +112,12 @@ impl Refused {
     fn told(self) -> Answer {
         let status = match self {
             Self::SoldOut
+            | Self::Elsewhere
             | Self::Uncertified
             | Self::Unmeasured
             | Self::Unplaced
             | Self::Loading => StatusCode::CONFLICT,
+            Self::Unknown => StatusCode::SERVICE_UNAVAILABLE,
             _ => StatusCode::BAD_REQUEST,
         };
         let (code, words) = match self {
@@ -140,6 +148,8 @@ impl Refused {
             Self::NoItem => return previews::missing(),
             Self::Full => ("listing_quantity_exceeds_stock", FULL),
             Self::SoldOut => ("listing_quantity_sold", SOLD_OUT),
+            Self::Elsewhere => ("listing_listed_elsewhere", ELSEWHERE),
+            Self::Unknown => ("listing_outside_check_unavailable", UNKNOWN),
             Self::Uncertified => (
                 "listing_certification_number_required",
                 "Add a certification number before publishing this Listing.",
@@ -159,6 +169,11 @@ pub const STILL_LOADING: &str = "We're still loading this item's details. Nothin
     few minutes.";
 const FULL: &str = "You don't have enough stock for this. Active listings of the same item can't offer more \
     than you have in total. Lower the quantity or add stock, then try again.";
+const ELSEWHERE: &str = "This card came from one of your eBay listings, and it could sell there too. Move \
+    that listing to Chase Sets first. If the listing has ended or eBay isn't connected, open Channels and \
+    check your cards.";
+const UNKNOWN: &str = "We couldn't check whether this card can still sell on eBay, so it wasn't published. \
+    Try again in a few minutes.";
 const SOLD_OUT: &str = "Every unit you offered here has sold. Set how many are for sale now to put this \
     listing back on sale.";
 
@@ -173,11 +188,15 @@ pub enum Stop {
     Overtaken,
     /// A request rests on the listing whose end nobody can say yet. Nothing was stored.
     Awaited(&'static str),
+    /// The COMMIT got no answer in time. All of it may be stored, and the listing tells once it is read again.
+    Unanswered(Failed),
     Failed(Failed),
 }
 
 impl Stop {
-    /// Another writer was first, or the request that rests on the listing may have ended by now.
+    /// Another writer was first, or the request that rests on the listing may have ended by now, so it can be
+    /// decided again. One whose COMMIT got no answer can't: it may be stored, also a moment later, and deciding
+    /// again could refuse what was done.
     pub const fn is_passing(&self) -> bool {
         matches!(self, Self::Overtaken | Self::Awaited(_))
     }
@@ -223,6 +242,9 @@ impl From<Failure> for Stop {
     fn from(failure: Failure) -> Self {
         match failure {
             Failure::Conflict(why) => Self::Awaited(why),
+            Failure::TimedOut(owner_writes::Step::Commit) => {
+                Self::Unanswered(Failed(failure.to_string()))
+            }
             failure => Self::Failed(Failed(failure.to_string())),
         }
     }
@@ -264,7 +286,7 @@ pub fn answered(made: Result<Answer, Stop>) -> Result<Answer, Failed> {
         Err(Stop::Refused(refused) | Stop::Because(refused, _)) => Ok(refused.told()),
         Err(Stop::Overtaken) => Err(StoreError::Conflict.into()),
         Err(Stop::Awaited(why)) => Err(Failed(why.into())),
-        Err(Stop::Failed(failed)) => Err(failed),
+        Err(Stop::Unanswered(failed) | Stop::Failed(failed)) => Err(failed),
     }
 }
 
@@ -713,7 +735,7 @@ fn numbered(typed: &str, formats: &[Digits]) -> Result<String, Refused> {
 
 /// What each refusal is called in `listingErrorContract`, and how it is told.
 #[cfg(test)]
-pub fn told() -> [(&'static str, Answer); 14] {
+pub fn told() -> [(&'static str, Answer); 16] {
     [
         ("unknown-field", Refused::Field),
         ("price-currency-invalid", Refused::Currency),
@@ -729,6 +751,8 @@ pub fn told() -> [(&'static str, Answer); 14] {
         ("quantity-exceeds-stock", Refused::Full),
         ("quantity-sold", Refused::SoldOut),
         ("certification-number-required", Refused::Uncertified),
+        ("listed-elsewhere", Refused::Elsewhere),
+        ("outside-listing-unavailable", Refused::Unknown),
     ]
     .map(|(name, refused)| (name, refused.told()))
 }
@@ -779,6 +803,18 @@ pub mod tests {
     fn decided(asked: &Asked, facts: &[Fact], formats: &[Digits]) -> Result<Option<Event>, Stop> {
         let listing = listing::folded(facts, ID).unwrap().unwrap();
         asked.decide(facts, &listing, formats)
+    }
+
+    #[test]
+    fn what_took_too_long_is_a_failure_and_not_decided_again() {
+        use owner_writes::Step;
+        for step in [Step::Connection, Step::Query, Step::Commit] {
+            let stop = Stop::from(Failure::TimedOut(step));
+            assert!(!stop.is_passing());
+            assert!(changed(Err(stop)).is_err());
+        }
+        assert!(Stop::Overtaken.is_passing());
+        assert!(Stop::from(Failure::Conflict("waits")).is_passing());
     }
 
     fn rejected<T>() -> Result<T, Stop> {

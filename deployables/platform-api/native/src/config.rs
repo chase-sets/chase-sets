@@ -4,7 +4,7 @@
 use crate::{
     agent_commerce::{self, NAME as AGENT_COMMERCE},
     agent_tools::{Most, NAME as AGENT_TOOLS, grants_rule},
-    local_files,
+    authenticity_cases, local_files,
     ownership::{Ownership, OwnershipRefused},
     realtime,
     relay::{Upstream, UpstreamRefused},
@@ -14,9 +14,9 @@ use crate::{
 use chase_sets_agent_authorizations_api::NAME as AGENT_AUTHORIZATIONS;
 use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNING_KEYS};
 use chase_sets_api_mounts::{Context, Patience, Relayed};
-use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
+use chase_sets_auth_api::persona;
 use chase_sets_catalog_promotions_api::{
-    ACTIVATED, ADMITTED, NAME as CATALOG_PROMOTIONS, REAPPLY, Work, is_open,
+    ACTIVATED, ADMITTED, NAME as CATALOG_PROMOTIONS, QUEUED, REAPPLY, SYNCED, Work, is_open,
 };
 use chase_sets_catalog_providers_api::{NAME as CATALOG_PROVIDERS, tells_connections};
 use chase_sets_event_store::{
@@ -45,6 +45,9 @@ pub const CONTEXTS: &str = "PLATFORM_API_NATIVE_CONTEXTS";
 pub const EXCEPT: &str = "PLATFORM_API_NATIVE_EXCEPT";
 /// The TypeScript API.
 pub const UPSTREAM: &str = "PLATFORM_API_UPSTREAM";
+/// What becomes of the requests this process does not answer. Unset, the TypeScript API answers them. `refused`
+/// shows what would be missing without it.
+const RELAYS: &str = "PLATFORM_API_RELAYS";
 /// How much memory the answers under way may hold together, in MiB. Unset, half of what the chart gives
 /// this process. A process that is given more can be told so here.
 const ANSWERS: &str = "PLATFORM_API_NATIVE_ANSWERS_MIB";
@@ -80,13 +83,20 @@ const STRIPE_ACCOUNTS: &str = "STRIPE_CONNECT_ACCOUNTS_API";
 const ASKING_STRIPE: &[&[(Method, &str)]] = &[
     chase_sets_settlement_api::ASKING_STRIPE,
     chase_sets_payments_api::ASKING_STRIPE,
+    chase_sets_checkout_api::ASKING_STRIPE,
 ];
 /// The databases that only the changes of a context read, by its name. Its `reads` name them too. Where the TypeScript
 /// API makes all of its changes, this host starts without them.
-const READ_BY_CHANGES: &[(&str, &[&str])] = &[(
-    chase_sets_checkout_api::NAME,
-    chase_sets_checkout_api::READ_BY_CHANGES,
-)];
+const READ_BY_CHANGES: &[(&str, &[&str])] = &[
+    (
+        chase_sets_checkout_api::NAME,
+        chase_sets_checkout_api::READ_BY_CHANGES,
+    ),
+    (
+        chase_sets_marketplace_api::NAME,
+        chase_sets_marketplace_api::READ_BY_CHANGES,
+    ),
+];
 
 /// What only the changes of this context read, as [`READ_BY_CHANGES`] has it.
 fn read_by_changes(context: &str) -> &'static [&'static str] {
@@ -147,8 +157,8 @@ pub(crate) fn database_setting(name: &str) -> String {
     format!("DATABASE_URL_{context}")
 }
 
-/// The mounts that are no context and have no database of their own.
-const NO_DATABASE: [&str; 15] = [
+/// The mounts that are no context and have no database of their own, and the context that reads none here.
+const NO_DATABASE: [&str; 16] = [
     AGENT_AUTHORIZATIONS,
     AGENT_COMMERCE,
     AGENT_DOCUMENTS,
@@ -161,6 +171,7 @@ const NO_DATABASE: [&str; 15] = [
     OPERATOR_SESSION,
     POLICY_CONSOLE,
     SELLER_DESK,
+    authenticity_cases::NAME,
     local_files::NAME,
     realtime::NAME,
     webhooks::NAME,
@@ -193,6 +204,8 @@ impl fmt::Debug for Databases {
 
 pub struct Config {
     pub upstream: Upstream,
+    /// Whether this process answers alone, and refuses what it would relay.
+    pub is_alone: bool,
     pub ownership: Ownership,
     /// The routes another setting leaves to the TypeScript API, and why.
     pub handed_back: Vec<(&'static str, &'static str)>,
@@ -215,6 +228,7 @@ impl fmt::Debug for Config {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Config")
             .field("upstream", &self.upstream)
+            .field("is_alone", &self.is_alone)
             .field("ownership", &self.ownership)
             .field("handed_back", &self.handed_back)
             .field("databases", &self.databases)
@@ -370,6 +384,14 @@ impl Config {
             .ok_or(ConfigRefused::MissingUpstream)?
             .parse()
             .map_err(ConfigRefused::Upstream)?;
+        let is_alone = match set(RELAYS).as_deref() {
+            None => false,
+            Some("refused") => true,
+            Some(_) => {
+                let why = "must be refused, or not set";
+                return Err(ConfigRefused::UnusableSetting(RELAYS, why));
+            }
+        };
         let mut ownership = Ownership::new(
             known,
             &set(CONTEXTS).unwrap_or_default(),
@@ -395,18 +417,20 @@ impl Config {
             .filter(|(is_so, method, path, _)| *is_so && ownership.hand_back(method, path))
             .map(|(_, _, path, why)| (path, why))
             .collect();
-        // The TypeScript API starts with "true", "false" or without it. Only it binds a job.
-        if set(SEND_WINDOW).is_some_and(|value| value != "false") {
-            for route in BOUND {
-                ownership.hand_back(&Method::POST, route);
-            }
-        }
-
         if !is_open(Work::Promotion, set) {
             ownership.hand_back(&Method::POST, ADMITTED);
         }
-        if !is_open(Work::Reapply, set) {
+        let [may_import, may_reapply] =
+            [Work::Import, Work::Reapply].map(|work| is_open(work, set));
+        if !may_reapply {
             ownership.hand_back(&Method::POST, REAPPLY);
+        }
+        if !may_import {
+            ownership.hand_back(&Method::POST, SYNCED);
+        }
+        // One route for both kinds of job.
+        if !may_import || !may_reapply {
+            ownership.hand_back(&Method::POST, QUEUED);
         }
         if !is_open(Work::Activation, set) {
             ownership.hand_back(&Method::POST, ACTIVATED);
@@ -415,6 +439,21 @@ impl Config {
         let photos = chase_sets_platform_operations_api::photos_left(set);
         for (method, path) in photos.chain(chase_sets_fulfillment_api::pictures_left(set)) {
             ownership.hand_back(&method, path);
+        }
+
+        // No host outside staging starts with the setting, whatever it answers. In staging a text that is no digest
+        // matters only to one that answers the route.
+        let mut leave = || ownership.hand_back(&Method::POST, persona::PERSONA);
+        match persona::is_open(set) {
+            Ok(true) => {}
+            Ok(false) => {
+                leave();
+            }
+            Err((name, why)) => {
+                if leave() || why == persona::ELSEWHERE {
+                    return Err(ConfigRefused::UnusableSetting(name, why));
+                }
+            }
         }
 
         // Only the mount that asks the Catalog's providers knows how they stand.
@@ -460,6 +499,9 @@ impl Config {
         if stripe.is_none() {
             for (method, path) in ASKING_STRIPE.iter().copied().flatten() {
                 ownership.hand_back(method, path);
+            }
+            for asked in ASKED_OF_STRIPE {
+                ownership.lacks_setting(asked);
             }
         } else {
             for asked in ASKED_OF_STRIPE {
@@ -601,6 +643,7 @@ impl Config {
         ownership.has_room(room);
         Ok(Self {
             upstream,
+            is_alone,
             ownership,
             handed_back,
             databases: Databases {
@@ -688,6 +731,21 @@ mod tests {
             assert!(relay_only.ownership.contexts().is_empty());
             assert!(relay_only.databases.urls.is_empty());
             assert!(relay_only.settings.is_empty());
+        }
+    }
+
+    #[test]
+    fn it_refuses_what_it_does_not_answer_only_when_told_to() {
+        let told = |value| config(&[RELAYED, (RELAYS, value)]);
+        assert!(!config(&[RELAYED]).unwrap().is_alone);
+        assert!(!told(" ").unwrap().is_alone);
+        assert!(told("refused").unwrap().is_alone);
+        for wrong in ["true", "Refused", "allowed"] {
+            let why = "must be refused, or not set";
+            assert_eq!(
+                told(wrong).unwrap_err(),
+                ConfigRefused::UnusableSetting(RELAYS, why)
+            );
         }
     }
 
@@ -1027,38 +1085,6 @@ mod tests {
     }
 
     #[test]
-    fn reviews_of_many_are_native_only_without_a_send_window() {
-        let native = |value: Option<&str>, path: &str| {
-            let var = |name: &str| {
-                let own = [(CONTEXTS, Some("catalog")), (SEND_WINDOW, value)];
-                let mut set = own
-                    .into_iter()
-                    .chain(NATIVE.map(|(key, is)| (key, Some(is))));
-                set.find(|(key, _)| *key == name)?.1.map(str::to_owned)
-            };
-            let owned = Config::from(var, crate::CONTEXTS).unwrap().ownership;
-            let none = HeaderMap::new();
-            owned.route(&Method::POST, path, None, &none).is_some()
-        };
-        let [all, one] = ["merge-candidate-bulk-jobs/job_1/cancel", "obs_1/reject"]
-            .map(|path| format!("/api/catalog/source-observations/{path}"));
-        for (value, is_native) in [
-            (None, true),
-            (Some(""), true),
-            (Some("false"), true),
-            (Some("true"), false),
-            (Some("False"), false),
-            (Some("0"), false),
-        ] {
-            for path in BOUND {
-                assert_eq!(native(value, path), is_native, "{value:?} {path}");
-            }
-            // Neither queues a job.
-            assert!(native(value, &all) && native(value, &one), "{value:?}");
-        }
-    }
-
-    #[test]
     fn the_mounts_beside_the_catalog_need_its_database_and_no_other_of_their_own() {
         for (name, databases) in [(CATALOG_PROMOTIONS, 4), (CATALOG_PROVIDERS, 4)] {
             let asked = |setting: &str| {
@@ -1078,10 +1104,11 @@ mod tests {
         }
     }
 
-    /// A mount that is no context waits for the projections of one, in that context's database.
+    /// A mount that is no context waits for the projections of one, in that context's database. One that is may have
+    /// reads that name a projection of another.
     #[test]
     fn every_read_that_waits_has_the_database_it_waits_in() {
-        let mut beside = Vec::new();
+        let (mut beside, mut several) = (Vec::new(), Vec::new());
         for context in crate::CONTEXTS {
             let mount = context.mount;
             if mount.rules.iter().all(|rule| rule.waits == Waits::None) {
@@ -1098,11 +1125,14 @@ mod tests {
             };
             let config = Config::from(var, crate::CONTEXTS).unwrap();
             let waits_in: Vec<_> = mount.projections.iter().map(|one| one.context).collect();
-            assert!(
-                waits_in.windows(2).all(|two| two[0] == two[1]),
-                "{} waits in several databases",
-                mount.name
-            );
+            if waits_in.windows(2).any(|two| two[0] != two[1]) {
+                assert!(
+                    waits_in.contains(&mount.name),
+                    "{} waits elsewhere",
+                    mount.name
+                );
+                several.push(mount.name);
+            }
             let reactions = mount.rules.iter().filter_map(|rule| match rule.waits {
                 Waits::Through { reaction, .. } => Some(reaction.source),
                 Waits::None | Waits::On(_) | Waits::All => None,
@@ -1111,10 +1141,11 @@ mod tests {
                 let is_there = config.databases.urls.contains_key(name);
                 assert!(is_there, "{} waits in {name}", mount.name);
             }
-            if waits_in.first().is_some_and(|name| *name != mount.name) {
+            if !waits_in.is_empty() && !waits_in.contains(&mount.name) {
                 beside.push((mount.name, waits_in[0]));
             }
         }
+        assert_eq!(several, ["payments"]);
         beside.sort_unstable();
         assert_eq!(
             beside,
@@ -1149,8 +1180,17 @@ mod tests {
     #[test]
     fn a_database_that_only_changes_read_is_needed_once_one_of_them_is_made_here() {
         let config = without_pricing("checkout:writes").unwrap();
-        assert!(!config.databases.urls.contains_key("pricing"));
-        assert_eq!(config.databases.left_out, BTreeSet::from(["pricing"]));
+        let unread = chase_sets_checkout_api::READ_BY_CHANGES;
+        assert!(unread.contains(&"pricing"));
+        assert_eq!(
+            config.databases.left_out,
+            BTreeSet::from_iter(unread.iter().copied())
+        );
+        assert!(
+            unread
+                .iter()
+                .all(|name| !config.databases.urls.contains_key(name))
+        );
 
         // All of them, and all but one.
         for except in ["", "POST /api/marketplace/account/checkout-sessions"] {
@@ -1167,8 +1207,8 @@ mod tests {
     fn a_database_that_another_context_reads_is_opened_all_the_same() {
         let asked = |setting: &str| {
             let told = match setting {
-                CONTEXTS => "checkout,collections",
-                EXCEPT => "checkout:writes,collections:writes",
+                CONTEXTS => "checkout,collections,fulfillment",
+                EXCEPT => "checkout:writes,collections:writes,fulfillment:writes",
                 "STRIPE_PUBLISHABLE_KEY" | "CHASE_SETS_CHECKOUT_CLOSED" => "something",
                 _ => NATIVE.iter().find(|(key, _)| *key == setting)?.1,
             };
@@ -1176,7 +1216,7 @@ mod tests {
         };
         let databases = Config::from(asked, crate::CONTEXTS).unwrap().databases;
         assert!(databases.urls.contains_key("pricing"));
-        assert!(databases.left_out.is_empty());
+        assert!(!databases.left_out.contains("pricing"));
     }
 
     #[test]
@@ -1274,7 +1314,6 @@ mod tests {
             ),
             ("CATALOG_INTEGRATION_PROMOTION_DISABLED", "tcgdex", false),
             ("DEPLOYMENT_ENVIRONMENT", "production", false),
-            (SEND_WINDOW, "true", false),
         ] {
             assert_eq!(native(name, value, ADMITTED), is_native, "{name}");
             // It has stops of its own.
@@ -1282,11 +1321,34 @@ mod tests {
             assert_eq!(native(name, value, REAPPLY), is_native, "{name}");
             assert!(native(name, value, preview), "{name}");
         }
-        assert!(!native(
-            "CATALOG_INTEGRATION_REAPPLY_DISABLED",
-            "tcgdex",
-            REAPPLY
-        ));
+        // What starts an import, and the route that also reads anew what was promoted.
+        for (name, value, natives) in [
+            ("CATALOG_INTEGRATION_CONTROL_PLANE_MODE", "open", [true; 3]),
+            (
+                "CATALOG_INTEGRATION_CONTROL_PLANE_MODE",
+                "dry-run-only",
+                [false; 3],
+            ),
+            (
+                "CATALOG_INTEGRATION_REAPPLY_DISABLED",
+                "tcgdex",
+                [false, true, false],
+            ),
+            (
+                "CATALOG_INTEGRATION_IMPORTS_DISABLED",
+                "tcgdex",
+                [true, false, false],
+            ),
+            (
+                "CATALOG_INTEGRATION_PROMOTION_DISABLED",
+                "tcgdex",
+                [true; 3],
+            ),
+            ("DEPLOYMENT_ENVIRONMENT", "production", [false; 3]),
+        ] {
+            let told = [REAPPLY, SYNCED, QUEUED].map(|path| native(name, value, path));
+            assert_eq!(told, natives, "{name}");
+        }
     }
 
     #[test]
@@ -1334,6 +1396,74 @@ mod tests {
             native(&[&bucket[..], &program].concat()),
             ([true; 2], [true; 3])
         );
+    }
+
+    #[test]
+    fn only_staging_starts_with_the_sign_in_of_the_drill() {
+        const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        const OURS: (&str, &str) = ("PLATFORM_INTERNAL_AUTH_SECRET", "fixture-internal-secret");
+        let started = |contexts: &'static str, name: &str, digest: &str| {
+            let (contexts, except) = contexts.split_once(" without ").unwrap_or((contexts, ""));
+            let more = [(CONTEXTS, contexts), (EXCEPT, except), OURS];
+            let vars = [&NATIVE[..], &more].concat();
+            let var = |asked: &str| match asked {
+                ENVIRONMENT => Some(name.to_owned()),
+                persona::VERIFIER => Some(digest.to_owned()),
+                _ => {
+                    let mut set = vars.iter().rev();
+                    let found = set.find(|(key, _)| *key == asked);
+                    found.map(|(_, value)| (*value).to_owned())
+                }
+            };
+            Config::from(var, crate::CONTEXTS)
+        };
+        let is_native = |config: &Config| {
+            let none = HeaderMap::new();
+            let route = config
+                .ownership
+                .route(&Method::POST, persona::PERSONA, None, &none);
+            route.is_some()
+        };
+        let refused = |why| ConfigRefused::UnusableSetting(persona::VERIFIER, why);
+        // Without the setting any environment starts, and leaves the route to the TypeScript API.
+        for name in ["staging", "production", "preview", ""] {
+            for digest in ["", "  "] {
+                let config = started("auth", name, digest).unwrap();
+                assert!(!is_native(&config), "{name}");
+            }
+        }
+        assert!(is_native(&started("auth", "staging", DIGEST).unwrap()));
+        assert!(!is_native(&started("", "staging", DIGEST).unwrap()));
+        for name in [
+            "production",
+            "preview",
+            "test",
+            "Staging",
+            "staging-2",
+            "",
+            " ",
+        ] {
+            for contexts in ["auth", "auth without auth:writes", "", "collections"] {
+                for digest in [DIGEST, "no digest"] {
+                    let why = started(contexts, name, digest).unwrap_err();
+                    assert_eq!(why, refused(persona::ELSEWHERE), "{name:?} {contexts:?}");
+                }
+            }
+        }
+        for wrong in [
+            &DIGEST[1..],
+            &DIGEST.to_uppercase(),
+            &DIGEST.replace('0', "g"),
+        ] {
+            let why = started("auth", "staging", wrong).unwrap_err();
+            assert_eq!(why, refused(persona::MALFORMED));
+            for contexts in ["", "auth without auth:writes"] {
+                assert!(!is_native(&started(contexts, "staging", wrong).unwrap()));
+            }
+            assert!(!format!("{why:?} {why}").contains(wrong));
+        }
+        let config = started("auth", "staging", DIGEST).unwrap();
+        assert!(!format!("{config:?}").contains(DIGEST));
     }
 
     #[test]

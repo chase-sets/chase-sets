@@ -1815,6 +1815,16 @@ mod job {
     }
 
     #[test]
+    fn it_takes_down_what_sold_at_ebay_where_the_incumbent_does() {
+        found(
+            &flat(STORE_TS),
+            &[
+                "const observed = await nameSoldCards(db, job, [...found.values()]); await recordOriginSales( db, job.bindingId, observed.filter((line) => !line.cancelled), ); const counted",
+            ],
+        );
+    }
+
+    #[test]
     fn it_finds_sold_cards_with_the_incumbent_statements() {
         let ask_back = "interval '86400 seconds'";
         let flat_rules = flat(include_str!("../../../domain/orders.ts"));
@@ -1860,7 +1870,7 @@ mod job {
         found(
             &flat(STORE_TS),
             &[
-                "const found = new Map(orders.flatMap((order) => order.lines).map((line) => [lineKey(line), line])); const observed = await nameSoldCards(db, job, [...found.values()]); const counted = await findCountedCards(db, job, observed);",
+                "const found = new Map(orders.flatMap((order) => order.lines).map((line) => [lineKey(line), line])); const observed = await nameSoldCards(db, job, [...found.values()]); await recordOriginSales( db, job.bindingId, observed.filter((line) => !line.cancelled), ); const counted = await findCountedCards(db, job, observed);",
                 "salesFrom: ( (row.variation === addedCardVariation && counted.get(row.listing_id)) || row.sales_from ).toISOString(),",
                 "managed.set(link.listingId, link.variation === addedCardVariation ? [...others, link] : [link, ...others]);",
             ],

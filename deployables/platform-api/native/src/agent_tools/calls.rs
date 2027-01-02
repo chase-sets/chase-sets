@@ -38,6 +38,7 @@ pub const OFFERED: &[&Tools] = &[
     &chase_sets_catalog_api::agents::upkeep::TOOLS,
     &chase_sets_catalog_promotions_api::agents::TOOLS,
     &chase_sets_catalog_providers_api::agents::TOOLS,
+    &chase_sets_catalog_providers_api::agents::syncs::TOOLS,
     &chase_sets_channels_api::agents::TOOLS,
     &chase_sets_checkout_api::agents::SESSION_TOOLS,
     &chase_sets_checkout_api::agents::TOOLS,
@@ -72,7 +73,7 @@ const PROVIDER: &str = "An outside provider couldn't complete this request. Try 
 const PROVIDER_REASON: &str = "provider-error";
 /// What is said instead, whatever words the tool has, where the provider may have made the change.
 const UNCONFIRMED: &str = "An outside provider didn't confirm this request.";
-/// All that is kept of a change that its context did not make, which tells its caller more.
+/// All that is kept of a change that its context refused, which tells its caller more.
 const NOT_MADE: &str = "owner-command-failed";
 const NO_KEY: &str = "Owner-authoritative tools require a canonical UUIDv4 idempotency key.";
 
@@ -148,6 +149,7 @@ pub struct Calls {
     kept: Kept,
     audit: Audit,
     pictures: [Option<String>; 2],
+    is_slow: bool,
 }
 
 /// Who calls, and from where.
@@ -204,17 +206,18 @@ impl Calls {
         let here = hosted.shared(Here::default);
         let streams = here.streams.clone()?;
         let mut natives = HashMap::new();
+        let mut is_slow = false;
         for of in OFFERED {
             let mut answered = here.offers(of).peekable();
             if answered.peek().is_none() {
                 continue;
             }
             let runs = (of.runs)(hosted);
-            let answered = answered.filter(|tool| here.runs(tool, &*runs));
-            natives.extend(answered.map(|tool| {
+            for tool in answered.filter(|tool| here.runs(tool, &*runs)) {
                 let runs = runs.clone();
-                (tool.name, Native { tool, runs })
-            }));
+                is_slow = is_slow || runs.is_slow();
+                natives.insert(tool.name, Native { tool, runs });
+            }
         }
         let most = super::Most::read(|name| hosted.setting(name));
         let rule = grants::rule(|name| hosted.setting(name));
@@ -229,7 +232,13 @@ impl Calls {
             },
             grants: Grants::new(rule.expect("the host does not start with others")),
             pictures: PICTURES.map(|name| hosted.setting(name).map(str::to_owned)),
+            is_slow,
         })
+    }
+
+    /// Whether a tool that may be called here takes longer than others.
+    pub fn is_slow(&self) -> bool {
+        self.is_slow
     }
 
     pub fn has(&self, name: &str) -> bool {
@@ -345,6 +354,9 @@ impl Calls {
         if let Err(stopped) = logged(offer, admitted) {
             if room::ran_short() {
                 return Err(Failed("a change could not be looked at".into()));
+            }
+            if stopped == Stopped::Relayed && room::left_nothing() {
+                return Ok(None);
             }
             let (words, reason) = described(stopped);
             keep(Outcome::Denied, Some(reason), None);
@@ -658,10 +670,12 @@ async fn ended(
             // What was done is left open by a failure here and by a provider that gave no clear answer.
             let is_known = !stopped.is_unknown();
             let is_providers = matches!(stopped, Stopped::Provider { .. });
+            let is_refused = matches!(stopped, Stopped::Told(_));
             let (words, reason) = described(stopped);
             let (words, reason) = match keeper {
                 None => (words, reason),
-                Some(Keeper::Owner) => (words, NOT_MADE.into()),
+                Some(Keeper::Owner) if is_refused => (words, NOT_MADE.into()),
+                Some(Keeper::Owner) => (words, reason),
                 Some(Keeper::Platform) if is_known => (words, reason),
                 Some(Keeper::Platform) => {
                     let words = if is_providers {
@@ -778,9 +792,14 @@ mod tests {
             let why = if of_provider { UNCONFIRMED } else { words };
             let unsure = format!("{why} {}", kept::UNKNOWN);
             let of_platform = if is_known { words } else { &unsure };
+            let of_owner = if let Stopped::Told(_) = stopped {
+                NOT_MADE
+            } else {
+                reason
+            };
             for (keeper, words, reason) in [
                 (None, words, reason),
-                (Some(Keeper::Owner), words, NOT_MADE),
+                (Some(Keeper::Owner), words, of_owner),
                 (Some(Keeper::Platform), of_platform, reason),
             ] {
                 let ran = ended(Err(again()), called, Told::refusal, keeper).await;
@@ -855,7 +874,7 @@ mod tests {
                 ran.reason.unwrap()
             });
             let is_left = !has_sent && keeper.is_none();
-            let expected = (!is_left).then(|| keeper.map_or(INTERNAL_REASON, |_| NOT_MADE));
+            let expected = (!is_left).then_some(INTERNAL_REASON);
             assert_eq!(reason.as_deref(), expected);
         }
     }
@@ -954,7 +973,15 @@ mod tests {
         let names = context.reads.iter().chain([&context.mount.name]);
         let databases = names.map(|name| (*name, pool.clone())).collect();
         let limits = Arc::new(Limits::new(pool));
-        let settings = HashMap::from([("EASYPOST_API_KEY", "nobody".to_owned())]);
+        let settings = [
+            ("EASYPOST_API_KEY", "nobody"),
+            ("SCRYDEX_API_KEY", "nobody"),
+            ("SCRYDEX_TEAM_ID", "nobody"),
+            ("DEPLOYMENT_ENVIRONMENT", "staging"),
+        ];
+        let settings = settings
+            .map(|(name, value)| (name, value.to_owned()))
+            .into();
         Hosted::new(databases, settings, limits)
     }
 
@@ -1027,11 +1054,12 @@ mod tests {
     #[tokio::test]
     async fn whatever_is_offered_can_be_finished_here() {
         /// What compares them with the TypeScript API.
-        const COMPARED: [&str; 32] = [
+        const COMPARED: [&str; 33] = [
             include_str!("../../../__tests__/native-parity/agent-calls.ts"),
             include_str!("../../../__tests__/native-parity/agent-carts.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog-bulk.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog-changes.ts"),
+            include_str!("../../../__tests__/native-parity/agent-catalog-providers.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog-references.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog-scopes.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog-upkeep.ts"),
@@ -1064,13 +1092,14 @@ mod tests {
         /// Asked for as often as an agent likes, as a read is, and what came of it is stored once.
         const POLLED: [&str; 1] = ["payments.confirm-payment-method-setup"];
         /// What only asks, by a route that is sent a body to say what about.
-        const ASKS: [&str; 8] = [
+        const ASKS: [&str; 9] = [
             "catalog.preview-bulk-blueprint-lifecycle",
             "catalog.preview-bulk-catalog-item-edit",
             "catalog.preview-bulk-catalog-item-lifecycle",
             "catalog.preview-bulk-category-lifecycle",
             "catalog.preview-bulk-publish-catalog-items",
             "catalog.preview-product-measure-profile",
+            "catalog.preview-scope-sync-batch",
             "inventory.preview-stock-cost",
             "ordering.preview-postage-policy",
         ];

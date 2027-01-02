@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { ProviderSendStoppedError } from "./provider-send-admission";
 import { t } from "../../ui/localization/translator";
 import type { CatalogIntegrationUnitKey } from "../governance/integration-unit";
 import type { ProviderAdapterRegistry } from "../provider-adapters/registry";
@@ -241,7 +240,8 @@ export type CatalogSyncProviderParticipationUnit = Readonly<{
   }>;
   estimate: Readonly<{
     countSource?: ProviderUsageEstimate["countSource"];
-    enforcedAdmissionMaximum?: ProviderUsageEstimate["enforcedAdmissionMaximum"];
+    /** Says nothing. It stays so that a plan that did not change keeps its fingerprint. */
+    enforcedAdmissionMaximum?: null;
     targetCount: number | null;
     requestStrategy: ProviderUsageEstimate["requestStrategy"] | null;
     estimatedRequestCount: number | null;
@@ -331,12 +331,10 @@ export async function previewCatalogSyncProviderParticipation(input: {
         unitMatchesProductDomain(unitKey, scope.productDomain) &&
         (!scope.productForm || unitMatchesProductForm(unitKey, scope.productForm)) &&
         // A mapping of another language than the page's names no set for it.
-        (isOffered(unitKey)
-          ? Boolean(
-              acceptedMappingFor(acceptedScopeMappings, version.providerKey, unitKey, scope.languageCode)
-                ?.sealedCoordinates,
-            )
-          : acceptedScopeMappings.some((mapping) => mapping.unitKey === unitKey && mapping.sealedCoordinates))
+        Boolean(
+          acceptedMappingFor(acceptedScopeMappings, version.providerKey, unitKey, scope.languageCode)
+            ?.sealedCoordinates,
+        )
       );
     if (catalogSetNamesProductLineId(unitKey) !== null)
       return scope.reference.kind === "product-line" && unitMatchesProductDomain(unitKey, scope.productDomain);
@@ -366,9 +364,11 @@ export async function previewCatalogSyncProviderParticipation(input: {
     }
   }
 
+  const round = {};
   const units = await Promise.all(
     matchingCandidates.map(({ version, unitKey }) =>
       planProviderUnit({
+        round,
         scope,
         version,
         unitKey,
@@ -538,6 +538,7 @@ export function normalizeCatalogSyncScope(scope: CatalogSyncScope): CatalogSyncS
 }
 
 async function planProviderUnit(input: {
+  round: object;
   scope: CatalogSyncScope;
   version: CatalogProviderIntegrationProfileVersionRecord;
   unitKey: CatalogIntegrationUnitKey;
@@ -670,7 +671,7 @@ async function planProviderUnit(input: {
           transportSteps: [],
         }
       : childExecutionScope && !sealed && adapter
-        ? await planEstimate(adapter, input.unitKey, childExecutionScope, blockers)
+        ? await planEstimate(adapter, input.unitKey, childExecutionScope, blockers, input.round)
         : null;
   const eligibility = catalogSyncProviderEligibility(blockers);
   // A card request only names marketplace products for Items another provider supplies.
@@ -718,19 +719,23 @@ async function planEstimate(
   unitKey: CatalogIntegrationUnitKey,
   childScope: SourceObservationIntegrationJobScope,
   blockers: CatalogSyncProviderParticipationBlocker[],
+  round: object,
 ): Promise<CatalogSyncProviderParticipationUnit["estimate"] | null> {
   try {
-    const plan = await adapter.planImport({
-      unitKey,
-      scopeKey: providerImportScopeKey(childScope),
-      values: providerImportScopeValues(childScope),
-    });
+    const plan = await adapter.planImport(
+      {
+        unitKey,
+        scopeKey: providerImportScopeKey(childScope),
+        values: providerImportScopeValues(childScope),
+      },
+      round,
+    );
     return {
       targetCount: plan.estimatedPayloads ?? null,
       requestStrategy: plan.usageEstimate?.requestStrategy ?? null,
       estimatedRequestCount: plan.usageEstimate?.estimatedRequestCount ?? null,
       countSource: plan.usageEstimate?.countSource ?? null,
-      enforcedAdmissionMaximum: plan.usageEstimate?.enforcedAdmissionMaximum ?? null,
+      enforcedAdmissionMaximum: null,
       estimateState: plan.usageEstimate?.estimateState ?? "unavailable",
       estimateReason: plan.usageEstimate?.estimateReason ?? null,
       usageCheckState: plan.usageEstimate?.usageCheckState ?? null,
@@ -739,7 +744,6 @@ async function planEstimate(
       transportSteps: plan.transportSteps,
     };
   } catch (error) {
-    if (error instanceof ProviderSendStoppedError) throw error;
     blockers.push({
       code: "provider-plan-unavailable",
       severity: "error",
@@ -781,7 +785,6 @@ async function appendProviderReadinessBlockers(
       }
     }
   } catch (error) {
-    if (error instanceof ProviderSendStoppedError) throw error;
     credentials.push({
       unitKey,
       requirement: "unknown",
@@ -816,7 +819,6 @@ async function appendProviderReadinessBlockers(
       });
     }
   } catch (error) {
-    if (error instanceof ProviderSendStoppedError) throw error;
     transport.push({
       unitKey,
       code: "transport-diagnostics-unavailable",

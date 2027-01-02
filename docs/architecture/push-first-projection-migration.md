@@ -313,7 +313,9 @@ Every route inventory entry keeps its exact durable wait or carries an owner-app
 | `identity.account-security-user-fresh-read` | identity | important | exact wait | push-accelerated |
 | `identity.account-team-invitation-fresh-read` | identity | important | exact wait | push-accelerated |
 | `identity.account-team-membership-fresh-read` | identity | important | exact wait | push-accelerated |
+| `identity.agreement-review-after-decision` | identity | important | exact wait | push-accelerated |
 | `identity.consent-withdrawal-fresh-read` | identity | important | exact wait | push-accelerated |
+| `identity.terms-status-after-decision` | identity | critical | exact wait | push-accelerated |
 | `identity.admin-account-detail-fresh-read` | identity | important | exact wait | push-accelerated |
 | `identity.admin-api-key-create-detail-fresh-read` | identity | critical | exact wait | push-accelerated |
 | `identity.admin-api-key-detail-fresh-read` | identity | critical | exact wait | push-accelerated |
@@ -354,7 +356,10 @@ Every route inventory entry keeps its exact durable wait or carries an owner-app
 | `payments.checkout-status-order-input-fresh-read` | payments | critical | exact wait | push-accelerated |
 | `payments.create-to-detail` | payments | critical | exact wait | push-accelerated |
 | `payments.detail-self-refresh` | payments | important | exact wait | push-accelerated |
+| `payments.payments-terms-to-funding-availability` | payments | critical | exact wait | push-accelerated |
 | `payments.terms-accept-to-wallet-status` | payments | critical | exact wait | push-accelerated |
+| `payments.terms-to-checkout-preview` | payments | critical | exact wait | push-accelerated |
+| `payments.terms-to-checkout-recovery` | payments | critical | exact wait | push-accelerated |
 | `platform-operations.platform-feedback-detail-fresh-read` | platform-operations | important | exact wait | push-accelerated |
 | `platform-operations.platform-feedback-list-fresh-read` | platform-operations | important | exact wait | push-accelerated |
 | `platform-operations.reported-content-detail-fresh-read` | platform-operations | important | exact wait | push-accelerated |
@@ -373,7 +378,7 @@ Every route inventory entry keeps its exact durable wait or carries an owner-app
 Wave membership lives in the registry; this report records the enablement timeline #1224 requires:
 
 - **Wave 1 (`checkout`, `marketplace`, `ordering`, `payments`)** — staging-enabled. `checkout` since 2026-06-10 (push-loop evidence in [Push-Wake SLO And Load Proof](./push-wake-slo-load-proof.md)); the wave-1 remainder enabled 2026-06-11 on the back of that evidence. The direct listener URLs and the connection budget in `infrastructure/digitalocean/platform/locals.tf` cover the wave-1 hot path plus the direct-listened `identity` and `inventory` staging dependencies.
-- **Production follow** — production stays inert (`PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED=false`, `WORKER_PROJECTION_WAKE_RELAY_ENABLED=false`, `READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED=false`) until the production gates pass: a green steady-state production proof canary per the #1237 miss analysis and hold-then-gate action set in the SLO/load-proof doc, plus #1243 topology parity evidence. Flipping is a deliberate operator decision via the [rollout-controls runbook](../runbooks/push-wake-rollout-controls.md), not a registry side effect.
+- **Production follow** — production stays inert (`PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED=false`, `WORKER_PROJECTION_WAKE_RELAY_ENABLED=false`) until the production gates pass: a green steady-state production proof canary per the #1237 miss analysis and hold-then-gate action set in the SLO/load-proof doc, plus #1243 topology parity evidence. Flipping is a deliberate operator decision via the [rollout-controls runbook](../runbooks/push-wake-rollout-controls.md), not a registry side effect.
 - **Wave 2 (`catalog`, `commercial-terms`, `fulfillment`, `identity`, `inventory`)** — `catalog` is staging-enabled for Source Observation import/review freshness and Catalog-sourced consumer projections; `commercial-terms` is staging-enabled for policy-revision-driven public-document review freshness; `identity` is staging-enabled and direct-listened for User presentation preference and account/security freshness; and `inventory` is staging-enabled and direct-listened for reservation outcome and supply freshness consumed by Ordering, Marketplace, Pricing, and Inventory. `fulfillment` remains eligible. The remaining high-volume contexts still need the listener/connection-budget expansion decision and wake-store capacity evidence (#1246 gates in the registry doc) before enablement.
 - **Wave 3 (`auth`, `customer-feedback`, `discovery`, `platform-operations`, `public-presence`, `settlement`)** — `settlement` is staging-enabled for seller payout-readiness freshness, `platform-operations` is staging-enabled for admin platform-feedback lifecycle freshness, and `public-presence` is staging-enabled for waitlist signup-to-admin-review freshness. Auth and Customer Feedback are eligible and follow wave 2 with owner approval. The Customer Feedback edge into the Notifications outbox is explicitly inventoried and remains partially push-eligible until every source context is enabled.
 - **Wave 4 (`authenticity`, `collections`, `experience`, `insights`, `notifications`, `pricing`, `tax`)** — deferred or not currently source-enabled. Collections registers its owner-read, picker, and shared-page projections plus their exact read-after-write and discovery command-snapshot routes but remains relay-disabled until an owner-approved rollout.

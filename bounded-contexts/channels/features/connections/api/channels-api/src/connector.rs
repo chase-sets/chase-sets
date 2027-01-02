@@ -60,8 +60,7 @@ const INGEST: &str = "/channel-connector/oauth/connections/{id}/ingest";
 const REPORT: &str = "/channel-connector/oauth/connections/{id}/report";
 const PACE: &str = "/channel-connector/oauth/tcgplayer-staged-import-dispatch-policy";
 
-/// The extension waits half a minute for tokens. A lock that is not given up costs it the access Auth has just
-/// renewed, so one is waited for nearly as long.
+/// The extension waits half a minute for tokens, and a lock nearly as long as that.
 const BRIEFLY: &str = "SET LOCAL lock_timeout = '20s'; SET LOCAL statement_timeout = '20s'";
 
 const AUDIT: &str = "INSERT INTO channel_connector_audit

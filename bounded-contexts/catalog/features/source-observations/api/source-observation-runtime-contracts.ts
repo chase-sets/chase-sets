@@ -1,5 +1,4 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import type { ProviderSendWindowReadout } from "./providers/provider-send-runtime";
 import type { PreparedProductAssetSource } from "./seeding/product-asset-normalization";
 import type { ProductContentsEvidenceLabelRows } from "./admin/source-observation-evidence-read";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
@@ -1362,6 +1361,8 @@ export type CatalogScopePromotionResponse = Readonly<{
   promotion: CatalogScopePromotion | null;
   /** The promoted cards an import changed since the last finished promotion, or for which that one failed. */
   newerCards: number;
+  /** An import of the set is queued or running, so its promotion is refused until that has ended. */
+  importing: boolean;
 }>;
 
 export type CatalogScopePromotionServices = Readonly<{
@@ -1369,12 +1370,10 @@ export type CatalogScopePromotionServices = Readonly<{
     input: Readonly<{ scopeRecordId: string; context: EventStoreContext }>,
   ) => Promise<CatalogScopePromotion | null>;
   countNewerPromotedCards: (scopeRecordId: string) => Promise<number>;
+  isCatalogSetBeingImported: (scopeRecordId: string) => Promise<boolean>;
 }>;
 
-export type ProviderSendWindowServices = Readonly<{ getProviderSendWindow: () => Promise<ProviderSendWindowReadout> }>;
-
-export type SourceObservationServices = ProviderSendWindowServices &
-  SourceObservationCommandServices &
+export type SourceObservationServices = SourceObservationCommandServices &
   ProviderAdapterServices &
   ProviderOptionQueryServices &
   ProviderProfileAdminServices &

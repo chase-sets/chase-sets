@@ -8,6 +8,7 @@ import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createId, type TypedUlid } from "@chase-sets/primitives/typed-ids";
+import { isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import {
   ExperienceDomainError,
   normalizeRelatedEntities,
@@ -155,10 +156,6 @@ function feedbackIdAbout(accountId: string, workflow: string, key: string): Type
   return `pfb_${ulid}`;
 }
 
-function isConcurrencyConflict(error: unknown): boolean {
-  return Boolean(error && typeof error === "object" && "code" in error && error.code === "concurrency_conflict");
-}
-
 const ALREADY_SUBMITTED = "Platform feedback has already been submitted for this workflow.";
 
 async function requireFeedback(db: PgQueryable, feedbackId: string) {
@@ -302,7 +299,7 @@ export function createPlatformFeedbackRuntime(deps: PlatformFeedbackRuntimeDeps)
         },
         context,
       }).catch((error: unknown) => {
-        throw isConcurrencyConflict(error) ? new ExperienceDomainError(ALREADY_SUBMITTED) : error;
+        throw isStoreConflict(error) ? new ExperienceDomainError(ALREADY_SUBMITTED) : error;
       });
 
       return { feedbackId, version: result.version };

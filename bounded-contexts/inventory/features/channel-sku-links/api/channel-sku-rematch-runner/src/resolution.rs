@@ -2,6 +2,7 @@
 //! `domain/resolution.ts`), for a SKU matched again from facts already read and for
 //! one its seller answers about.
 use crate::{
+    editions::{Printed, proves_only_edition},
     selection::{Choice, Dimension, Opt, Product, Schema, choices_json, chosen, product},
     vocabulary::{
         CONDITIONS, Facts, LANGUAGES, PRINTINGS, key, language_code, option_keys, proven_printings,
@@ -23,6 +24,7 @@ pub struct Target {
     pub product_item: Option<String>,
     pub variant: Option<String>,
     pub number: Option<String>,
+    pub blueprint: Option<String>,
 }
 
 /// The seller's statement that their listings are raw cards.
@@ -214,12 +216,21 @@ pub fn resolve(
     if let Some(unsupported) = unsupported(facts, target) {
         return unsupported;
     }
+    let printed = Printed {
+        blueprint: target.blueprint.as_deref(),
+        language: &target.language,
+        number: target.number.as_deref(),
+    };
+    let proves_edition = proves_only_edition(printed, listing, &facts.printing);
     let schema = target.schema.as_ref();
     let mut selected: Vec<Choice> = Vec::new();
     let mut evidence = None;
     for kind in KINDS {
         let dimensions = kind.dimensions(schema);
-        if dimensions.is_empty() && kind.without_dimension(facts, target) == Fit::Ask {
+        if dimensions.is_empty()
+            && kind.without_dimension(facts, target) == Fit::Ask
+            && !proves_edition
+        {
             let confirmation = Choice {
                 dimension: PRINTING_CONFIRMATION.to_owned(),
                 option: format!("printing:{}", key(&facts.printing)),
@@ -275,6 +286,8 @@ pub fn resolve(
                     .iter()
                     .find(|option| key(&option.code) == "raw" && options.contains(&option.id));
                 let Some(statement) = &form.raw else {
+                    // A card that settles its own printing is matched then from what it is then.
+                    let raw = raw.filter(|_| !proves_edition);
                     let raw = raw.and_then(|_| if_raw(facts, target, seller, listing));
                     return ask("confirm-raw-listings", selected, raw);
                 };

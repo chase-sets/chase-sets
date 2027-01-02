@@ -129,17 +129,12 @@ describeDb("waits for handled events only", () => {
     await closeMultiContextTestPools(single);
   });
 
-  it("is fresh at once, and wakes nothing, for a projection that handles nothing of the write", async () => {
+  it("is fresh at once for a projection that handles nothing of the write", async () => {
     const [note] = await append("shop.note-second", [NOTE]);
-    const requestWake = vi.fn(async () => 1);
-    const gateway = { requestWake, waitForReadiness: async () => "timeout" as const };
 
-    await expect(read("shop.items", note!, { workSignalGateway: gateway })).resolves.toEqual({
-      wakeRequestCount: 0,
-      workSignalErrorPresent: false,
+    await expect(read("shop.items", note!)).resolves.toEqual({
       handledEventWaits: { skipped: 1, keptCheckpointRule: 0, queryFailed: false },
     });
-    expect(requestWake).not.toHaveBeenCalled();
     await expect(read("shop.items", note!, { handledEventsOnly: false })).rejects.toMatchObject(behind(note!));
     await expect(read("shop.notes", note!)).rejects.toMatchObject(behind(note!));
   });
@@ -149,25 +144,12 @@ describeDb("waits for handled events only", () => {
     const [note] = await append("shop.note-second", [NOTE]);
 
     await expect(read("shop.items", note!)).rejects.toMatchObject(behind(item!));
-    let polls = 0;
-    await expect(
-      read("shop.items", note!, {
-        timeoutMs: 5_000,
-        workSignalGateway: {
-          requestWake: async ({ requests }) => {
-            expect(requests).toEqual([expect.objectContaining({ requiredPosition: item })]);
-            return 1;
-          },
-          waitForReadiness: async () => {
-            polls += 1;
-            // The checkpoint reaches the item and stops short of the note.
-            await moveCheckpoint("shop.items", item!);
-            return "notified";
-          },
-        },
-      }),
-    ).resolves.toMatchObject({ handledEventWaits: { skipped: 0, keptCheckpointRule: 0 } });
-    expect(polls).toBe(1);
+    const looked = firstLook();
+    const waited = read("shop.items", note!, { timeoutMs: 5_000, pollIntervalMs: 5, nowMs: looked.nowMs });
+    await looked.seen;
+    // The checkpoint reaches the item and stops short of the note.
+    await moveCheckpoint("shop.items", item!);
+    await expect(waited).resolves.toMatchObject({ handledEventWaits: { skipped: 0, keptCheckpointRule: 0 } });
   });
 
   it("looks past a handled type on a stream the projection does not read", async () => {
@@ -256,18 +238,13 @@ describeDb("waits for handled events only", () => {
   it("returns to the checkpoint rule when the checkpoint is reset during the wait", async () => {
     const [item] = await append("shop.item-second", [ITEM]);
     const [note] = await append("shop.note-second", [NOTE]);
-    await expect(
-      read("shop.items", note!, {
-        timeoutMs: 200,
-        workSignalGateway: {
-          requestWake: async () => 1,
-          waitForReadiness: async () => {
-            await moveCheckpoint("shop.items", "1");
-            return "notified";
-          },
-        },
-      }),
-    ).rejects.toMatchObject(behind(note!));
+    const looked = firstLook();
+    const waited = read("shop.items", note!, { timeoutMs: 500, pollIntervalMs: 5, nowMs: looked.nowMs }).catch(
+      (error) => error,
+    );
+    await looked.seen;
+    await moveCheckpoint("shop.items", "1");
+    expect(await waited).toMatchObject(behind(note!));
     expect(BigInt(item!)).toBeLessThan(BigInt(note!));
   });
 
@@ -398,27 +375,6 @@ describeDb("waits for handled events only", () => {
         asked.mockRestore();
       }
     });
-
-    it("asks the source once where its events end before it wakes the workers, and names nothing later", async () => {
-      const [note] = await append("shop.note-second", [NOTE]);
-      for (const position of [note!, String(BigInt(note!) + 5n)]) {
-        const requestWake = vi.fn(async () => 1);
-        const asked = vi.spyOn(single.shop, "query");
-        try {
-          await expect(
-            read("desk.items", position, { ...byCheckpoint, timeoutMs: 200, workSignalGateway: { requestWake } }),
-          ).rejects.toMatchObject(behind(position));
-          expect(requestWake.mock.calls).toEqual([
-            [expect.objectContaining({ requests: [expect.objectContaining({ requiredPosition: note })] })],
-          ]);
-          expect(asked.mock.calls.map(([text]) => String(text))).toEqual([
-            expect.not.stringContaining("pg_advisory_xact_lock"),
-          ]);
-        } finally {
-          asked.mockRestore();
-        }
-      }
-    });
   });
 
   async function append(streamId: string, eventTypes: readonly string[], pool: PgTransactionalPool = pools.shop) {
@@ -473,6 +429,24 @@ function createRuntime(pools: Pools) {
     { contextName: "shop", module: shopModule, pool: pools.shop, ports: {} },
     { contextName: "desk", module: deskModule, pool: pools.desk, ports: {} },
   ]);
+}
+
+/** A clock for a wait, which also tells when the wait has looked once and found the projection behind. */
+function firstLook() {
+  let reads = 0;
+  let found = (): void => undefined;
+  const seen = new Promise<void>((resolve) => {
+    found = resolve;
+  });
+  return {
+    seen,
+    // A wait reads the clock when it starts, and again after each look that leaves something pending.
+    nowMs: () => {
+      reads += 1;
+      if (reads === 2) found();
+      return Date.now();
+    },
+  };
 }
 
 function behind(position: string) {

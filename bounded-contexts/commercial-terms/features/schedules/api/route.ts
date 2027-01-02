@@ -1,4 +1,5 @@
 import { t } from "@chase-sets/localization";
+import { isCommitOutcomeUnknown } from "@chase-sets/platform-runtime/commit-outcome";
 import { Hono } from "hono";
 import type { CommercialTermsApiEnv } from "../../../api";
 import {
@@ -165,6 +166,7 @@ export function createScheduleRoutes(services: ScheduleServices, resolutions: Re
 
       return c.json({ id: result.scheduleId, version: result.version, preview }, 201);
     } catch (error) {
+      if (isCommitOutcomeUnknown(error)) throw error;
       return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
     }
   });
@@ -200,6 +202,7 @@ export function createScheduleRoutes(services: ScheduleServices, resolutions: Re
       );
       return c.json({ id: result.scheduleId, version: result.version });
     } catch (error) {
+      if (isCommitOutcomeUnknown(error)) throw error;
       return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
     }
   });

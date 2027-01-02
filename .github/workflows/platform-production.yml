@@ -58,11 +58,6 @@ on:
           - none
           - staging
           - production
-      catalog_provider_send_window_enabled:
-        description: Opt staging API and worker into the supervised Catalog provider-send window. Requires force_deploy.
-        required: false
-        default: false
-        type: boolean
       force_restore_point:
         description: Force a precreated production database restore-point fork for this release.
         required: false
@@ -117,7 +112,8 @@ jobs:
   resolve-release:
     name: Resolve Release
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # Two steps wait up to 30 minutes each for GitHub's API limit, and one of them 30 for the release checks.
+    timeout-minutes: 100
     if: >-
       github.event_name == 'workflow_dispatch' &&
       (inputs.staging_recovery_only == true ||
@@ -152,7 +148,7 @@ jobs:
           DISPATCH_SOURCE: ${{ inputs.dispatch_source }}
           RELEASE_REF: ${{ inputs.release_ref }}
           FORCE_DEPLOY: ${{ inputs.force_deploy == true && 'true' || 'false' }}
-          CONFLICTING_MODE: ${{ (inputs.force_restore_point == true || inputs.recovery_reason != '' || inputs.emergency_release == true || inputs.emergency_reference != '' || inputs.reconcile_marker_only == true || inputs.marker_source_run_id != '' || inputs.marker_source_attempt != '' || inputs.catalog_provider_send_window_enabled == true || inputs.agent_grant_revocation_activation != 'none') && 'true' || 'false' }}
+          CONFLICTING_MODE: ${{ (inputs.force_restore_point == true || inputs.recovery_reason != '' || inputs.emergency_release == true || inputs.emergency_reference != '' || inputs.reconcile_marker_only == true || inputs.marker_source_run_id != '' || inputs.marker_source_attempt != '' || inputs.agent_grant_revocation_activation != 'none') && 'true' || 'false' }}
         run: |
           set -euo pipefail
           if [[ "$STAGING_RECOVERY_ONLY" != true ||
@@ -170,17 +166,6 @@ jobs:
           IFS=, read -r platform admin marketplace public <<< "$RECOVERY_DIGESTS"
           printf 'platform_digest=%s\nadmin_digest=%s\nmarketplace_digest=%s\npublic_digest=%s\n' \
             "$platform" "$admin" "$marketplace" "$public" >> "$GITHUB_OUTPUT"
-
-      - name: Validate Catalog provider-send window opt-in
-        env:
-          CATALOG_PROVIDER_SEND_WINDOW_ENABLED: ${{ inputs.catalog_provider_send_window_enabled == true && 'true' || 'false' }}
-          FORCE_DEPLOY: ${{ inputs.force_deploy == true && 'true' || 'false' }}
-        run: |
-          set -euo pipefail
-          if [ "$CATALOG_PROVIDER_SEND_WINDOW_ENABLED" = "true" ] && [ "$FORCE_DEPLOY" != "true" ]; then
-            echo "Catalog provider-send window opt-in requires force_deploy=true." >&2
-            exit 1
-          fi
 
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -215,7 +200,7 @@ jobs:
       - name: Validate release checks
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node ./scripts/wait-for-release-checks.mjs --release-commit "${{ steps.release.outputs.release_commit }}"
+        run: node ./scripts/wait-for-release-checks.mjs --release-commit "${{ steps.release.outputs.release_commit }}" --wait-for-api-limit
 
       - uses: ./.github/actions/setup-pnpm-workspace
 
@@ -308,7 +293,6 @@ jobs:
           DISPATCH_ATTEMPT: ${{ inputs.dispatch_attempt }}
           FORCE_DEPLOY: ${{ inputs.force_deploy == true && 'true' || 'false' }}
           AGENT_GRANT_REVOCATION_ACTIVATION: ${{ inputs.agent_grant_revocation_activation }}
-          CATALOG_PROVIDER_SEND_WINDOW_ENABLED: ${{ inputs.catalog_provider_send_window_enabled == true && 'true' || 'false' }}
           FORCE_RESTORE_POINT: ${{ inputs.force_restore_point == true && 'true' || 'false' }}
           RECOVERY_REASON: ${{ inputs.recovery_reason }}
           EMERGENCY_RELEASE: ${{ inputs.emergency_release == true && 'true' || 'false' }}
@@ -320,7 +304,7 @@ jobs:
           [ "$DISPATCH_SOURCE" = recovery ] || { echo "marker-only recovery requires dispatch_source=recovery" >&2; exit 1; }
           [ "$RELEASE_REF" = main ] || { echo "marker-only recovery requires release_ref=main" >&2; exit 1; }
           [ -z "$DISPATCH_RUN_ID" ] && [ -z "$DISPATCH_ATTEMPT" ] || { echo "marker-only recovery rejects ordinary dispatch provenance" >&2; exit 1; }
-          [ "$FORCE_DEPLOY" = false ] && [ "$AGENT_GRANT_REVOCATION_ACTIVATION" = none ] && [ "$CATALOG_PROVIDER_SEND_WINDOW_ENABLED" = false ] || { echo "marker-only recovery rejects deploy activation inputs" >&2; exit 1; }
+          [ "$FORCE_DEPLOY" = false ] && [ "$AGENT_GRANT_REVOCATION_ACTIVATION" = none ] || { echo "marker-only recovery rejects deploy activation inputs" >&2; exit 1; }
           [ "$FORCE_RESTORE_POINT" = false ] && [ -z "$RECOVERY_REASON" ] && [ "$EMERGENCY_RELEASE" = false ] && [ -z "$EMERGENCY_REFERENCE" ] || { echo "marker-only recovery rejects rollout and emergency inputs" >&2; exit 1; }
           [ -n "$MARKER_RECOVERY_REASON" ] || { echo "marker-only recovery requires an audited reason" >&2; exit 1; }
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -474,8 +458,8 @@ jobs:
   build-image:
     name: Build Release Image
     runs-on: ubuntu-latest
-    # Up to 10 minutes of waiting for a native host, and 30 for the build.
-    timeout-minutes: 40
+    # Up to 15 minutes of waiting for a native host, and 30 for the build.
+    timeout-minutes: 45
     # Runs beside the deployment contract preflight, which Deploy Staging waits for.
     needs: resolve-release
     if: needs.resolve-release.outputs.deployment_required == 'true'
@@ -510,11 +494,11 @@ jobs:
       - name: Look for native hosts main compiled
         id: native_hosts
         # A recovery builds nothing. If this step fails or refuses a host, the build compiles that host. A host it
-        # accepts is final: the build and its boot smoke do not fall back to compiling. While main still compiles a
-        # host with these inputs, the script waits for it, for up to 10 minutes.
+        # accepts is final: the build and its boot smoke do not fall back to compiling. While a host with these inputs
+        # still compiles, the script waits for it, for up to 15 minutes.
         if: inputs.staging_recovery_only != true
         continue-on-error: true
-        timeout-minutes: 13
+        timeout-minutes: 18
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
@@ -1568,7 +1552,7 @@ jobs:
           set -euo pipefail
           helm get metadata ingress-nginx --namespace ingress-nginx || echo "ingress-nginx release metadata unavailable before upgrade"
           helm get values ingress-nginx --namespace ingress-nginx --output yaml || echo "ingress-nginx release values unavailable before upgrade"
-          node ./scripts/doks-cluster-addons.mjs --environment staging --component ingress-nginx
+          DOKS_ADDONS_SKIP_UNCHANGED=${{ inputs.force_deploy != true && 'true' || 'false' }} node ./scripts/doks-cluster-addons.mjs --environment staging --component ingress-nginx
 
       # #9268: the staging preview wildcard certificate's DNS-01 solver reads
       # cert-manager/digitalocean-dns-token. Re-apply it from the current
@@ -1752,7 +1736,6 @@ jobs:
             --github-summary "$GITHUB_STEP_SUMMARY" \
             --image-pull-secret chase-sets \
             --runtime-env "DEPLOYMENT_ENVIRONMENT=staging" \
-            --runtime-env "CATALOG_PROVIDER_SEND_WINDOW_ENABLED=${{ inputs.catalog_provider_send_window_enabled == true && 'true' || 'false' }}" \
             --runtime-env "CHASE_SETS_RUNTIME_PROFILE=public" \
             --runtime-env "PLATFORM_DATA_PROFILES=critical-bootstrap,catalog-integration-bootstrap" \
             "${runtime_env[@]}" \
@@ -1813,6 +1796,23 @@ jobs:
             --field platform_image="$PLATFORM_IMAGE" \
             --field platform_image_digest="$PLATFORM_IMAGE_DIGEST"
           echo "Dispatched advisory staging evidence for ${RELEASE_COMMIT}@${PLATFORM_IMAGE_DIGEST}."
+
+      - name: Check the staging groups only the native host runs
+        timeout-minutes: 8
+        if: env.SHOULD_DEPLOY != 'false'
+        env:
+          RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          # The release names its groups, and one older than this check has none that it could name.
+          if [ ! -f ./scripts/native-only-groups-check.mjs ]; then
+            echo "::notice::This release is older than the check of groups only the native host runs."
+            exit 0
+          fi
+          node ./scripts/native-only-groups-check.mjs \
+            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            --release "$CHASE_SETS_HELM_RELEASE" \
+            --image-digest "$RELEASE_IMAGE_DIGEST"
 
       - name: Smoke check
         timeout-minutes: 12
@@ -2007,6 +2007,10 @@ jobs:
           STRIPE_MONEY_SMOKE_ENVIRONMENT: staging
           STRIPE_MONEY_SMOKE_REQUIRE_DELIVERED_WEBHOOKS: "false"
           SMOKE_SELLER_CHANGES: warn
+          # Only a smoke that repeats a failed try reads this, so one of an older commit goes on warning.
+          SMOKE_SELLER_CHANGES_STOP: "true"
+          SMOKE_ACCOUNT_CHANGES: warn
+          SMOKE_LISTING_CHANGES: warn
           SMOKE_ORDER_IDS: ${{ vars.STAGING_SMOKE_ORDER_IDS || '' }}
           SMOKE_BALANCE_CREDIT_AMOUNT: ${{ vars.STAGING_SMOKE_BALANCE_CREDIT_AMOUNT || '' }}
           SMOKE_PAYMENT_METHOD_CATEGORY: ${{ vars.STAGING_SMOKE_PAYMENT_METHOD_CATEGORY || '' }}
@@ -2027,7 +2031,9 @@ jobs:
             PLATFORM_AUTH_BASE_URL="https://${marketplace_domain}" \
             pnpm run stripe:money-smoke -- --edge-check --seller-flow
 
-      # Only the host that answers a request logs it. The smoke's seller sets the open order limit once and clears it once.
+      # Only the host that answers a request logs it. The smoke's seller sets the open order limit once and clears it
+      # once. Where that failed a second seller does the same. scripts/smoke-account-changes.mjs and
+      # scripts/smoke-listing-changes.mjs make the other changes counted here.
       - name: Say which API host answered the staging seller changes
         if: ${{ !cancelled() && steps.staging_money_smoke.outputs.started_at != '' }}
         continue-on-error: true
@@ -2040,13 +2046,24 @@ jobs:
             kubectl logs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" -l app.kubernetes.io/component=platform-api \
               -c "$1" --since-time="$SMOKE_STARTED_AT" --tail=-1 |
               { grep -F 'http.request.completed' || true; } |
-              { grep -F '/api/marketplace/account/order-capacity' || true; } |
-              { grep -cE 'method=(POST|DELETE)|"method":"(POST|DELETE)"' || true; }
+              { grep -F "$2" || true; } |
+              { grep -cE 'method=(POST|PUT|DELETE)|"method":"(POST|PUT|DELETE)"' || true; }
           }
-          native="$(answered platform-api-native)"
-          typescript="$(answered platform-api)"
-          echo "Changes of the open order limit since the money smoke began (2 expected): $native answered by the native host, $typescript by the TypeScript API." |
-            tee -a "$GITHUB_STEP_SUMMARY"
+          tell() {
+            native="$(answered platform-api-native "$3")"
+            typescript="$(answered platform-api "$3")"
+            echo "Changes of $1 since the money smoke began ($2 expected): $native answered by the native host, $typescript by the TypeScript API." |
+              tee -a "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+          }
+          tell "the open order limit" "2, or up to 4 after a second try," /api/marketplace/account/order-capacity
+          tell "notification settings" 3 /api/notifications/preferences/
+          tell "which notifications were read" 2 /api/notifications/center/
+          tell "the language and time zone" 3 /api/identity/preferences
+          tell "saved lists" 6 /api/collections/
+          tell "whether the shop is away" 1 /api/marketplace/account/listing-availability/
+          tell "the listing" "9, or more where one was asked for again," /api/marketplace/account/listings
+          tell "its stock" "2, or more where one was asked for again," /api/inventory/items/
 
       - name: Promote staging Argo Rollouts
         if: env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
@@ -2828,7 +2845,7 @@ jobs:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
-          node ./scripts/doks-cluster-addons.mjs --environment production
+          DOKS_ADDONS_SKIP_UNCHANGED=${{ inputs.force_deploy != true && 'true' || 'false' }} node ./scripts/doks-cluster-addons.mjs --environment production
 
           if [ "$ARGO_ROLLOUTS_ENABLED" = "true" ]; then
             keda_manifest="${RUNNER_TEMP}/keda-install.yaml"
@@ -3122,10 +3139,16 @@ jobs:
             echo "Required production domains were not present in Terraform outputs." >&2
             exit 1
           fi
+          # One host often answers 502 once just after the rollout, so the pause is short. The limit for each domain is
+          # an hour.
           wait_for_domain() {
-            local hostname="$1"
-            local url="https://${hostname}"
-            curl --fail --silent --show-error --head --retry 120 --retry-delay 30 --retry-all-errors --max-time 15 "$url" >/dev/null
+            local url="https://$1"
+            echo "Waiting for ${url}."
+            curl --fail --silent --show-error --head --retry 720 --retry-delay 5 --retry-max-time 3600 \
+              --retry-all-errors --max-time 15 "$url" >/dev/null || {
+              echo "${url} did not answer without an error within an hour." >&2
+              return 1
+            }
           }
 
           for hostname in "${public_domains[@]}" "${marketplace_domains[@]}" "$admin_domain"; do
@@ -3197,6 +3220,22 @@ jobs:
         env:
           MANAGED_POSTGRES_CA_PATH: ${{ runner.temp }}/digitalocean-managed-postgres-ca.pem
         run: rm -f -- "$MANAGED_POSTGRES_CA_PATH"
+
+      - name: Check the production groups only the native host runs
+        timeout-minutes: 8
+        env:
+          RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          # The release names its groups, and one older than this check has none that it could name.
+          if [ ! -f ./scripts/native-only-groups-check.mjs ]; then
+            echo "::notice::This release is older than the check of groups only the native host runs."
+            exit 0
+          fi
+          node ./scripts/native-only-groups-check.mjs \
+            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            --release "$CHASE_SETS_HELM_RELEASE" \
+            --image-digest "$RELEASE_IMAGE_DIGEST"
 
       - name: Smoke check
         timeout-minutes: 15
@@ -3372,7 +3411,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts/release-health
-          node ./scripts/production-release-marker.mjs publish
+          node ./scripts/production-release-marker.mjs publish --wait-for-api-limit
 
       - name: Write promoted release handoff
         if: steps.production_marker.outputs.marker_updated == 'true'

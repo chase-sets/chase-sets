@@ -1,8 +1,31 @@
 import { describe, expect, it, vi } from "vitest";
+import { isCommitOutcomeUnknown } from "@chase-sets/platform-runtime/commit-outcome";
+import { storeThatLosesAnswers } from "@chase-sets/platform-runtime/commit-outcome-test-support";
+import { createChannelConnectionRuntime } from "../api/runtime";
 import type { ChannelConnectionSetupDeclaration } from "../domain/contracts";
 import { activateFixture, connectFixture, createConnectionHarness, testContext } from "./test-support";
 
 describe("channel-connection-setup-activation", () => {
+  it("does not refuse a resume that may be stored", async () => {
+    const { services, memory, ports } = createConnectionHarness();
+    const connection = { accountId: "acc_owner", connectionId: "connection_1" };
+    await connectFixture(services);
+    await activateFixture(services);
+    await services.pauseChannelConnection(connection, testContext);
+    const losing = storeThatLosesAnswers(memory.eventStore);
+    losing.loseNextAnswer("stored");
+    const outcome = await createChannelConnectionRuntime(
+      { eventStore: losing.eventStore, db: { query: async () => ({ rows: [] }) } },
+      ports,
+    )
+      .resumeChannelConnection(connection, testContext)
+      .catch((error: unknown) => error);
+    expect(isCommitOutcomeUnknown(outcome)).toBe(true);
+    expect(memory.streams.get("channels.connection-connection_1")?.at(-1)?.eventType).toBe(
+      "channels.connection.resumed",
+    );
+  });
+
   it("fails closed when a declaration is removed before activation without authority fallthrough or a write", async () => {
     const { services, setups, authorityCalls, memory } = createConnectionHarness();
     await connectFixture(services);

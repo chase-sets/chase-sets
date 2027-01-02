@@ -34,9 +34,8 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
     version: "v2",
     locale: "en",
     href: "/seller-agreement",
-    // docs/runbooks/legal-corpus-publication.md says when this changes to `published` with a date.
-    publicationStatus: "approved-not-in-effect",
-    effectiveAt: null,
+    publicationStatus: "published",
+    effectiveAt: "2027-01-03T06:00:00.000Z",
     counselApprovalReference: null,
     ownerApprovalReference: "todd-ruling-4388-6115402920",
     rolloutJurisdictionsOrProductLimits: ["Orders shipped within the United States, before general availability."],

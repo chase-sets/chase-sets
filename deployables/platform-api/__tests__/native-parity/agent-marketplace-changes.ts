@@ -23,6 +23,7 @@ import type { Answer, Answers, Ask, Door } from "./compare";
 import { sides, type Side } from "./databases";
 import { committing, inserted } from "./identity-attempts";
 import * as evidence from "./marketplace-evidence-steps";
+import * as outside from "./marketplace-elsewhere";
 import { policy, policyKey, rules } from "./marketplace-fixtures";
 import { listed, onSale, pausedFor, slab, withdrawn } from "./marketplace-listing-changes";
 import * as making from "./marketplace-listing-create";
@@ -475,6 +476,16 @@ export async function listings(bench: Bench) {
   const short = await stock.stocked(bench, 4);
   await change(bench, "more than there is", publish, { listingId: short }, null, 1);
   await change(bench, "one of nothing in stock", publish, { listingId: await listed(bench) }, null);
+  const lent = await stock.stocked(bench, 5);
+  await outside.added(bench, stock.itemOf(lent));
+  const may = "The item may sell in an outside listing.";
+  await change(bench, "one that may sell elsewhere", publish, { listingId: lent }, may);
+  await outside.silent(bench, async () => {
+    const unsure = "Whether the item is listed elsewhere is unavailable.";
+    await change(bench, "one nobody can say it of", publish, { listingId: lent }, unsure);
+  });
+  await outside.confirmed(bench, stock.itemOf(lent));
+  await change(bench, "one that no longer may", publish, { listingId: lent }, onSaleAt(3), 4);
   await inForce(bench, policyKey, policy(rules));
   const bare = await stock.stocked(bench, 9);
   await change(bench, "one without its photos", publish, { listingId: bare }, "Listing evidence is incomplete.", 1);
@@ -600,6 +611,10 @@ export async function accepted(bench: Bench) {
   if (!gone?.endsWith(anew)) bench.compare.note("a listing that is all sold", `is told ${gone}`);
   for (const side of sides)
     await bench.databases.on(side, "ordering").query("UPDATE ordering_listing_quantities SET quantity = 9");
+  await outside.added(bench, stock.itemOf(there));
+  await change(bench, "accepted while it may sell elsewhere", accept, its(two), null);
+  await outside.silent(bench, () => change(bench, "accepted while nobody can say it", accept, its(two), null));
+  await outside.confirmed(bench, stock.itemOf(there));
   await taking.placed(bench, "what agents accepted");
 
   // The version is that of all that a seller turned down.

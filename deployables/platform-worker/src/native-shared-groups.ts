@@ -10,7 +10,8 @@ import { NATIVE_JOBS, nativeJobFurtherContexts, type NativeJobName } from "./nat
  * target, checkpoint table and lease) lists them in `sourceContextNames`, in the
  * order the host's registry (`multi_groups!`) binds them. A single-source group
  * whose runner refreshes a bounded cascade declares that budget in
- * `cascadeBudget`, which its worker subscription's chunk size must equal; a
+ * `cascadeBudget`, which its worker subscription's chunk size must equal, or in
+ * `nativeCascadeBudget` where the TypeScript handler does the whole fan-out at once; a
  * multi-source group declares each cascading member's budget in
  * `memberCascadeBudgets`, by the source that member reads. A group of any arity
  * that is a reaction declares `reaction`, and one whose handlers also append
@@ -30,6 +31,8 @@ import { NATIVE_JOBS, nativeJobFurtherContexts, type NativeJobName } from "./nat
  * `zeroTaxOrders`; it stays on TypeScript while the worker refuses such orders.
  * A group whose handlers ask Stripe declares `asksStripe`; its host is given the
  * worker's account, and without one the group stays on TypeScript.
+ * A group its context declares `nativeHost` is `standalone`: no TypeScript runner can take
+ * it, so every worker must list it, and it stands still where the host refuses it at boot.
  */
 export const NATIVE_SHARED_GROUPS = Object.freeze({
   allocation: Object.freeze({
@@ -766,11 +769,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "inventory",
     projectionName: "inventory-catalog-item-projection",
     sourceContextName: "catalog",
+    nativeCascadeBudget: 500,
   }),
   "cart-catalog": Object.freeze({
     targetContextName: "checkout",
     projectionName: "checkout-catalog-item-projection",
     sourceContextName: "catalog",
+    nativeCascadeBudget: 500,
   }),
   "cart-picture": Object.freeze({
     targetContextName: "checkout",
@@ -781,11 +786,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "collections",
     projectionName: "collections-catalog-product-projection",
     sourceContextName: "catalog",
+    nativeCascadeBudget: 500,
   }),
   "listing-catalog": Object.freeze({
     targetContextName: "marketplace",
     projectionName: "marketplace-catalog-item-projection",
     sourceContextName: "catalog",
+    nativeCascadeBudget: 500,
   }),
   "listing-picture": Object.freeze({
     targetContextName: "marketplace",
@@ -1392,6 +1399,28 @@ export function isNativeSharedGroupName(name: string): name is NativeSharedGroup
   return Object.hasOwn(NATIVE_SHARED_GROUPS, name);
 }
 
+type Registered = Readonly<Record<string, object>>;
+
+/** The registered groups that only the native host can run. */
+export function standaloneGroups(registered: Registered = NATIVE_SHARED_GROUPS): readonly string[] {
+  return Object.keys(registered).filter((name) => "standalone" in registered[name]!);
+}
+
+/**
+ * The list, refused where it leaves out a group nothing else would run. A landing worker, which
+ * needs no host, runs no such group.
+ */
+export function requireStandaloneGroups<T extends string>(
+  listed: readonly T[],
+  needsHost: boolean,
+  registered: Registered = NATIVE_SHARED_GROUPS,
+): readonly T[] {
+  const missing = standaloneGroups(registered).filter((name) => needsHost && !listed.some((other) => other === name));
+  if (missing.length > 0)
+    throw new Error(`WORKER_NATIVE_PROJECTION_GROUPS must list ${missing.join(", ")}: only the native host runs them.`);
+  return listed;
+}
+
 /** The contexts a registered group reads, in the host's binding order. */
 export function sharedGroupSources(name: NativeSharedGroupName): readonly string[] {
   const group: NativeSharedGroup = NATIVE_SHARED_GROUPS[name];
@@ -1464,7 +1493,13 @@ export function sharedGroupWakesVariable(name: NativeSharedGroupName) {
 /** The cascade budget a registered single-source group declares, if it cascades. */
 export function sharedGroupCascadeBudget(name: NativeSharedGroupName): number | undefined {
   const group: NativeSharedGroup = NATIVE_SHARED_GROUPS[name];
+  if ("nativeCascadeBudget" in group) return group.nativeCascadeBudget;
   return "cascadeBudget" in group ? group.cascadeBudget : undefined;
+}
+
+/** Whether only a registered group's runner cascades, and its TypeScript handler does not. */
+export function sharedGroupCascadesNatively(name: NativeSharedGroupName) {
+  return "nativeCascadeBudget" in NATIVE_SHARED_GROUPS[name];
 }
 
 /**

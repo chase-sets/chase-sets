@@ -232,8 +232,6 @@ export type PlatformApiReadConsistencyConfig = Readonly<{
   exactDependencyMode: ReadConsistencyExactDependencyMode;
   routeTuning: readonly ReadConsistencyRouteTuning[];
   handledEventsOnly: boolean;
-  wakeBeforeWaitEnabled: boolean;
-  readinessNotificationsEnabled: boolean;
 }>;
 
 export type PlatformApiRealtimeStreamLimiterConfig =
@@ -654,8 +652,6 @@ function loadBaseConfig(): PlatformApiBaseConfig {
       exactDependencyMode: getReadConsistencyExactDependencyModeEnv("READ_CONSISTENCY_EXACT_DEPENDENCY_MODE"),
       routeTuning: loadReadConsistencyRouteTuning(),
       handledEventsOnly: getBooleanEnv("READ_CONSISTENCY_HANDLED_EVENTS_ENABLED", false),
-      wakeBeforeWaitEnabled: getBooleanEnv("READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED", true),
-      readinessNotificationsEnabled: getBooleanEnv("READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED", false),
     },
     projectionInlineApplyEnabled: getBooleanEnv("PROJECTION_INLINE_APPLY_ENABLED", false),
     deploymentEnvironment,
@@ -711,7 +707,6 @@ function loadPreviewPostgresAdminUrl(deploymentEnvironment: DeploymentEnvironmen
 }
 
 export function loadConfig(): PlatformApiConfig {
-  loadCatalogProviderSendWindowEnabled(process.env);
   const baseConfig = loadBaseConfig() as PlatformApiBaseConfig & {
     realtime: PlatformApiRealtimeConfig;
   };
@@ -937,4 +932,3 @@ function loadRealtimeStreamLimiterConfig(): PlatformApiRealtimeStreamLimiterConf
     leaseTtlSeconds: getOptionalPositiveNumberEnv("REALTIME_REDIS_LEASE_TTL_SECONDS", 60) ?? undefined,
   };
 }
-import { loadCatalogProviderSendWindowEnabled } from "@chase-sets/platform-runtime/config-schema";
