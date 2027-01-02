@@ -474,8 +474,8 @@ impl Stock {
 
 /// `loadAuthoritativeInventoryStockSnapshot`: the item's stock as its own stream
 /// and its holds' record it for the tenant, or none when the seller has no such
-/// item.
-async fn snapshot(
+/// item. A file import reads it too.
+pub async fn snapshot(
     handler: &Handler<'_>,
     tenant: &str,
     seller: &str,
