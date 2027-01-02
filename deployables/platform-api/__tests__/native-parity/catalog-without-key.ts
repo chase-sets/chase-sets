@@ -3,6 +3,7 @@ import { prepare } from "./catalog-batch-confirms";
 import { chosen, names } from "./catalog-batch-previews";
 import { admin, authority, desk, history, site, type Quotes } from "./catalog-counts";
 import { never, sameHost, withScrydex } from "./catalog-readiness";
+import { jobs } from "./catalog-overview";
 import { page, surfaces } from "./catalog-workbench";
 import { sides, type Side } from "./databases";
 
@@ -28,6 +29,8 @@ export const withoutAKey = withScrydex(async (bench, scrydex) => {
   scrydex.answer({ status: 500, text: "{}" });
   const begin = (environment: string) => it.start({ ...noKey, DEPLOYMENT_ENVIRONMENT: environment });
   await prepare({ ...it, start: () => begin("test") });
+  // Of the jobs that other phases leave, some are in a shape that only the TypeScript API tells.
+  await both(`DELETE FROM ${jobs}`);
   const same = (name: string, path: string) => compare.same(name, 200, at(path, admin), { told: sameHost });
   const checks = async (side: Side) => {
     const sql = `SELECT count(*)::int AS n FROM ${history} WHERE event_kind = 'usage'`;
