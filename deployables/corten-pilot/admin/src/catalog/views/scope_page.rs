@@ -339,7 +339,14 @@ fn JourneyPart<'a>(t: Cat, p: Pilot, screen: &'a ScopeScreen) -> impl Render {
     let run = screen.promotion.as_ref();
     let open = run.filter(|run| run.is_open());
     let ended = run.filter(|run| !run.is_open() && !journey.complete);
+    // Nothing may be promoted while the scope is imported, so nothing here says to. A banner that asks for something else
+    // stays.
+    let importing = journey.importing && open.is_none();
+    let import_leads = importing && matches!(journey.condition, Condition::Empty | Condition::ProjectionLag | Condition::Ready);
     let (status, tone, banner, title, description) = match journey.condition {
+        _ if import_leads => {
+            (t.scope_detail_journey_status_importing(), Tone::Info, Callout::INFO, t.wb_merge_bulk_promotion_importing(), "")
+        }
         Condition::Empty => (
             t.scope_detail_journey_status_empty(),
             Tone::Neutral,
@@ -425,19 +432,22 @@ fn JourneyPart<'a>(t: Cat, p: Pilot, screen: &'a ScopeScreen) -> impl Render {
     if let Some(run) = open {
         waiting.extend(promotion_progress(t, run));
     }
-    if journey.complete && open.is_none() {
+    if importing && !import_leads {
+        waiting.push(t.wb_merge_bulk_promotion_importing().to_owned());
+    }
+    if journey.complete && open.is_none() && !importing {
         waiting.push(t.scope_detail_journey_banner_complete_description(cards.promoted).to_string());
     }
     if cards.blocked > 0 {
         waiting.push(t.scope_detail_journey_banner_blocked_candidates(cards.blocked).to_string());
     }
-    if cards.stale > 0 {
+    if cards.stale > 0 && !importing {
         waiting.push(t.scope_detail_journey_banner_stale_candidates(cards.stale).to_string());
     }
     if cards.ready > 0 && open.is_none() {
         waiting.push(t.scope_detail_journey_banner_ready_candidates(cards.ready).to_string());
     }
-    if journey.newer > 0 {
+    if journey.newer > 0 && !importing {
         waiting.push(t.scope_detail_journey_promotion_again_cards(journey.newer).to_string());
     }
     waiting.extend(ended.into_iter().flat_map(|run| promotion_end(t, run)));
