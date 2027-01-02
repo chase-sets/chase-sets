@@ -2853,7 +2853,7 @@ describe("facts kept from the previous record", () => {
   });
   // GitHub's answers for a repository whose only history is these deploy runs.
   const transport = (
-    { runs, jobs, records, prRuns = [], pulls = [], pullFiles = {}, pullReviews = {} },
+    { runs, jobs, records, prRuns = [], pulls = [], pullFiles = {}, pullReviews = {}, pullChanged = {} },
     { previous, failedJobs = [], remaining = "4000" } = {},
   ) => {
     const ledger = [];
@@ -2873,7 +2873,8 @@ describe("facts kept from the previous record", () => {
       const pull = /^\/pulls\/(\d+)(\/files|\/reviews)?$/.exec(path);
       if (pull?.[2] === "/files") return json(pullFiles[pull[1]]);
       if (pull?.[2] === "/reviews") return json(pullReviews[pull[1]]);
-      if (pull) return json({ number: Number(pull[1]), changed_files: pullFiles[pull[1]].length });
+      if (pull)
+        return json({ number: Number(pull[1]), changed_files: pullChanged[pull[1]] ?? pullFiles[pull[1]].length });
       if (path === "/actions/workflows/platform-delivery-health.yml/runs")
         return json({ total_count: previous ? 1 : 0, workflow_runs: previous ? [previous.run] : [] });
       if (path === "/actions/workflows/" + policy.collection.workflowSources.platformDeploy + "/runs")
@@ -2989,19 +2990,19 @@ describe("facts kept from the previous record", () => {
     ]);
   });
 
-  it("opens a finished deploy run once and a run without jobs never for artifacts", async () => {
+  it("opens a finished deploy run once, and a run without jobs for its jobs only", async () => {
     const firstFixture = transport(history());
     const first = await collect(firstFixture);
     expect(reads(firstFixture.ledger, "jobs")).toEqual([400, 401, 402, 403, 404]);
     expect(reads(firstFixture.ledger, "artifacts")).toEqual([400, 401, 403, 404]);
-    expect(Object.keys(first.facts.deployRuns)).toEqual(["400", "401", "402", "404"]);
+    expect(Object.keys(first.facts.deployRuns)).toEqual(["400", "401", "404"]);
 
     // Only a finished run is taken from the file, whatever the file says about a running one.
     const running = { attempt: 1, conclusion: null, startedAt: iso(49), jobs: [], releaseArtifacts: [] };
     const written = { ...first.facts, deployRuns: { ...first.facts.deployRuns, 403: running } };
     const secondFixture = transport(history(), { previous: previousRecord(written) });
     const second = await collect(secondFixture);
-    expect(reads(secondFixture.ledger, "jobs")).toEqual([403]);
+    expect(reads(secondFixture.ledger, "jobs")).toEqual([402, 403]);
     expect(reads(secondFixture.ledger, "artifacts")).toEqual([403, 9001]);
     expect(secondFixture.ledger.filter((path) => path.endsWith("/zip"))).toEqual(["/actions/artifacts/77/zip"]);
     expect(second.record.windows).toEqual(first.record.windows);
@@ -3024,14 +3025,19 @@ describe("facts kept from the previous record", () => {
     expect(second.facts.deployRuns[401]).toMatchObject({ conclusion: "success" });
   });
 
-  it("does not keep a run that just finished, was still running or could not be read", async () => {
+  it("does not keep a run that just finished, has no job or an unfinished one, or could not be read", async () => {
     const source = history();
     source.runs[0] = { ...source.runs[0], updated_at: iso(5) };
     const fixture = transport(source, { failedJobs: [401] });
     const { facts } = await collect(fixture);
-    expect(Object.keys(facts.deployRuns)).toEqual(["402", "404"]);
+    expect(Object.keys(facts.deployRuns)).toEqual(["404"]);
     // A failed job read says nothing about artifacts, so they are still read.
     expect(reads(fixture.ledger, "artifacts")).toEqual([400, 401, 403, 404]);
+
+    // A run can be listed as finished while one of its jobs still runs and its record is not uploaded.
+    const early = history();
+    early.jobs[400][2] = job(400, 3, "Deploy Production", null);
+    expect(Object.keys((await collect(transport(early))).facts.deployRuns)).toEqual(["401", "404"]);
   });
 
   it.each([
@@ -3046,7 +3052,19 @@ describe("facts kept from the previous record", () => {
     ["facts without runs", { facts: { deployRuns: null } }],
     ["facts written after this collection's cutoff", { facts: { generatedAt: "2026-07-18T12:00:01.000Z" } }],
     ["facts without a time", { facts: { generatedAt: undefined } }],
-    ["a run entry of the wrong shape", { facts: { deployRuns: { 400: { jobs: [5] }, 401: 7, 402: { jobs: "x" } } } }],
+    ["a run entry of the wrong shape", { facts: { deployRuns: { 400: { jobs: [5] }, 401: 7, 404: { jobs: "x" } } } }],
+    [
+      "a run entry without jobs",
+      { facts: { deployRuns: { 400: { jobs: [] }, 401: { jobs: [] }, 404: { jobs: [] } } } },
+    ],
+    [
+      "a run entry with an unfinished job",
+      {
+        facts: {
+          deployRuns: Object.fromEntries([400, 401, 404].map((id) => [id, { jobs: [{ status: "in_progress" }] }])),
+        },
+      },
+    ],
   ])("reads every run as before when the previous record is %s", async (_name, overrides) => {
     const first = await collect(transport(history()));
     const kept = overrides.facts
@@ -3248,6 +3266,10 @@ describe("facts kept from the previous record", () => {
       { ...kept, files: [{ ...kept.files[0], status: "unheard-of" }] },
       { ...kept, files: [{ ...kept.files[0], additions: "3" }] },
       { ...kept, reviewCount: "2" },
+      { ...kept, files: [] },
+      { ...kept, changedFiles: 6 },
+      { ...kept, approvedReviewCount: 3 },
+      { ...kept, approvedReviewCount: -1 },
     ]) {
       const fixture = transport(source, { previous: previousRecord({ ...first.facts, pulls: { 7: entry } }) });
       const again = await collect(fixture);
@@ -3263,6 +3285,8 @@ describe("facts kept from the previous record", () => {
     expect(pullReads(openFixture.ledger)).toHaveLength(3);
     const fresh = { ...source, pulls: [{ ...pull, updatedAt: iso(5), mergedAt: iso(5) }] };
     expect((await collect(transport(fresh))).facts.pulls).toEqual({});
+    // Nor is one kept whose file list came back shorter than its own count.
+    expect((await collect(transport({ ...source, pullChanged: { 7: 6 } }))).facts.pulls).toEqual({});
   });
 
   it("spends single, bounded requests on the previous record, and one when it does not answer", async () => {
@@ -3276,7 +3300,7 @@ describe("facts kept from the previous record", () => {
     };
     await collect({ fetchImpl: watching() });
     expect(bounded).toEqual(["workflows/platform-delivery-health.yml/runs", "runs/9001/artifacts", "artifacts/77/zip"]);
-    expect(reads(fixture.ledger, "jobs")).toEqual([403]);
+    expect(reads(fixture.ledger, "jobs")).toEqual([402, 403]);
 
     for (const unanswered of bounded.splice(0)) {
       fixture.ledger.length = 0;
@@ -3342,7 +3366,7 @@ describe("facts kept from the previous record", () => {
       expect(status).toBe(0);
       const facts = JSON.parse(await readFile(join(directory, "delivery-health-facts.json"), "utf8"));
       expect(facts).toMatchObject({ schemaVersion: "delivery-health-facts/v1", repository: testRepository });
-      expect(Object.keys(facts.deployRuns)).toEqual(["400", "401", "402", "404"]);
+      expect(Object.keys(facts.deployRuns)).toEqual(["400", "401", "404"]);
     } finally {
       spy.mockRestore();
       await rm(directory, { recursive: true, force: true });

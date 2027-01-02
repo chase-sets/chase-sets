@@ -419,7 +419,9 @@ async function collectSourceData({ options, policy, client, queryStart }) {
                 const runId = String(run.id);
                 if (reusedFacts.has(runId)) return true;
                 return (
-                  settledDeployRun(run, options.checkedAt) && jobsByRun.get(runId) && releaseRecordsByRun.has(runId)
+                  settledDeployRun(run, options.checkedAt) &&
+                  finishedDeployJobs(jobsByRun.get(runId)) &&
+                  releaseRecordsByRun.has(runId)
                 );
               })
               .map((run) => [
@@ -442,7 +444,7 @@ async function collectSourceData({ options, policy, client, queryStart }) {
                 (pull) =>
                   pull.state === "MERGED" &&
                   !pull.nestedDataTruncated &&
-                  Number.isSafeInteger(pull.changedFiles) &&
+                  completePullFacts(pull) &&
                   Date.parse(pull.updatedAt) <= Date.parse(options.checkedAt) - FACTS_SETTLE_MS,
               )
               .map(({ number, updatedAt, changedFiles, files, reviewCount, approvedReviewCount }) => [
@@ -519,6 +521,11 @@ function settledDeployRun(run, checkedAt) {
   return finishedDeployRun(run) && Date.parse(run.updated_at ?? "") <= Date.parse(checkedAt) - FACTS_SETTLE_MS;
 }
 
+// A run with no job or an unfinished one can still gain jobs and records, so it is read every time.
+function finishedDeployJobs(jobs) {
+  return Array.isArray(jobs) && jobs.length > 0 && jobs.every((job) => plainObject(job) && job.status === "completed");
+}
+
 // A rerun raises the attempt and restarts the run, so a kept fact matches one finished attempt only.
 // An entry of the wrong shape is read again.
 function reusableDeployFact(run, facts) {
@@ -531,7 +538,7 @@ function reusableDeployFact(run, facts) {
   )
     return null;
   try {
-    if (![...fact.jobs, ...fact.releaseArtifacts].every(plainObject)) return null;
+    if (!finishedDeployJobs(fact.jobs) || !fact.releaseArtifacts.every(plainObject)) return null;
     return { jobs: fact.jobs.map(deployJobFacts), releaseArtifacts: fact.releaseArtifacts.map(releaseRecordFacts) };
   } catch {
     return null;
@@ -565,11 +572,23 @@ function pullFileFacts(file) {
   };
 }
 
+// Every changed file was read, and the approvals are a part of the reviews.
+function completePullFacts({ changedFiles, files, reviewCount, approvedReviewCount }) {
+  return (
+    Array.isArray(files) &&
+    files.length === changedFiles &&
+    Number.isSafeInteger(reviewCount) &&
+    Number.isSafeInteger(approvedReviewCount) &&
+    approvedReviewCount >= 0 &&
+    approvedReviewCount <= reviewCount
+  );
+}
+
 // A kept entry gets the checks a fresh answer gets. One that fails them is read again.
-function keptPullFiles({ changedFiles, files, reviewCount, approvedReviewCount }) {
+function keptPullFiles(known) {
   try {
-    if (![changedFiles, reviewCount, approvedReviewCount].every((count) => Number.isSafeInteger(count))) return null;
-    const kept = files.map(pullFileFacts);
+    if (!completePullFacts(known)) return null;
+    const kept = known.files.map(pullFileFacts);
     classifyPrScope({ changedFiles: kept.map(toScopeChangedFile) });
     return kept;
   } catch {
