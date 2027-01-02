@@ -1890,6 +1890,7 @@ function createLocalProjectionSubscription(
     batchSize: projection.batchSize,
     checkpointBatchSize: projection.checkpointBatchSize,
     order,
+    ...(projection.nativeHost === true ? { nativeHost: true } : {}),
   };
 }
 

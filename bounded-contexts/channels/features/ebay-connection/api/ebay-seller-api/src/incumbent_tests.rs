@@ -1,7 +1,9 @@
 //! The TypeScript this crate follows. When one of the pinned parts changes, carry the change over, or see that
 //! nothing here depends on it, and then take the hash the failure names.
 
-use crate::{connecting, connection, labels, listings, photos, sales, setup, signing_in, stock};
+use crate::{
+    connecting, connection, labels, listings, missing, photos, sales, setup, signing_in, stock,
+};
 
 const ROUTE: &str = include_str!("../../route.ts");
 const MATCHES: &str = include_str!("../../listing-matches.ts");
@@ -27,6 +29,9 @@ const PHOTOS: &str = include_str!("../../../../ebay-listing-photos/api/runtime.t
 const PHOTO_RULES: &str = include_str!("../../../../ebay-listing-photos/domain/listing-photos.ts");
 const SLABS: &str = include_str!("../../../../ebay-listing-photos/read-model/slab-drafts.ts");
 const PHOTO_ROWS: &str = include_str!("../../../../ebay-listing-photos/read-model/store.ts");
+const ORIGINS: &str = include_str!("../../../../ebay-card-origins/api/runtime.ts");
+const ORIGIN_ROWS: &str = include_str!("../../../../ebay-card-origins/read-model/store.ts");
+const ORIGIN_SCHEMA: &str = include_str!("../../../../ebay-card-origins/read-model/schema.ts");
 const NEW: &str = include_str!("../../../../ebay-publication/api/new-listings.ts");
 const NEW_ROWS: &str = include_str!("../../../../ebay-publication/read-model/new-listings.ts");
 const SETUP: &str = include_str!("../../setup-runtime.ts");
@@ -208,6 +213,30 @@ fn the_typescript_is_the_one_this_follows() {
             "\n",
             0x68c8_8633_23a7_fbda,
         ),
+        (
+            ORIGINS,
+            "function parseConfirmation(",
+            "\n}\n",
+            0x1024_9542_8a54_cdf2,
+        ),
+        (
+            ORIGINS,
+            "  const missingCards = (accountId: string)",
+            "  /** Pauses whatever",
+            0x446e_1b4f_bc63_2732,
+        ),
+        (
+            ORIGIN_ROWS,
+            "export async function readMissingCards(",
+            "\n}\n",
+            0x1355_063d_9761_9aed,
+        ),
+        (
+            ORIGIN_ROWS,
+            "export async function confirmCardStillHere(",
+            "\n}\n",
+            0xc511_d0f2_1d7d_eb0c,
+        ),
         (NEW, "const shownItems = ", "\n", 0x6159_f8a2_2f30_414c),
         (NEW, "function parseWanted(", "\n}\n", 0xefce_0106_4fcb_dbe2),
         (
@@ -359,6 +388,35 @@ fn the_typescript_is_the_one_this_follows() {
     }
 }
 
+/// The statements about cards that were added from eBay, with the parts they are made of in place.
+fn origin_rows() -> String {
+    let text = |source: &str, from: &str| {
+        let whole = part(source, from, "`;");
+        whole.split_once('`').unwrap().1.to_owned()
+    };
+    assert!(ADDED.contains("export const addedCardVariation = \"added\";"));
+    assert!(ORIGIN_ROWS.contains("export const shownMissingCards = 100;"));
+    let reason = part(REASON, "`CASE", "`;").replace("${line}", "line");
+    let mut rows = ORIGIN_ROWS.replace('\r', "");
+    for (name, whole) in [
+        ("settledSql", text(ORIGIN_ROWS, "const settledSql = ")),
+        ("goneSql", text(ORIGIN_ROWS, "const goneSql = ")),
+        ("orderAskedSql", text(ORIGIN_ROWS, "const orderAskedSql = ")),
+        ("reachableSql", text(ORIGIN_ROWS, "const reachableSql = ")),
+        ("seenSql", text(ORIGIN_ROWS, "const seenSql = ")),
+        ("managedSql", text(ORIGIN_SCHEMA, "const managedSql = ")),
+        (
+            "ebayOrderCheckReasonSql(\"line\")",
+            reason.trim_start_matches('`').to_owned(),
+        ),
+        ("addedCardVariation", "added".to_owned()),
+        ("shownMissingCards", "100".to_owned()),
+    ] {
+        rows = rows.replace(&format!("${{{name}}}"), &whole);
+    }
+    rows
+}
+
 #[test]
 fn the_statements_are_the_typescripts() {
     let reason = part(REASON, "`CASE", "`;").replace("${line}", "line");
@@ -441,6 +499,7 @@ fn the_statements_are_the_typescripts() {
             photo_rows.as_str(),
             &[stock::NO_PHOTOS, stock::PHOTOS, photos::ROWS, photos::ASK],
         ),
+        (&origin_rows(), &[missing::MISSING, missing::CONFIRM]),
         (NEW_ROWS, &[listings::ASKED, listings::ASK, &without]),
         (
             runtime.as_str(),

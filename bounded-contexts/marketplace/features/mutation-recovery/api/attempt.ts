@@ -4,6 +4,7 @@ import { t } from "@chase-sets/localization";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { AppendToStreamInput, EventStoreContext } from "@chase-sets/event-core/storage";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
+import { isPgCommitOutcomeUnknown } from "@chase-sets/event-core-postgres";
 import {
   canonicalMarketplaceRequest,
   marketplaceCanonicalRequest,
@@ -225,7 +226,8 @@ export function createMarketplaceAttempt<T>(
       return withMarketplaceAttemptReceipt(result, completedEvent);
     } catch (error) {
       if (typeof error === "object" && error !== null && "code" in error && error.code === "concurrency_conflict") {
-        const first = await read();
+        // When the record can't be read either, nobody knows still, and that must not turn into a refusal.
+        const first = isPgCommitOutcomeUnknown(error) ? await read().catch(() => null) : await read();
         if (first !== null) return first;
       }
       throw error;
