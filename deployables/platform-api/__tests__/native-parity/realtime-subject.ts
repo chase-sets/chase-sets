@@ -10,7 +10,7 @@ export const realtime: Subject = {
   context: "discovery",
   prefix: "realtime",
   native: "realtime,catalog,discovery,marketplace,pricing",
-  others: ["catalog", "marketplace", "pricing", "commercial-terms", "inventory", "ordering"],
+  others: ["catalog", "marketplace", "pricing", "commercial-terms", "inventory", "ordering", "channels"],
   grants: {
     catalog: [patches],
     discovery: [patches],
@@ -21,6 +21,7 @@ export const realtime: Subject = {
     "commercial-terms": [],
     inventory: [],
     ordering: [],
+    channels: [],
   },
   seed: async (urls) => {
     const api = composeTypeScriptApi(urls);
