@@ -939,12 +939,14 @@ const tools: readonly McpToolDescriptor[] = [
     "catalog.manage",
     {
       referenceRecordId: stringProperty("Reference Record identifier of the set or game."),
-      logo: nullableProperty(
-        stringProperty("Address of the logo at Scrydex. Leave it out to keep the logo, or send null to remove it."),
-      ),
-      symbol: nullableProperty(
-        stringProperty("Address of the symbol at Scrydex. Leave it out to keep the symbol, or send null to remove it."),
-      ),
+      logo: nullableProperty({
+        type: "string",
+        description: "Address of the logo at Scrydex. Leave it out to keep the logo, or send null to remove it.",
+      }),
+      symbol: nullableProperty({
+        type: "string",
+        description: "Address of the symbol at Scrydex. Leave it out to keep the symbol, or send null to remove it.",
+      }),
       ...writeFields,
     },
     ["referenceRecordId", ...writeRequired],

@@ -6408,6 +6408,63 @@
           "expectedUsage": ["Use publish reference record after inspecting the current Catalog state."]
         },
         {
+          "name": "catalog.set-reference-artwork",
+          "title": "Set Reference Artwork",
+          "description": "Set the logo and symbol of a set or game. Catalog downloads each picture from Scrydex and keeps its own copy. Look at the picture first: for some sets Scrydex has the logo of the game.",
+          "availability": "available",
+          "serviceId": "catalog",
+          "risk": "sensitive",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["referenceRecordId", "idempotencyKey", "confirmationText"],
+            "properties": {
+              "referenceRecordId": {
+                "type": "string",
+                "description": "Reference Record identifier of the set or game."
+              },
+              "logo": {
+                "type": ["string", "null"],
+                "description": "Address of the logo at Scrydex. Leave it out to keep the logo, or send null to remove it."
+              },
+              "symbol": {
+                "type": ["string", "null"],
+                "description": "Address of the symbol at Scrydex. Leave it out to keep the symbol, or send null to remove it."
+              },
+              "idempotencyKey": {
+                "type": "string",
+                "description": "Stable unique string supplied by the agent host (for example, a UUID). Retried calls must reuse the same key so the action is applied at most once instead of repeating it."
+              },
+              "confirmationText": { "type": "string", "description": "Confirmation text." },
+              "confirmed": { "type": "boolean", "description": "Confirm this exact action." }
+            }
+          },
+          "permissionBoundary": {
+            "scope": "operator",
+            "requiredPermissions": ["catalog.manage"],
+            "requiredScopes": [],
+            "accountScoped": false,
+            "auditPrincipal": "actor"
+          },
+          "guardrails": {
+            "confirmation": {
+              "required": true,
+              "prompt": "Confirm the exact business action before invoking this tool.",
+              "matchInputField": "confirmationText"
+            },
+            "idempotencyKey": "required",
+            "idempotencyAuthority": "platform",
+            "dryRunSupported": true,
+            "notes": ["Write through the owning bounded context and emit normal domain events."]
+          },
+          "audit": {
+            "eventName": "mcp.catalog.set-reference-artwork",
+            "targetType": "reference-record",
+            "sensitiveInputFields": ["confirmationText", "idempotencyKey"]
+          },
+          "expectedUsage": ["Use set reference artwork after inspecting the current Catalog state."]
+        },
+        {
           "name": "catalog.list-scope-records",
           "title": "List Scope Records",
           "description": "Operator list scope records.",
