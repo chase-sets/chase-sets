@@ -2744,6 +2744,7 @@ fn EbayStockResults<'a>(t: ChannelsMsg, p: Pilot, id: &'a str, stock: &'a ebay_s
                                     Some("certificate") => p.ebay_stock_reason_certificate(),
                                     Some("location") => p.ebay_stock_reason_location(),
                                     Some("card") => p.ebay_stock_reason_card(),
+                                    Some("grade") => p.ebay_stock_reason_grade(),
                                     Some("unchecked") => p.ebay_stock_reason_unchecked(),
                                     Some("sold-out") => p.ebay_stock_reason_sold_out(),
                                     _ => p.ebay_stock_reason_unnamed(),

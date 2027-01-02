@@ -1461,6 +1461,7 @@ describe("change-scope", () => {
     "scripts/lib/sandbox.mjs",
     "scripts/dev-system.mjs",
     "scripts/dev-system-config.mjs",
+    "scripts/dev-native-api.mjs",
   ])("selects hosted browser coverage for shared sandbox runtime %s", (file) => {
     const scope = classifyChanges({ changedFiles: [file], workspaces: [] });
     const output = toOutputMap(scope);

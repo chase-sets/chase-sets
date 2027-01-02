@@ -66,6 +66,41 @@ pub fn graded(schema: Option<&Value>) -> Read<Vec<Value>> {
     Ok(found)
 }
 
+/// `gradeIsNotOffered`: whether the options name a card's graded form, and a grading company and a
+/// grade that it leaves out, or that do not go together.
+pub fn leaves_out_grade(schema: Option<&Value>, options: &[Value]) -> Read<bool> {
+    let chosen = Chosen::of(options)?;
+    let is_graded = graded(schema)?
+        .iter()
+        .any(|form| chosen.get(form.get("dimensionId")) == form.get("optionId"));
+    if !is_graded {
+        return Ok(false);
+    }
+    let dimensions = list(part(schema, "dimensions")?)?;
+    let mut is_left_out = false;
+    for name in ["Grading Company", "Grade"] {
+        let mut asked = None;
+        for dimension in dimensions {
+            let option = chosen.get(part(Some(dimension), "dimensionId")?);
+            let is_named = part(Some(dimension), "dimensionName")? == Some(&Value::from(name));
+            if is_named && is_truthy(option) {
+                asked = Some((dimension, option));
+                break;
+            }
+        }
+        let Some((dimension, option)) = asked else {
+            return Ok(false);
+        };
+        let mut is_offered = false;
+        for candidate in allowed(dimension)? {
+            is_offered |=
+                applies(candidate, &chosen)? && part(Some(candidate), "optionId")? == option;
+        }
+        is_left_out |= !is_offered;
+    }
+    Ok(is_left_out)
+}
+
 /// `InventoryGradedClassification`
 #[derive(Debug, PartialEq)]
 pub enum Kind {
@@ -342,6 +377,49 @@ pub mod tests {
         assert_eq!(graded(Some(&json!({ "dimensions": 1 }))), Err(Misshapen));
         let near = json!({ "dimensions": [{ "dimensionId": "f", "dimensionName": "form", "allowedOptions": [{ "optionId": "g", "label": "Graded" }] }] });
         assert_eq!(graded(Some(&near)), Ok(vec![]));
+    }
+
+    #[test]
+    fn a_grade_is_left_out_where_a_graded_card_does_not_offer_it() {
+        let mut slab = card();
+        let when = |company: &str| json!([{ "dimensionId": "company", "optionIds": [company] }]);
+        let grades = json!([{ "optionId": "ten", "label": "10" }, { "optionId": "pristine", "label": "10P", "appliesWhen": when("cgc") }]);
+        slab["dimensions"][2]["allowedOptions"] = grades;
+        slab["dimensions"].as_array_mut().unwrap().push(json!({
+            "dimensionId": "company", "dimensionName": "Grading Company", "required": true,
+            "allowedOptions": [{ "optionId": "psa", "label": "PSA" }, { "optionId": "cgc", "label": "CGC" }],
+        }));
+        let of = |schema: &Value, form: &str, company: &str, grade: &str| {
+            let pairs = [("form", form), ("company", company), ("grade", grade)];
+            leaves_out_grade(Some(schema), &chosen(&pairs)).unwrap()
+        };
+        for (company, grade, is_left_out) in [
+            ("psa", "ten", false),
+            ("cgc", "pristine", false),
+            ("psa", "eleven", true),
+            ("rcg", "ten", true),
+            ("rcg", "eleven", true),
+            // Only another company awards it.
+            ("psa", "pristine", true),
+            // Nothing was chosen of one of them.
+            ("", "eleven", false),
+            ("psa", "", false),
+        ] {
+            assert_eq!(
+                of(&slab, "slab", company, grade),
+                is_left_out,
+                "{company} {grade}"
+            );
+        }
+        assert!(!of(&slab, "raw", "psa", "eleven"));
+        let some = chosen(&[("form", "slab"), ("grade", "eleven")]);
+        assert_eq!(leaves_out_grade(Some(&slab), &some), Ok(false));
+        // A card that is never graded, or that does not name the company, and one without a schema.
+        let mut never = slab.clone();
+        never["dimensions"][1]["allowedOptions"][1]["label"] = "Slab".into();
+        assert!(!of(&never, "slab", "psa", "eleven"));
+        assert!(!of(&card(), "slab", "rcg", "eleven"));
+        assert_eq!(leaves_out_grade(None, &some), Ok(false));
     }
 
     #[test]

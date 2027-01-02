@@ -10,11 +10,14 @@ import type { AccountId, InventoryItemId } from "@chase-sets/primitives/typed-id
 import { assert, InventoryDomainError } from "../../../support/runtime-support/common";
 import { enqueueInventoryDraftListingMessage } from "../../import-batches/api/draft-listing-delivery";
 import { getStorageLocation } from "../../storage-locations/read-model/queries";
-import { classifyInventoryGradedSelection } from "../integrations/catalog/graded-selection";
+import { classifyInventoryGradedSelection, inventoryGradedSelections } from "../integrations/catalog/graded-selection";
 import type { InventoryCatalogItemServices } from "../integrations/catalog/runtime";
 import {
   createInventoryProductDescriptor,
+  getApplicableOptions,
   parseSelectedOptionsInput,
+  selectionEntriesToRecord,
+  type InventoryProductSchema,
   type InventorySelectedOptionEntry,
 } from "../integrations/catalog/versioning";
 import { findCertifiedSlabs, namesOneCard, type CertifiedSlab } from "../read-model/certified-slabs";
@@ -35,8 +38,11 @@ export type ListedSlab = Readonly<{
   confirmedAt: Date;
 }>;
 
-/** Why nothing was added: the certificate is on another item in stock, or the storage location or card can't take it. */
-export type ListedSlabRefusal = "certificate" | "location" | "card";
+/**
+ * Why nothing was added: the certificate is on another item in stock, the storage location or card can't take it, or
+ * the card has no product for this grading company and grade yet.
+ */
+export type ListedSlabRefusal = "certificate" | "location" | "card" | "grade";
 export type ListedSlabResult =
   | Readonly<{ outcome: "added"; itemId: string; listingId: string }>
   | Readonly<{ outcome: "refused"; reason: ListedSlabRefusal }>
@@ -68,6 +74,26 @@ function listedSlabIds({ accountId, source }: Readonly<{ accountId: string; sour
   return { id, rowId, itemId: inventoryItemIdForDraftRow(rowId) as InventoryItemId };
 }
 
+/** Whether the card can be graded, but its choices leave out this grading company, or this grade beside it. */
+function gradeIsNotOffered(
+  schema: InventoryProductSchema | null,
+  selection: readonly InventorySelectedOptionEntry[],
+): boolean {
+  const chosen = selectionEntriesToRecord(selection);
+  const isGraded = inventoryGradedSelections(schema).some((form) => chosen[form.dimensionId] === form.optionId);
+  const choices = ["Grading Company", "Grade"].map((name) =>
+    schema?.dimensions.find((dimension) => dimension.dimensionName === name && chosen[dimension.dimensionId]),
+  );
+  return (
+    isGraded &&
+    choices.every((dimension) => dimension !== undefined) &&
+    choices.some(
+      (dimension) =>
+        !getApplicableOptions(dimension!, chosen).some(({ optionId }) => optionId === chosen[dimension!.dimensionId]),
+    )
+  );
+}
+
 export function createListedSlabServices(
   deps: Readonly<{
     db: PgQueryable;
@@ -80,22 +106,24 @@ export function createListedSlabServices(
 ): ListedSlabServices {
   const refused = (reason: ListedSlabRefusal): ListedSlabResult => ({ outcome: "refused", reason });
 
-  /** The exact product and slab these options make of the card, or null when the card can't be one. */
+  /** The exact product and slab these options make of the card, or why the card can't be one. */
   async function identify(slab: ListedSlab) {
     const card = await deps.catalogItems.getCatalogItem(slab.catalogItemId);
-    if (card?.status !== "active") return null;
+    if (card?.status !== "active") return "card";
+    const selection = parseSelectedOptionsInput(slab.selectedOptions);
     try {
       const product = createInventoryProductDescriptor({
         catalogItemId: slab.catalogItemId,
         productSchema: card.product_schema,
-        selection: parseSelectedOptionsInput(slab.selectedOptions),
+        selection,
       });
       const graded = classifyInventoryGradedSelection(card.product_schema, product.selection);
       return graded.kind === "graded" && graded.gradingCompany && graded.grade
         ? { ...product, gradingCompany: graded.gradingCompany }
-        : null;
+        : "card";
     } catch (error) {
-      if (error instanceof InventoryDomainError) return null;
+      if (error instanceof InventoryDomainError)
+        return gradeIsNotOffered(card.product_schema, selection) ? "grade" : "card";
       throw error;
     }
   }
@@ -120,7 +148,7 @@ export function createListedSlabServices(
     const location = await getStorageLocation(deps.db, slab.storageLocationId, accountId);
     if (!location || location.is_archived) return refused("location");
     const card = await identify(slab);
-    if (!card) return refused("card");
+    if (typeof card === "string") return refused(card);
     const known = await findCertifiedSlabs(deps.db, { accountId, certificationNumbers: [certificationNumber] });
     if (known.some(({ gradingCompany }) => gradingCompany.toUpperCase() === card.gradingCompany.toUpperCase()))
       return refused("certificate");
