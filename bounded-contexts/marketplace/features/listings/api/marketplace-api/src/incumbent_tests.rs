@@ -301,7 +301,7 @@ fn the_typescript_is_the_one_this_follows() {
             EVIDENCE_AGENTS,
             "  const getOverview: McpToolHandler",
             "  const createDraft: McpToolHandler",
-            0xbe74_8db9_6948_c6db,
+            0x0848_de31_fcb4_a39f,
         ),
         (
             AGENTS,
@@ -1664,7 +1664,7 @@ fn the_typescript_is_the_one_this_follows() {
             EVIDENCE_POLICY_ROUTES,
             "  app.get(\"/selectors\", async (c) => {",
             "\n  });\n",
-            0x83c4_b7ad_906c_983a,
+            0x02c7_d268_99ca_df6a,
         ),
         (
             POLICIES,
@@ -1674,9 +1674,9 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             POLICIES,
-            "async function loadSelectorCatalog(",
-            "\n}\n",
-            0x09bd_c11a_67e5_fda9,
+            "const MOST_LISTED = 50;",
+            "async function existingIds(",
+            0xc5ad_1f9a_c398_2a81,
         ),
         (
             POLICIES,

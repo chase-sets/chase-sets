@@ -497,7 +497,7 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         return policy_console(&method, rest, &body);
     }
     if let Some(rest) = uri.path().strip_prefix("/api/marketplace/listing-evidence-policy") {
-        return listing_evidence_policy(&method, rest, &body);
+        return listing_evidence_policy(&method, rest, uri.query().unwrap_or_default(), &body);
     }
     if uri.path() == "/api/platform/public-doc-reviews" {
         return Json(json!({ "items": [{ "locale": "en", "articleSlug": "fees", "articleTitle": "Seller fees",
@@ -672,6 +672,11 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         .into_response();
     }
     if let Some(rest) = uri.path().strip_prefix(CATALOG) {
+        if method == Method::GET
+            && let Some(answer) = uri.query().and_then(|query| picks(rest, query))
+        {
+            return answer;
+        }
         return catalog_api(method, rest, &headers, &body);
     }
     let Some(rest) = uri.path().strip_prefix(POLICIES) else {
@@ -695,6 +700,27 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         (Method::POST, "/opp_seed/activate") => written(StatusCode::OK, "opp_seed"),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// What a form picks from, 500 records at most: of one status where the query names one. There are
+/// more fields and active dimensions than that, but most of the fields are archived. The draft field
+/// comes before the active one.
+fn picks(rest: &str, query: &str) -> Option<Response> {
+    let status = query.strip_prefix("limit=500")?;
+    let status = if status.is_empty() { None } else { Some(status.strip_prefix("&status=")?) };
+    let mut active_field = catalog_field("fld_seed");
+    active_field["status"] = json!("active");
+    let (items, others) = match rest {
+        "/dimensions" => (json!([dimension("dim_seed", "active")]), if status == Some("draft") { 0 } else { 600 }),
+        "/fields" => (json!([catalog_field("fld_draft"), active_field]), if status.is_none() { 600 } else { 0 }),
+        "/categories" => (json!([catalog_category("ctg_seed")]), 0),
+        "/components" => (json!([catalog_component("cmp_seed")]), 0),
+        "/blueprints" => (catalog_blueprints()["items"].clone(), 0),
+        _ => return None,
+    };
+    let kept = |item: &&Value| status.is_none_or(|status| item["status"] == status);
+    let items: Vec<&Value> = items.as_array().unwrap().iter().filter(kept).collect();
+    Some(Json(json!({ "items": items, "total": items.len() + others })).into_response())
 }
 
 /// What Fulfillment counts an account still has to ship: `acc_1` has orders on both channels and
@@ -4690,8 +4716,9 @@ async fn components_are_created_and_their_rules_added_and_removed() {
     assert!(html.contains(r#"action="/catalog/components/cmp_seed/field-rules/fld_seed/remove""#), "{html}");
     assert!(html.contains(r#"name="action" value="activate">Activate</button>"#), "{html}");
 
-    // A rule's dialog is drawn when it is opened: its field is picked by name. The dimensions are
-    // more than one read gives, so one is typed rather than some being out of reach.
+    // A rule's dialog is drawn when it is opened: its field is picked by name, however many are
+    // archived. The active dimensions are more than one read gives, so one is typed rather than some
+    // being out of reach.
     for (kind, dialog, offered, typed) in [
         ("field-rules", "Add Field Rule", r#"<option value="fld_seed""#, "Field ID"),
         ("dimension-rules", "Add Dimension Rule", r#">Dimension ID</span>"#, r#"<option value="dim_seed""#),
@@ -4702,6 +4729,9 @@ async fn components_are_created_and_their_rules_added_and_removed() {
             let (status, headers, html) = pilot.send(request).await;
             assert_eq!((status, headers.contains_key("corten-patch")), (StatusCode::OK, patch), "{at}");
             assert!(html.contains(dialog) && html.contains(offered) && !html.contains(typed), "{at}: {html}");
+            // The active records come before the drafts.
+            let draft = html.find(r#"<option value="fld_draft""#);
+            assert!(kind != "field-rules" || html.find(offered) < draft, "{at}: {html}");
         }
     }
 
@@ -16488,9 +16518,9 @@ async fn a_policy_revision_is_sent_in_the_operators_zone_and_a_refusal_keeps_wha
 }
 
 /// Marketplace's Listing Evidence Policy: the compiled fallback in effect, an active, a draft and a
-/// validated version, a category and an option to select, a draft that does not validate, and a
-/// draft name the API refuses.
-fn listing_evidence_policy(method: &Method, rest: &str, body: &str) -> Response {
+/// validated version, a category, an option and, by the search, cards to select, a draft that does
+/// not validate, and a draft name the API refuses.
+fn listing_evidence_policy(method: &Method, rest: &str, query: &str, body: &str) -> Response {
     let version = |id: &str, version: u64, lifecycle: &str| json!({ "policyId": id, "version": version, "lifecycle": lifecycle, "hash": format!("sha256:{id}") });
     match (method.clone(), rest) {
         (Method::GET, "") => Json(json!({
@@ -16501,6 +16531,15 @@ fn listing_evidence_policy(method: &Method, rest: &str, body: &str) -> Response 
         }))
         .into_response(),
         (Method::GET, "/selectors") => Json(json!({
+            "catalogItems": match query.split('&').find_map(|pair| pair.strip_prefix("search=")) {
+                None => json!([{ "id": "itm_1", "label": "Abra, Base Set #43" }]),
+                Some("Jungle") if query.contains("catalogItemId=itm_1") => json!([
+                    { "id": "itm_2", "label": "Electrode, Jungle #2" }, { "id": "itm_1", "label": "Abra, Base Set #43" },
+                ]),
+                Some("Jungle") => json!([{ "id": "itm_2", "label": "Electrode, Jungle #2" }]),
+                Some(_) => json!([]),
+            },
+            "hasMoreCatalogItems": !query.contains("search="),
             "categories": [{ "id": "cat_1", "label": "Trading cards" }],
             "options": [{ "id": "opt_mint", "label": "Mint", "parentId": "dim_condition" }],
         }))
@@ -16610,6 +16649,49 @@ async fn a_guided_draft_is_drawn_again_without_writing_and_sent_as_admin_web_wri
     let (status, _, html) = pilot.send(post_as("evidence-manager", page, &format!("intent=create-draft&{refused}"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "the API's 400 is the form again: {html}");
     assert!(html.contains("The policy name is taken.") && html.contains(r#"value="refuse""#), "the draft as typed: {html}");
+}
+
+#[tokio::test]
+async fn a_rules_card_is_found_by_a_search_that_writes_nothing() {
+    let pilot = Pilot::new().await;
+    let page = "/platform/listing-evidence-policy";
+    let search = r#"type="search" name="search""#;
+    let (_, _, html) = pilot.send(get(page, Some("evidence-manager"))).await;
+    assert!(!html.contains(search), "no rule is of a card: {html}");
+
+    let rule = |card: &str| {
+        let rule = EVIDENCE_RULE.replace("selectorKind=category", "selectorKind=catalog-item");
+        format!("policyName=Slabs&{}", rule.replace("selectorValue=cat_1", &format!("selectorValue={card}")))
+    };
+    let send = |body: String| pilot.send(post_as("evidence-manager", page, &body, false));
+    let (status, _, html) = send(format!("{}&rerow=refresh", rule(""))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(search) && html.contains(r#"<option value="itm_1">Abra, Base Set #43</option>"#), "{html}");
+    assert!(html.contains("These are the first 50."), "there are more: {html}");
+
+    // Enter in the field presses the form's first button.
+    let form = html.split("Guided policy draft").nth(1).expect("the draft's form");
+    let first = form.split("<button").nth(1).unwrap().split('>').next().unwrap();
+    assert!(first.contains(r#"name="rerow" value="refresh""#), "the one that searches: {first}");
+
+    let (status, _, html) = send(format!("intent=create-draft&rerow=refresh&search=Jungle&{}", rule("itm_1"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"<option value="itm_2">Electrode, Jungle #2</option>"#), "what was found: {html}");
+    assert!(html.contains(r#"<option value="itm_1" selected>"#), "and the card the rule names: {html}");
+    assert!(html.contains(r#"name="search" value="Jungle""#) && !html.contains("These are the first 50."), "{html}");
+
+    let (_, _, html) = send(format!("rerow=refresh&search=nobody&{}", rule(""))).await;
+    assert!(html.contains("Nothing matches.") && html.contains(r#"<select name="selectorValue">"#), "never typed: {html}");
+    let (status, _, html) = send(format!("intent=create-draft&search=Jungle&{}", rule("itm_9"))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "a rule of no card would be one of every listing: {html}");
+    assert!(html.contains("Choose a value for every rule that needs one.") && html.contains(r#"value="Slabs""#), "{html}");
+    assert!(pilot.calls_to_path("/api/marketplace/listing-evidence-policy/drafts").is_empty(), "nothing written");
+
+    let (status, _, _) = send(format!("intent=create-draft&search=Jungle&{}", rule("itm_1"))).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let sent = pilot.calls_to_path("/api/marketplace/listing-evidence-policy/drafts");
+    let body: Value = serde_json::from_str(&sent[0].body).unwrap();
+    assert_eq!(body["rules"][0]["selector"]["catalogItemIds"], json!(["itm_1"]), "a card the search doesn't find");
 }
 
 #[tokio::test]
