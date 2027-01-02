@@ -227,7 +227,7 @@ const ASK: &str = "INSERT INTO catalog_set_name_requests
          (job_id, generation, execution_key, request_id, product_line_id, created_at)
      VALUES ($1, 1, $2, gen_random_uuid(), $3, clock_timestamp())";
 
-/// What a run may ask the extension for. Each has links of its own, one for a run.
+/// What a run may ask the extension for. Each has links of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Wanted {
     SetNames,
@@ -253,10 +253,14 @@ impl Wanted {
     fn linked(self) -> &'static str {
         match self {
             Self::SetNames => {
-                "SELECT child_job_id FROM catalog_set_name_request_run_links WHERE sync_run_id = $1"
+                "SELECT link.child_job_id FROM catalog_set_name_request_run_links link
+                   JOIN catalog_source_observation_integration_durable_jobs job ON job.job_id = link.child_job_id
+                  WHERE link.sync_run_id = $1 AND job.payload->'scope'->>'ingestionUnitKey' = $2"
             }
             Self::Products => {
-                "SELECT child_job_id FROM catalog_sealed_request_run_links WHERE sync_run_id = $1"
+                "SELECT link.child_job_id FROM catalog_sealed_request_run_links link
+                   JOIN catalog_source_observation_integration_durable_jobs job ON job.job_id = link.child_job_id
+                  WHERE link.sync_run_id = $1 AND job.payload->'scope'->>'ingestionUnitKey' = $2"
             }
         }
     }
@@ -298,13 +302,14 @@ pub(super) async fn hold(db: &impl Writes, key: &str) -> Result<(), Error> {
     db.read(LOCK, &texts([&key])).await.map(drop)
 }
 
-/// The request that a run has already.
+/// The request that a run has already for this unit. It may ask for several units of one set.
 pub(super) async fn linked(
     db: &impl Writes,
     wanted: Wanted,
     run: &str,
+    unit: &str,
 ) -> Result<Option<String>, Error> {
-    one(&db.read(wanted.linked(), &texts([&run])).await?)
+    one(&db.read(wanted.linked(), &texts([&run, &unit])).await?)
 }
 
 /// The request for the same that waits for its answer.
