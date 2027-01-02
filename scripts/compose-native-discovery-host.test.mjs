@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { assessWorkerWithoutNode, verifyComposeNativeDiscoveryHost } from "./compose-native-discovery-host.mjs";
+import {
+  assessWorkerWithoutNode,
+  composeWorkerGroups,
+  verifyComposeNativeDiscoveryHost,
+} from "./compose-native-discovery-host.mjs";
 
 const native = { mode: "native", fallback: false, running: true, restarts: 0 };
 const reply = (body, status = 200) => ({ ok: status === 200, status, json: async () => body });
@@ -53,11 +57,17 @@ describe("compose native Discovery host verification", () => {
       nativeProjectionGroups: groups,
       ...more,
     });
-    expect(assessWorkerWithoutNode(status({ hold: served }))).toEqual({ done: true });
-    expect(assessWorkerWithoutNode(status({ hold: served, item: { mode: "native", confirmed: false } }))).toEqual({
+    expect(assessWorkerWithoutNode(status({ hold: served }), ["hold"])).toEqual({ done: true });
+    expect(
+      assessWorkerWithoutNode(status({ hold: served, item: { mode: "native", confirmed: false } }), ["hold", "item"]),
+    ).toEqual({
       done: false,
       reason: "1 of 4 groups had no turn yet, first item",
     });
+    // One that it was given and doesn't name is none that had its turn.
+    expect(assessWorkerWithoutNode(status({ hold: served })).done).toBe(false);
+    expect(composeWorkerGroups()).toContain("hold");
+    expect(composeWorkerGroups().length).toBeGreaterThan(200);
     expect(assessWorkerWithoutNode(status({ hold: served }, { runtime: undefined }))).toEqual({
       failed: "the worker runs on Node",
     });

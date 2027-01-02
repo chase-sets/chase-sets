@@ -2,15 +2,22 @@
 // Fails a Compose boot smoke whose worker fell back to the TypeScript Discovery projections.
 // A host that refuses at boot leaves the worker live, so only its status shows it.
 import { pathToFileURL } from "node:url";
+import { buildComposeSmokeValues } from "./platform-compose-smoke.mjs";
 import { assessNativeOnlyGroups } from "./native-only-groups-check.mjs";
 import { assessNativeDiscoveryHost } from "./preview-native-discovery-host.mjs";
 
-/** The worker without Node has nothing to fall back to: each group it lists has to have had a turn. */
-export function assessWorkerWithoutNode(status) {
+/** The projection groups that the Compose worker without Node is told to run. */
+export const composeWorkerGroups = () =>
+  buildComposeSmokeValues({ worker: "native" })
+    .components["platform-worker"].env.find(({ name }) => name === "WORKER_NATIVE_PROJECTION_GROUPS")
+    .value.split(",");
+
+/** The worker without Node has nothing to fall back to: each group it was given has to have had a turn. */
+export function assessWorkerWithoutNode(status, given = composeWorkerGroups()) {
   const host = assessNativeDiscoveryHost(status);
   if (!host.done) return host;
   if (status.runtime !== "native") return { failed: "the worker runs on Node" };
-  const groups = ["category", "search", ...Object.keys(status.nativeProjectionGroups ?? {})];
+  const groups = ["category", "search", ...given];
   const { waiting } = assessNativeOnlyGroups([status], groups);
   if (waiting.length === 0) return { done: true };
   return {
