@@ -2423,7 +2423,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       fixture.recordItem(
         decideCatalogItem(fixture.item(), {
           type: "ReviseCatalogItemMetadata",
-          title: fixture.item().title,
+          title: fixture.item().title!,
           subtitle: fixture.item().subtitle,
           description: { defaultLocale: "en", values: { en: words } },
         }),
