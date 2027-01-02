@@ -428,12 +428,11 @@ export async function heldUp(bench: Bench) {
   const { compare } = bench;
   const attempt = next();
   const ask = upload(bench, { body: plain, attempt });
-  // Only the native host says that another was first, and that the file can be sent again.
   await blocking(
     bench,
     locked,
     async () => {
-      const { text } = await compare.alone("an upload held for long", "native", ask, "front", 409);
+      const { text } = (await compare.same("an upload held for long", 409, ask)).native;
       compare.note("an upload held for long", text.includes('"code":"conflict"') ? null : `says ${text}`);
     },
     "inventory",
@@ -482,7 +481,7 @@ export async function failures(bench: Bench) {
       "typescript",
       ask,
       "front",
-      isStored ? 202 : 400,
+      isStored ? 202 : 500,
     );
     if (!isStored) await compare.alone(`an upload that is refused ${word}`, "native", ask, "front", 500);
     await holding(native, async (caught) => {

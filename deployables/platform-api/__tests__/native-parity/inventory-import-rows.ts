@@ -663,13 +663,12 @@ export async function heldUp(bench: Bench) {
   const { compare } = bench;
   const made = await filed(bench);
   const attempt = next();
-  // Only the native host says that another was first, and that the fix can be sent again.
   await blocking(
     bench,
     locked(made),
     async () => {
-      const answer = await compare.alone("a row held for long", "native", fix(bench, made, { attempt }), "front", 409);
-      compare.note("a row held for long", answer.text.includes('"code":"conflict"') ? null : `says ${answer.text}`);
+      const { native } = await compare.same("a row held for long", 409, fix(bench, made, { attempt }));
+      compare.note("a row held for long", native.text.includes('"code":"conflict"') ? null : `says ${native.text}`);
     },
     "inventory",
   );
@@ -726,7 +725,7 @@ export async function failures(bench: Bench) {
     const ask = fix(bench, made);
     const undo = [await trap(native, !isStored, write)];
     if (!isStored) undo.push(await trap(databases.on("typescript", "inventory"), true, write));
-    await compare.alone(`a fix cut off ${word}, on the other side`, "typescript", ask, "front", isStored ? 200 : 400);
+    await compare.alone(`a fix cut off ${word}, on the other side`, "typescript", ask, "front", isStored ? 200 : 500);
     await holding(native, async (caught) => {
       const answer = send(bench.native().port, ask).then(
         ({ status }) => `answered ${status}`,
