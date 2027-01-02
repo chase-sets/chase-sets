@@ -280,7 +280,7 @@ export function buildReleaseHealthReport(input) {
     "## Release Process Review Checklist",
     "",
     "- Review staging aborts and stale skips before tuning merge queue rules.",
-    "- Increase merge queue batch size only when the SLO posture recommends `increase-to-2`.",
+    "- Increase merge queue batch size only when the SLO posture recommends `increase-by-one`.",
     "- Keep batch size unchanged when sample size, queue timing, or CI flake data is missing or inconclusive.",
     "- Record any developer or operator friction that is not visible in release-health artifacts.",
     "- Open follow-up issues for recurring abort reasons, canary gaps, or rollback-readiness gaps.",
@@ -582,13 +582,13 @@ export function evaluateReleaseSloPosture(records, timing = summarizeTimings(rec
 
   return {
     signals,
-    batchSizeRecommendation: hardFailure ? "decrease-or-hold" : missingTuningData ? "hold" : "increase-to-2",
+    batchSizeRecommendation: hardFailure ? "decrease-or-hold" : missingTuningData ? "hold" : "increase-by-one",
     batchSizeReason: hardFailure
       ? "One or more release-health signals exceeds the release process SLO threshold."
       : missingTuningData
         ? "At least 10 deployable attempts and known p95 queue wait are required before increasing batch size."
         : passes
-          ? "Release-health evidence supports testing a merge queue batch size of 2."
+          ? "Release-health evidence supports testing one more merge queue entry."
           : "Hold batch size until release-health evidence is complete.",
   };
 }

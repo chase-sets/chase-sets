@@ -867,7 +867,7 @@ describe("release health report", () => {
       records,
     });
 
-    expect(result.summary.slo.batchSizeRecommendation).toBe("increase-to-2");
+    expect(result.summary.slo.batchSizeRecommendation).toBe("increase-by-one");
     expect(result.markdown).toContain("| deployableSampleSize | >= 10 deployable attempts | 10 | pass |");
     expect(result.markdown).toContain("| p95QueueWait | <= 30m | 5m | pass |");
   });
