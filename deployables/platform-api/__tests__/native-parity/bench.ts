@@ -75,8 +75,8 @@ export type Subject = Readonly<{
   sellsLive?: true;
   /** Whether both hosts have an account at a stand-in for Stripe. Without one the TypeScript API asks a fake. */
   asksStripe?: boolean;
-  /** Whether both hosts take eBay's notices, with an application at a stand-in for it. */
-  hearsEbay?: true;
+  /** Whether both hosts take eBay's notices, with an application at a stand-in for it, and with which settings of it. */
+  hearsEbay?: true | EbaySettings;
 }>;
 
 /** What the native host's login needs whichever context it answers. The host's README lists the same. */
@@ -204,7 +204,8 @@ export async function openBench(
     }
     const ebay = hearsEbay ? await startEbay() : undefined;
     /** What the hosts are told of eBay now. */
-    let heard: EbaySettings = ebaySettings;
+    const usual: EbaySettings = typeof hearsEbay === "object" ? hearsEbay : ebaySettings;
+    let heard = usual;
     const setting = (only: boolean) => ({
       ...shared,
       ...stripe?.settings,
@@ -361,7 +362,7 @@ export async function openBench(
         });
         await last.close();
       },
-      hear: async (settings = ebaySettings) => {
+      hear: async (settings = usual) => {
         heard = settings;
         const next = await incumbent("typescript", handledEvents);
         const last = behind;

@@ -60,17 +60,18 @@ async function made(
 
 type Told = Readonly<{ status: string; allowedActions: readonly string[] }>;
 type Refused = Readonly<{ error: Readonly<{ code: string }> }>;
+type Change = "activate" | "disconnect" | "resume";
 /** Changes a connection both sides have, and says how many events that took. */
-async function settled(
+export async function settled(
   bench: Bench,
   name: string,
-  connection: number,
-  what: "activate" | "disconnect",
+  connection: number | string,
+  what: Change,
   { door = "front", events = 1, body }: Readonly<{ door?: Door; events?: number; body?: string }> = {},
 ) {
   const before = await stored(bench);
   const { native } = await bench.compare.same(`${name}, ${door}`, 200, change(bench, connection, what, body), { door });
-  const right = what === "activate" ? ["active", "pause", "disconnect"] : ["disconnected"];
+  const right = what === "disconnect" ? ["disconnected"] : ["active", "pause", "disconnect"];
   const told = () => {
     const { status, allowedActions } = native.json<Told>();
     return [status, ...allowedActions];
@@ -81,11 +82,11 @@ async function settled(
 }
 
 /** Refuses a change for this reason at either door. */
-async function refuses(
+export async function refuses(
   bench: Bench,
   name: string,
   connection: number | string,
-  what: "activate" | "disconnect",
+  what: Change,
   code: string,
   status: number,
   body?: string,
@@ -109,14 +110,6 @@ export async function channels(bench: Bench) {
   for (const door of doors) await compare.same("the channels there are without eBay", 200, at(none, "owner"), { door });
   await compare.same("the channels there are without eBay, by a word", 400, at(query, "owner"));
   await everyCaller(bench, "channels.view", [["GET", providers, 200]]);
-  // Nobody signs in at eBay from the other side here, which says so in the same way.
-  await bench.restart({ NATIVE_EBAY_ENVIRONMENT: "sandbox" });
-  const { status, text } = await compare.alone("the channels there are with eBay", "native", at(providers, "owner"));
-  const items = [
-    { providerKey: "tcgplayer", environment: "sandbox" },
-    { providerKey: "ebay", environment: "sandbox" },
-  ];
-  compare.note("the channels there are with eBay", status === 200 && text === JSON.stringify({ items }) ? null : text);
   await bench.restart();
 }
 

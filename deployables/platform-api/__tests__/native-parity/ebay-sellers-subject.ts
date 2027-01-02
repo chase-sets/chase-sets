@@ -11,12 +11,16 @@ import { seedSetups } from "./ebay-setups-seed";
 import { ebayPorts, ebaySettings } from "./ebay-notices";
 import { composeTypeScriptApi } from "./hosts";
 
-type Kind = Readonly<{
+export type Kind = Readonly<{
   account?: keyof typeof accounts;
   /** They only let us read at eBay. */
   reads?: true;
   /** What the stream says after it was connected. */
   then?: readonly ("activated" | "paused" | "disconnected" | "torn")[];
+  /** The places it sells from, and how often its seller had changed each by then. */
+  bindings?: readonly Readonly<{ storageLocationId: string; revision: number }>[];
+  /** The credential its stream names, where that is not its own. */
+  names?: string;
   /** Which choice of theirs is kept beside it, where its stream holds one. None for no choice at all. */
   setup?: number;
   /** What befell its credential. */
@@ -90,7 +94,7 @@ export const stateOf = (name: (typeof attempts)[number]) => states.get(name)!;
 
 const at = "2026-12-30T11:00:00.000Z";
 const fingerprint = `v1:${"0a".repeat(32)}`;
-const contextOf = (account: string) =>
+export const contextOf = (account: string) =>
   ({
     tenantId: "tnt_identity",
     audit: { performedByUserId: id("usr", 1), forAccountId: account },
@@ -116,9 +120,10 @@ const choiceOf = (connectionId: string, setupGeneration: number) => ({
 });
 
 /** What became of a connection after its seller signed in. */
-async function settle(db: PgTransactionalPool, name: string, kind: Kind) {
-  const { account = "owner", then = ["activated"], setup = 1, credential } = kind;
-  const [connectionId, accountId] = [ids.get(name)!, accounts[account]];
+export async function settle(db: PgTransactionalPool, connectionId: string, kind: Kind) {
+  const { account = "owner", then = ["activated"], setup = 1, credential, names } = kind;
+  const { bindings = [{ storageLocationId: "storage-1", revision: 1 }] } = kind;
+  const accountId = accounts[account];
   const store = createPostgresEventStore({ pool: db });
   const append = (streamId: string, expectedVersion: number | "no_stream", eventType: string, payload: JsonObject) =>
     store.appendToStream({
@@ -136,8 +141,8 @@ async function settle(db: PgTransactionalPool, name: string, kind: Kind) {
       what === "activated"
         ? {
             connectionId,
-            credentialReference: rows[0]!.row_id,
-            bindings: [{ storageLocationId: "storage-1", revision: 1 }],
+            credentialReference: names ?? rows[0]!.row_id,
+            bindings,
           }
         : { connectionId, ...(what === "torn" && { more: 1 }) };
     const type = `channels.connection.${what === "torn" ? "paused" : what}`;
@@ -396,7 +401,7 @@ export const ebaySellers: Subject = {
         const state = await begin(account, !kind.reads);
         const { connectionId } = await ebayConnection!.callback(account, state, name, contextOf(account));
         ids.set(name, connectionId);
-        await settle(db, name, kind);
+        await settle(db, connectionId, kind);
       }
       await db.query(
         "UPDATE channels_ebay_credential_refresh SET last_outcome = 'terminal', due_at = NULL WHERE connection_id = $1",
