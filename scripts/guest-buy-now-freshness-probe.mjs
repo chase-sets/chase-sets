@@ -908,7 +908,11 @@ export function evaluateProjectionConvergence(snapshot, projectionNames = null) 
     };
   }
 
-  const requested = Array.isArray(projectionNames) && projectionNames.length > 0 ? projectionNames : null;
+  // The release's readers gate shares this setting and also takes `all,-name`: every group but the named.
+  const given = Array.isArray(projectionNames) ? projectionNames : [];
+  const leftOut = given.filter((name) => name.startsWith("-")).map((name) => name.slice(1).trim());
+  const named = given.filter((name) => !name.startsWith("-") && name.toLowerCase() !== "all");
+  const requested = named.length > 0 ? named : null;
   const reasons = [];
   if (requested) {
     const missing = requested.filter(
@@ -919,9 +923,11 @@ export function evaluateProjectionConvergence(snapshot, projectionNames = null) 
     }
   }
 
-  const groups = requested
-    ? allGroups.filter((group) => requested.includes(normalizeString(group?.projectionName)))
-    : allGroups;
+  const groups = allGroups.filter((group) =>
+    requested
+      ? requested.includes(normalizeString(group?.projectionName))
+      : !leftOut.includes(normalizeString(group?.projectionName)),
+  );
   if (groups.length === 0) {
     reasons.push("no-projection-groups-found");
     return { converged: false, available: true, totalGroups: 0, caughtUpGroups: 0, laggingGroups: [], reasons };

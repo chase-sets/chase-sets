@@ -48,6 +48,7 @@ import {
 import {
   bootstrapPlatformControlPlane,
   createDueScheduledRunnersRead,
+  createLateScheduledRunnersRead,
   createPostgresEvidenceWindowRegistration,
   createPostgresPlatformControlPlane,
   platformControlPlaneSchemaSql,
@@ -983,6 +984,21 @@ describe("platform runtime Postgres concurrency guards", () => {
     const runners = names.map((name) => ({ name, leaseName: `native-job:${name}` }));
     const read = createDueScheduledRunnersRead(pools.platform, "worker-a", runners);
     await expect(read()).resolves.toEqual(["never-ran", "later", "mine", "lapsed", "late"]);
+  });
+
+  it("reads how late each of a worker's timed runners is", async () => {
+    await pools.platform.query(
+      `INSERT INTO platform_scheduled_runners (runner_name, interval_ms, next_run_at, updated_at)
+       SELECT name, interval_ms, now() + make_interval(secs => seconds), now()
+       FROM (VALUES ('late', 60000, -50), ('later', 300000, -700), ('rests', 60000, 30), ('asks-first', 1000, -9000),
+                    ('of-nobody', 60000, -90000)) AS rows (name, interval_ms, seconds)`,
+    );
+    const names = ["late", "later", "rests", "asks-first", "never-ran"];
+    const late = await createLateScheduledRunnersRead(pools.platform, names)();
+    expect(late.map(({ name }) => name)).toEqual(["later", "late"]);
+    expect(late[0]!.seconds).toBeGreaterThanOrEqual(700);
+    expect(late[0]!.seconds).toBeLessThan(760);
+    await expect(createLateScheduledRunnersRead(pools.platform, ["rests"])()).resolves.toEqual([]);
   });
 
   it("takes a job's status from the runtime that runs it now, once the other has left its row", async () => {

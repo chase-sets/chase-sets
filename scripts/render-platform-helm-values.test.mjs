@@ -242,9 +242,9 @@ describe("render platform Helm values", () => {
     }
   });
   it("gives the bootstrap Jobs the worker's marketplace indexing decision in every environment", () => {
-    // The scenario seed drains Discovery's feed-row and market projections with
-    // the platform-bootstrap environment while the worker (or its native host) is
-    // quiesced; an unset value reads as indexing on, so both must carry the same one.
+    // A bootstrap that drains Discovery's feed-row and market projections does so
+    // with the platform-bootstrap environment while the worker (or its native host)
+    // is quiesced; an unset value reads as indexing on, so both must carry the same one.
     const base = buildPlatformHelmValues({ repoRoot });
     const value = (overlay, component) => {
       const override = overlay?.components?.[component];

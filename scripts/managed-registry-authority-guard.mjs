@@ -12,7 +12,7 @@ import { MANAGED_REGISTRY_AUTHORITY } from "./managed-registry-readiness.mjs";
 const executableWorkflowDirectory = ".github/workflows";
 const workflowExtensionPattern = /\.ya?ml$/i;
 const platformCommandPattern =
-  /\b(?:pnpm\s+run\s+platform:kubernetes-deployment\s+--|node\s+(?:\.\/)?scripts\/platform-kubernetes-deployment\.mjs)\s+(deploy|scenario-seed)\b/g;
+  /\b(?:pnpm\s+run\s+platform:kubernetes-deployment\s+--|node\s+(?:\.\/)?scripts\/platform-kubernetes-deployment\.mjs)\s+(deploy)\b/g;
 const imagePullSelectorPattern = /--image-pull-secret(?:=|\s+)(?:"([^"]+)"|'([^']+)'|([^\s\\]+))/g;
 const helmImagePullSelectorPattern =
   /global\.imagePullSecrets(?:\[[^\]]+\])?\.name(?:=|\s+)(?:"([^"]+)"|'([^']+)'|([^\s\\]+))/g;

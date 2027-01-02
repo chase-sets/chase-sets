@@ -334,15 +334,6 @@ async function judgeWindow() {
   const to = parseTime(publicationAt);
   output("publication_at", publicationAt);
   const stale = (reason) => new Error(`advisory post-window stale: ${reason}`);
-  const seedOutcome = process.env.SCENARIO_SEED_OUTCOME ?? "skipped";
-  const awaitOutcome = process.env.AWAIT_SCENARIO_SEED_OUTCOME ?? "skipped";
-  if (process.env.SCENARIO_SEED_CLEANUP_OUTCOME === "stale") {
-    throw stale("scenario-seed cleanup was stale or preempted");
-  }
-  if (seedOutcome !== "success" || awaitOutcome !== "success") {
-    throw stale(`scenario-seed evidence was not successful (seed=${seedOutcome}, cleanup=${awaitOutcome})`);
-  }
-
   const { image, observed, matchesRequest } = await readAppliedIdentity();
   if (
     !/^[0-9a-f]{40}$/.test(String(image?.tag ?? "")) ||

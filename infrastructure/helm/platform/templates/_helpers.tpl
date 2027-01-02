@@ -111,7 +111,7 @@ app.kubernetes.io/managed-by: {{ .root.Release.Service }}
 {{- $componentEnvOverrides := default dict .component.envOverrides -}}
 {{- $nativeHost := default dict .component.nativeHost -}}
 {{- range .component.env }}
-- name: {{ .name | quote }}
+- name: {{ default .name .as | quote }}
   {{- if eq .name "CHASE_SETS_DEPLOYMENT_INSTANCE" }}
   value: {{ list "support-deployment-instance/v1" $root.Release.Namespace $root.Release.Name | toJson | quote }}
   {{- else if eq .name "CHASE_SETS_IMPLEMENTATION_SHA" }}
@@ -171,8 +171,9 @@ app.kubernetes.io/managed-by: {{ .root.Release.Service }}
 
 {{- /*
   What a native host gets besides its port and its upstream. nativeHost.componentEnv names settings
-  of its component, so a value or a secret has one source; nativeHost.env holds the host's own. HOSTS
-  is every name the component is called by: its Service, and each ingress host with a path to it.
+  of its component, so a value or a secret has one source. nativeHost.componentEnvAs does the same for
+  those the host knows by another name: the host's name, then the component's. nativeHost.env holds the
+  host's own. HOSTS is every name the component is called by: its Service, and each ingress host with a path to it.
 */ -}}
 {{- define "chase-sets-platform.nativeHostEnv" -}}
 {{- $root := .root -}}
@@ -194,16 +195,29 @@ app.kubernetes.io/managed-by: {{ .root.Release.Service }}
   value: {{ $value | quote }}
 {{- end }}
 {{- $env := list -}}
+{{- $wanted := list -}}
 {{- range $setting := $component.nativeHost.componentEnv -}}
+{{- $wanted = append $wanted (dict "as" $setting "setting" $setting "by" "componentEnv") -}}
+{{- end -}}
+{{- range $as, $setting := $component.nativeHost.componentEnvAs -}}
+{{- if has $as (default list $component.nativeHost.componentEnv) -}}
+{{- fail (printf "nativeHost.componentEnv and nativeHost.componentEnvAs both name %s" $as) -}}
+{{- end -}}
+{{- if or (hasKey (default dict $component.nativeHost.env) $as) (has $as (list "HOST" "HOSTS" "PORT" "PLATFORM_API_UPSTREAM")) -}}
+{{- fail (printf "nativeHost.componentEnvAs names %s, which the host is given already" $as) -}}
+{{- end -}}
+{{- $wanted = append $wanted (dict "as" $as "setting" $setting "by" "componentEnvAs") -}}
+{{- end -}}
+{{- range $one := $wanted -}}
 {{- $found := false -}}
 {{- range $component.env -}}
-{{- if eq .name $setting -}}
-{{- $env = append $env . -}}
+{{- if eq .name $one.setting -}}
+{{- $env = append $env (merge (dict "as" $one.as) .) -}}
 {{- $found = true -}}
 {{- end -}}
 {{- end -}}
 {{- if not $found -}}
-{{- fail (printf "nativeHost.componentEnv names %s, which %s does not set" $setting $name) -}}
+{{- fail (printf "nativeHost.%s names %s, which %s does not set" $one.by $one.setting $name) -}}
 {{- end -}}
 {{- end -}}
 {{- $shared := dict "kind" $component.kind "env" $env "envOverrides" $component.envOverrides -}}
@@ -340,6 +354,17 @@ affinity:
 {{- fail "nativeHost.upstreamDrainDelaySeconds must be longer than nativeHost.drainDelaySeconds" -}}
 {{- end -}}
 {{- end -}}
+{{- /*
+  With nativeHost.alone the component's own container is left out, so the host has nobody to relay to. That shows
+  in a preview what the component still does. No other environment may have it.
+*/ -}}
+{{- $isAlone := default false $nativeHost.alone -}}
+{{- if and $isAlone (not $nativeHost.enabled) -}}
+{{- fail "nativeHost.alone requires nativeHost.enabled" -}}
+{{- end -}}
+{{- if and $isAlone (ne (toString (get (default dict $root.Values.global.envOverrides) "DEPLOYMENT_ENVIRONMENT")) "preview") -}}
+{{- fail "nativeHost.alone is for previews only" -}}
+{{- end -}}
 {{- if hasKey $component "preStopSleepSeconds" -}}
 {{- if or $nativeHost.enabled (lt (int $component.preStopSleepSeconds) 1) (not (hasKey $component "terminationGracePeriodSeconds")) -}}
 {{- fail "preStopSleepSeconds needs at least a second and a terminationGracePeriodSeconds, and no nativeHost" -}}
@@ -385,6 +410,7 @@ tolerations:
 {{- end }}
 {{- include "chase-sets-platform.topologySpreadConstraints" . }}
 containers:
+{{- if not $isAlone }}
   - name: {{ .name | quote }}
     {{- if hasKey $component "image" }}
     image: {{ required "component.image is required for separately built components" $component.image | quote }}
@@ -490,6 +516,7 @@ containers:
     resources:
 {{ toYaml . | nindent 6 }}
     {{- end }}
+{{- end }}
 {{- if $nativeHost.enabled }}
   - name: {{ printf "%s-native" .name | quote }}
     image: {{ include "chase-sets-platform.image" $root | quote }}
@@ -507,7 +534,11 @@ containers:
         value: {{ int $component.port | quote }}
       - name: "PLATFORM_API_UPSTREAM"
         value: {{ printf "http://127.0.0.1:%d" (int $nativeHost.upstreamPort) | quote }}
-{{- if $nativeHost.componentEnv }}
+      {{- if $isAlone }}
+      - name: "PLATFORM_API_RELAYS"
+        value: "refused"
+      {{- end }}
+{{- if or $nativeHost.componentEnv $nativeHost.componentEnvAs }}
 {{ include "chase-sets-platform.nativeHostEnv" . | trim | indent 6 }}
     {{- if or $managedPostgresCa $nativeHostPreviewCa }}
     volumeMounts:

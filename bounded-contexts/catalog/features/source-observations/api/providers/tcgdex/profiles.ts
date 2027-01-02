@@ -1,5 +1,6 @@
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import type { CatalogProviderIntegrationProfile } from "../profile-types";
+import { specialPrintRules } from "./special-prints";
 
 export const tcgdexPokemonTcgProviderProfile = {
   providerKey: "tcgdex",
@@ -250,6 +251,7 @@ export const tcgdexPokemonTcgProviderProfile = {
         sortOrder: 64,
         parallelSet: true,
       },
+      ...specialPrintRules,
     ],
     unknownVariantLabelPrefix: "Unclassified Variant",
     duplicateReferenceRule: "drop-repeated-across-variants",

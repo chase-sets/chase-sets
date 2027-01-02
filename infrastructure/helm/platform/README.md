@@ -30,9 +30,16 @@ longer lists the pod, and the component starts its own drain after
 `upstreamDrainDelaySeconds`. `kubectl exec` into such a pod needs `-c <component>`.
 Setting `nativeHost.enabled` to false gives the port back to the component.
 
+`nativeHost.alone` leaves the component's own container out. The host then refuses what it would relay. It is off
+everywhere, and the chart refuses it outside a preview. `platform-kubernetes-deployment.mjs deploy --native-api-alone true`
+sets it for the API and lets the host ask Stripe with the sandbox key of the preview's Secret, for a run of
+`Platform Ephemeral Verification` ([runbook](../../../docs/runbooks/ephemeral-release-verification.md#the-api-without-node)).
+
 `nativeHost.env` holds the host's own settings. `nativeHost.componentEnv` names settings of the
 component that the host gets too, so a value or a secret keeps one source; a name the component does
-not set stops the render. With `componentEnv` the host also gets `HOSTS` (the component's Service name
+not set stops the render. `nativeHost.componentEnvAs` does the same for a setting that the host knows by
+another name, as in `NATIVE_STRIPE_SECRET_KEY: STRIPE_SECRET_KEY`: it refers to the same key of the same
+Secret, and the host asks Stripe only where that is named. One name may not stand in both. With `componentEnv` the host also gets `HOSTS` (the component's Service name
 and every ingress host with a path to it) and the certificate authority of the database it reaches.
 
 `platform-api` runs with `MALLOC_ARENA_MAX=2`. The image library frees large buffers from several threads, and with
