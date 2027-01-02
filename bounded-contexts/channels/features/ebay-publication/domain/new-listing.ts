@@ -174,6 +174,7 @@ export function judgeNewEbayListing(scope: NewListingScope, facts: NewListingFac
   const name = identity.itemTitle.value;
   const subtitle = identity.itemSubtitle.kind === "present" ? identity.itemSubtitle.value : "";
   const stated = graded ? null : stateCondition(identity.selectedOptions, bestUngraded);
+  const label = graded ? `${graded.gradingCompany} ${graded.grade} ` : stated ? `${stated.title} ` : "";
   const summary = identity.productSummary.kind === "present" ? identity.productSummary.value : "";
   // Catalog names a card by its name and then its number, as in "Dragonite 4/62".
   const [, cardName, cardNumber] = /^(.+)\s(\S*\d\S*)$/u.exec(name) ?? [null, name, null];
@@ -183,10 +184,8 @@ export function judgeNewEbayListing(scope: NewListingScope, facts: NewListingFac
     kind: "ready",
     listing: {
       sku: ebaySku(facts.inventoryItemId),
-      title: shorten(
-        [graded && `${graded.gradingCompany} ${graded.grade}`, stated && stated.title, name, subtitle],
-        maximumTitle,
-      ),
+      // Cut apart from its label, so a long first word still leaves a part of the name.
+      title: label + shorten([name, subtitle], maximumTitle - label.length),
       description: [...new Set([name, subtitle, summary, stated?.description ?? ""])]
         .filter(Boolean)
         .map((line) => `<p>${escapeHtml(line)}</p>`)

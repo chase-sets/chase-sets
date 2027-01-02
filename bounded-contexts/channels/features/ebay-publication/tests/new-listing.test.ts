@@ -143,6 +143,12 @@ describe("a card eBay does not have yet", () => {
     );
   });
 
+  it("keeps a part of a name whose first word does not fit behind the condition", () => {
+    const mint = [raw[0]!, choose(condition.dimensionId, condition.optionIds.mint)];
+    const { title } = ready(facts({ selectedOptions: mint, itemTitle: text("A".repeat(90)) }));
+    expect(title).toBe(`Mint condition ${"A".repeat(65)}`);
+  });
+
   it("states no condition eBay already shows", () => {
     const nearMint = ready(
       facts({ selectedOptions: [raw[0]!, choose(condition.dimensionId, condition.optionIds.nearMint)] }),
