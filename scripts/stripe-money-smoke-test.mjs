@@ -1000,7 +1000,7 @@ async function changeAsAnotherSeller(baseUrl, options, firstReason) {
 
 /** A registration that fails may tell the server's own words, so only its last request and status are told. */
 async function registerAnother(env, fetchImpl) {
-  let last = "Nothing was asked.";
+  let last = "none.";
   const asked = async (url, init) => {
     try {
       const response = await fetchImpl(url, init);
@@ -1014,7 +1014,7 @@ async function registerAnother(env, fetchImpl) {
   try {
     return await resolveCaller(env, asked);
   } catch {
-    throw new Error(`Another seller could not be registered. ${last}`);
+    throw new Error(`Another seller could not be registered. Its last request: ${last}`);
   }
 }
 

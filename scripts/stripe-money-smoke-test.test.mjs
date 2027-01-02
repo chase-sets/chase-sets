@@ -1469,7 +1469,7 @@ describe("seller change probe", () => {
       return setting(path, method) ? [500, "internal_error"] : null;
     });
     expect(ran.error).toBe(
-      `The staging seller changes failed for two new sellers. First: ${reason} Second: Another seller could not be registered. ${told}`,
+      `The staging seller changes failed for two new sellers. First: ${reason} Second: Another seller could not be registered. Its last request: ${told}`,
     );
     expect(suspended(ran)).toEqual([suspend]);
   });
