@@ -208,7 +208,7 @@ import {
 import { createDueListingSendersRead } from "./listing-senders";
 
 import { runStartupRetry } from "./startup-retry";
-import { watchEveryMinute } from "./minute-watch";
+import { timedByTheirRow, watchEveryMinute } from "./minute-watch";
 
 const observability = getObservabilityRuntime();
 const logger = observability.logger;
@@ -218,12 +218,6 @@ const platformWorkerGroupsEnabled = config.runtimeProfile !== "landing";
 const NATIVE_JOBS_RUNNER_GROUP = "native-jobs";
 // Where the alert `worker-job-late` begins.
 const LATE_JOB_SECONDS = 600;
-// In TypeScript these two begin their interval anew with each worker and claim a row only then. So after a
-// release it stays due for up to an interval although they run. The native ones go by the row.
-const OWN_CLOCK_JOBS: ReadonlySet<string> = new Set([
-  "channels.ebay-account-deletion-consumer",
-  "channels.ebay-account-deletion-receipt-expiry",
-]);
 const APART_NATIVE_JOBS_RUNNER_GROUP = "native-jobs-apart";
 // Within the two minutes the alert takes a failed pass for a try that goes on.
 const STANDING_GROUP_REPORT_INTERVAL_MS = 60_000;
@@ -1359,9 +1353,7 @@ const reportLateJobs = trackLateJobs();
 const stopLateJobWatch = watchEveryMinute({
   read: createLateScheduledRunnersRead(
     pools.control,
-    runnerLoops.flatMap(({ runners }) =>
-      runners.filter((runner) => isHosted(runner) || !OWN_CLOCK_JOBS.has(runner.name)).map(({ name }) => name),
-    ),
+    runnerLoops.flatMap(({ runners }) => timedByTheirRow(runners, isHosted).map(({ name }) => name)),
   ),
   report: (late) => {
     reportLateJobs((late[0]?.seconds ?? 0) * 1_000);

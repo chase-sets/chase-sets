@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { watchEveryMinute } from "../src/minute-watch";
+import { timedByTheirRow, watchEveryMinute } from "../src/minute-watch";
 
 describe("the watch that reads for an alert", () => {
   beforeEach(() => void vi.useFakeTimers());
@@ -33,4 +33,19 @@ describe("the watch that reads for an alert", () => {
     await vi.advanceTimersByTimeAsync(300_000);
     expect(read).toHaveBeenCalledTimes(3);
   });
+});
+
+it("leaves out a job that goes by a clock of its own, unless the host runs it", () => {
+  const runners = [
+    "channels.ebay-account-deletion-consumer",
+    "channels.ebay-account-deletion-receipt-expiry",
+    "marketplace.review-window-sweep",
+  ].map((name) => ({ name, kind: "job" as const, runOnce: vi.fn() }));
+  const named = (hosted: readonly string[]) =>
+    timedByTheirRow(runners, ({ name }) => hosted.includes(name)).map(({ name }) => name);
+  expect(named([])).toEqual(["marketplace.review-window-sweep"]);
+  expect(named(["channels.ebay-account-deletion-receipt-expiry"])).toEqual([
+    "channels.ebay-account-deletion-receipt-expiry",
+    "marketplace.review-window-sweep",
+  ]);
 });
