@@ -25,7 +25,16 @@ are those of the item-by-item path. An item the database refuses fails its
 statement and so the event, as before. A Category event that changes neither
 the name, the slug nor the status search has stored completes without a refresh.
 So does an option's event that changes nothing search shows of it, or whose
-option no Blueprint allows.
+option no Blueprint allows, and a Blueprint's revision that keeps its name.
+
+An event that changes only which Dimension options items show writes that list alone, up to
+5,000 rows a pass (see the [backend](../search-projection-backend/README.md#transaction-boundary)).
+Where the next fact of a Blueprint's stream that this group subscribes to sets its rules
+again, and nothing can keep it from being applied, the earlier one leaves the rows to it.
+The source stream is read for it, so the two may be in different pages and passes, and
+whoever goes on comes to the later one: another pass, the incumbent or a rebuild. Rules
+followed by a revision are not left to it, because a revision that keeps the name refreshes
+nothing.
 
 Consecutive facts of one item in a page refresh its search row once, for the last
 of them (`Projection::leaves`), because each refresh reads the whole item and its
@@ -75,7 +84,9 @@ TypeScript subscription. It exercises both handbacks, contention and takeover,
 a 501-item cascade, a handback part-way through a 501-item cascade in each
 direction, 520 items of every shape under each kind of fan-out with a refused
 item in the first and in the last chunk and a market write still open, Category
-events that change nothing items show, runs of one item's facts (counting the
+events that change nothing items show, a Blueprint's rules and name changed apart and
+together, two Blueprints in turn, items that move between two events, a pass cut by its
+time and cursors of either side, runs of one item's facts (counting the
 refreshes of either side, with a fan-out, an archive, a refused value or the page's
 end inside a run), a page
 that mixes ordinary revisions with two fan-outs, two
