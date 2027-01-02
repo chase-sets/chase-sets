@@ -301,6 +301,10 @@ export async function refused(bench: Bench) {
     ...holder,
     payout_destination_changed_at: ago(2 * day),
   });
+  // Its payouts that failed would be in the way before that.
+  const aside = "acc_parity_aside";
+  const moves = "UPDATE settlement_payout_pages SET account_id = $2 WHERE account_id = $1";
+  await everywhere(bench, moves, [accounts.owner, aside]);
   const held = { ...whole.v2, id: reference, metadata: { chase_sets_account_id: accounts.owner } };
   stripeOf(bench).answers([{ body: held }]);
   const { native } = await bench.compare.same(
@@ -310,6 +314,7 @@ export async function refused(bench: Bench) {
   );
   const isHeld = native.text.includes("Open support requests must be resolved");
   bench.compare.note("a sale on hold", isHeld ? null : `says ${native.text}`);
+  await everywhere(bench, moves, [aside, accounts.owner]);
   await everywhere(bench, "DELETE FROM settlement_payout_readiness_pages WHERE account_id = $1", [accounts.owner]);
 
   // Ten, less the fee of 0.28.
