@@ -1,6 +1,8 @@
 //! Counts the log lines that never reach the collector, as the TypeScript package does
 //! (`chase_sets_observability_log_export_dropped_total`). The SDK says how many its full queue dropped only as it
 //! stops, and of an export that failed only that it did.
+//!
+//! What is written after the export has stopped, or is still waiting when the time to stop runs out, is not counted.
 
 use std::{
     sync::{
