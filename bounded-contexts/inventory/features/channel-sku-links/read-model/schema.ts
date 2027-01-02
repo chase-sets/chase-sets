@@ -16,7 +16,7 @@ const linkRefusedProducts = "refused_product_ids text[] NOT NULL DEFAULT '{}'";
  * their dated account-level statement that their listings are raw cards); `raw_candidate` is the
  * Product a SKU held on that statement becomes once the seller makes it. `seller_marked_slab` records
  * that the seller once said this SKU is a graded slab; it survives changed listing evidence, so the
- * SKU is asked about again and never defaults to raw. `card_key` names the Catalog cards the listing
+ * SKU is asked about again and never defaults to raw until the seller starts it over. `card_key` names the Catalog cards the listing
  * resembles, whose TCGplayer products the connector may read to find the SKU; `candidate_product_id`
  * is the one the current claim reads, and `refused_product_ids` are those that do not list the SKU.
  */

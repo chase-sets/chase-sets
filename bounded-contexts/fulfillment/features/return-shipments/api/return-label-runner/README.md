@@ -67,7 +67,7 @@ The support label job differs in these too:
 - The return's request is recorded with the reservation of its label's purchase, and a
   label that was not sold with the failed purchase and the end of the work.
 - A purchase fails at once only when it ended before the label was asked for: no rate for
-  the service, or a refusal of the shipment (4xx, but not 408). After anything else, any
+  the service, a key of the other mode, or a refusal of the shipment (4xx, but not 408). After anything else, any
   refusal of the label itself included, the purchase stays pending, and the purchase
   reconciliation finds out what became of it: it attaches a label it finds and fails the
   purchase once that is 30 minutes old. The incumbent looks for the label at once, and
@@ -101,7 +101,7 @@ look at it with the account that bought it:
 The support label job names its work by support case and operation. These are final:
 `invalid-return-linkage`, `duplicate-authorization`, `policy-cancelled`,
 `label-left-over`, `label-purchase-rejected`, `not-purchased`, `refund-refused`,
-`carrier-no-rate` and, for an issue whose shipment was refused, `carrier-refused-<status>`
+`carrier-no-rate`, `carrier-other-mode` and, for an issue whose shipment was refused, `carrier-refused-<status>`
 with a 4xx other than 408. Everything else is tried again after one minute, then two, four
 and so on up to an hour: the codes above, and
 `source-missing`, `flow-unsupported`, `package-missing`, `address-unreadable`,
