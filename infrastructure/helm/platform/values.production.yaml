@@ -568,9 +568,9 @@ components:
           cpu: "1"
           memory: "128Mi"
       env:
-        PLATFORM_API_NATIVE_CONTEXTS: "checkout,collections,commercial-terms,customer-feedback,identity,inventory,notifications,ordering,payments,platform-operations,settlement"
-        PLATFORM_API_NATIVE_EXCEPT: "checkout:writes,collections:writes,commercial-terms:writes,customer-feedback:writes,identity:writes,inventory:writes,notifications:writes,ordering:writes,payments:writes,platform-operations:writes,settlement:writes"
-        DATABASE_POOL_MAX: "3"
+        PLATFORM_API_NATIVE_CONTEXTS: "catalog,channels,checkout,collections,commercial-terms,customer-feedback,fulfillment,identity,inventory,notifications,ordering,payments,platform-operations,pricing,public-presence,settlement"
+        PLATFORM_API_NATIVE_EXCEPT: "GET /api/channels/connections/{connectionId}/manual-sync,catalog:writes,channels:writes,checkout:writes,collections:writes,commercial-terms:writes,customer-feedback:writes,fulfillment:writes,identity:writes,inventory:writes,notifications:writes,ordering:writes,payments:writes,platform-operations:writes,pricing:writes,public-presence:writes,settlement:writes"
+        DATABASE_POOL_MAX: "2"
       componentEnv:
         - "DEPLOYMENT_ENVIRONMENT"
         - "NODE_ENV"
@@ -587,6 +587,7 @@ components:
         - "CHASE_SETS_CHECKOUT_CLOSED"
         - "CHASE_SETS_DEPLOYMENT_INSTANCE"
         - "CHASE_SETS_IMPLEMENTATION_SHA"
+        - "CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED"
         - "CHASE_SETS_MARKETPLACE_ORIGIN"
         - "CHASE_SETS_OFFER_LIFECYCLE_OPEN"
         - "CHASE_SETS_RUNTIME_PROFILE"
@@ -600,7 +601,9 @@ components:
         - "SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON"
         - "TAX_PROVIDER_BACKED_QUOTES_REQUIRED"
         - "DATABASE_URL_AUTH"
+        - "DATABASE_URL_AUTHENTICITY"
         - "DATABASE_URL_CATALOG"
+        - "DATABASE_URL_CHANNELS"
         - "DATABASE_URL_CHECKOUT"
         - "DATABASE_URL_COLLECTIONS"
         - "DATABASE_URL_COMMERCIAL_TERMS"
@@ -614,6 +617,7 @@ components:
         - "DATABASE_URL_PAYMENTS"
         - "DATABASE_URL_PLATFORM_OPERATIONS"
         - "DATABASE_URL_PRICING"
+        - "DATABASE_URL_PUBLIC_PRESENCE"
         - "DATABASE_URL_SETTLEMENT"
     terminationGracePeriodSeconds: 60
   platform-worker:

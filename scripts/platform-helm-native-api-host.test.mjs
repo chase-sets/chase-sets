@@ -410,17 +410,19 @@ describe("the platform API's native host in its pod", () => {
     const service = all.find((one) => one.kind === "Service" && isApi(one) && !one.metadata.name.endsWith("-canary"));
     const { componentEnv } = nativeApiProductionHost.nativeHost;
     const answered = [
-      ...["checkout", "collections", "commercial-terms", "customer-feedback", "identity", "inventory"],
-      ...["notifications", "ordering", "payments", "platform-operations", "settlement"],
+      ...["catalog", "channels", "checkout", "collections", "commercial-terms", "customer-feedback", "fulfillment"],
+      ...["identity", "inventory", "notifications", "ordering", "payments", "platform-operations", "pricing"],
+      ...["public-presence", "settlement"],
     ];
+    const manualSync = "GET /api/channels/connections/{connectionId}/manual-sync";
     expect(native).toStrictEqual({
       HOST: { value: "0.0.0.0" },
       PORT: { value: "8080" },
       PLATFORM_API_UPSTREAM: { value: "http://127.0.0.1:8081" },
       HOSTS: { value: `${service.metadata.name},api.example.test` },
       PLATFORM_API_NATIVE_CONTEXTS: { value: answered.join(",") },
-      PLATFORM_API_NATIVE_EXCEPT: { value: answered.map((context) => `${context}:writes`).join(",") },
-      DATABASE_POOL_MAX: { value: "3" },
+      PLATFORM_API_NATIVE_EXCEPT: { value: [manualSync, ...answered.map((context) => `${context}:writes`)].join(",") },
+      DATABASE_POOL_MAX: { value: "2" },
       ...Object.fromEntries(componentEnv.map((name) => [name, api[name]])),
     });
     expect(native.DATABASE_URL_SETTLEMENT.valueFrom.secretKeyRef.key).toBe("DATABASE_URL_SETTLEMENT");
@@ -432,9 +434,10 @@ describe("the platform API's native host in its pod", () => {
 
   it("answers in production only what it answers in staging, and makes no change there", () => {
     expect(nativeApiContexts).toEqual(expect.objectContaining(nativeApiProductionContexts));
-    expect(nativeApiProductionExcept).toEqual(
-      Object.keys(nativeApiProductionContexts).map((context) => `${context}:writes`),
-    );
+    const reads = nativeApiProductionExcept.filter((route) => route.startsWith("GET "));
+    expect(reads).toEqual(["GET /api/channels/connections/{connectionId}/manual-sync"]);
+    const writes = Object.keys(nativeApiProductionContexts).map((context) => `${context}:writes`);
+    expect(nativeApiProductionExcept).toEqual([...reads, ...writes]);
   });
 
   it.each([
@@ -540,7 +543,7 @@ describe("the platform API's native host in its pod", () => {
     const databases = componentEnv.filter((name) => name.includes("DATABASE_URL"));
     // Nobody has told us how many clients production's PgBouncer takes. Raise this only with a reason for it, and
     // with docs/architecture/push-wake-connection-budget.md.
-    expect(databases.length * Number(env.DATABASE_POOL_MAX) * 2).toBeLessThanOrEqual(96);
+    expect(databases.length * Number(env.DATABASE_POOL_MAX) * 2).toBeLessThanOrEqual(76);
     // Staging never has more of them than production, or it would not show that production has enough.
     const staging = Number(nativeApiStagingHost.nativeHost.env.DATABASE_POOL_MAX);
     expect(staging).toBeGreaterThan(0);
