@@ -1198,7 +1198,8 @@ pub(crate) async fn with_sheet(
     }));
     let failed = results.is_none();
     let status = if failed { StatusCode::BAD_GATEWAY } else { status };
-    let screen = SearchScreen { terms, category, categories, results, shelf: None, lead: None, home, bulk: Some(sheet), kept: None };
+    let screen =
+        SearchScreen { terms, category, categories, results, shelf: None, lead: None, home, bulk: Some(sheet), kept: None };
     render(req, session.and_then(Session::viewer), &screen, failed, status)
 }
 

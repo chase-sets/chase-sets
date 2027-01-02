@@ -3559,7 +3559,10 @@ fn search(uri: &Uri, illustrated: bool) -> Option<Response> {
         _ => None,
     } {
         let values = json!([{ "id": game, "label": "A game", "count": total, "selected": false }]);
-        facets.as_array_mut().unwrap().push(json!({ "id": "product-line", "kind": "reference", "label": "Game", "values": values }));
+        facets
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "id": "product-line", "kind": "reference", "label": "Game", "values": values }));
     }
     let counts = if illustrated {
         categories.iter().map(|c| json!({ "slug": c["slug"], "count": c["item_count"] })).collect()

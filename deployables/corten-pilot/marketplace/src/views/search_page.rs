@@ -44,8 +44,8 @@ use crate::{
     items::{Address, Market},
     saving,
     search::{
-        Activity, CURSOR, CategoryLead, Filter, HomeShelf, Kind, MOST_SHOWN, NEWEST, PAGE_SIZE, Place, RELEVANCE, SearchScreen, Terms,
-        TermsQuery, category_destination, category_href,
+        Activity, CURSOR, CategoryLead, Filter, HomeShelf, Kind, MOST_SHOWN, NEWEST, PAGE_SIZE, Place, RELEVANCE, SearchScreen,
+        Terms, TermsQuery, category_destination, category_href,
     },
     text::{ItemMsg, Pilot, SearchMsg},
     views::{BulkCartSheet, SaveDialog},
@@ -275,7 +275,7 @@ fn chips(t: SearchMsg, screen: &SearchScreen, facets: &[Facet]) -> Vec<Narrowing
         chips.push(Narrowing { label, href: without(&|n| n.tag.clear()), narrows: true });
     }
     if terms.sort != RELEVANCE {
-        let label = sorts(t).iter().find(|(v, _)| *v == terms.sort).map_or(terms.sort.as_str(), |(_, l)| l).to_owned();
+        let label = sorts(t, terms).iter().find(|(v, _)| *v == terms.sort).map_or(terms.sort.as_str(), |(_, l)| l).to_owned();
         chips.push(Narrowing {
             label: t.page_sort_filter_label(&label).to_string(),
             href: without(&|n| n.sort = RELEVANCE.to_owned()),
