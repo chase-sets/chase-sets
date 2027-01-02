@@ -194,6 +194,10 @@ fn each_event_is_one_line_that_names_its_group() {
             json!({"event": "recovery", "group": "checkout-cart", "outcome": "failed", "reason": "why"}),
         ),
         (
+            Event::Recovering { group: 0 },
+            json!({"event": "recovering", "group": "checkout-cart"}),
+        ),
+        (
             Event::Looked {
                 waited: Duration::from_millis(1_500),
             },
