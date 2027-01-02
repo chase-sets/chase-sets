@@ -42,6 +42,9 @@ beforeAll(async () => {
   );
 });
 
+type Kept = Readonly<{ url: string; sourceHash: string }>;
+/** What the route answers; a refusal has neither. The tests that read it expect a saved one. */
+type Answer = Readonly<{ version: number; snapshot: Readonly<{ logo: Kept; symbol: Kept }> }>;
 type Answers = Readonly<Record<string, () => Response | Promise<Response>>>;
 
 function answer(body: BodyInit, contentType = "image/png", init: ResponseInit = {}) {
@@ -101,7 +104,7 @@ async function catalog(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    return { status: response.status, body: (await response.json()) as Record<string, any> };
+    return { status: response.status, body: (await response.json()) as Answer };
   };
   const events = async () =>
     (await eventStore.readStream({ streamId: `catalog.reference-artwork-${RECORD}` })).map(

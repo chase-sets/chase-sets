@@ -690,7 +690,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": ["platform-policy.document.created", "platform-policy.document.revised"],
       "streamPrefixes": ["platform-policy.document-"],
-      "order": 5
+      "order": 6
     }
   ],
   "subscriptions": [
