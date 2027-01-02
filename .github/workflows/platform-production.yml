@@ -2023,7 +2023,9 @@ jobs:
           STRIPE_CONNECT_WEBHOOK_SECRET: ${{ secrets.STRIPE_CONNECT_WEBHOOK_SECRET || secrets.STRIPE_WEBHOOK_SECRET }}
           STRIPE_MONEY_SMOKE_ENVIRONMENT: staging
           STRIPE_MONEY_SMOKE_REQUIRE_DELIVERED_WEBHOOKS: "false"
-          SMOKE_SELLER_CHANGES: "true"
+          SMOKE_SELLER_CHANGES: warn
+          # Only a smoke that repeats a failed try reads this, so one of an older commit goes on warning.
+          SMOKE_SELLER_CHANGES_STOP: "true"
           SMOKE_ACCOUNT_CHANGES: warn
           SMOKE_ORDER_IDS: ${{ vars.STAGING_SMOKE_ORDER_IDS || '' }}
           SMOKE_BALANCE_CREDIT_AMOUNT: ${{ vars.STAGING_SMOKE_BALANCE_CREDIT_AMOUNT || '' }}
@@ -2046,7 +2048,8 @@ jobs:
             pnpm run stripe:money-smoke -- --edge-check --seller-flow
 
       # Only the host that answers a request logs it. The smoke's seller sets the open order limit once and clears it
-      # once, and scripts/smoke-account-changes.mjs makes the other changes counted here.
+      # once. Where that failed a second seller does the same. scripts/smoke-account-changes.mjs makes the other changes
+      # counted here.
       - name: Say which API host answered the staging seller changes
         if: ${{ !cancelled() && steps.staging_money_smoke.outputs.started_at != '' }}
         continue-on-error: true
