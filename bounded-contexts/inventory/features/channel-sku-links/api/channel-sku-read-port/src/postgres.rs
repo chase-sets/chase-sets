@@ -1,4 +1,8 @@
 use crate::{Listed, keys, order, proves};
+use chase_sets_inventory_channel_sku_rematch_runner::{
+    editions::{Printed, proves_only_edition},
+    resolution::PRINTING_CONFIRMATION,
+};
 use chase_sets_projection_runner::{
     js,
     postgres::{Error, Handler, steps::Steps},
@@ -79,6 +83,22 @@ pub(crate) const REOPEN: &str = "UPDATE inventory_channel_sku_links SET
          revision = revision + 1, updated_at = GREATEST(updated_at, $3::timestamptz)
        WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
          AND state = 'excluded' AND reason = 'printing-not-in-catalog' AND facts IS NOT NULL";
+pub(crate) const ASKED: &str = "SELECT link.sku_id, link.facts->>'printing' AS printing, link.listing->>'number' AS listing_number,
+       card.blueprint_id, card.language_code, card.card_number
+     FROM inventory_channel_sku_links AS link
+     JOIN inventory_catalog_items AS card
+       ON card.catalog_item_id = link.catalog_item_id AND card.status = 'active'
+     WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.state = 'needs-you'
+       AND link.reason = 'choose-printing' AND link.dimension_id = $2 AND NOT link.ignored
+       AND link.seller_selection = '[]'::jsonb AND link.facts IS NOT NULL";
+pub(crate) const SETTLED: &str = "UPDATE inventory_channel_sku_links SET
+         state = 'matching', reason = NULL, catalog_item_id = NULL, dimension_id = NULL,
+         question_options = '[]'::jsonb, selected_options = '[]'::jsonb,
+         attempts = 0, claim_generation = claim_generation + 1, next_attempt_at = $3,
+         revision = revision + 1, updated_at = GREATEST(updated_at, $3::timestamptz)
+       WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
+         AND state = 'needs-you' AND reason = 'choose-printing' AND dimension_id = $4 AND NOT ignored
+         AND seller_selection = '[]'::jsonb AND facts IS NOT NULL";
 pub(crate) const DECIDED: &str =
     "SELECT sku_id, ignored, catalog_item_id, selected_options FROM inventory_channel_sku_links
      WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
@@ -103,7 +123,7 @@ pub struct Product {
 /// `noteListedSkus`: opens a link for each SKU an export lists that is new, or
 /// that the export says something else of, and returns how many. Those in stock are
 /// due before every sold-out one. Then it opens again those held out for their
-/// printing that Catalog can place now.
+/// printing that Catalog can place now, and those asked about it whose card settles it.
 ///
 /// `sequence` is the export's place in its connection's admissions. Once a newer
 /// export was noted this one opens nothing more. Each part commits by itself, and
@@ -142,6 +162,11 @@ pub async fn note(
     steps
         .on(INVENTORY, async |handler: &mut Handler<'_>| {
             reopen_printings(handler, account, at).await
+        })
+        .await?;
+    steps
+        .on(INVENTORY, async |handler: &mut Handler<'_>| {
+            reopen_settled(handler, account, at).await
         })
         .await?;
     Ok(opened)
@@ -225,6 +250,35 @@ async fn reopen_printings(
     skus.sort_unstable_by_key(|sku| order(sku));
     fence(handler, account, &skus).await?;
     execute(handler, REOPEN, &[&account, &skus, &at]).await
+}
+
+/// `reopenSettledChannelSkuPrintingQuestions`. One that is ignored, or that the seller answered
+/// anything about, stays as it is.
+async fn reopen_settled(
+    handler: &Handler<'_>,
+    account: &str,
+    at: DateTime<Utc>,
+) -> Result<u64, Error> {
+    let asked = rows(handler, ASKED, &[&account, &PRINTING_CONFIRMATION]).await?;
+    let mut skus: Vec<&str> = Vec::new();
+    for row in &asked {
+        let card = Printed {
+            blueprint: get(row, 3)?,
+            language: get(row, 4)?,
+            number: get(row, 5)?,
+        };
+        let (printing, listing): (Option<&str>, Option<&str>) = (get(row, 1)?, get(row, 2)?);
+        if printing.is_some_and(|printing| proves_only_edition(card, listing, printing)) {
+            skus.push(get(row, 0)?);
+        }
+    }
+    if skus.is_empty() {
+        return Ok(0);
+    }
+    skus.sort_unstable_by_key(|sku| order(sku));
+    fence(handler, account, &skus).await?;
+    let values: [&(dyn ToSql + Sync); 4] = [&account, &skus, &at, &PRINTING_CONFIRMATION];
+    execute(handler, SETTLED, &values).await
 }
 
 /// `readDecidedChannelSkuProducts`. A SKU that is still open, or that Catalog

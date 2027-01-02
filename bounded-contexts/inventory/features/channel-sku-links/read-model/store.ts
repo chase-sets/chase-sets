@@ -6,7 +6,13 @@ import {
 } from "@chase-sets/tcgplayer-market-observations/option-vocabulary";
 import type { TcgplayerSkuFacts } from "@chase-sets/tcgplayer-market-observations/sku-facts";
 import type { InventorySelectedOptionEntry } from "../../inventory-items/integrations/catalog/versioning";
-import type { ChannelSkuFormAssertion, ChannelSkuFormEvidence, ChannelSkuRawCandidate } from "../domain/resolution";
+import {
+  channelSkuPrintingConfirmationDimensionId,
+  provesOnlyEdition,
+  type ChannelSkuFormAssertion,
+  type ChannelSkuFormEvidence,
+  type ChannelSkuRawCandidate,
+} from "../domain/resolution";
 import {
   completesChannelSkuReviewLook,
   partitionHeldChannelSkus,
@@ -730,6 +736,7 @@ export async function holdsGradedChannelSkuUnit(
 /** The Catalog Item evidence a resolution was computed from, beyond its product schema. */
 export type ChannelSkuCatalogEvidence = Readonly<{
   catalogItemId: string;
+  languageCode: string;
   cardVariant: string | null;
   cardNumber: string | null;
 }>;
@@ -753,12 +760,22 @@ export async function writeChannelSkuResolutionUnderAssertion(
     if (!sameAssertion(current, input.assertionRevision)) return "assertion-changed";
     if (input.catalogEvidence) {
       const evidence = input.catalogEvidence;
-      const item = await db.query<{ card_variant: string | null; card_number: string | null }>(
-        `SELECT card_variant, card_number FROM inventory_catalog_items WHERE catalog_item_id = $1 FOR SHARE`,
+      const item = await db.query<{
+        language_code: string;
+        card_variant: string | null;
+        card_number: string | null;
+      }>(
+        `SELECT language_code, card_variant, card_number FROM inventory_catalog_items
+         WHERE catalog_item_id = $1 FOR SHARE`,
         [evidence.catalogItemId],
       );
       const row = item.rows[0];
-      if (!row || row.card_variant !== evidence.cardVariant || row.card_number !== evidence.cardNumber) {
+      if (
+        !row ||
+        row.language_code !== evidence.languageCode ||
+        row.card_variant !== evidence.cardVariant ||
+        row.card_number !== evidence.cardNumber
+      ) {
         return "catalog-changed";
       }
     }
@@ -1072,6 +1089,62 @@ export async function reopenHeldOutChannelSkuPrintings(
        WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
          AND state = 'excluded' AND reason = 'printing-not-in-catalog' AND facts IS NOT NULL`,
       [input.accountId, skuIds, input.now],
+    );
+    return result.rowCount ?? 0;
+  });
+}
+
+/**
+ * Reopens the account's SKUs whose printing was asked about and whose card settles the question now
+ * (`provesOnlyEdition`), to match from the facts already read. Only an open question is taken back:
+ * an ignored SKU, or one the seller answered anything about, stays as it is.
+ */
+export async function reopenSettledChannelSkuPrintingQuestions(
+  pool: PgTransactionalPool,
+  input: Readonly<{ accountId: string; now: string }>,
+): Promise<number> {
+  const asked = await pool.query<{
+    sku_id: string;
+    printing: string;
+    listing_number: string;
+    blueprint_id: string | null;
+    language_code: string;
+    card_number: string | null;
+  }>(
+    `SELECT link.sku_id, link.facts->>'printing' AS printing, link.listing->>'number' AS listing_number,
+       card.blueprint_id, card.language_code, card.card_number
+     FROM inventory_channel_sku_links AS link
+     JOIN inventory_catalog_items AS card
+       ON card.catalog_item_id = link.catalog_item_id AND card.status = 'active'
+     WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.state = 'needs-you'
+       AND link.reason = 'choose-printing' AND link.dimension_id = $2 AND NOT link.ignored
+       AND link.seller_selection = '[]'::jsonb AND link.facts IS NOT NULL`,
+    [input.accountId, channelSkuPrintingConfirmationDimensionId],
+  );
+  const skuIds = sortedSkuIds(
+    asked.rows
+      .filter((row) =>
+        provesOnlyEdition(
+          { blueprintId: row.blueprint_id, languageCode: row.language_code, cardNumber: row.card_number },
+          row.listing_number,
+          row.printing,
+        ),
+      )
+      .map((row) => row.sku_id),
+  );
+  if (skuIds.length === 0) return 0;
+  return withPgTransaction(pool, async (db) => {
+    await lockChannelSkuFences(db, input.accountId, skuIds);
+    const result = await db.query(
+      `UPDATE inventory_channel_sku_links SET
+         state = 'matching', reason = NULL, catalog_item_id = NULL, dimension_id = NULL,
+         question_options = '[]'::jsonb, selected_options = '[]'::jsonb,
+         attempts = 0, claim_generation = claim_generation + 1, next_attempt_at = $3,
+         revision = revision + 1, updated_at = GREATEST(updated_at, $3::timestamptz)
+       WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
+         AND state = 'needs-you' AND reason = 'choose-printing' AND dimension_id = $4 AND NOT ignored
+         AND seller_selection = '[]'::jsonb AND facts IS NOT NULL`,
+      [input.accountId, skuIds, input.now, channelSkuPrintingConfirmationDimensionId],
     );
     return result.rowCount ?? 0;
   });

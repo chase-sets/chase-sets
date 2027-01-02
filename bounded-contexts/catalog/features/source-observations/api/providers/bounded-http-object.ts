@@ -1,8 +1,11 @@
+import { fetchKnownPicture, PictureHostRefusedError, PictureRedirectLimitError } from "./picture-hosts";
+
 export type BoundedHttpObjectErrorCode =
   | "not-found"
   | "response-invalid"
   | "response-too-large"
   | "deadline-exceeded"
+  | "redirect-refused"
   | "transport-failed";
 
 // Provider image hosts, Scryfall's among them, refuse a runtime's default User-Agent.
@@ -26,18 +29,27 @@ export async function readBoundedHttpObject(input: {
   maxBytes: number;
   deadlineMs: number;
   accept: string;
+  /** Follows redirects to this provider's picture hosts, within the one deadline. Without it every redirect fails. */
+  pictureProviderKey?: string;
 }): Promise<Readonly<{ body: Uint8Array; contentType: string }>> {
   const controller = new AbortController();
   const deadline = setTimeout(() => controller.abort(), input.deadlineMs);
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
+    const init: RequestInit = {
+      method: "GET",
+      signal: controller.signal,
+      headers: { Accept: input.accept, "User-Agent": USER_AGENT },
+    };
     const response = await raceWithAbort(
-      input.fetch(input.url, {
-        method: "GET",
-        redirect: "error",
-        signal: controller.signal,
-        headers: { Accept: input.accept, "User-Agent": USER_AGENT },
-      }),
+      input.pictureProviderKey === undefined
+        ? input.fetch(input.url, { ...init, redirect: "error" })
+        : fetchKnownPicture({
+            providerKey: input.pictureProviderKey,
+            url: input.url,
+            fetcher: input.fetch,
+            init,
+          }),
       controller.signal,
     );
     if (response.status === 404) {
@@ -88,6 +100,8 @@ export async function readBoundedHttpObject(input: {
     };
   } catch (error) {
     if (error instanceof BoundedHttpObjectError) throw error;
+    if (error instanceof PictureHostRefusedError || error instanceof PictureRedirectLimitError)
+      throw new BoundedHttpObjectError("redirect-refused");
     throw new BoundedHttpObjectError(controller.signal.aborted ? "deadline-exceeded" : "transport-failed");
   } finally {
     clearTimeout(deadline);

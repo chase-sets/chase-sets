@@ -28,6 +28,12 @@ const HOSTS: [(&str, &[&str]); 7] = [
     ("ygojson", &["ms.yugipedia.com"]),
     ("ygoprodeck", &["images.ygoprodeck.com", "ms.yugipedia.com"]),
 ];
+/// `PICTURE_REDIRECT_HOSTS`: where a provider's own host sends whoever asks it on to. They are asked
+/// only then, and no record may name them.
+const REDIRECT_HOSTS: [(&str, &[&str]); 2] = [
+    ("ygojson", &["img.yugipedia.com"]),
+    ("ygoprodeck", &["img.yugipedia.com"]),
+];
 /// `unnamedPictureFolders`: sets with cards whose picture TCGdex has but does not name, and where it
 /// keeps them. A gallery's are under the main set it was packed with. Those of `sm3.5` and `sm7.5`
 /// are in a folder named without the dot. Those of the promos and of the Japanese sets are in the
@@ -121,7 +127,17 @@ fn addresses(facts: &Value) -> impl Iterator<Item = &str> {
 
 /// `isKnownPictureUrl`: whether this is an address of the provider's own pictures.
 pub fn is_known(provider: &str, address: &str) -> bool {
-    let hosts = HOSTS.iter().find(|(key, _)| *key == provider);
+    is_on(&HOSTS, provider, address)
+}
+
+/// Whether a picture of the provider's is followed to this address.
+pub fn is_followed(provider: &str, address: &str) -> bool {
+    is_known(provider, address) || is_on(&REDIRECT_HOSTS, provider, address)
+}
+
+/// `isPictureUrlOn`
+fn is_on(hosts: &[(&str, &[&str])], provider: &str, address: &str) -> bool {
+    let hosts = hosts.iter().find(|(key, _)| *key == provider);
     let (Some((_, hosts)), Ok(address)) = (hosts, Url::parse(address)) else {
         return false;
     };
@@ -260,6 +276,43 @@ pub type Made = Result<Option<Value>, Unmade>;
 pub struct Unmade {
     pub words: String,
     pub cause: Option<Cause>,
+    pub why: Why,
+}
+
+/// `pictureFailureWords`: the same for the operator who promoted the card. It names no address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Why {
+    Absent,
+    /// The status of an answer that had no picture.
+    Answered(u16),
+    NoPicture,
+    TooLarge,
+    Late,
+    Redirected,
+    Unreached,
+    /// It was not the answer of its host.
+    #[default]
+    Unmade,
+}
+
+impl std::fmt::Display for Why {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(match self {
+            Self::Absent => "its host has no file at the address",
+            Self::Answered(status) => {
+                return write!(
+                    out,
+                    "its host answered with HTTP {status} instead of a picture"
+                );
+            }
+            Self::NoPicture => "its host answered with something that is not a picture",
+            Self::TooLarge => "its file is too large",
+            Self::Late => "its host took too long",
+            Self::Redirected => "its host redirects to an address Catalog does not follow",
+            Self::Unreached => "its host could not be reached",
+            Self::Unmade => "its file could not be read as a picture, or not be stored",
+        })
+    }
 }
 
 /// `pictureRequestFailure`: what only the pictures of TCGdex's cards are asked about.
@@ -285,6 +338,7 @@ impl From<&str> for Unmade {
         Self {
             words: words.into(),
             cause: None,
+            why: Why::default(),
         }
     }
 }

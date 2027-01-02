@@ -39,7 +39,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "catalog-merge-candidate-application.ts",
-            0x0175_bf6c_0a6a_50e0
+            0x0e87_1417_4f94_88b1
         ),
         whole!("promotion/", "operator-picture.ts", 0xb408_1734_a3fb_dd5f),
         whole!(
@@ -146,14 +146,14 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "providers/",
             "bounded-http-object.ts",
-            0x90ce_eac2_d3c7_704b
+            0x41c0_012f_a99a_629a
         ),
         whole!("providers/", "magic-finishes.ts", 0x5177_f1f4_51a9_cdee),
-        whole!("providers/", "picture-hosts.ts", 0x8c47_6a3a_ccce_48e2),
+        whole!("providers/", "picture-hosts.ts", 0x374a_02e0_c91b_3ecf),
         whole!(
             "seeding/",
             "product-asset-normalization.ts",
-            0x572e_0aa3_2950_0847
+            0xdd95_5bfd_813f_ddca
         ),
         whole!(
             "../../../support/runtime-support/",
