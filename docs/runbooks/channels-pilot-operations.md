@@ -293,9 +293,10 @@ check first that this group is running and has nothing blocked.
 2. To check it, open the policy again. Under Effective now it must show the
    value with status Active.
 3. To stop every automatic upload, save it again with status Inactive, starting
-   now. Then check that Effective now no longer shows it, and that nothing is
-   listed under Scheduled revisions: an active one there would start uploads
-   again. The extension stops at its next read of the pace. A request that had
+   now. Then check that Effective now shows Status as Not set and Source as the
+   fallback. It still shows 60 seconds there, but uploads don't use a fallback.
+   Nothing may be listed under Scheduled revisions: an active one would start
+   uploads again. The extension stops at its next read of the pace. A request that had
    already been given the pace may still go out, and a sent one is not called
    back, so look at Staged on TCGplayer before you start again.
 
