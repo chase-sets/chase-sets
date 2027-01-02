@@ -402,8 +402,10 @@ Where it differs from the TypeScript:
    answer, which is `private, no-cache`, and no row in the audit.
 2. `HEAD` on `authorize` is handed on.
 3. Whether the person who paired is still a member is not asked in an exchange, because nothing depends on it there.
-   And the TypeScript replaces the tokens in Auth before it asks Channels. So where the pairing is over already, it has
-   used up the code or the refresh token when it refuses, and this has not. Both answer 400 `invalid-credential`.
+   For a code, the TypeScript gives the tokens in Auth before it asks Channels. So where the pairing is over already, it
+   has used up the code when it refuses, and this has not. Both answer 400 `invalid-credential`. For a refresh token
+   both ask Channels first. The TypeScript does not compare the client until Auth gives the tokens, so a request with
+   another client's id is 503 there while Channels does not answer, and 400 here.
 4. A body that holds half a surrogate pair is 400 `invalid-request`, and a claim with one is handed on.
 5. A claim, what is brought and a report read the policy each time, and are 503 while they cannot.
 6. A connection whose history cannot be read is 503 for a claim, for what is brought and for a report.
