@@ -625,8 +625,9 @@ mod tests {
         assert_eq!(limits.current("lists.capture", COMPILED).await, COMPILED);
         assert!(STALE.lock().unwrap().is_empty());
         let ago = Duration::from_secs(5);
-        let set = |from: Option<Instant>| async {
-            let mut loaded = limits.loaded.lock().await;
+        let kept = &limits.loaded;
+        let set = |from: Option<Instant>| async move {
+            let mut loaded = kept.lock().await;
             loaded.read_from = from;
             loaded.documents = Some(vec![Document {
                 value: json!({ "surfaces": { "lists.capture": { "max": 7 } } }),

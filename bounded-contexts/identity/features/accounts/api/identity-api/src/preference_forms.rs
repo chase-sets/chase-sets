@@ -23,9 +23,6 @@ const OTHERWISE: [&str; 7] = ["bh", "fat", "jaw", "mrd", "sgn", "shl", "yol"];
 /// Parts of a tag the two write differently, as they do some of what follows a part of one letter.
 const PARTS: [&str; 2] = ["lojban", "posix"];
 
-static CANONICALIZER: LazyLock<LocaleCanonicalizer> =
-    LazyLock::new(LocaleCanonicalizer::new_extended);
-
 pub fn language(given: &str) -> Form {
     let text = js::trim(given);
     // Node leaves this one as it is, and makes `ak` of it in capitals or with anything behind it.
@@ -42,7 +39,8 @@ pub fn language(given: &str) -> Form {
     let Ok(mut locale) = Locale::try_from_str(text) else {
         return Form::Nothing;
     };
-    CANONICALIZER.canonicalize(&mut locale);
+    // Made for each request: it only points at what is compiled in, and may not be shared between threads.
+    LocaleCanonicalizer::new_extended().canonicalize(&mut locale);
     Form::Is(locale.to_string())
 }
 
