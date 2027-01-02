@@ -188,7 +188,7 @@ fn a_sellers_last_checks_of_the_day_finish_what_was_begun() {
             .iter()
             .zip(leaves)
             .map(|(intent, leaves)| deferred(&used, *intent, leaves))
-            .map(|limits| limits.first().map_or("", Limit::as_str));
+            .map(|limits| limits.first().map_or("", |limit| limit.as_str()));
         said.collect::<Vec<_>>().join(" ")
     };
     assert_eq!(said(of(1967, 0, 0, None)), "   ");
