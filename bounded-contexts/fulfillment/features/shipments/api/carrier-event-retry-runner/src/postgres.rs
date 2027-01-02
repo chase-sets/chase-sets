@@ -296,8 +296,7 @@ impl Claim<'_> {
             &kind,
             &id,
         ];
-        let statement = handler.prepare(RECORD).await?;
-        match handler.execute(&statement, &values).await? {
+        match handler.run(RECORD, &values).await? {
             1 => Ok(()),
             _ => refuse(refused, TAKEN),
         }
@@ -329,9 +328,8 @@ impl Claim<'_> {
                 return Ok(Ending::quarantined("terminal-refund-status-conflict"));
             }
             Err(Unrecorded::Poisoned) => {
-                let statement = handler.prepare(QUARANTINE).await?;
                 let binding: [&(dyn ToSql + Sync); 2] = [&subject.id, &subject.tenant];
-                handler.execute(&statement, &binding).await?;
+                handler.run(QUARANTINE, &binding).await?;
                 return Ok(Ending::quarantined("authority-mismatch"));
             }
             Err(Unrecorded::Refused) => return refuse(refused, "shipment-refuses-event"),
@@ -368,8 +366,7 @@ impl Claim<'_> {
             &news.reference,
             &at,
         ];
-        let statement = handler.prepare(SETTLE).await?;
-        match handler.execute(&statement, &values).await? {
+        match handler.run(SETTLE, &values).await? {
             1 => Ok(()),
             // It moved since it was read, so all of it is read again.
             _ => Err(Error::Database),
@@ -385,8 +382,7 @@ impl Claim<'_> {
         let Some(sealed) = sealed(self.event) else {
             return refuse(refused, "event-unreadable");
         };
-        let receive = handler.prepare(RECEIVE).await?;
-        handler.execute(&receive, &[&self.due.id, &sealed]).await?;
+        handler.run(RECEIVE, &[&self.due.id, &sealed]).await?;
         let receipt = rows(handler, RECEIVED, &[&self.due.id, &sealed, &self.at]).await?;
         let receipt = receipt.first().ok_or(Error::State)?;
         let is = |at| column::<bool>(receipt, at);
@@ -455,9 +451,8 @@ impl Claim<'_> {
         milestone: Milestone,
         result: &str,
     ) -> Result<(), Error> {
-        let statement = handler.prepare(KEEP).await?;
         let values: [&(dyn ToSql + Sync); 4] = [&self.due.id, &id, &milestone.name(), &result];
-        handler.execute(&statement, &values).await?;
+        handler.run(KEEP, &values).await?;
         Ok(())
     }
 }
@@ -526,8 +521,7 @@ async fn rows(
     sql: &'static str,
     values: &[&(dyn ToSql + Sync)],
 ) -> Result<Vec<Row>, Error> {
-    let statement = handler.prepare(sql).await?;
-    handler.query(&statement, values).await
+    handler.rows(sql, values).await
 }
 
 fn column<'a, T: tokio_postgres::types::FromSql<'a>>(row: &'a Row, at: usize) -> Result<T, Error> {

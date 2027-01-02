@@ -1,5 +1,6 @@
 // What somebody does who sells a card: plan to be away, be away and come back, stock the card, have a price proposed for
-// it, list it, change the price, the quantity and the limit for one Order, pause it, put it back on sale and withdraw it.
+// it, list it, add a photo and take it away, change the price, the quantity and the limit for one Order, pause it, put it
+// back on sale and withdraw it.
 // The staging money smoke does so as the seller it registered itself.
 import { randomUUID } from "node:crypto";
 import { ulid } from "ulid";
@@ -26,6 +27,13 @@ const LOWER_PRICE = "248.00";
 const OTHERS_ASK_LESS_THAN = 200;
 const UNITS_PER_ORDER = 1;
 const DAY_MS = 86_400_000;
+/** Where staging's pictures are, that bucket's own address, and a PNG of one colour. */
+const PICTURES = "https://assets.staging.chasesets.com";
+const BUCKET = "https://chase-sets-staging-catalog-assets.nyc3.digitaloceanspaces.com";
+const PHOTO =
+  "iVBORw0KGgoAAAANSUhEUgAAAD8AAABYCAIAAADNzLhqAAAAYElEQVR42u3OAQkAAAgDsDcympGsagATCIMFWKrnr9jb29vb29vb" +
+  "29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29sfC0ds0o8BSPg6AAAAAElFTkSu" +
+  "QmCC";
 const PLACE = {
   name: "Staging Smoke",
   line1: "1 Market Street",
@@ -45,7 +53,7 @@ const PLACE = {
  * listing is withdrawn: alerts go by what the shop is when they read a listing, also when they read it all again. Whatever
  * fails, the listing is withdrawn and the stock emptied at the end.
  */
-export async function runListingChangeProbe(baseUrl, { env, fetchImpl, headers, registered, mayList }) {
+export async function runListingChangeProbe(baseUrl, { env, fetchImpl, headers, adminHeaders, registered, mayList }) {
   const mode = readEnv("SMOKE_LISTING_CHANGES", env);
   if ((mode !== "true" && mode !== "warn") || !isStagingSmoke(baseUrl, env) || !registered) {
     return "skipped";
@@ -56,7 +64,7 @@ export async function runListingChangeProbe(baseUrl, { env, fetchImpl, headers, 
 
   const pause = () =>
     new Promise((resolve) => setTimeout(resolve, Number(readEnv("SMOKE_LISTING_CHANGES_RETRY_MS", env) ?? 2_000)));
-  const withLimit = (ms) => asking(baseUrl, { fetchImpl, headers, signal: AbortSignal.timeout(ms) });
+  const withLimit = (ms, as = headers) => asking(baseUrl, { fetchImpl, headers: as, signal: AbortSignal.timeout(ms) });
   const listing = { id: `lst_${ulid()}`, itemId: null, isAskedFor: false, isMade: false };
   const { step, outcome } = steps();
 
@@ -66,6 +74,7 @@ export async function runListingChangeProbe(baseUrl, { env, fetchImpl, headers, 
   const ending = withLimit(ENDING_MS);
   await step(() => withdraw(ending, listing, pause));
   await step(() => emptyStock(ending, listing, pause));
+  await step(() => keepEvidence(withLimit(ENDING_MS, adminHeaders)));
   return outcome(mode, "Staging listing changes", reads);
 }
 
@@ -205,6 +214,7 @@ async function sell(asked, accountId, listing, pause, step) {
   const shows = async (name, label, expected) => {
     reads[name] = await until(label, page, isNow(expected));
   };
+  await step(() => pictured(asked, listing.id, until));
   const change = (label, path, body = {}) => ask(label, `${page}/${path}`, { body, named: attempt() });
 
   await putOnSale("putting the listing on sale", { send, page, pause });
@@ -240,6 +250,60 @@ async function sell(asked, accountId, listing, pause, step) {
     status: "paused",
   });
   return { readsUntilStocked, ...reads };
+}
+
+/**
+ * Adds a photo to the draft, loads what was stored of it as a buyer's browser does, and takes the photo away again. The
+ * bucket itself has the pictures too, so what `keepEvidence` asks it for is asked at the right address.
+ */
+async function pictured({ send, ask }, listingId, until) {
+  const page = `${LISTINGS}/${listingId}`;
+  const form = formWithPhoto("listingPhotoAltText", "Staging smoke");
+  // A photo has no attempts: one that is sent again would be a second photo.
+  await ask("adding a photo", `${page}/photos`, { body: form });
+  const photos = (told) => (told?.evidence ?? []).filter(({ status }) => status === "active");
+  let photo;
+  await until("the photo of the listing", page, (told) => {
+    [photo] = photos(told);
+    return Boolean(photo);
+  });
+  try {
+    const stored = photo.assetSet?.variants ?? [];
+    assert(stored.length > 0, "Expected the photo to have pictures.");
+    for (const { publicUrl } of stored) {
+      const address = URL.parse(publicUrl);
+      assert(address?.origin === PICTURES, "Expected the photo's pictures to be where staging's pictures are.");
+      for (const from of [PICTURES, BUCKET]) {
+        const loading = from === BUCKET ? "a picture of the photo in the bucket" : "a picture of the photo";
+        const picture = await send(loading, `${address.pathname}${address.search}`, { from, isSignedIn: false });
+        assertStatus(loading, picture, 200);
+        const isPicture = picture.headers.get("Content-Type")?.startsWith("image/");
+        assert(isPicture, `Expected ${loading} to be a picture.`);
+      }
+    }
+  } finally {
+    await ask("taking the photo away", `${page}/photos/${encodeURIComponent(photo.photoId)}`, { method: "DELETE" });
+  }
+  await until("the listing without the photo", page, (told) => photos(told).length === 0);
+}
+
+/** Stores a picture as a facility does of a returned parcel, and asks for it where a photo of a listing would be shown. */
+async function keepEvidence({ send, ask }) {
+  const label = "storing a picture of a returned parcel";
+  const body = formWithPhoto("facilityId", "staging-smoke");
+  const told = await ask(label, "/api/marketplace/operations/return-intake/evidence", { body, status: 201 });
+  const key = told?.attachment?.storageKey;
+  assert(/^return-intake\/[\w./-]+$/.test(key), `Expected ${label} to say where it is kept.`);
+  const loading = "that picture without signing in";
+  for (const from of [PICTURES, BUCKET])
+    assertStatus(loading, await send(loading, `/${key}`, { from, isSignedIn: false }), 403);
+}
+
+function formWithPhoto(name, value) {
+  const form = new FormData();
+  form.set("evidence", new Blob([Buffer.from(PHOTO, "base64")], { type: "image/png" }), "smoke.png");
+  form.set(name, value);
+  return form;
 }
 
 /** Nothing is stored while the card's details are still on their way to Marketplace, so it is asked again. */
