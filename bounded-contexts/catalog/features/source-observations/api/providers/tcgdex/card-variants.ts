@@ -9,7 +9,7 @@ import {
   extractCatalogProviderExternalReferences,
 } from "../../promotion/provider-external-reference-extractor";
 import type { CatalogProviderIntegrationProfile, CatalogProviderVariantRule } from "../profile-types";
-import { isFirstEditionStamp, soldPrintings, specialCopyFinishes } from "./card-corrections";
+import { baseSetLastPrint, isFirstEditionStamp, soldPrintings, specialCopyFinishes } from "./card-corrections";
 
 type JsonRecord = Readonly<Record<string, unknown>>;
 
@@ -37,7 +37,7 @@ const versionRank = { ordinary: 0, otherFoil: 1, stampedOrMisprinted: 2, oversiz
 type CardVersion = Readonly<{ variantKey: string; rank: number; sourceKey: string; detail: JsonRecord }>;
 
 /** Versions TCGdex names only in the detailed list, by the words it uses there. */
-const detailedOnlySubtypes: ReadonlySet<string> = new Set(["shadowless", "shadowless-red-cheek"]);
+const detailedOnlySubtypes: ReadonlySet<string> = new Set(["shadowless", "shadowless-red-cheek", baseSetLastPrint]);
 const detailedOnlyReverseFoils: ReadonlySet<string> = new Set([
   "pokeball",
   "masterball",
@@ -110,8 +110,12 @@ function cardVersion(
     const plain = firstEditionSubtypes.has(subtype) && !foil;
     return version(firstEditionSourceKey, plain ? versionRank.ordinary : versionRank.stampedOrMisprinted);
   }
-  if (stamps.length === 0 && detailedOnlySubtypes.has(subtype)) return version(subtype, versionRank.ordinary);
-  // A stored profile version can be older than a name. Its reverse foil stays the card's ordinary one.
+  // A stored profile version can be older than a name. It goes on without that print, and its reverse foil stays
+  // the card's ordinary one.
+  const isPrint = subtype !== baseSetLastPrint || variantRuleBySourceKey(profile, subtype) !== null;
+  if (stamps.length === 0 && detailedOnlySubtypes.has(subtype) && isPrint) {
+    return version(subtype, versionRank.ordinary);
+  }
   const isNamed = stamps.length === 0 && !subtype && type === "reverse" && variantRuleBySourceKey(profile, foil);
   if (isNamed && detailedOnlyReverseFoils.has(foil)) return version(foil, versionRank.ordinary);
   if (isNamed && reverseFoilLooks.has(foil)) return version(hasPlainReverse ? foil : type, versionRank.ordinary);

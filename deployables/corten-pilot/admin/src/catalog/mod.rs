@@ -462,18 +462,24 @@ pub fn area(area: Area<url::Catalog>, shared: Shared) -> Area<url::Catalog> {
     item::url::area(area, shared).components(views::COMPONENTS).components(crate::views::LIVE)
 }
 
-/// The records of `kind` a form offers by name: the active ones and the drafts, which say so. None
-/// when the API gives no list, or only the start of a long one, so that no record is out of
-/// reach: the form then takes a typed id.
+/// The records of `kind` a form offers by name: the active ones, then the drafts, which say so.
+/// Each status is asked for by itself, so that archived records take up no room. None when the API
+/// gives no list, or only the start of a long one, so that no record is out of reach: the form then
+/// takes a typed id.
 async fn records(caller: &Caller<'_>, kind: Kind, p: Pilot) -> Records {
-    let list = match caller.list::<Named>(kind, "limit=500").await {
-        Ok(list) if list.total as usize <= list.items.len() => list,
-        Ok(_) => return Records::new(),
-        Err(error) => {
-            tracing::warn!("a form's list of records could not be read: {error}");
-            return Records::new();
+    let (active, drafts) =
+        join(caller.list::<Named>(kind, "limit=500&status=active"), caller.list::<Named>(kind, "limit=500&status=draft")).await;
+    let mut offered = Vec::new();
+    for list in [active, drafts] {
+        match list {
+            Ok(list) if list.total as usize <= list.items.len() => offered.extend(list.items),
+            Ok(_) => return Records::new(),
+            Err(error) => {
+                tracing::warn!("a form's list of records could not be read: {error}");
+                return Records::new();
+            }
         }
-    };
+    }
     let label = |r: &Named| match r.status.as_str() {
         "active" => Some(p.catalog_record(crate::text::pilot::CatalogRecord { name: &r.name, key: &r.key }).to_string()),
         "draft" => {
@@ -481,7 +487,7 @@ async fn records(caller: &Caller<'_>, kind: Kind, p: Pilot) -> Records {
         }
         _ => None,
     };
-    list.items.into_iter().filter_map(|r| label(&r).map(|label| (r.id, label))).collect()
+    offered.into_iter().filter_map(|r| label(&r).map(|label| (r.id, label))).collect()
 }
 
 /// What the rules of dimension `id`'s options name: the dimensions one may depend on, and the

@@ -12,6 +12,7 @@ const registered = { accountId: "acc_smoke", email: "smoke@chasesets.test" };
 const workflow = (name) => readFileSync(`.github/workflows/${name}`, "utf8");
 const listings = "/api/marketplace/account/listings";
 const away = "/api/marketplace/account/listing-availability";
+const unlisted = "/api/marketplace/account/unlisted-stock";
 const stock = "/api/inventory/items";
 const unanswered = "unanswered";
 
@@ -52,8 +53,9 @@ async function run({
   const asked = [];
   const made = new Map();
   const shown = new Map();
-  const shop = { status: "available" };
+  const shop = { status: "available", away_window_starts_at: null };
   const item = { units: 0 };
+  const review = { status: "none", revision: 0, price: null };
   const listing = { id: null };
   const wasOnSale = [];
   const answer = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers });
@@ -62,8 +64,30 @@ async function run({
     shown.set(key, JSON.stringify(told));
     return before === undefined ? null : JSON.parse(before);
   };
-  const change = (pathname, body) => {
+  const change = (pathname, body, method) => {
+    if (pathname === `${away}/away-window`) {
+      const isFree = shop.status === "available" && shop.away_window_starts_at === null;
+      if (method === "POST" && !isFree) return [{ error: { code: "command_rejected" } }, 409];
+      shop.away_window_starts_at = method === "POST" ? body.startsAt : null;
+      return [{ status: shop.status }];
+    }
+    if (pathname === `${away}/enable`) {
+      shop.status = "available";
+      shop.openedWith = item.units;
+      return [{ status: "available" }];
+    }
+    if (pathname === unlisted) {
+      Object.assign(review, { status: "pricing", revision: review.revision + 1 });
+      return [{ review: { ...review } }];
+    }
+    if (pathname === `${unlisted}/prices`) {
+      if (body.revision !== review.revision) return [{ error: { code: "review-changed" } }, 409];
+      const [{ inventoryItemId, priceAmount }] = body.prices;
+      Object.assign(review, { revision: review.revision + 1, price: { inventoryItemId, priceAmount } });
+      return [{ review: { ...review } }];
+    }
     if (pathname === `${away}/disable`) {
+      shop.away_window_starts_at = null;
       shop.status = "unavailable";
       return [{ status: "unavailable" }, 200, receipt ? { "Chase-Sets-Commit-Receipt": receipt } : {}];
     }
@@ -85,6 +109,15 @@ async function run({
       return [{ id: listing.id, status: "draft" }, 201];
     }
     if (pathname === `${listings}/preview`) return [{ fee_quote_fingerprint: `the fee at ${body.priceAmount}` }];
+    if (pathname === `${listings}/prices/bulk`) {
+      const [{ listingId, priceAmount }] = body.updates;
+      if (listingId === listing.id) listing.price_amount = priceAmount;
+      return [{ items: [{ listingId, outcome: listingId === listing.id ? "applied" : "error" }] }];
+    }
+    if (pathname === `${listings}/batch`) {
+      if (body.family === "listing.pause") listing.status = "paused";
+      return [{ items: body.listingIds.map((targetId) => ({ targetId, outcome: "succeeded" })) }];
+    }
     const [id, what] = pathname.slice(listings.length + 1).split("/");
     if (id !== listing.id) return [{ error: { code: "listing_not_found" } }, 404];
     if (what === "publish") {
@@ -93,6 +126,7 @@ async function run({
     }
     if (what === "pause") listing.status = "paused";
     if (what === "withdraw") listing.status = "withdrawn";
+    if (what === "purchase-limits") listing.max_units_per_order = body.maxUnitsPerOrder;
     if (what === "price") listing.price_amount = body.priceAmount;
     if (what === "quantity-cap") {
       if (body.feeQuoteFingerprint !== `the fee at ${listing.price_amount}`) {
@@ -111,12 +145,14 @@ async function run({
     const refused = refuse(pathname, init.method, times);
     if (refused === unanswered) throw new TypeError("words nobody should print");
     if (refused) return answer({ error: { code: refused[1], message: "words nobody should print" } }, refused[0]);
-    if (init.method === "POST") {
-      const name = headers.get(pathname.startsWith(stock) ? "Inventory-Mutation-Attempt" : "Idempotency-Key");
-      // It only asks.
-      if (pathname === `${listings}/preview`) return answer(...change(pathname, body));
+    if (init.method !== "GET") {
+      const named = headers.get(pathname.startsWith(stock) ? "Inventory-Mutation-Attempt" : "Idempotency-Key");
+      // The preview only asks, and a review has no attempts.
+      const isUnnamed = pathname === `${listings}/preview` || pathname.startsWith(unlisted);
+      if (isUnnamed) return answer(...change(pathname, body, init.method));
+      const name = named ?? body?.batchId;
       if (!name) return answer({ error: { code: "invalid_attempt" } }, 400);
-      if (!made.has(name)) made.set(name, change(pathname, body));
+      if (!made.has(name)) made.set(name, change(pathname, body, init.method));
       if (lose(pathname, times)) throw new TypeError("words nobody should print");
       return answer(...made.get(name));
     }
@@ -137,7 +173,16 @@ async function run({
       if (isBehind || times === 3) return answer({ error: { code: "projection_freshness_timeout" } }, 503);
       return answer({ account_id: registered.accountId, account_display_name: "Smoke" });
     }
-    if (pathname === away) return answer(late("shop", shop) ?? { status: "available" });
+    if (pathname === away) {
+      return answer(late("shop", shop) ?? { status: "available", away_window_starts_at: null });
+    }
+    if (pathname === unlisted) {
+      const told = { review: { ...review } };
+      // A worker prices the stock after the first read.
+      if (review.status === "pricing") Object.assign(review, { status: "ready", revision: review.revision + 1 });
+      return answer(told);
+    }
+    if (pathname === `${unlisted}/items`) return answer({ items: review.price ? [review.price] : [] });
     if (pathname === "/api/marketplace/account/listing-inventory") {
       return answer({ items: late("stock", item) ? [{ item_id: "inv_1" }] : [] });
     }
@@ -154,8 +199,8 @@ async function run({
   }).catch((error) => ({ error: error.message }));
   const warnings = warn.mock.calls.map(([line]) => line);
   warn.mockRestore();
-  const changes = asked.filter(({ method }) => method === "POST");
-  return { result, asked, changes, warnings, shop, item, listing, wasOnSale };
+  const changes = asked.filter(({ method }) => method !== "GET");
+  return { result, asked, changes, warnings, shop, item, listing, review, wasOnSale };
 }
 const steps = ({ changes, listing }) =>
   changes.map(({ pathname }) => pathname.replace(`${listings}/${listing.id}/`, "").replace(/^\/api\//, ""));
@@ -171,26 +216,43 @@ describe("listing change probe", () => {
       readsUntilChanged: 2,
       readsUntilPaused: 2,
       readsUntilBackOnSale: 2,
+      readsUntilChangedTogether: 2,
     });
     expect(ran.warnings).toEqual([]);
     expect(steps(ran)).toEqual([
+      "marketplace/account/listing-availability/away-window",
+      "marketplace/account/listing-availability/away-window",
+      "marketplace/account/listing-availability/disable",
+      "marketplace/account/listing-availability/enable",
       "marketplace/account/listing-availability/disable",
       "inventory/items/listing-stock/ensure",
+      "marketplace/account/unlisted-stock",
+      "marketplace/account/unlisted-stock/prices",
       "marketplace/account/listings",
       "marketplace/account/listings",
       "publish",
       "price",
       "marketplace/account/listings/preview",
       "quantity-cap",
+      "purchase-limits",
       "pause",
       "publish",
+      "marketplace/account/listings/prices/bulk",
+      "marketplace/account/listings/batch",
       "withdraw",
       "inventory/items/inv_1/adjustments",
     ]);
-    expect(ran.listing).toMatchObject({ status: "withdrawn", price_amount: "248.00", quantity_cap: 2 });
+    expect(ran.changes.slice(0, 2).map(({ method }) => method)).toEqual(["POST", "DELETE"]);
+    expect(ran.review.price).toEqual({ inventoryItemId: "inv_1", priceAmount: "249.00" });
+    expect(ran.listing).toMatchObject({
+      status: "withdrawn",
+      price_amount: "249.00",
+      quantity_cap: 2,
+      max_units_per_order: 1,
+    });
     expect(ran.listing.id).toMatch(/^lst_[0-7][0-9A-HJKMNP-TV-Z]{25}$/);
     expect(ran.item.units).toBe(0);
-    expect(ran.shop.status).toBe("unavailable");
+    expect(ran.shop).toEqual({ status: "unavailable", away_window_starts_at: null, openedWith: 0 });
     expect(ran.wasOnSale).toEqual([
       { shop: "unavailable", price: "249.00" },
       { shop: "unavailable", price: "248.00" },
@@ -218,7 +280,7 @@ describe("listing change probe", () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(now);
     const { asked } = await run();
     clock.mockRestore();
-    const at = (ending) => asked.findIndex(({ pathname }) => pathname.endsWith(ending));
+    const at = (ending) => asked.findLastIndex(({ pathname }) => pathname.endsWith(ending));
     const page = asked.flatMap((one, index) =>
       one.pathname === `/api/marketplace/accounts/${registered.accountId}` ? [{ ...one, index }] : [],
     );
@@ -236,16 +298,34 @@ describe("listing change probe", () => {
     }
 
     for (const [options, made] of [
-      [{ hasAccount: false }, 0],
-      [{ isBehind: true }, 1],
-      [{ receipt: null }, 1],
-      [{ receipt: receiptOf("inventory") }, 1],
+      [{ hasAccount: false }, 4],
+      [{ isBehind: true }, 5],
+      [{ receipt: null }, 5],
+      [{ receipt: receiptOf("inventory") }, 5],
     ]) {
       const { result, changes } = await run(options);
       expect(result.error).toMatch(/^Expected /);
       expect(changes).toHaveLength(made);
     }
   });
+
+  it("stocks nothing where the shop would not open again", async () => {
+    const ran = await run({ refuse: endsWith("/enable", [500, "internal_error"]), receipt: null });
+    expect(ran.result.error).toContain("Expected opening the shop again to return 200, got 500 internal_error.");
+    expect(ran.item.units).toBe(0);
+    expect(ran.listing.id).toBeNull();
+  });
+
+  it.each(["/away-window", "/unlisted-stock", "/unlisted-stock/prices"])(
+    "tells that %s failed and lists the card all the same",
+    async (ending) => {
+      const ran = await run({ refuse: endsWith(ending, [500, "internal_error"]) });
+      expect(ran.result.error).toMatch(/^Expected [a-z ]+ to return 200, got 500 internal_error\.$/);
+      expect(ran.wasOnSale).toHaveLength(2);
+      expect(ran.listing.status).toBe("withdrawn");
+      expect(ran.shop.status).toBe("unavailable");
+    },
+  );
 
   it("knows the conditions that need a photo by the ids the catalog gives them", () => {
     const ids = readFileSync("contracts/catalog-seed/ids.ts", "utf8");
@@ -263,7 +343,7 @@ describe("listing change probe", () => {
   it("makes as many changes as the release expects to count", async () => {
     const { changes } = await run();
     const source = workflow("platform-production.yml");
-    for (const prefix of [`${away}/`, listings, `${stock}/`]) {
+    for (const prefix of [`${away}/`, unlisted, listings, `${stock}/`]) {
       const expected = new RegExp(`tell "[a-z ]+" "?(\\d+)[^\n]* ${prefix}\n`).exec(source)?.[1];
       expect(changes.filter(({ pathname }) => pathname.startsWith(prefix))).toHaveLength(Number(expected));
     }
@@ -289,11 +369,14 @@ describe("listing change probe", () => {
 
   it("stocks nothing where the shop is not away", async () => {
     const { result, changes } = await run({ refuse: endsWith("/disable", [500, "internal_error"]) });
-    expect(result.error).toBe("Expected setting the shop to away to return 200, got 500 internal_error.");
-    expect(changes).toHaveLength(1);
+    expect(result.error).toBe(
+      "Expected being away to return 200, got 500 internal_error. " +
+        "Expected setting the shop to away to return 200, got 500 internal_error.",
+    );
+    expect(changes).toHaveLength(4);
   });
 
-  it.each(["/publish", "/price", "/preview", "/quantity-cap", "/pause"])(
+  it.each(["/publish", "/price", "/preview", "/quantity-cap", "/purchase-limits", "/pause", "/prices/bulk", "/batch"])(
     "withdraws and empties after %s failed",
     async (ending) => {
       const ran = await run({ refuse: endsWith(ending, [500, "internal_error"]) });

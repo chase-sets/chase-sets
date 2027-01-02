@@ -856,7 +856,7 @@ impl Routes {
             GATE => gate::in_force(db).await,
             GATE_ONE => gate::single(db, named("id")).await,
             EVIDENCE => evidence_policy::overview(db).await,
-            SELECTORS => evidence_policy::selectors(db).await,
+            SELECTORS => evidence_policy::selectors(db, &evidence_policy::Search::of(query)).await,
             _ => Err(unhandled()),
         }
     }

@@ -13,7 +13,7 @@ const SET_PRINTINGS: &str = r#"SELECT printing ->> 'value' AS value, btrim(print
      ORDER BY 1, 2"#;
 const CARD_VARIANT: &str = "fld_seed_card_variant";
 /// The editions in the order they were printed, each by Catalog's words for its items' printing.
-const EDITIONS: [(&str, &str, &[&str]); 3] = [
+const EDITIONS: [(&str, &str, &[&str]); 4] = [
     ("1st-edition", "1st Edition", &["1st Edition"]),
     (
         "shadowless",
@@ -25,6 +25,7 @@ const EDITIONS: [(&str, &str, &[&str]); 3] = [
         "Unlimited",
         &["Standard Set", "Standard Set Foil"],
     ),
+    ("1999-2000", "1999-2000 Print", &["1999-2000 Print"]),
 ];
 const ONLY_EDITION: &str = "unlimited";
 
@@ -135,6 +136,7 @@ mod tests {
             row("1st Edition", 102),
             row("Shadowless", 100),
             row("Shadowless - Red Cheeks", 1),
+            row("1999-2000 Print", 102),
         ]);
         let told: Vec<_> = of(&all)
             .into_iter()
@@ -144,6 +146,7 @@ mod tests {
             ("1st-edition", 102, 1),
             ("shadowless", 101, 2),
             ("unlimited", 76, 2),
+            ("1999-2000", 102, 1),
         ];
         assert_eq!(told, expected);
     }

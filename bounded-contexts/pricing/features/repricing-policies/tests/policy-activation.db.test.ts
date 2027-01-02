@@ -77,7 +77,7 @@ describeDb("policy first activation", () => {
     existingEvents: readonly StoredEvent[] = [],
   ) {
     const app = new Hono();
-    attachWriteConsistencyMiddleware(app, [{ mountPath: "/activation" }], [], { enabled: false });
+    attachWriteConsistencyMiddleware(app, [{ mountPath: "/activation" }]);
     let metadata = getEventCommitMetadata();
     let error: unknown;
     app.post("/activation", async (c) => {
