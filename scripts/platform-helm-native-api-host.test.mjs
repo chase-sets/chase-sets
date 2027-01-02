@@ -317,11 +317,11 @@ describe("the platform API's native host in its pod", () => {
     expect(nativeApiPreviewHost.nativeHost.env.PLATFORM_API_NATIVE_EXCEPT).toBe(nativeApiStreamRoutes.join(","));
   });
 
-  it("answers agents' calls, pairs a seller's extension and gives it its work in previews only", () => {
-    const { "agent-tools": tools, "channel-connector": databases, ...others } = nativeApiPreviewContexts;
+  it("answers agents' calls in previews only, and nowhere in production pairs a seller's extension", () => {
+    const { "agent-tools": tools, ...others } = nativeApiPreviewContexts;
     expect(tools).toBeDefined();
-    expect(databases).toBeDefined();
     expect(others).toEqual(nativeApiContexts);
+    expect(nativeApiProductionContexts).not.toHaveProperty("channel-connector");
   });
 
   it("signs people in and registers them in previews only, and tells staging's who they are", () => {

@@ -727,6 +727,8 @@ export const nativeApiContexts = {
   catalog: ["marketplace"],
   // What a promotion from a provider's record decides, and putting a profile version in force.
   "catalog-promotions": ["catalog"],
+  // The pairing and the work of a seller's browser extension.
+  "channel-connector": ["channels", "auth", "inventory"],
   channels: ["auth", "fulfillment", "inventory", "marketplace", "ordering", "settlement"],
   checkout: [
     "ordering",
@@ -811,8 +813,6 @@ export const nativeApiPreviewContexts = {
   // Each tool also needs the routes that it does the same as.
   "agent-tools": [],
   ...nativeApiContexts,
-  // The pairing and the work of a seller's browser extension.
-  "channel-connector": ["channels", "auth", "inventory"],
 };
 
 // The routes of these contexts that answer with a stream of events (`ROUTES` in
