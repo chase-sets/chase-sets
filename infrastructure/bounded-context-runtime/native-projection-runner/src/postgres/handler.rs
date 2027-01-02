@@ -104,9 +104,17 @@ impl Store<'_> {
             return Ok(store.load(key, event, ordinal));
         }
         self.client()?
-            .query_opt(LOAD, &[&key, &event, &ordinal])
+            .query_typed(
+                LOAD,
+                &[
+                    (&key, Type::TEXT),
+                    (&event, Type::TEXT),
+                    (&ordinal, Type::INT4),
+                ],
+            )
             .await
             .map_err(|_| Error::Database)?
+            .first()
             .map(|row| {
                 Ok(Cursor {
                     id: row.try_get(0).map_err(|_| Error::State)?,
@@ -128,9 +136,15 @@ impl Store<'_> {
             return store.save(key, event, ordinal, cursor);
         }
         self.client()?
-            .execute(
+            .execute_typed(
                 SAVE,
-                &[&key, &event, &ordinal, &cursor.id, &cursor.completed],
+                &[
+                    (&key, Type::TEXT),
+                    (&event, Type::TEXT),
+                    (&ordinal, Type::INT4),
+                    (&cursor.id, Type::TEXT),
+                    (&cursor.completed, Type::BOOL),
+                ],
             )
             .await
             .map_err(|_| Error::Database)?;
@@ -183,6 +197,8 @@ pub struct Handler<'a> {
     left: &'a [Fact],
     /// What the open transaction has prepared. A job's work keeps nothing.
     statements: Option<&'a Statements>,
+    /// Whether the transaction's next facts are likely to ask the same (see `question`).
+    repeats: bool,
     /// Where a write waits that goes out together with others. None: at once.
     later: Option<&'a Later>,
     active: &'a dyn Fn() -> bool,
@@ -306,6 +322,7 @@ impl<'a> Handler<'a> {
             may_leave: false,
             left: &[],
             statements: None,
+            repeats: false,
             later: None,
             active,
             deadline,
@@ -341,6 +358,7 @@ impl<'a> Handler<'a> {
             may_leave: false,
             left: &[],
             statements: None,
+            repeats: false,
             later: None,
             active,
             deadline: None,
@@ -392,9 +410,11 @@ impl<'a> Handler<'a> {
         self
     }
 
-    /// Prepares each statement once in the transaction that owns `statements`.
-    pub(super) fn reusing(mut self, statements: &'a Statements) -> Self {
+    /// Prepares each statement once in the transaction that owns `statements`. `repeats`:
+    /// other facts share it, whatever this one does.
+    pub(super) fn reusing(mut self, statements: &'a Statements, repeats: bool) -> Self {
         self.statements = Some(statements);
+        self.repeats = repeats;
         self
     }
 
@@ -656,11 +676,12 @@ impl<'a> Handler<'a> {
         answers.map(|rows| rows.map_err(rejection)).collect()
     }
 
-    /// Makes a statement ready to be sent. Within a transaction that keeps its statements, this is
+    /// Makes a statement ready to be sent. Within a transaction that several facts share, this is
     /// `prepare`. Anyone else prepares it once in the process, to learn the types of its
-    /// parameters, and from then on asks nothing here.
+    /// parameters, and from then on asks nothing here. A reaction is among them, since what it
+    /// appends ends its transaction.
     pub(super) async fn question(&self, sql: &'static str) -> Result<Question, Error> {
-        if self.statements.is_some() {
+        if self.repeats {
             return self.prepare(sql).await.map(Question::Prepared);
         }
         let of = (self.target, sql);

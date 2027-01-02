@@ -3,7 +3,7 @@ use std::future::Future;
 use crate::{
     ApplicationClaim, ApplicationCompletion, ApplicationError, ApplicationEvent,
     ApplicationFailureKind, ApplicationLease, ApplicationOperation, ApplicationReply,
-    claim_subscription_application,
+    ClaimedApplication, claim_subscription_application, subscription_application::completed,
 };
 
 #[derive(Debug, Eq, PartialEq)]
@@ -31,6 +31,21 @@ pub trait SubscriptionApplicationTransaction<T> {
         &mut self,
         op: ApplicationOperation<'_>,
     ) -> impl Future<Output = Result<ApplicationReply, Self::Error>>;
+    /// Executes the operations in this order and returns the replies in it. None
+    /// depends on the reply to another, so a target may send them all at once. The
+    /// first that fails is the failure of all.
+    fn ledger_all(
+        &mut self,
+        operations: &[ApplicationOperation<'_>],
+    ) -> impl Future<Output = Result<Vec<ApplicationReply>, Self::Error>> {
+        async move {
+            let mut replies = Vec::with_capacity(operations.len());
+            for operation in operations {
+                replies.push(self.ledger(*operation).await?);
+            }
+            Ok(replies)
+        }
+    }
     fn apply(
         &mut self,
         event: &T,
@@ -187,25 +202,12 @@ async fn attempt<T: SubscriptionEvent, D: SubscriptionApplicationTransaction<T>>
                         SubscriptionHandlerProgress::Complete {
                             output_global_positions,
                         } => {
-                            match db
-                                .ledger(ApplicationOperation::ClearCascade {
-                                    key,
-                                    event_id: identity.id,
-                                })
-                                .await
-                                .map_err(|err| Ledger(ApplicationError::Query(err)))?
-                            {
-                                ApplicationReply::Affected(_) => (),
-                                ApplicationReply::Status(_) => {
-                                    return Err(Ledger(ApplicationError::InvalidReply));
-                                }
-                            }
-                            claim
-                                .complete(
-                                    output_global_positions.as_deref(),
-                                    &mut *lease_active,
-                                    async |op| db.ledger(op).await,
-                                )
+                            let clear = ApplicationOperation::ClearCascade {
+                                key,
+                                event_id: identity.id,
+                            };
+                            let output = output_global_positions.as_deref();
+                            complete_application(db, Some(clear), &claim, output, lease_active)
                                 .await
                                 .map_err(Ledger)?;
                             AppliedSubscriptionEvent::Applied
@@ -217,6 +219,34 @@ async fn attempt<T: SubscriptionEvent, D: SubscriptionApplicationTransaction<T>>
         },
     )
     .await
+}
+
+/// Marks the claimed event applied, behind the removal of its cascade's cursors where
+/// there may be some. The lease is asked for before the two and after them, and the
+/// caller's commit follows only then.
+pub(crate) async fn complete_application<T, D: SubscriptionApplicationTransaction<T>>(
+    db: &mut D,
+    clear: Option<ApplicationOperation<'_>>,
+    claim: &ClaimedApplication<'_>,
+    output_positions: Option<&[i64]>,
+    lease_active: &mut impl FnMut() -> bool,
+) -> Result<(), ApplicationError<D::Error>> {
+    use ApplicationError::{InvalidReply, LeaseLost, Query};
+    let completion = claim.completion(ApplicationCompletion::Applied { output_positions })?;
+    if !lease_active() {
+        return Err(LeaseLost);
+    }
+    let clears = clear.is_some();
+    let operations: Vec<_> = clear.into_iter().chain([completion]).collect();
+    let replies = db.ledger_all(&operations).await.map_err(Query)?;
+    if !lease_active() {
+        return Err(LeaseLost);
+    }
+    match replies.as_slice() {
+        [ApplicationReply::Affected(_), reply] if clears => completed(reply),
+        [reply] if !clears => completed(reply),
+        _ => Err(InvalidReply),
+    }
 }
 
 async fn with_application_transaction<T, D, R, F>(
