@@ -14,11 +14,12 @@
 // truth for "what env vars does each component need," and hand-copying ~90
 // entries per component into YAML would drift the moment the Helm chart's
 // env list changes.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { readOption } from "./lib/cli-options.mjs";
+import { withoutNodeEnv } from "./lib/worker-without-node.mjs";
 import { buildPlatformHelmValues } from "./render-platform-helm-values.mjs";
 
 // Compose renders the default release's preview Postgres service host with
@@ -158,14 +159,8 @@ function valueOverridesFor(origins) {
 /** The worker of the stack: as it is deployed, or the native program that replaces it, without Node. */
 export const composeSmokeWorkers = ["node", "native"];
 
-/**
- * What the worker without Node needs besides, by name. It runs every projection group and job itself, so it lists them
- * all, from the same settings its own tests start it with, and it reaches every context's database directly.
- */
-function withoutNodeEnv(env) {
-  const everything = JSON.parse(
-    readFileSync(new URL("../deployables/platform-worker/native/tests/worker_cases.json", import.meta.url), "utf8"),
-  ).everything.env;
+/** What the worker without Node needs besides, by name. It reaches every context's database directly. */
+function composeWithoutNodeEnv(env) {
   const contexts = env.flatMap(({ name }) => /^DATABASE_URL_([A-Z_]+?)(?<!_WAITER)$/u.exec(name)?.[1] ?? []);
   return {
     ...Object.fromEntries(
@@ -174,12 +169,7 @@ function withoutNodeEnv(env) {
         composeSmokeDatabaseUrl(`DATABASE_URL_${context}`),
       ]),
     ),
-    WORKER_DISCOVERY_PICKER_HOST: "native",
-    WORKER_NATIVE_SCHEDULER: "native",
-    WORKER_NATIVE_IDLE_CHECK: "native",
-    WORKER_NATIVE_WAKE: "native",
-    WORKER_NATIVE_PROJECTION_GROUPS: everything.WORKER_NATIVE_PROJECTION_GROUPS,
-    WORKER_NATIVE_JOBS: everything.WORKER_NATIVE_JOBS,
+    ...withoutNodeEnv(),
     // It keeps Catalog pictures in a bucket only. Nobody answers at this one.
     CATALOG_ASSET_STORAGE_KIND: "s3",
     CATALOG_ASSET_S3_BUCKET: "compose-smoke",
@@ -207,7 +197,7 @@ export function buildComposeSmokeValues(options = {}) {
       rendered.push({ name: previewPostgresHostEnvName, value: composeSmokePostgresHost });
     }
     if (name === "platform-worker" && worker === "native") {
-      const own = withoutNodeEnv(rendered);
+      const own = composeWithoutNodeEnv(rendered);
       component.env = rendered
         .filter((entry) => !(entry.name in own))
         .concat(Object.entries(own).map(([name, value]) => ({ name, value })));
