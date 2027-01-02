@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
-import { basename, dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { inflateRawSync } from "node:zlib";
@@ -84,6 +84,14 @@ const EPHEMERAL_FAILURE_PHASES = new Set([
 const EPHEMERAL_WORKLOADS = new Set(["platform-smoke", "stripe-money-smoke"]);
 const EPHEMERAL_ARCHIVE_MAX_BYTES = 256 * 1024 * 1024;
 const EPHEMERAL_RECORD_MAX_BYTES = 256 * 1024;
+// A finished deploy attempt never changes. Each record's artifact keeps what the collector read of it,
+// so the next collection opens only runs that are new, rerun or were still running.
+const FACTS_VERSION = "delivery-health-facts/v1";
+const FACTS_FILE = "delivery-health-facts.json";
+const FACTS_WORKFLOW = "platform-delivery-health.yml";
+const FACTS_MAX_BYTES = 64 * 1024 * 1024;
+// The run list can report a run as finished slightly before its last job settles.
+const FACTS_SETTLE_MS = 600_000;
 
 export function parseDeliveryHealthArgs(argv, env = process.env) {
   const timeout = readEnv("DELIVERY_HEALTH_TIMEOUT_MS", env);
@@ -164,6 +172,7 @@ export async function collectDeliveryHealth(options, dependencies = {}) {
       apiStatus: source.apiStatus ?? client.status(),
     }),
     ...(deadlinePhase && { deadlinePhase }),
+    ...(source.facts && { facts: source.facts }),
   });
   if (deadlineSignal?.aborted) return build("collection");
   const result = build();
@@ -196,43 +205,55 @@ async function collectSourceData({ options, policy, client, queryStart }) {
       return fallback;
     }
   };
-  const [pullHistory, platformPrHistory, dispatchRuns, deployRuns, ephemeralRuns, circuitIssues, openCircuitIssues] =
-    await Promise.all([
-      safely(
-        "pull-requests",
-        () =>
-          fetchPullRequests(
-            client,
-            options.repository,
-            window,
-            policy.collection.maxPages,
-            policy.collection.concurrency,
-          ),
-        null,
-      ),
-      safely("platform-pr-runs", () =>
-        fetchWorkflowRunHistory(client, workflows.platformPr, window.end, policy.collection.maxPages),
-      ),
-      safely("release-dispatch-runs", () =>
-        fetchWorkflowRuns(client, workflows.releaseDispatch, window, policy.collection.maxPages),
-      ),
-      safely("platform-deploy-runs", () =>
-        fetchPlatformDeployRuns(client, workflows.platformDeploy, window, policy.collection.maxPages),
-      ),
-      safely("ephemeral-verification-runs", () =>
-        fetchWorkflowRuns(client, workflows.ephemeralVerification, window, policy.collection.maxPages),
-      ),
-      safely(
-        "delivery-failure-signatures",
-        () => fetchCircuitIssues(client, options.repository, policy.collection.maxPages),
-        null,
-      ),
-      safely(
-        "open-delivery-circuit-titles",
-        () => fetchOpenCircuitTitles(client, options.repository, policy.collection.maxPages),
-        null,
-      ),
-    ]);
+  let deployHistoryRead = false;
+  const [
+    pullHistory,
+    platformPrHistory,
+    dispatchRuns,
+    deployRuns,
+    ephemeralRuns,
+    circuitIssues,
+    openCircuitIssues,
+    previousFacts,
+  ] = await Promise.all([
+    safely(
+      "pull-requests",
+      () =>
+        fetchPullRequests(
+          client,
+          options.repository,
+          window,
+          policy.collection.maxPages,
+          policy.collection.concurrency,
+        ),
+      null,
+    ),
+    safely("platform-pr-runs", () =>
+      fetchWorkflowRunHistory(client, workflows.platformPr, window.end, policy.collection.maxPages),
+    ),
+    safely("release-dispatch-runs", () =>
+      fetchWorkflowRuns(client, workflows.releaseDispatch, window, policy.collection.maxPages),
+    ),
+    safely("platform-deploy-runs", async () => {
+      const runs = await fetchPlatformDeployRuns(client, workflows.platformDeploy, window, policy.collection.maxPages);
+      deployHistoryRead = true;
+      return runs;
+    }),
+    safely("ephemeral-verification-runs", () =>
+      fetchWorkflowRuns(client, workflows.ephemeralVerification, window, policy.collection.maxPages),
+    ),
+    safely(
+      "delivery-failure-signatures",
+      () => fetchCircuitIssues(client, options.repository, policy.collection.maxPages),
+      null,
+    ),
+    safely(
+      "open-delivery-circuit-titles",
+      () => fetchOpenCircuitTitles(client, options.repository, policy.collection.maxPages),
+      null,
+    ),
+    running() ? fetchPreviousFacts(client, options.repository) : null,
+  ]);
   const { pulls = [], mergeTime = null } = pullHistory ?? {};
 
   const platformPrRuns = selectWorkflowRuns(platformPrHistory, window);
@@ -293,23 +314,39 @@ async function collectSourceData({ options, policy, client, queryStart }) {
   );
 
   const actualRuns = deployRuns.filter((run) => run.event === "workflow_dispatch");
-  const jobRuns = [...actualRuns, ...ephemeralRuns];
+  const reusedFacts = new Map(
+    actualRuns.map((run) => [String(run.id), reusableDeployFact(run, previousFacts)]).filter(([, fact]) => fact),
+  );
+  const unreadRuns = actualRuns.filter((run) => !reusedFacts.has(String(run.id)));
+  const jobRuns = [...unreadRuns, ...ephemeralRuns];
   const jobsByRun = new Map(
     await mapConcurrent(jobRuns, policy.collection.concurrency, async (run) => {
       const jobs = await safely(`jobs:${run.id}`, () => fetchRunJobs(client, run.id, policy.collection.maxPages), null);
       return [String(run.id), jobs];
     }),
   );
+  // Fresh and kept deploy runs carry the same fields, so a kept run cannot change a number.
+  for (const run of unreadRuns) {
+    const jobs = jobsByRun.get(String(run.id));
+    if (jobs) jobsByRun.set(String(run.id), jobs.map(deployJobFacts));
+  }
+  for (const [runId, fact] of reusedFacts) jobsByRun.set(runId, fact.jobs);
 
   const releaseRecordsByRun = new Map();
   const ephemeralRecordsByRun = new Map();
   const ephemeralArtifactStatusByRun = new Map();
   const artifactFailures = [];
-  await mapConcurrent(actualRuns, policy.collection.concurrency, async (run) => {
+  for (const [runId, fact] of reusedFacts) releaseRecordsByRun.set(runId, fact.releaseArtifacts);
+  await mapConcurrent(unreadRuns, policy.collection.concurrency, async (run) => {
     if (!running()) return;
+    // A run without a job, waiting or cancelled while it waited, uploaded nothing.
+    if (jobsByRun.get(String(run.id))?.length === 0) {
+      releaseRecordsByRun.set(String(run.id), []);
+      return;
+    }
     try {
       const records = await fetchReleaseHealthArtifacts(client, run.id);
-      releaseRecordsByRun.set(String(run.id), records);
+      releaseRecordsByRun.set(String(run.id), records.map(releaseRecordFacts));
     } catch (error) {
       artifactFailures.push({ runId: run.id, error: boundedError(error) });
     }
@@ -366,7 +403,140 @@ async function collectSourceData({ options, policy, client, queryStart }) {
     artifactFailures,
     sourceFailures,
     apiStatus: client.status(),
+    facts: {
+      schemaVersion: FACTS_VERSION,
+      repository: options.repository,
+      generatedAt: options.checkedAt,
+      // Without a run list nothing can be compared, so the previous facts are passed on unchanged.
+      deployRuns: deployHistoryRead
+        ? Object.fromEntries(
+            actualRuns
+              .filter((run) => {
+                const runId = String(run.id);
+                if (reusedFacts.has(runId)) return true;
+                return (
+                  settledDeployRun(run, options.checkedAt) && jobsByRun.get(runId) && releaseRecordsByRun.has(runId)
+                );
+              })
+              .map((run) => [
+                String(run.id),
+                {
+                  attempt: run.run_attempt,
+                  conclusion: run.conclusion,
+                  startedAt: run.run_started_at,
+                  jobs: jobsByRun.get(String(run.id)),
+                  releaseArtifacts: releaseRecordsByRun.get(String(run.id)),
+                },
+              ]),
+          )
+        : (previousFacts?.deployRuns ?? {}),
+    },
   };
+}
+
+// Any doubt about the previous record means no facts, and every run is read as before.
+async function fetchPreviousFacts(client, repository) {
+  try {
+    const listed = await client.json(
+      `/actions/workflows/${FACTS_WORKFLOW}/runs?branch=main&status=completed&per_page=5`,
+      { advisory: true },
+    );
+    for (const run of (listed?.workflow_runs ?? []).slice(0, 3)) {
+      const facts = await readFactsArtifact(client, repository, run).catch(() => null);
+      if (facts) return facts;
+    }
+  } catch {
+    // Advisory read.
+  }
+  return null;
+}
+
+async function readFactsArtifact(client, repository, run) {
+  if (
+    !Number.isSafeInteger(run?.id) ||
+    run.head_branch !== "main" ||
+    run.path !== `.github/workflows/${FACTS_WORKFLOW}` ||
+    run.repository?.full_name !== repository ||
+    run.head_repository?.full_name !== repository
+  )
+    return null;
+  const name = `delivery-health-${run.id}`;
+  const listed = await client.json(`/actions/runs/${run.id}/artifacts?per_page=100&name=${name}`, {
+    advisory: true,
+  });
+  const artifact = (listed?.artifacts ?? []).find(
+    (candidate) => candidate?.name === name && candidate.expired !== true,
+  );
+  if (!Number.isSafeInteger(artifact?.id) || !(artifact.size_in_bytes <= FACTS_MAX_BYTES)) return null;
+  const response = await client.request(`/actions/artifacts/${artifact.id}/zip`, { advisory: true });
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.length > FACTS_MAX_BYTES) return null;
+  const entries = unzipJsonEntries(bytes, {
+    include: (entry) => basename(entry) === FACTS_FILE,
+    maxEntryBytes: FACTS_MAX_BYTES,
+  });
+  if (entries.size !== 1) return null;
+  const facts = JSON.parse([...entries.values()][0].toString("utf8"));
+  return facts?.schemaVersion === FACTS_VERSION &&
+    facts.repository === repository &&
+    facts.deployRuns !== null &&
+    typeof facts.deployRuns === "object" &&
+    !Array.isArray(facts.deployRuns)
+    ? facts
+    : null;
+}
+
+function finishedDeployRun(run) {
+  return (
+    run.status === "completed" &&
+    Number.isSafeInteger(run.run_attempt) &&
+    typeof run.conclusion === "string" &&
+    typeof run.run_started_at === "string"
+  );
+}
+
+function settledDeployRun(run, checkedAt) {
+  return finishedDeployRun(run) && Date.parse(run.updated_at ?? "") <= Date.parse(checkedAt) - FACTS_SETTLE_MS;
+}
+
+// A rerun raises the attempt and restarts the run, so a kept fact matches one finished attempt only.
+function reusableDeployFact(run, facts) {
+  const runId = String(run.id);
+  const fact = facts && Object.hasOwn(facts.deployRuns, runId) ? facts.deployRuns[runId] : null;
+  const objects = (values) =>
+    Array.isArray(values) && values.every((value) => value !== null && typeof value === "object");
+  if (
+    !fact ||
+    !finishedDeployRun(run) ||
+    fact.attempt !== run.run_attempt ||
+    fact.conclusion !== run.conclusion ||
+    fact.startedAt !== run.run_started_at ||
+    !objects(fact.jobs) ||
+    !objects(fact.releaseArtifacts) ||
+    !fact.jobs.every((job) => job.steps === undefined || objects(job.steps))
+  )
+    return null;
+  return { jobs: fact.jobs.map(deployJobFacts), releaseArtifacts: fact.releaseArtifacts.map(releaseRecordFacts) };
+}
+
+// Every field the delivery-health numbers read from a deploy job.
+function deployJobFacts(job) {
+  return {
+    id: job.id,
+    run_id: job.run_id,
+    run_attempt: job.run_attempt,
+    name: job.name,
+    status: job.status,
+    conclusion: job.conclusion,
+    started_at: job.started_at,
+    completed_at: job.completed_at,
+    steps: (job.steps ?? []).map((step) => ({ name: step.name, conclusion: step.conclusion })),
+  };
+}
+
+// Only release records feed a number; other records count by their schema version alone.
+function releaseRecordFacts(record) {
+  return record.schemaVersion === "release-health/v1" ? record : { schemaVersion: record.schemaVersion };
 }
 
 export function buildDeliveryHealth(input) {
@@ -2690,6 +2860,7 @@ async function writeOutputs(options, result) {
   if (options.outPath) {
     await mkdir(dirname(options.outPath), { recursive: true });
     await writeFile(options.outPath, `${JSON.stringify(result.record, null, 2)}\n`);
+    if (result.facts) await writeFile(join(dirname(options.outPath), FACTS_FILE), `${JSON.stringify(result.facts)}\n`);
   }
   if (options.markdownOutPath) {
     await mkdir(dirname(options.markdownOutPath), { recursive: true });

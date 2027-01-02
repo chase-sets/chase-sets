@@ -2769,6 +2769,346 @@ describe("release-health artifact archives", () => {
   });
 });
 
+describe("kept deploy-run facts", () => {
+  const checkedAt = "2026-07-18T12:00:00.000Z";
+  const factsWorkflow = ".github/workflows/platform-delivery-health.yml";
+  const listed = (id, conclusion, overrides = {}) => {
+    const {
+      jobs: _jobs,
+      releaseArtifacts: _records,
+      ...run
+    } = deployRun(id, conclusion, {
+      status: "completed",
+      repository: { full_name: testRepository },
+      ...overrides,
+    });
+    return run;
+  };
+  const job = (runId, index, name, conclusion, steps = [], attempt = 1) => ({
+    id: runId * 10 + index,
+    run_id: runId,
+    run_attempt: attempt,
+    name,
+    status: conclusion ? "completed" : "in_progress",
+    conclusion,
+    started_at: iso(45 - index),
+    completed_at: conclusion ? iso(40 - index) : null,
+    labels: ["ubuntu-latest"],
+    html_url: "https://github.com/" + testRepository + "/actions/runs/" + runId + "/job/" + index,
+    steps: steps.map(([stepName, stepConclusion], number) => ({
+      name: stepName,
+      conclusion: stepConclusion,
+      status: "completed",
+      number: number + 1,
+      started_at: iso(44),
+      completed_at: iso(43),
+    })),
+  });
+  const history = () => ({
+    runs: [
+      listed(400, "success"),
+      listed(401, "failure"),
+      listed(402, "cancelled"),
+      listed(403, null, { status: "in_progress" }),
+      listed(404, "success", { display_title: "Platform Deploy (staging recovery only)" }),
+    ],
+    jobs: {
+      400: [
+        job(400, 1, "Resolve Release", "success", [["Validate staging-only recovery request", "skipped"]]),
+        job(400, 2, "Deploy Staging", "success", [["Mark staging applied", "success"]]),
+        job(400, 3, "Deploy Production", "success"),
+      ],
+      401: [
+        job(401, 1, "Resolve Release", "success", [["Validate staging-only recovery request", "skipped"]]),
+        job(401, 2, "Deploy Staging", "failure", [["Deploy staging Kubernetes release", "failure"]]),
+        job(401, 3, "Deploy Production", "skipped"),
+      ],
+      403: [job(403, 1, "Resolve Release", "success"), job(403, 2, "Deploy Staging", null)],
+      404: [
+        job(404, 1, "Resolve Release", "success", [["Validate staging-only recovery request", "success"]]),
+        job(404, 2, "Deploy Staging", "success", [["Mark staging applied", "success"]]),
+        job(404, 3, "Deploy Production", "skipped"),
+      ],
+    },
+    records: {
+      400: [
+        ["production-release.json", { ...releaseRecord("success"), releaseCommit: "a".repeat(40) }],
+        ["production-deploy-root-cause.json", { schemaVersion: "platform-deploy-root-cause/v1", detail: "none" }],
+      ],
+      401: [
+        [
+          "staging-release.json",
+          {
+            ...releaseRecord("failure", {
+              stagingResult: "failure",
+              stagingApplied: false,
+              productionResult: "skipped",
+            }),
+            attempt: { result: "failure", phase: "staging", reason: "staging-deploy" },
+          },
+        ],
+      ],
+    },
+  });
+  // GitHub's answers for a repository whose only history is these deploy runs.
+  const transport = ({ runs, jobs, records }, { previous, failedJobs = [] } = {}) => {
+    const ledger = [];
+    const json = (body) => new Response(JSON.stringify(body), { status: 200 });
+    const fetchImpl = async (url) => {
+      const parsed = new URL(url);
+      const path = parsed.pathname.replace("/repos/" + testRepository, "");
+      ledger.push(path);
+      if (path === "/graphql")
+        return json({
+          data: { search: { issueCount: 0, nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } },
+        });
+      if (path === "/search/issues") return json({ total_count: 0, items: [] });
+      if (path === "/actions/workflows/platform-delivery-health.yml/runs")
+        return json({ total_count: previous ? 1 : 0, workflow_runs: previous ? [previous.run] : [] });
+      if (path === "/actions/workflows/" + policy.collection.workflowSources.platformDeploy + "/runs")
+        return json({ total_count: runs.length, workflow_runs: runs });
+      if (path.includes("/workflows/")) return json({ total_count: 0, workflow_runs: [] });
+      const [, kind, id, part] = /^\/actions\/(runs|artifacts)\/(\d+)\/(jobs|artifacts|zip)$/.exec(path) ?? [];
+      if (part === "jobs") {
+        if (failedJobs.includes(Number(id))) return new Response("{}", { status: 500 });
+        return json({ total_count: (jobs[id] ?? []).length, jobs: jobs[id] ?? [] });
+      }
+      if (part === "artifacts") {
+        const artifacts =
+          previous && Number(id) === previous.run.id
+            ? [previous.artifact]
+            : records[id]
+              ? [{ id: Number(id) + 5000, name: "production-release-health" }]
+              : [];
+        return json({ total_count: artifacts.length, artifacts });
+      }
+      if (kind === "artifacts" && previous && Number(id) === previous.artifact.id)
+        return new Response(previous.archive);
+      if (kind === "artifacts")
+        return new Response(
+          buildZip(records[Number(id) - 5000].map(([name, record]) => [name, JSON.stringify(record), 8])),
+        );
+      throw new Error("Unexpected synthetic request " + path);
+    };
+    return { fetchImpl, ledger };
+  };
+  const collect = (fixture) =>
+    collectDeliveryHealth(
+      {
+        repository: testRepository,
+        checkedAt,
+        publicationMode: "hourly",
+        updateIssues: false,
+        fetchImpl: fixture.fetchImpl,
+        sleep: async () => {},
+      },
+      { policy },
+    );
+  const previousRecord = (facts, overrides = {}) => {
+    const archive =
+      overrides.archive ??
+      buildZip([
+        ["delivery-health.json", "{}", 8],
+        ["delivery-health-facts.json", JSON.stringify(facts), 8],
+      ]);
+    return {
+      run: {
+        id: 9001,
+        head_branch: "main",
+        path: factsWorkflow,
+        repository: { full_name: testRepository },
+        head_repository: { full_name: testRepository },
+        ...overrides.run,
+      },
+      artifact: {
+        id: 77,
+        name: "delivery-health-9001",
+        expired: false,
+        size_in_bytes: archive.length,
+        ...overrides.artifact,
+      },
+      archive,
+    };
+  };
+  const reads = (ledger, part) =>
+    ledger
+      .map((path) => new RegExp("^/actions/runs/(\\d+)/" + part + "$").exec(path)?.[1])
+      .filter(Boolean)
+      .map(Number)
+      .sort();
+  const releases = (record) =>
+    Object.fromEntries(Object.entries(record.windows).map(([name, window]) => [name, window.releases]));
+
+  it("gives the same release numbers from the kept fields as from GitHub's full answers", async () => {
+    const source = history();
+    const first = await collect(transport(source));
+    const untrimmed = buildDeliveryHealth({
+      checkedAt,
+      publicationMode: "hourly",
+      repository: testRepository,
+      policy,
+      source: {
+        pulls: [],
+        platformPrRuns: [],
+        ephemeralRuns: [],
+        circuits: [],
+        artifactFailures: [],
+        deployRuns: source.runs.map((run) => ({
+          ...run,
+          jobs: source.jobs[run.id] ?? [],
+          releaseArtifacts: (source.records[run.id] ?? []).map(([, record]) => record),
+        })),
+      },
+    });
+    expect(releases(first.record)).toEqual(releases(untrimmed.record));
+    expect(first.record.windows.rolling24h.releases.actual.runCount).toBe(3);
+    // The staging recovery counts only through its job and step names.
+    expect(first.record.windows.rolling24h.releases.staging).toMatchObject({ eligible: 3, numerator: 2 });
+    expect(JSON.stringify(first.facts)).not.toContain("html_url");
+    expect(first.facts.deployRuns[400].releaseArtifacts).toEqual([
+      expect.objectContaining({ schemaVersion: "release-health/v1", releaseCommit: "a".repeat(40) }),
+      { schemaVersion: "platform-deploy-root-cause/v1" },
+    ]);
+  });
+
+  it("opens a finished deploy run once and a run without jobs never for artifacts", async () => {
+    const firstFixture = transport(history());
+    const first = await collect(firstFixture);
+    expect(reads(firstFixture.ledger, "jobs")).toEqual([400, 401, 402, 403, 404]);
+    expect(reads(firstFixture.ledger, "artifacts")).toEqual([400, 401, 403, 404]);
+    expect(Object.keys(first.facts.deployRuns)).toEqual(["400", "401", "402", "404"]);
+
+    const secondFixture = transport(history(), { previous: previousRecord(first.facts) });
+    const second = await collect(secondFixture);
+    expect(reads(secondFixture.ledger, "jobs")).toEqual([403]);
+    expect(reads(secondFixture.ledger, "artifacts")).toEqual([403, 9001]);
+    expect(secondFixture.ledger.filter((path) => path.endsWith("/zip"))).toEqual(["/actions/artifacts/77/zip"]);
+    expect(second.record.windows).toEqual(first.record.windows);
+    expect(second.record.slis).toEqual(first.record.slis);
+    expect(second.record.completeness).toMatchObject({ status: first.record.completeness.status });
+    expect(second.facts).toEqual(first.facts);
+  });
+
+  it("reads a run again after a rerun, a changed outcome or a new start", async () => {
+    const first = await collect(transport(history()));
+    const changed = history();
+    changed.runs[0] = { ...changed.runs[0], run_attempt: 2 };
+    changed.jobs[400] = changed.jobs[400].map((entry) => ({ ...entry, run_attempt: 2 }));
+    changed.runs[1] = { ...changed.runs[1], conclusion: "success" };
+    changed.runs[2] = { ...changed.runs[2], run_started_at: iso(48) };
+    const fixture = transport(changed, { previous: previousRecord(first.facts) });
+    const second = await collect(fixture);
+    expect(reads(fixture.ledger, "jobs")).toEqual([400, 401, 402, 403]);
+    expect(second.facts.deployRuns[400]).toMatchObject({ attempt: 2 });
+    expect(second.facts.deployRuns[401]).toMatchObject({ conclusion: "success" });
+  });
+
+  it("does not keep a run that just finished, was still running or could not be read", async () => {
+    const source = history();
+    source.runs[0] = { ...source.runs[0], updated_at: iso(5) };
+    const fixture = transport(source, { failedJobs: [401] });
+    const { facts } = await collect(fixture);
+    expect(Object.keys(facts.deployRuns)).toEqual(["402", "404"]);
+    // A failed job read says nothing about artifacts, so they are still read.
+    expect(reads(fixture.ledger, "artifacts")).toEqual([400, 401, 403, 404]);
+  });
+
+  it.each([
+    ["another branch", { run: { head_branch: "codex/other" } }],
+    ["another workflow", { run: { path: ".github/workflows/other.yml" } }],
+    ["another repository", { run: { head_repository: { full_name: "fork/chase-sets" } } }],
+    ["an expired artifact", { artifact: { expired: true } }],
+    ["an oversized artifact", { artifact: { size_in_bytes: 65 * 1024 * 1024 } }],
+    ["a broken archive", { archive: Buffer.from("not a zip") }],
+    ["another facts version", { facts: { schemaVersion: "delivery-health-facts/v0" } }],
+    ["facts of another repository", { facts: { repository: "fork/chase-sets" } }],
+    ["facts without runs", { facts: { deployRuns: null } }],
+    [
+      "a run entry of the wrong shape",
+      { facts: { deployRuns: { 400: { jobs: [null] }, 401: 7, 402: { jobs: "x" } } } },
+    ],
+  ])("reads every run as before when the previous record is %s", async (_name, overrides) => {
+    const first = await collect(transport(history()));
+    const kept = overrides.facts
+      ? {
+          ...first.facts,
+          ...overrides.facts,
+          ...(overrides.facts.deployRuns && {
+            deployRuns: Object.fromEntries(
+              Object.entries(first.facts.deployRuns).map(([id, fact]) => [
+                id,
+                typeof overrides.facts.deployRuns[id] === "object"
+                  ? { ...fact, ...overrides.facts.deployRuns[id] }
+                  : overrides.facts.deployRuns[id],
+              ]),
+            ),
+          }),
+        }
+      : first.facts;
+    const fixture = transport(history(), { previous: previousRecord(kept, overrides) });
+    const second = await collect(fixture);
+    expect(reads(fixture.ledger, "jobs")).toEqual([400, 401, 402, 403, 404]);
+    expect(second.record.windows).toEqual(first.record.windows);
+    expect(second.record.completeness).toEqual(first.record.completeness);
+    expect(second.facts).toEqual(first.facts);
+  });
+
+  it("passes the previous facts on when the deploy run list cannot be read", async () => {
+    const first = await collect(transport(history()));
+    const fixture = transport(history(), { previous: previousRecord(first.facts) });
+    const fetchImpl = async (url) =>
+      String(url).includes("/workflows/" + policy.collection.workflowSources.platformDeploy + "/runs")
+        ? new Response("{}", { status: 500 })
+        : fixture.fetchImpl(url);
+    const second = await collect({ fetchImpl });
+    expect(second.record.completeness.status).not.toBe("complete");
+    expect(second.facts.deployRuns).toEqual(first.facts.deployRuns);
+  });
+
+  it("writes the facts beside the record, in the folder the workflow uploads under the name the next run looks for", async () => {
+    const workflow = parse(
+      await readFile(new URL("../.github/workflows/platform-delivery-health.yml", import.meta.url), "utf8"),
+    );
+    const steps = workflow.jobs.publish.steps;
+    const folder = "artifacts/release-health/delivery-health/";
+    expect(steps.find((step) => step.id === "collect").run).toContain("--out " + folder + "delivery-health.json");
+    expect(steps.find((step) => step.name === "Upload delivery-health record").with).toMatchObject({
+      name: "delivery-health-$" + "{{ github.run_id }}",
+      path: folder,
+    });
+    expect(workflow.permissions.actions).toBe("read");
+
+    const fixture = transport(history());
+    const directory = await mkdtemp(join(tmpdir(), "delivery-health-facts-"));
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(fixture.fetchImpl);
+    try {
+      const status = await runDeliveryHealthCommand(
+        [
+          "--repository",
+          testRepository,
+          "--checked-at",
+          checkedAt,
+          "--out",
+          join(directory, "delivery-health.json"),
+          "--github-summary",
+          join(directory, "summary.md"),
+          "--update-issues",
+          "false",
+        ],
+        {},
+        { policy },
+      );
+      expect(status).toBe(0);
+      const facts = JSON.parse(await readFile(join(directory, "delivery-health-facts.json"), "utf8"));
+      expect(facts).toMatchObject({ schemaVersion: "delivery-health-facts/v1", repository: testRepository });
+      expect(Object.keys(facts.deployRuns)).toEqual(["400", "401", "402", "404"]);
+    } finally {
+      spy.mockRestore();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+});
+
 function representativeSource() {
   const pulls = Array.from({ length: 12 }, (_, index) => ({
     number: index + 1,

@@ -191,6 +191,8 @@ When a check fails, recover by fix-forward or by rolling back to the last smoke-
 
 `.github/workflows/platform-delivery-health.yml` publishes the canonical `delivery-health/v1` record hourly and a distinct daily trend at 08:43 UTC. Every record includes rolling 24-hour, rolling 7-day, and last-20 views, so operators do not need to join separate artifacts. Records and Markdown summaries are retained for 30 days. The weekly flake digest links this record instead of calculating competing delivery rates.
 
+The same artifact holds `delivery-health-facts.json`: the jobs and release records the collector read for each finished deploy attempt. A finished attempt does not change, so the next collection takes it from the newest record on `main` and asks GitHub only about runs that are new, rerun or were still running. Without a usable previous file it reads every run, as a first collection does. The file is working data for the collector, not a report.
+
 A workflow run belongs to the window in which its latest attempt started. GitHub can change `updated_at` on runs that finished months ago, so that field never places a run.
 
 Run the collector locally with read access to Actions, pull requests, and issues:
