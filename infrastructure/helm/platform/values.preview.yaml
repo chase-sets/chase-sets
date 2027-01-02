@@ -28,7 +28,8 @@ components:
           cpu: "1"
           memory: "160Mi"
       env:
-        PLATFORM_API_NATIVE_CONTEXTS: "agent-tools,auth,authenticity,catalog,catalog-promotions,channel-connector,channels,checkout,collections,commercial-terms,customer-feedback,discovery,fulfillment,identity,inventory,marketplace,notifications,operator-session,ordering,payments,platform-control,platform-operations,policy-console,pricing,public-presence,realtime,settlement"
+        PLATFORM_API_NATIVE_CONTEXTS: "agent-documents,agent-tools,auth,authenticity,catalog,catalog-promotions,channel-connector,channels,checkout,collections,commercial-terms,customer-feedback,discovery,fulfillment,identity,inventory,marketplace,notifications,operator-session,ordering,payments,platform-control,platform-operations,policy-console,pricing,public-presence,realtime,settlement"
+        UCP_BUSINESS_SIGNING_PUBLIC_JWKS: "[]"
       componentEnv:
         - "DEPLOYMENT_ENVIRONMENT"
         - "NODE_ENV"
