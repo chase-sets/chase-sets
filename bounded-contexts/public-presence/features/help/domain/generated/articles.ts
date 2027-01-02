@@ -4862,7 +4862,8 @@ export const helpArticles = [
           [
             {
               type: "text",
-              value: "A listing at the top raw conditions needs a condition photo of the actual card.",
+              value:
+                "A listing at the top raw conditions needs a condition photo of the actual card, and a Damaged listing needs photos of its front and back.",
             },
           ],
           [
