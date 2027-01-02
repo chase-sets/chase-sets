@@ -587,15 +587,15 @@ describe("staging aggregate direct backend envelope", () => {
 
   it("counts the pass of a job that runs apart beside the host's own", () => {
     const input = inputs();
-    // Staging hands the host twenty-seven long jobs and the ten dispatchers, which alone wait on another service, and
-    // production sixteen of the long ones.
+    // Staging hands the host twenty-nine long jobs and the ten dispatchers. Those and the two that ask Stripe wait on
+    // another service. Production hands it sixteen of the long ones.
     expect(input.productionNativeJobs).not.toMatch(
-      /notification-dispatcher|bulk-reprice-jobs|tcgplayer-orders|checkout-hold|measure-sweep|session-closure|carrier-event|refunded-order|interrupted-order|google-shopping/u,
+      /notification-dispatcher|bulk-reprice-jobs|tcgplayer-orders|checkout-hold|measure-sweep|session-closure|carrier-event|refunded-order|interrupted-order|google-shopping|payment-deadline|payments\.reconciliation|liability-reconciliation/u,
     );
     expect(input.nativeJobs + input.productionNativeJobs).not.toMatch(
-      /return-|postage-|embedding|provider-scope|webhook-dispatcher|evidence-operation|payment-deadline|payments\.reconciliation|wallet-funding|payout-/u,
+      /return-|postage-|embedding|provider-scope|webhook-dispatcher|evidence-operation|wallet-funding|payout-/u,
     );
-    expect(input.nativeJobs.split(",").filter((name) => nativeDispatchPassSessions(name, true) > 0)).toHaveLength(37);
+    expect(input.nativeJobs.split(",").filter((name) => nativeDispatchPassSessions(name, true) > 0)).toHaveLength(39);
     // The long ones pass one at a time, the widest being the job that prices and lists unlisted stock, and a
     // dispatcher beside them.
     expect(nativeDispatchPassSessions(input.nativeJobs, true)).toBe(11);
