@@ -20,7 +20,11 @@ function stripe(accountsApi: "v1" | "v2", list: (startingAfter: string | null) =
         return answer instanceof Response ? answer : Response.json(answer);
       }
       // Only a v1 account carries the list. This was seen in Stripe's test mode for both APIs.
-      return Response.json({ id: "acct_1", ...(accountsApi === "v1" ? { external_accounts: list(null) } : {}), ...account });
+      return Response.json({
+        id: "acct_1",
+        ...(accountsApi === "v1" ? { external_accounts: list(null) } : {}),
+        ...account,
+      });
     }),
   );
   const gateway = createStripeConnectMoneyMovementGateway({

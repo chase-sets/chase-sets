@@ -320,9 +320,7 @@ pub(crate) async fn write(
                 }
                 // The payout may exist. The same attempt sent again is the same payout, and a 5xx keeps
                 // the form's key for the resend. A 5xx that says nothing was started is a refusal below.
-                Err(error)
-                    if error.refusal().is_none() && error.status().is_none_or(|status| status.is_server_error()) =>
-                {
+                Err(error) if error.refusal().is_none() && error.status().is_none_or(|status| status.is_server_error()) => {
                     tracing::warn!("a payout request could not be confirmed: {error}");
                     let title = p.error_failed_title();
                     let view = views::failed(title, p.money_unconfirmed());

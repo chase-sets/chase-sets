@@ -11,10 +11,7 @@ export function stripeV1ConnectWebhookEvents(connectAccountsApi) {
   if (posture !== "v1" && posture !== "v2") {
     throw new Error("STRIPE_CONNECT_ACCOUNTS_API must be one of: v1, v2.");
   }
-  return Object.freeze([
-    ...webhookEventRegistry.connectAccounts.v1,
-    ...webhookEventRegistry.connectMoneyMovement,
-  ]);
+  return Object.freeze([...webhookEventRegistry.connectAccounts.v1, ...webhookEventRegistry.connectMoneyMovement]);
 }
 
 export function appendStripeEnabledEvents(body, events) {
