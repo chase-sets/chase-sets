@@ -26,8 +26,8 @@ const offer = (id, { price = "17.99", graded = null, option = "chc_1" } = {}) =>
   graded_card: graded,
 });
 
-const receiptOf = (sourceContextName, maxGlobalPosition = "7") =>
-  encodeURIComponent(JSON.stringify([{ sourceContextName, maxGlobalPosition, eventIds: ["evt_1"] }]));
+const receiptOf = (sourceContextName) =>
+  encodeURIComponent(JSON.stringify([{ sourceContextName, maxGlobalPosition: "7", eventIds: ["evt_1"] }]));
 
 /**
  * An API that keeps the changes and finds one that it made under the same name. What it tells of them is one read late.
@@ -47,7 +47,6 @@ async function run({
     offer("cat_1"),
   ],
   receipt = receiptOf("marketplace"),
-  receiptAtTheEnd = receiptOf("marketplace", "9"),
   hasAccount = true,
   isBehind = false,
 } = {}) {
@@ -74,6 +73,7 @@ async function run({
     }
     if (pathname === `${away}/enable`) {
       shop.status = "available";
+      shop.openedWith = item.units;
       return [{ status: "available" }];
     }
     if (pathname === unlisted) {
@@ -125,10 +125,7 @@ async function run({
       wasOnSale.push({ shop: shop.status, price: listing.price_amount });
     }
     if (what === "pause") listing.status = "paused";
-    if (what === "withdraw") {
-      listing.status = "withdrawn";
-      return [{ id, status: what }, 200, receiptAtTheEnd ? { "Chase-Sets-Commit-Receipt": receiptAtTheEnd } : {}];
-    }
+    if (what === "withdraw") listing.status = "withdrawn";
     if (what === "purchase-limits") listing.max_units_per_order = body.maxUnitsPerOrder;
     if (what === "price") listing.price_amount = body.priceAmount;
     if (what === "quantity-cap") {
@@ -173,10 +170,7 @@ async function run({
           account_display_name: hasAccount && times > 1 ? "Smoke" : null,
         });
       }
-      const { sources } = JSON.parse(decodeURIComponent(headers.get("Chase-Sets-Read-After-Write")));
-      const isOfTheEnd = sources[0].maxGlobalPosition === "9";
-      if (isBehind === (isOfTheEnd ? "at the end" : "at first") || times === 3)
-        return answer({ error: { code: "projection_freshness_timeout" } }, 503);
+      if (isBehind || times === 3) return answer({ error: { code: "projection_freshness_timeout" } }, 503);
       return answer({ account_id: registered.accountId, account_display_name: "Smoke" });
     }
     if (pathname === away) {
@@ -223,12 +217,13 @@ describe("listing change probe", () => {
       readsUntilPaused: 2,
       readsUntilBackOnSale: 2,
       readsUntilChangedTogether: 2,
-      isOpenAgain: true,
     });
     expect(ran.warnings).toEqual([]);
     expect(steps(ran)).toEqual([
       "marketplace/account/listing-availability/away-window",
       "marketplace/account/listing-availability/away-window",
+      "marketplace/account/listing-availability/disable",
+      "marketplace/account/listing-availability/enable",
       "marketplace/account/listing-availability/disable",
       "inventory/items/listing-stock/ensure",
       "marketplace/account/unlisted-stock",
@@ -246,7 +241,6 @@ describe("listing change probe", () => {
       "marketplace/account/listings/batch",
       "withdraw",
       "inventory/items/inv_1/adjustments",
-      "marketplace/account/listing-availability/enable",
     ]);
     expect(ran.changes.slice(0, 2).map(({ method }) => method)).toEqual(["POST", "DELETE"]);
     expect(ran.review.price).toEqual({ inventoryItemId: "inv_1", priceAmount: "249.00" });
@@ -258,7 +252,7 @@ describe("listing change probe", () => {
     });
     expect(ran.listing.id).toMatch(/^lst_[0-7][0-9A-HJKMNP-TV-Z]{25}$/);
     expect(ran.item.units).toBe(0);
-    expect(ran.shop).toEqual({ status: "available", away_window_starts_at: null });
+    expect(ran.shop).toEqual({ status: "unavailable", away_window_starts_at: null, openedWith: 0 });
     expect(ran.wasOnSale).toEqual([
       { shop: "unavailable", price: "249.00" },
       { shop: "unavailable", price: "248.00" },
@@ -284,9 +278,9 @@ describe("listing change probe", () => {
   it("sets the shop to away once Discovery knows the seller, and stocks nothing before Discovery has read that", async () => {
     const now = Date.now();
     const clock = vi.spyOn(Date, "now").mockReturnValue(now);
-    const { asked } = await run({ receiptAtTheEnd: null });
+    const { asked } = await run();
     clock.mockRestore();
-    const at = (ending) => asked.findIndex(({ pathname }) => pathname.endsWith(ending));
+    const at = (ending) => asked.findLastIndex(({ pathname }) => pathname.endsWith(ending));
     const page = asked.flatMap((one, index) =>
       one.pathname === `/api/marketplace/accounts/${registered.accountId}` ? [{ ...one, index }] : [],
     );
@@ -304,10 +298,10 @@ describe("listing change probe", () => {
     }
 
     for (const [options, made] of [
-      [{ hasAccount: false }, 2],
-      [{ isBehind: "at first" }, 3],
-      [{ receipt: null }, 3],
-      [{ receipt: receiptOf("inventory") }, 3],
+      [{ hasAccount: false }, 4],
+      [{ isBehind: true }, 5],
+      [{ receipt: null }, 5],
+      [{ receipt: receiptOf("inventory") }, 5],
     ]) {
       const { result, changes } = await run(options);
       expect(result.error).toMatch(/^Expected /);
@@ -315,28 +309,11 @@ describe("listing change probe", () => {
     }
   });
 
-  it("opens the shop again only once Discovery has read the withdrawal", async () => {
-    const { asked } = await run();
-    const at = (ending) => asked.findIndex(({ pathname }) => pathname.endsWith(ending));
-    const waits = asked.findLastIndex(({ headers }) => headers.has("Chase-Sets-Read-After-Write"));
-    expect(waits).toBeGreaterThan(at("/withdraw"));
-    expect(waits).toBeLessThan(at("/enable"));
-
-    const late = await run({ isBehind: "at the end" });
-    expect(late.result.error).toMatch(/^Expected the public page after the withdrawal /);
-    expect(late.shop.status).toBe("unavailable");
-
-    for (const receiptAtTheEnd of [null, receiptOf("inventory")]) {
-      const { result, shop } = await run({ receiptAtTheEnd });
-      expect(result).toMatchObject({ status: "ok", isOpenAgain: false });
-      expect(shop.status).toBe("unavailable");
-    }
-  });
-
-  it.each(["/withdraw", "/adjustments"])("leaves the shop away where %s failed", async (ending) => {
-    const ran = await run({ refuse: endsWith(ending, [500, "internal_error"]) });
-    expect(ran.result.error).toContain("to return 200, got 500 internal_error.");
-    expect(ran.shop.status).toBe("unavailable");
+  it("stocks nothing where the shop would not open again", async () => {
+    const ran = await run({ refuse: endsWith("/enable", [500, "internal_error"]), receipt: null });
+    expect(ran.result.error).toContain("Expected opening the shop again to return 200, got 500 internal_error.");
+    expect(ran.item.units).toBe(0);
+    expect(ran.listing.id).toBeNull();
   });
 
   it.each(["/away-window", "/unlisted-stock", "/unlisted-stock/prices"])(
@@ -346,7 +323,7 @@ describe("listing change probe", () => {
       expect(ran.result.error).toMatch(/^Expected [a-z ]+ to return 200, got 500 internal_error\.$/);
       expect(ran.wasOnSale).toHaveLength(2);
       expect(ran.listing.status).toBe("withdrawn");
-      expect(ran.shop).toEqual({ status: "available", away_window_starts_at: null });
+      expect(ran.shop.status).toBe("unavailable");
     },
   );
 
@@ -392,8 +369,11 @@ describe("listing change probe", () => {
 
   it("stocks nothing where the shop is not away", async () => {
     const { result, changes } = await run({ refuse: endsWith("/disable", [500, "internal_error"]) });
-    expect(result.error).toBe("Expected setting the shop to away to return 200, got 500 internal_error.");
-    expect(changes).toHaveLength(3);
+    expect(result.error).toBe(
+      "Expected being away to return 200, got 500 internal_error. " +
+        "Expected setting the shop to away to return 200, got 500 internal_error.",
+    );
+    expect(changes).toHaveLength(4);
   });
 
   it.each(["/publish", "/price", "/preview", "/quantity-cap", "/purchase-limits", "/pause", "/prices/bulk", "/batch"])(
@@ -421,12 +401,11 @@ describe("listing change probe", () => {
   it("finds a withdrawal and an emptied stock whose answers were lost", async () => {
     const ran = await run({ lose: (path, times) => /\/(withdraw|adjustments)$/.test(path) && times === 0 });
     expect(ran.result.status).toBe("ok");
-    expect(steps(ran).slice(-5)).toEqual([
+    expect(steps(ran).slice(-4)).toEqual([
       "withdraw",
       "withdraw",
       "inventory/items/inv_1/adjustments",
       "inventory/items/inv_1/adjustments",
-      "marketplace/account/listing-availability/enable",
     ]);
     expect(ran.item.units).toBe(0);
   });

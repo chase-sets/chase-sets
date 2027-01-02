@@ -1,5 +1,5 @@
-// What somebody does who sells a card: plan to be away, stock the card, have a price proposed for it, list it, change the
-// price, the quantity and the limit for one Order, pause it, put it back on sale, withdraw it and open the shop again.
+// What somebody does who sells a card: plan to be away, be away and come back, stock the card, have a price proposed for
+// it, list it, change the price, the quantity and the limit for one Order, pause it, put it back on sale and withdraw it.
 // The staging money smoke does so as the seller it registered itself.
 import { randomUUID } from "node:crypto";
 import { ulid } from "ulid";
@@ -40,9 +40,10 @@ const PLACE = {
  * since nobody may list before. With "warn" a failure is told and the release goes on; with "true" it stops the release.
  * What is told names no account, listing or card.
  *
- * The seller's shop is away before anything is stocked, which keeps the listing from search, alerts and checkouts also
- * while it is on sale. Only its own address shows it, as not for sale now. Whatever fails, the listing is withdrawn and
- * the stock emptied at the end. The shop opens again only after both, and stays away where either failed.
+ * The seller's shop is away before anything is stocked and stays so, which keeps the listing from search, alerts and
+ * checkouts also while it is on sale. Only its own address shows it, as not for sale now. Nor may the shop open once the
+ * listing is withdrawn: alerts go by what the shop is when they read a listing, also when they read it all again. Whatever
+ * fails, the listing is withdrawn and the stock emptied at the end.
  */
 export async function runListingChangeProbe(baseUrl, { env, fetchImpl, headers, registered, mayList }) {
   const mode = readEnv("SMOKE_LISTING_CHANGES", env);
@@ -60,16 +61,12 @@ export async function runListingChangeProbe(baseUrl, { env, fetchImpl, headers, 
   const { step, outcome } = steps();
 
   const changing = withLimit(CHANGES_MS);
-  await step(() => planToBeAway(changing, pause));
+  await step(() => beAway(changing, pause));
   const reads = await step(() => sell(changing, registered.accountId, listing, pause, step));
   const ending = withLimit(ENDING_MS);
-  const withdrawn = await step(() => withdraw(ending, listing, pause));
-  const emptied = await step(() => emptyStock(ending, listing, pause));
-  const isOpenAgain =
-    withdrawn && emptied
-      ? await step(() => openAgain(withLimit(ENDING_MS), registered.accountId, withdrawn, pause))
-      : false;
-  return outcome(mode, "Staging listing changes", { ...reads, isOpenAgain });
+  await step(() => withdraw(ending, listing, pause));
+  await step(() => emptyStock(ending, listing, pause));
+  return outcome(mode, "Staging listing changes", reads);
 }
 
 /** Marketplace finds an attempt by any name, Inventory by a UUID. */
@@ -81,8 +78,6 @@ const stockAttempt = () => ({ "Inventory-Mutation-Attempt": randomUUID() });
  * gets its own, a little older than now.
  */
 const readAfter = (receipt) => createReadAfterWriteReceiptFromCommitReceipt(receipt, Date.now() - 5_000);
-
-const publicPageOf = (accountId) => `/api/marketplace/accounts/${encodeURIComponent(accountId)}`;
 
 /** Reads a page until it shows the change, and tells how many reads that took. */
 const reading =
@@ -97,24 +92,11 @@ const reading =
     }
   };
 
-/** Reads the seller's public page once Discovery has read what the receipt names, alerts included. */
-const untilDiscoveryHasRead = (until, label, accountId, receipt) =>
-  until(
-    label,
-    publicPageOf(accountId),
-    () => true,
-    () => ({ "Chase-Sets-Read-After-Write": readAfter(receipt), "Chase-Sets-Read-Target-Context": "discovery" }),
-  );
-
-/** Whether the receipt names a change of Marketplace. A read would wait for nothing without one, and not say so. */
-const isOfMarketplace = (receipt) =>
-  decodeCommitReceipt(receipt).some(({ sourceContextName }) => sourceContextName === "marketplace");
-
 /**
- * Plans an absence that is far ahead and drops the plan. That works only while the shop is open. Setting the shop to away
- * drops a plan too, so none is left where this fails.
+ * Plans an absence that is far ahead and drops the plan, then sets the shop to away and opens it again. All of it before
+ * there is any stock. Setting the shop to away drops a plan too, so none is left where a step fails.
  */
-async function planToBeAway(asked, pause) {
+async function beAway(asked, pause) {
   const until = reading(asked, pause);
   const day = (days) => new Date(Date.now() + days * DAY_MS).toISOString();
   const window = { startsAt: day(30), endsAt: day(37), reasonCategory: "travel" };
@@ -122,6 +104,10 @@ async function planToBeAway(asked, pause) {
   await until("the planned absence", AVAILABILITY, (told) => Boolean(told?.away_window_starts_at));
   await asked.ask("dropping that plan", `${AVAILABILITY}/away-window`, { method: "DELETE", named: attempt() });
   await until("the dropped plan", AVAILABILITY, (told) => told?.away_window_starts_at === null);
+  await asked.ask("being away", `${AVAILABILITY}/disable`, { body: { reasonCategory: "travel" }, named: attempt() });
+  await until("the absence", AVAILABILITY, (told) => told?.status === "unavailable");
+  await asked.ask("opening the shop again", `${AVAILABILITY}/enable`, { body: {}, named: attempt() });
+  await until("the shop that is open again", AVAILABILITY, (told) => told?.status === "available");
 }
 
 /** Has prices proposed for the stock and sets its own. Confirming would put the stock on sale under ids nobody knows here. */
@@ -148,14 +134,22 @@ async function sell(asked, accountId, listing, pause, step) {
 
   // Alerts go by what Discovery knows of the seller, which another group writes. Discovery takes a new account for one
   // whose shop is open, whatever it read of the shop before, so the account has to be there first.
-  await until("the seller's public page", publicPageOf(accountId), (told) => Boolean(told?.account_display_name));
+  const publicPage = `/api/marketplace/accounts/${encodeURIComponent(accountId)}`;
+  await until("the seller's public page", publicPage, (told) => Boolean(told?.account_display_name));
   const away = { body: { reasonCategory: "operations" }, named: attempt() };
   const answer = await send("setting the shop to away", `${AVAILABILITY}/disable`, away);
   assertStatus("setting the shop to away", answer, 200);
   const isAway = answer.headers.get("Chase-Sets-Commit-Receipt");
-  assert(isOfMarketplace(isAway), "Expected setting the shop to away to say what it stored.");
+  // A read waits for nothing, and says nothing of it, where the receipt names no source that Discovery reads.
+  const isStored = decodeCommitReceipt(isAway).some(({ sourceContextName }) => sourceContextName === "marketplace");
+  assert(isStored, "Expected setting the shop to away to say what it stored.");
   await until("the shop that is away", AVAILABILITY, (told) => told?.status === "unavailable");
-  await untilDiscoveryHasRead(until, "the public page of the shop that is away", accountId, isAway);
+  await until(
+    "the public page of the shop that is away",
+    publicPage,
+    () => true,
+    () => ({ "Chase-Sets-Read-After-Write": readAfter(isAway), "Chase-Sets-Read-Target-Context": "discovery" }),
+  );
 
   const product = await productForSale(
     ask,
@@ -276,8 +270,8 @@ async function surely({ send }, pause, { label, path, status = 200, isDone = () 
 
 /** Where nobody knows whether the card was listed there may be no listing. */
 async function withdraw(asked, { id, isAskedFor, isMade }, pause) {
-  if (!isAskedFor) return undefined;
-  return surely(asked, pause, {
+  if (!isAskedFor) return;
+  await surely(asked, pause, {
     label: "withdrawing the listing",
     path: `${LISTINGS}/${id}/withdraw`,
     body: {},
@@ -287,25 +281,11 @@ async function withdraw(asked, { id, isAskedFor, isMade }, pause) {
 }
 
 async function emptyStock(asked, { itemId }, pause) {
-  if (!itemId) return undefined;
-  return surely(asked, pause, {
+  if (!itemId) return;
+  await surely(asked, pause, {
     label: "emptying the stock",
     path: `${STOCK}/${itemId}/adjustments`,
     body: { quantityDelta: -UNITS, reasonCode: "correction", reason: "Staging smoke" },
     named: stockAttempt(),
   });
-}
-
-/**
- * Alerts go out for a listing of an open shop, also where they are behind. So the shop opens only once Discovery has read
- * the withdrawal. Where its answer doesn't say what it stored, nobody can wait for that and the shop stays away.
- */
-async function openAgain(asked, accountId, withdrawn, pause) {
-  const receipt = withdrawn.headers.get("Chase-Sets-Commit-Receipt");
-  if (!isOfMarketplace(receipt)) return false;
-  const until = reading(asked, pause);
-  await untilDiscoveryHasRead(until, "the public page after the withdrawal", accountId, receipt);
-  await asked.ask("opening the shop again", `${AVAILABILITY}/enable`, { body: {}, named: attempt() });
-  await until("the shop that is open again", AVAILABILITY, (told) => told?.status === "available");
-  return true;
 }
