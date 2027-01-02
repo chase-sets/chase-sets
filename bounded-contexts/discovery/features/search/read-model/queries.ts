@@ -1163,12 +1163,15 @@ async function loadSearchCategoryCounts(
   });
   const result = await db.query<{ slug: string; count: string | number }>(
     // An item lists a category's slug once: the projection drops repeated category ids, and a slug
-    // belongs to one category. So a listed slug is an item, and nothing has to be sorted to count it.
+    // that is not blank belongs to one category. So a listed slug is an item, and nothing has to be
+    // sorted to count it. Categories from before slugs existed all have the blank one, which an item
+    // can therefore list twice; it names no category to choose and is not counted.
     `SELECT category_slug AS slug, COUNT(*)::integer AS count
      FROM ${filter.from}
      CROSS JOIN LATERAL jsonb_array_elements_text(item.category_slugs) AS category_slug
      ${filter.where}
      GROUP BY category_slug
+     HAVING category_slug <> ''
      ORDER BY category_slug ASC`,
     filter.values,
   );

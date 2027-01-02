@@ -1314,6 +1314,11 @@ describeDb("discovery projection row identity", () => {
       relationships: [],
     });
     await apply("reference-record.published", "reference-record-ref_base", {});
+    // Two categories from before categories had slugs: their rows have the blank one.
+    await pool.query(
+      `INSERT INTO discovery_search_catalog_categories (category_id, slug, name)
+       VALUES ('cat_old_sets', '', 'Old sets'), ('cat_old_promos', '', 'Old promos')`,
+    );
     for (const itemId of ["item_1", "item_2", "item_3", "item_4"]) {
       await apply("catalog-item.created", `item-${itemId}`, { itemId, title: text(`Card ${itemId}`) });
       await apply("catalog-item.published", `item-${itemId}`, {});
@@ -1342,6 +1347,10 @@ describeDb("discovery projection row identity", () => {
     await apply("catalog-item.category-removed", "item-item_2", { categoryId: "cat_singles" });
     await apply("catalog-item.category-assigned", "item-item_2", { categoryId: "cat_singles" });
     await apply("catalog-item.category-assigned", "item-item_1", { categoryId: "cat_promos" });
+    for (const categoryId of ["cat_old_sets", "cat_old_promos"]) {
+      await apply("catalog-item.category-assigned", "item-item_3", { categoryId });
+      await apply("catalog-item.category-assigned", "item-item_4", { categoryId });
+    }
     // A renamed field and category write every document that holds them again.
     await apply("field.configured", "field-fld_rarity", {
       name: text("Rarity"),
@@ -1362,8 +1371,9 @@ describeDb("discovery projection row identity", () => {
     expect(listed.rows.map(({ id, fields, slugs }) => [id, fields ?? [], slugs.map(named)])).toEqual([
       ["item_1", ["fld_rarity", "fld_set", "fld_year"], ["single-cards", "promos"]],
       ["item_2", ["fld_rarity", "fld_year"], ["single-cards"]],
-      ["item_3", ["fld_rarity"], ["single-cards"]],
-      ["item_4", [], []],
+      // The blank slug is the one an item can list twice. Search leaves it out of the category counts.
+      ["item_3", ["fld_rarity"], ["single-cards", "", ""]],
+      ["item_4", [], ["", ""]],
     ]);
 
     // What search answers, beside a count of the distinct items that hold each value.

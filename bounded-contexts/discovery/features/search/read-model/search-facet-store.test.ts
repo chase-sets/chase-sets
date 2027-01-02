@@ -364,7 +364,7 @@ describe("the searches that take the stored counts", () => {
         "means. Give UNFILTERED_COUNTING_RULE a new name in the same change, then take the digest shown here.",
     ).toEqual({
       rule: "2027-01-02",
-      counting: "f4ab5807a7b57b2c22c1ed4e685219f596c89691739db5766ed7f23b6a26b5c8",
+      counting: "39055bddff1d09065cfb14be4374b483c8663a7743571054de7278724c96ac66",
     });
   });
 });
