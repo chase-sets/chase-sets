@@ -16621,6 +16621,9 @@ async fn a_rules_card_is_found_by_a_search_that_writes_nothing() {
 
     let (_, _, html) = send(format!("rerow=refresh&search=nobody&searched=Jungle&{}", rule(""))).await;
     assert!(html.contains("Nothing matches.") && html.contains(r#"<select name="selectorValue">"#), "never typed: {html}");
+    let (status, _, html) = send(format!("intent=create-draft&search=Jungle&searched=Jungle&{}", rule("itm_9"))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "a rule of no card would be one of every listing: {html}");
+    assert!(html.contains("Choose a value for every rule that needs one.") && html.contains(r#"value="Slabs""#), "{html}");
     assert!(pilot.calls_to_path("/api/marketplace/listing-evidence-policy/drafts").is_empty(), "nothing written");
 
     let (status, _, _) = send(format!("intent=create-draft&search=Jungle&searched=Jungle&{}", rule("itm_1"))).await;

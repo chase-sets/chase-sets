@@ -298,7 +298,8 @@
     "search_hint": "Title, set or number, for example Electrode Jungle #2. This narrows the lists of every rule below.",
     "search_apply": "Search",
     "more_found": "These are the first 50. Search above to find others.",
-    "none_found": "Nothing matches. Search above for a card's title, set or number."
+    "none_found": "Nothing matches. Search above for a card's title, set or number.",
+    "unchosen": "Choose a value for every rule that needs one. Without it, the rule would apply to every listing."
   },
   "proposed": {
     "title": "Proposed sets",

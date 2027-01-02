@@ -390,18 +390,30 @@ fn number(text: &str) -> Option<f64> {
     text.trim().parse::<f64>().ok().filter(|n| n.is_finite())
 }
 
-/// A rule as admin-web's `toPolicyRule` writes it. A selector value that is not one of its kind's
-/// values counts as none, as admin-web clears the value when the kind changes. Where a kind has no
-/// values listed the value was typed, but for a card and a product.
-pub fn rule(row: &Row, selectors: &Selectors) -> Value {
-    let kind = row.selector_kind.as_str();
-    let value = row.selector_value.trim();
+/// The selector value a rule has. One that is not one of its kind's values counts as none, as
+/// admin-web clears the value when the kind changes. Where a kind has no values listed the value was
+/// typed, but for a card and a product.
+fn chosen<'a>(row: &'a Row, selectors: &'a Selectors) -> Option<&'a str> {
+    let (kind, value) = (row.selector_kind.as_str(), row.selector_value.trim());
     let listed = selectors.of(kind);
-    let chosen = if listed.is_empty() && !is_searched(kind) {
+    if listed.is_empty() && !is_searched(kind) {
         Some(value).filter(|v| !v.is_empty())
     } else {
         listed.iter().find(|c| c.id == value).map(|c| c.id.as_str())
-    };
+    }
+}
+
+/// Whether a rule is of a listed value and has none. Written so, it would apply to every listing.
+fn lacks_its_value(row: &Row, selectors: &Selectors) -> bool {
+    let kinds = ["catalog-item", "product", "blueprint", "category", "option", "seller-risk"];
+    kinds.contains(&row.selector_kind.as_str()) && chosen(row, selectors).is_none()
+}
+
+/// A rule as admin-web's `toPolicyRule` writes it.
+pub fn rule(row: &Row, selectors: &Selectors) -> Value {
+    let kind = row.selector_kind.as_str();
+    let listed = selectors.of(kind);
+    let chosen = chosen(row, selectors);
     let one = |k: &str| match chosen {
         Some(v) if kind == k => vec![v],
         _ => vec![],
@@ -635,6 +647,11 @@ async fn act(
                 Ok(selectors) => selectors,
                 Err(error) => return read_failed(&req, error, false),
             };
+            if typed.rows.iter().any(|row| lacks_its_value(row, &selectors)) {
+                let p: Pilot = req.t();
+                let refusal = Some(p.evidence_unchosen().to_owned());
+                return again(Kept { refusal, draft, ..Kept::default() }, StatusCode::UNPROCESSABLE_ENTITY).await;
+            }
             (format!("{BASE}/drafts"), typed.body(&selectors))
         }
         "reject" => (format!("{BASE}/drafts/{id}/reject"), json!({})),
@@ -721,8 +738,13 @@ mod tests {
         let slots = rule_of(&graded)["outcome"]["requiredSlots"].clone();
         let views: Vec<&Value> = slots.as_array().unwrap().iter().map(|slot| &slot["viewKind"]).collect();
         assert_eq!(views, ["front", "back"], "the launch rule for graded cards can be written here");
-        let gone = Row { selector_kind: "catalog-item".into(), selector_value: "cat_gone".into(), ..Row::new(1) };
-        assert_eq!(rule_of(&gone)["selector"]["catalogItemIds"], json!([]), "a card is never typed");
+        let lacks = |kind: &str, value: &str| {
+            let row = Row { selector_kind: kind.into(), selector_value: value.into(), ..Row::new(1) };
+            lacks_its_value(&row, &selectors())
+        };
+        assert!(lacks("catalog-item", "cat_gone"), "a card is never typed");
+        assert!(lacks("category", "") && lacks("option", "cat_1") && lacks("blueprint", " "));
+        assert!(!lacks("category", "cat_1") && !lacks("blueprint", "typed") && !lacks("all", "") && !lacks("price", ""));
         let reviews = Row { selector_kind: "seller-reviews".into(), selector_value: "x".into(), ..Row::new(1) };
         assert_eq!(rule_of(&reviews)["selector"]["seller"]["minimumReviewCount"], Value::Null);
     }
