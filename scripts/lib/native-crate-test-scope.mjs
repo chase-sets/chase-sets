@@ -375,6 +375,30 @@ function lockedClosure(byName, name) {
   return JSON.stringify(sorted([...reached].map((entry) => JSON.stringify(entry))));
 }
 
+const sharedLock = "Cargo.lock";
+const sharedManifest = "Cargo.toml";
+
+// Whether the root's Cargo files, where they changed, reach one of the packages with these names.
+export function sharedCargoFilesReach(names, changedFiles, texts) {
+  const reaches = sharedFileChanges(changedFiles, texts);
+  const lockedAt = (name) => ({ crate: name, locked: { name, file: sharedLock }, workspaceManifest: sharedManifest });
+  return names.some((name) => reaches(lockedAt(name)));
+}
+
+// How a changed file read at the base of the change, and how it reads in `head` or, without one, on disk. Undefined
+// where there is none.
+export function changedFileTexts(base, { root = rootDir, head } = {}) {
+  const at = (revision) => (file) => {
+    const shown = spawnSync("git", ["show", revision + ":" + file], { cwd: root, encoding: "utf8", maxBuffer: 16e6 });
+    return shown.status === 0 ? shown.stdout : undefined;
+  };
+  const onDisk = (file) => {
+    const target = path.join(root, ...file.split("/"));
+    return existsSync(target) ? readFileSync(target, "utf8") : undefined;
+  };
+  return { before: base ? at(base) : undefined, after: head ? at(head) : onDisk };
+}
+
 // Whether a changed lock file or workspace manifest reaches a crate. When either text cannot be read, it does.
 function sharedFileChanges(changedFiles, { before, after } = {}) {
   const pairs = new Map();
@@ -505,17 +529,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   if (mode === "select") {
     const crateInputs = await nativeCrateInputs();
-    const base = process.env.CHANGED_FILES_BASE;
-    const before = (file) => {
-      const shown =
-        base && spawnSync("git", ["show", base + ":" + file], { cwd: rootDir, encoding: "utf8", maxBuffer: 16e6 });
-      return shown && shown.status === 0 ? shown.stdout : undefined;
-    };
-    const after = (file) => {
-      const at = path.join(rootDir, ...file.split("/"));
-      return existsSync(at) ? readFileSync(at, "utf8") : undefined;
-    };
-    const selected = selectNativeCrates(crateInputs, parseJson(process.env.CHANGED_FILES_JSON), { before, after });
+    const texts = changedFileTexts(process.env.CHANGED_FILES_BASE);
+    const selected = selectNativeCrates(crateInputs, parseJson(process.env.CHANGED_FILES_JSON), texts);
     console.log(JSON.stringify(selected));
   } else if (mode === "part") {
     const crates = nativeCratesOfPart(JSON.parse(process.env.NATIVE_CRATES_JSON), process.env.NATIVE_CRATE_PART);
