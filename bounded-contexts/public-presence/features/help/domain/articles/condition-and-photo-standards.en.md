@@ -4,7 +4,7 @@ title: "Condition and photo standards for sellers"
 description: Choose the right condition, meet the photo requirements for top conditions, Damaged cards and graded cards, enter graded-card certification details, and understand the added trust requirement for high-value listings.
 audience: seller
 category: selling
-reviewedAt: "2026-12-25"
+reviewedAt: "2027-01-02"
 citedPolicies: ["marketplace.listing-evidence"]
 relatedFlows: ["listing-confirmation"]
 claimCategories: []
@@ -48,7 +48,7 @@ If your card is professionally graded, list it as a graded card instead of a raw
 
 ## Photos by condition
 
-The top raw conditions carry a photo requirement because they are the hardest for a buyer to verify from a title alone. A listing at **Mint** or **Pristine** needs a clear condition photo of the actual card before it can go live. A listing at **Damaged** needs two photos, the **front** and the **back** of the card, so a buyer can see the damage on both sides. The [listing composer](/account/listings/new) shows the requirement inline and will not let you publish until it is satisfied.
+A card in one of the top raw conditions needs a photo of the actual card. A Damaged card needs a photo of its front and one of its back. The top raw conditions are **Mint** and **Pristine**. The [listing composer](/account/listings/new) shows the requirement inline and will not let you publish until it is satisfied.
 
 Shoot the real card you are selling, in focus, filling the frame, under even light. A stock or catalog image does not satisfy the requirement and is not a fair representation of the item.
 

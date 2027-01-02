@@ -4,7 +4,7 @@ title: "Prohibited and restricted items"
 description: What you can list on Chase Sets, why every listing starts from the catalog, which items and photos are never allowed, and how reports and removal work.
 audience: seller
 category: selling
-reviewedAt: "2026-12-25"
+reviewedAt: "2027-01-02"
 citedPolicies: []
 relatedFlows: []
 claimCategories: []
@@ -53,7 +53,7 @@ Your listing photos must show the actual item you are selling. Photos copied fro
 
 Some listings are allowed but carry extra requirements before they can go live:
 
-- A listing at the top raw conditions needs a condition photo of the actual card, and a Damaged listing needs photos of its front and back.
+- A card in one of the top raw conditions needs a photo of the actual card. A Damaged card needs a photo of its front and one of its back.
 - A graded listing needs photos of the front and back of the slab, plus the grading company, grade, and certification number.
 - Listings at or above a price threshold need at least one photo and carry an added seller-trust requirement, so your account needs a track record or a qualifying badge first.
 

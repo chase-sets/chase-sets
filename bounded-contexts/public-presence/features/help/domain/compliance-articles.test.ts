@@ -50,8 +50,8 @@ const complianceArticles = [
     slug: "prohibited-and-restricted-items",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-12-25",
-    bodySha256: "c094418229869410b8980025b8529f1fdd7b6cee32e3e18326da4a9baeed3aa6",
+    reviewedAt: "2027-01-02",
+    bodySha256: "fbebc316e0c914aa0b56d77c4db7f6569f28100ef27c52784447c8f9a3f10952",
   },
   {
     slug: "sales-tax",
