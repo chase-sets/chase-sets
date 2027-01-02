@@ -594,8 +594,12 @@ async function setPage(page) {
     const [first, second] = [await tiles.nth(0).boundingBox(), await tiles.nth(1).boundingBox()];
     assert(first.y === second.y && second.x >= first.x + first.width, "a set's tiles share a row at " + width);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "a set at " + width);
-    for (const link of await page.locator("main ol h3 a, main p > a").all())
+    for (const link of await page.locator("main ol h3 a, main p > a, main nav a").all())
       assert((await link.boundingBox()).height >= 40, "a set's links can be tapped at " + width);
+    await page.getByRole("link", { name: "Unlimited (2)" }).click();
+    await expect(page.locator("h1")).toHaveText("Base Set Unlimited");
+    await expect(tiles).toHaveCount(1);
+    await expect(page.getByRole("link", { name: "Unlimited (2)" })).toHaveAttribute("aria-current", "page");
   }
   await page.setViewportSize({ width: 390, height: 844 });
 }

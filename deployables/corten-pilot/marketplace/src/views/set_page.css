@@ -16,6 +16,10 @@
   color: var(--color-text-secondary);
   overflow-wrap: anywhere;
 }
+.editions {
+  justify-self: start;
+  max-width: 100%;
+}
 .more {
   display: flex;
   margin: 0;
