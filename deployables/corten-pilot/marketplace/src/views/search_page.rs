@@ -1205,7 +1205,7 @@ fn Shelf<'a>(t: SearchMsg, p: Pilot, shelf: &'a HomeShelf) -> impl Render {
                     href={&activity(Activity::Listings)}
                     action={p.home_see_for_sale()}
                 />
-                <ItemCards t={t} items={&shelf.for_sale} shelf={true} from={Some(t.home_from())} />
+                <ItemCards t={t} items={&shelf.for_sale} shelf={true} from={Some(t.home_from())} market={Market::Buy} />
             </section>
         }
         if !shelf.releases.is_empty() {
@@ -1223,7 +1223,7 @@ fn Shelf<'a>(t: SearchMsg, p: Pilot, shelf: &'a HomeShelf) -> impl Render {
                     action={p.home_see_wanted()}
                 />
                 <p class={Hint}>{p.home_wanted_hint()}</p>
-                <ItemCards t={t} items={&shelf.wanted} shelf={true} from={Some(t.home_from())} />
+                <ItemCards t={t} items={&shelf.wanted} shelf={true} from={None} market={Market::Sell} />
             </section>
         }
         <DiscoveryOrientation t={t} />
@@ -1271,29 +1271,37 @@ pub fn GameSearch<'a>(label: &'a str, game: &'a Filter) -> impl Render {
     }
 }
 
-/// A horizontal shelf on home and a wrapping grid on a set's page.
+/// A horizontal shelf on home and a wrapping grid on a set's page. Each card opens the item on `market`'s side.
 #[component(css = SearchPage)]
-pub fn ItemCards<'a>(t: SearchMsg, items: &'a [SearchItem], shelf: bool, from: Option<&'a str>) -> impl Render {
+pub fn ItemCards<'a>(
+    t: SearchMsg,
+    items: &'a [SearchItem],
+    shelf: bool,
+    from: Option<&'a str>,
+    market: Market,
+) -> impl Render {
     html! {
         <ol class={(shelf.then_some(ItemShelf {}), (!shelf).then_some(ItemGrid {}))}>
             for (index, item) in items.iter().enumerate() {
-                <ItemCard t={t} item={item} index={index} from={from} />
+                <ItemCard t={t} item={item} index={index} from={from} market={market} />
             }
         </ol>
     }
 }
 
-/// An arrival has no variant selection. Open the item before offering to save an exact product.
+/// An arrival has no variant selection. Open the item before offering to save an exact product. A card
+/// that leads to selling has no price: the lowest asking price would read as what buyers offer.
 #[component(css = SearchPage)]
-fn ItemCard<'a>(t: SearchMsg, item: &'a SearchItem, index: usize, from: Option<&'a str>) -> impl Render {
+fn ItemCard<'a>(t: SearchMsg, item: &'a SearchItem, index: usize, from: Option<&'a str>, market: Market) -> impl Render {
     let card = &item.card;
     let slug = if card.slug.is_empty() { card.catalog_item_id.as_str() } else { card.slug.as_str() };
-    let href = url::Item { slug, state: Address::default(), after: Default::default() };
+    let href = url::Item { slug, state: Address { market, ..Address::default() }, after: Default::default() };
     let identity = identity(t, card);
     let image = similar_image(card);
     let price = item
         .market_summary
         .as_ref()
+        .filter(|_| market != Market::Sell)
         .and_then(|m| Some(display_money(t, m.lowest_price_amount.as_deref()?, m.lowest_price_currency_code.as_deref()?)));
     let priority = index < PRIORITY_IMAGES;
     html! {

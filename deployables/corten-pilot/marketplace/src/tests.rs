@@ -11757,6 +11757,11 @@ async fn a_game_opens_on_its_sets_and_what_is_for_sale() {
     // Its kinds of products, and everything.
     let kinds = text(&html[html.find(r#"aria-label="Kinds of products""#).unwrap()..]);
     assert!(kinds.contains("Everything (30)"), "{kinds}");
+    // A kind is counted within the game, so its link keeps to the game too.
+    let kinds = &html[html.find(r#"aria-label="Kinds of products""#).unwrap()..];
+    let kinds = links_to(&kinds[..kinds.find("</nav>").unwrap()]);
+    assert!(kinds.len() > 1, "{kinds:?}");
+    assert!(kinds.iter().all(|link| link.contains("reference.product-line=ref_pokemon")), "{kinds:?}");
 
     // Narrowed by a name or a code, a gallery is found by its own, and the field keeps the words.
     let (status, _, html) = pilot.send(get("/games/pokemon?find=GALLERY", None)).await;
@@ -11830,6 +11835,11 @@ async fn the_home_page_offers_games_what_is_for_sale_and_new_sets_until_somethin
     assert!(order.is_sorted(), "{order:?}");
     let offered = part(&html, "home-for-sale-heading");
     assert!(offered.contains(r#"href="/items/card-1" aria-label="View details for "#), "{offered}");
+    assert!(text(offered).contains("From $"), "{offered}");
+    // What buyers want opens on the offers, and its asking price, which is no offer, stays out.
+    let wanted = part(&html, "home-wanted-heading");
+    assert!(wanted.contains(r#"href="/items/card-1?market=sell" aria-label="View details for "#), "{wanted}");
+    assert!(!text(wanted).contains('$'), "{wanted}");
     // `/search` with nothing asked is the same page.
     let (_, _, search) = pilot.send(get("/search", None)).await;
     assert_eq!(part(&search, "home-games-heading"), games);

@@ -19,6 +19,7 @@ use super::{
 use crate::{
     app::url,
     games::{Find, GameScreen, WORTH_A_SHELF, for_sale},
+    items::Market,
     search::{NEWEST, Terms},
     text::{Pilot, SearchMsg, pilot},
 };
@@ -53,7 +54,7 @@ pub fn GamePage<'a>(t: SearchMsg, p: Pilot, screen: &'a GameScreen) -> impl Rend
                     <ul class={Chips {}}>
                         for kind in &screen.kinds {
                             <li>
-                                <a class={Chip {}} href={url::Category { slug: &kind.slug, terms: Terms::default() }}>
+                                <a class={Chip {}} href={url::Category { slug: &kind.slug, terms: screen.terms() }}>
                                     {p.game_kind_count(pilot::GameKindCount { kind: &kind.name, count: kind.count }).to_string()}
                                 </a>
                             </li>
@@ -84,7 +85,7 @@ pub fn GamePage<'a>(t: SearchMsg, p: Pilot, screen: &'a GameScreen) -> impl Rend
                         href={&offered.href()}
                         action={&p.game_see_for_sale(screen.for_sale_count).to_string()}
                     />
-                    <ItemCards t={t} items={&screen.for_sale} shelf={true} from={Some(t.home_from())} />
+                    <ItemCards t={t} items={&screen.for_sale} shelf={true} from={Some(t.home_from())} market={Market::Buy} />
                 </section>
             }
             <section class={Part} id={AllSetsId} aria-labelledby="game-sets">
