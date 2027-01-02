@@ -978,7 +978,7 @@ fn the_typescript_is_the_one_this_follows() {
             STOCK_COSTS,
             "const stockPrefix =",
             "",
-            0x752e_2f1c_21b2_dc9d,
+            0x7a2b_22b9_e992_e85a,
         ),
         (STOCK_COST, "function layersOf(", "", 0x52c9_43af_1fa4_1f94),
         (

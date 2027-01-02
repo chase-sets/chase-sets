@@ -28,8 +28,7 @@ components:
           cpu: "1"
           memory: "160Mi"
       env:
-        PLATFORM_API_NATIVE_CONTEXTS: "agent-tools,auth,catalog,catalog-promotions,channels,checkout,collections,commercial-terms,customer-feedback,discovery,fulfillment,identity,inventory,marketplace,notifications,operator-session,ordering,payments,platform-control,platform-operations,policy-console,pricing,public-presence,settlement"
-        PLATFORM_API_NATIVE_EXCEPT: "GET /api/catalog/bulk-authoring-jobs/{jobId}/events,GET /api/catalog/source-observations/bulk-jobs/{jobId}/events,GET /api/catalog/source-observations/integration-jobs/{jobId}/events,GET /api/inventory/import-batches/jobs/{jobId}/events,GET /api/marketplace/account/bulk-reprice/jobs/{jobId}/events,GET /api/marketplace/account/recommendation-jobs/{jobId}/events,GET /api/marketplace/account/repricing-policies/dry-runs/{dryRunId}/events,GET /api/marketplace/google-shopping/sync-jobs/{jobId}/events,GET /api/platform/projections/operations/{operationId}/events,GET /api/settlement/payouts/reconciliation/jobs/{jobId}/events"
+        PLATFORM_API_NATIVE_CONTEXTS: "agent-tools,auth,authenticity,catalog,catalog-promotions,channel-connector,channels,checkout,collections,commercial-terms,customer-feedback,discovery,fulfillment,identity,inventory,marketplace,notifications,operator-session,ordering,payments,platform-control,platform-operations,policy-console,pricing,public-presence,realtime,settlement"
       componentEnv:
         - "DEPLOYMENT_ENVIRONMENT"
         - "NODE_ENV"
@@ -60,7 +59,6 @@ components:
         - "CATALOG_INTEGRATION_PROVIDER_OPTION_QUERIES"
         - "CATALOG_INTEGRATION_REAPPLY_DISABLED"
         - "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE"
-        - "CATALOG_PROVIDER_SEND_WINDOW_ENABLED"
         - "CHASE_SETS_CHECKOUT_CLOSED"
         - "CHASE_SETS_DEPLOYMENT_INSTANCE"
         - "CHASE_SETS_IMPLEMENTATION_SHA"
@@ -181,8 +179,6 @@ components:
         value: ""
       - name: "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE"
         value: ""
-      - name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED"
-        value: "false"
       - name: "CHASE_SETS_MARKETPLACE_INDEXING"
         value: "false"
       - name: "CHASE_SETS_RUNTIME_PROFILE"

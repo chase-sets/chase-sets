@@ -176,6 +176,22 @@ describe("account change probe", () => {
     expect(warnings).toEqual([`::warning title=Staging account changes::${reason}`]);
   });
 
+  it("tries the others where one fails, and tells all failures at once", async () => {
+    const refuse = (path, method) =>
+      path === "/api/identity/preferences" && method === "PUT"
+        ? [400, "invalid_preferences"]
+        : path.endsWith("/claim") || path.endsWith("/read-all")
+          ? [500, "internal_error"]
+          : null;
+    const { result, asked } = await run({ refuse });
+    expect(result.error).toBe(
+      "Expected marking every notification as read to return 200, got 500 internal_error. " +
+        "Expected changing the language and time zone to return 200, got 400 invalid_preferences. " +
+        "Expected putting the guest's card on the list to return 200, got 500 internal_error.",
+    );
+    expect(changes(asked, "/api/collections/account/list-additions")).toHaveLength(3);
+  });
+
   it("gives every request a time limit, and only warns when one is not answered", async () => {
     const refuse = (path) => {
       if (path.endsWith("/claim")) throw new TypeError("words nobody should print");

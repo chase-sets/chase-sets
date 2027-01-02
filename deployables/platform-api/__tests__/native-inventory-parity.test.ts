@@ -50,6 +50,7 @@ describeParity(
     "changes of stock nobody may make": async () => (await adjustments()).refused,
     "a change of stock by every caller": async () => (await adjustments()).callers,
     "more, less and what it cost": async () => (await adjustments()).changed,
+    "what a card cost whose details were corrected": async () => (await adjustments()).correctedCards,
     "less than orders need": async () => (await adjustments()).kept,
     "stock others decide on": async () => (await adjustments()).decided,
     "a certified card on one item": async () => (await adjustments()).certified,

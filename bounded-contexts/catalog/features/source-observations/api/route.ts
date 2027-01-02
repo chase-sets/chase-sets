@@ -31,8 +31,7 @@ import { loadCatalogIntegrationControlPlaneOverview } from "./route-modules/cont
 import { requireCatalogIntegrationControlPlanePermission } from "./admin/admin-control-plane-rbac";
 import { catalogIntegrationRolloutEvidence } from "./governance/catalog-integration-rollout-controls";
 
-export type SourceObservationRouteServices = Partial<ProviderSendWindowServices> &
-  SourceObservationReadServices &
+export type SourceObservationRouteServices = SourceObservationReadServices &
   ProviderOptionQueryServices &
   ProviderProfileAdminServices &
   CatalogIntegrationEngineServices &
@@ -94,20 +93,16 @@ export function sourceObservationRoutes(
     // projection it never renders; providers/governance/release omit the
     // parameter and receive the full overview, including the lifecycle timeline their
     // evidence slices cite.
-    const providerSendWindow = (await services.getProviderSendWindow?.()) ?? { state: "unavailable" as const };
-    if (c.req.query("provider-send-window") === "true") {
-      return c.json({ providerSendWindow }, providerSendWindow.state === "unavailable" ? 503 : 200);
-    }
     const audience = parseCatalogIntegrationControlPlaneOverviewAudience(c.req.query("audience"));
 
     return c.json(
       await loadCatalogIntegrationControlPlaneOverview(
         { services, profileVersions, readCountSpend },
-        { context: c.get("context"), audience, providerSendWindow },
+        { context: c.get("context"), audience },
       ),
     );
   });
 
   return app;
 }
-import type { CatalogScopePromotionServices, ProviderSendWindowServices } from "./source-observation-runtime-contracts";
+import type { CatalogScopePromotionServices } from "./source-observation-runtime-contracts";

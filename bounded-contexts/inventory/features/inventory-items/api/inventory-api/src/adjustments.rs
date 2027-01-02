@@ -50,6 +50,8 @@ pub const NOT_WHOLE: &str = "Inventory mutation quantity must be a safe integer.
 pub const NO_CORRECTION: &str =
     "A receipt correction requires a cost, a reason and no quantity change.";
 pub const NOT_CURRENT: &str = "Correction requires the current cost entry for this receipt.";
+pub const CARD_CORRECTED: &str =
+    "This card's details were corrected. Change its cost on the item it is now.";
 pub const NO_LOT: &str = "Invalid receipt quantity.";
 pub const ONLY_RECEIPTS: &str = "Only receipts can carry a cost.";
 pub const NO_CHANGE: &str = "Quantity adjustments must change inventory.";
@@ -435,6 +437,10 @@ async fn correct(
     let item = &change.item;
     let prior = receipts::prior(work, &change.account, item, entry).await?;
     let prior = prior.ok_or(Stop::refused(NOT_CURRENT))?;
+    let quantity = prior.quantity.as_ref().and_then(Value::as_f64);
+    if prior.is_corrected && quantity.is_none_or(|quantity| quantity <= 1.0) {
+        return Err(Stop::refused(CARD_CORRECTED));
+    }
     let quantity = prior.quantity.as_ref().and_then(whole);
     let quantity = quantity.filter(|quantity| *quantity > 0);
     let quantity = quantity.ok_or(Stop::refused(NO_LOT))?;

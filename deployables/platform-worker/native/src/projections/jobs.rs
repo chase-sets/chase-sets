@@ -419,10 +419,9 @@ pub use ebay_photos::{
 /// The job that asks the providers of Catalog's cards. The worker gives it, before its
 /// first pass, what an operator set about asking them, each setting by its own name.
 pub const LISTING: &str = "catalog.provider-scope-refresh";
-/// Those settings: each that stops a question, and whether a send window may be armed.
+/// Those settings: each that stops a question.
 pub fn catalog_providers() -> impl Iterator<Item = &'static str> {
-    let stops = provider_scopes::STOPS.into_iter();
-    stops.chain([provider_scopes::WINDOWS])
+    provider_scopes::STOPS.into_iter()
 }
 
 /// The lanes that promote what an operator chose of the providers' records, two at most, and the one

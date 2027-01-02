@@ -1278,7 +1278,7 @@ it("maps the optional wallet funding smoke and fail-closed production runtime ga
   const production = readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8");
   const deployProduction = production.slice(
     production.indexOf("  deploy-production:"),
-    production.indexOf("  dispatch-ephemeral-verification:"),
+    production.indexOf("  notify-production-deploy-incident:"),
   );
   for (const name of [
     "PRODUCTION_WALLET_FUNDING_APPROVED",
@@ -1641,7 +1641,7 @@ describe("Platform Deploy staging recovery", () => {
           { ...job, outputs: new Proxy(job.outputs, { get: (outputs, key) => outputs[key] ?? "" }) },
         ]),
       ),
-      { PLATFORM_EPHEMERAL_VERIFICATION_ENABLED: "true" },
+      {},
       steps,
       JSON.parse,
       (values, value) => values.includes(value),
@@ -1837,7 +1837,6 @@ describe("Platform Deploy staging recovery", () => {
       reconcile_marker_only: true,
       marker_source_run_id: "123",
       marker_source_attempt: "1",
-      catalog_provider_send_window_enabled: true,
       agent_grant_revocation_activation: "staging",
     }).map(([name, value]) => ({ label: name, override: { [name]: value } })),
     { label: "production grant", override: { agent_grant_revocation_activation: "production" } },
@@ -2280,7 +2279,6 @@ describe("Platform Deploy staging recovery", () => {
       for (const job of [
         "deploy-production",
         "reconcile-managed-postgres-ca-production",
-        "dispatch-ephemeral-verification",
         "notify-production-deploy-incident",
         "notify-production-rollback-incident",
         "close-resolved-deploy-incidents",
@@ -2295,11 +2293,6 @@ describe("Platform Deploy staging recovery", () => {
       "node ./scripts/wait-for-release-checks.mjs",
     );
     expect(evalExpression(resolve.steps.find((step) => step.id === "recovery_mode").if, recovery)).toBe(false);
-    expect(
-      Object.entries(jobs)
-        .filter(([, job]) => job.steps?.some((step) => step.with?.name === "promoted-release"))
-        .map(([name]) => name),
-    ).toEqual(["deploy-production"]);
   });
 
   it("keeps blocking staging smoke without dispatching advisory evidence in recovery mode", () => {
@@ -2391,7 +2384,6 @@ describe("Platform Deploy staging recovery", () => {
     expect(admitted("reconcile-managed-postgres-ca-production", inputs, noDeploy)).toBe(true);
     expect(admitted("reconcile-managed-postgres-ca-staging", recovery, noDeploy)).toBe(false);
     const promoted = { ...needs, "deploy-production": jobResult("success") };
-    expect(admitted("dispatch-ephemeral-verification", inputs, promoted)).toBe(true);
     expect(admitted("close-resolved-deploy-incidents", inputs, promoted)).toBe(true);
     for (const [deploy_incident_open, closes] of [
       ["true", true],
@@ -2416,7 +2408,6 @@ describe("Platform Deploy staging recovery", () => {
         ...buildJobs,
         "deploy-staging",
         "deploy-production",
-        "dispatch-ephemeral-verification",
         "close-resolved-deploy-incidents",
       ],
     },
@@ -2633,28 +2624,6 @@ function expectTerraformAssignment(source, localName, expression) {
 }
 
 describe("DigitalOcean platform runbook", () => {
-  it("requires scheduled and operator refresh exclusion before arming the Catalog send window", () => {
-    const sendWindow = digitaloceanPlatformRunbook
-      .split(/### Supervised Catalog Provider-Send Window\r?\n/)[1]
-      ?.split(/\r?\n### /)[0];
-    expect(sendWindow).toBeDefined();
-    expect(sendWindow).not.toMatch(/scheduled Provider Scope Refresh is inactive/i);
-    expect(sendWindow).toContain(
-      "scheduled Provider Scope Refresh remains enabled at its 900,000 ms (15-minute) default",
-    );
-    expect(sendWindow).toContain("Before arm, the host must exclude both scheduled and operator-dispatched refresh");
-    expect(sendWindow).toContain("POST /provider-scope-discovery/refresh-schedule/:providerKey/pause");
-    expect(sendWindow).toContain(
-      "read back and verify their paused state via `GET /provider-scope-discovery/refresh-schedule`",
-    );
-    expect(sendWindow).toContain("reconcile already-claimed and in-flight refresh work");
-    expect(sendWindow).toContain("A pause or absent interval variable alone is not drain proof");
-    expect(sendWindow).toContain("Hold this exclusion through the protected interval");
-    expect(sendWindow).toContain("resume only under the existing reconciled-cleanup authority");
-    expect(sendWindow).toContain("Unknown refresh exclusion means STOP");
-    expect(sendWindow).toContain("Platform Staging Bootstrap Hook Drill");
-  });
-
   it("documents the database companion sequence for deployable profiles", () => {
     expect(digitaloceanPlatformRunbook).toContain(
       "Database lifecycle is a companion track to runtime profile migration, not a side effect of it.",
@@ -3606,33 +3575,7 @@ describe("DigitalOcean platform configuration", () => {
     }
   });
 
-  it("runs the Catalog send-window composition controls when they change", () => {
-    const compositionTest =
-      "bounded-contexts/catalog/features/source-observations/api/providers/provider-send-admission.test.ts";
-    expect(classifyChanges({ changedFiles: [compositionTest] })).toMatchObject({ unitTestsRequired: true });
-  });
-
-  it("opts only staging into the supervised Catalog send window and requires a forced setup", () => {
-    expect(platformProductionWorkflow).toMatch(
-      /catalog_provider_send_window_enabled:\n\s+description:[^\n]+\n\s+required: false\n\s+default: false\n\s+type: boolean/,
-    );
-    const staging = workflowStep(platformProductionWorkflow, "Deploy staging Kubernetes release");
-    expect(staging).toContain(
-      "--runtime-env \"CATALOG_PROVIDER_SEND_WINDOW_ENABLED=${{ inputs.catalog_provider_send_window_enabled == true && 'true' || 'false' }}\"",
-    );
-    expect(workflowJob(platformProductionWorkflow, "deploy-production")).not.toContain(
-      "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-    );
-    expect(platformReleaseCandidateWorkflow).not.toContain("catalog_provider_send_window_enabled");
-    const validation = workflowStep(
-      workflowJob(platformProductionWorkflow, "resolve-release"),
-      "Validate Catalog provider-send window opt-in",
-    );
-    expect(validation).toContain(
-      'if [ "$CATALOG_PROVIDER_SEND_WINDOW_ENABLED" = "true" ] && [ "$FORCE_DEPLOY" != "true" ]; then',
-    );
-    expect(validation).toContain("exit 1");
-    expect(validation).toContain("inputs.force_deploy == true");
+  it("deploys the served commit again when a dispatch forces it", () => {
     const scope = workflowStep(platformProductionWorkflow, "Resolve deployment scope");
     expect(scope).toContain(
       "--force-deploy \"${{ github.event_name == 'workflow_dispatch' && inputs.force_deploy == true && 'true' || 'false' }}\"",
@@ -3645,7 +3588,7 @@ describe("DigitalOcean platform configuration", () => {
       {},
     );
     expect(parsed.productionBound).toBe(true);
-    // The served commit is the marker: the release diff is empty and the forced setup still deploys.
+    // The served commit is the marker: the release diff is empty and the forced run still deploys.
     expect(
       resolveReleaseDeploymentScope(parsed, {
         execFileSync: (_command, args) => (args[0] === "rev-parse" ? `${sameSha}\n` : ""),
@@ -7017,14 +6960,6 @@ cat "$GITHUB_OUTPUT"`,
     expect(markerStep).toContain("production-release-marker.mjs publish");
     expect(transitionStep).toContain("production-release-marker.mjs retain-identity");
     expect(recoveryStep).not.toContain("id: production_marker");
-    for (const name of ["Write promoted release handoff", "Upload promoted release handoff"]) {
-      expect(workflowStep(productionJob, name)).toContain(
-        "if: steps.production_marker.outputs.marker_updated == 'true'",
-      );
-    }
-    expect(workflowStep(productionJob, "Write promoted release handoff")).toContain(
-      '--producer-run-attempt "${{ github.run_attempt }}"',
-    );
     expect(workflowStep(productionJob, "Resolve terminal release state")).toContain(
       "steps.production_marker.outputs.marker_updated || 'false'",
     );

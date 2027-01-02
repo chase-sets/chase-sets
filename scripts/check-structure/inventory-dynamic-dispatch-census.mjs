@@ -9,6 +9,7 @@ const checkedMembers = Object.freeze({
   storageLocations: "FAMILY",
   items: "FAMILY",
   listedSlabs: "FAMILY",
+  slabCorrections: "FAMILY",
   importBatches: "FAMILY",
   holds: "FAMILY",
   holdCleanupAuthority: "FAMILY",

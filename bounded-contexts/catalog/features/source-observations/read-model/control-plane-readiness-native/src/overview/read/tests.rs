@@ -14,7 +14,6 @@ const NOW: &str = "2026-06-25T12:00:00.000Z";
 #[derive(Default)]
 struct Fixture {
     calls: Mutex<Vec<&'static str>>,
-    window: Option<Value>,
     no_snapshot: bool,
     fail: Option<&'static str>,
     require_parallel_reads: bool,
@@ -76,14 +75,6 @@ impl Fixture {
 
 impl Sources for Fixture {
     type Error = &'static str;
-
-    async fn provider_send_window(&self) -> Result<Option<Box<RawValue>>, Self::Error> {
-        self.record("window")?;
-        Ok(self
-            .window
-            .as_ref()
-            .map(|value| to_raw_value(value).unwrap()))
-    }
 
     async fn readiness(&self) -> Result<Box<RawValue>, Self::Error> {
         self.record("readiness")?;
@@ -217,42 +208,6 @@ fn rejects_missing_actor_or_missing_view_permission_before_every_read() {
 }
 
 #[test]
-fn exact_window_only_query_returns_native_200_or_503_without_overview_reads() {
-    for (window, expected, status) in [
-        (None, json!({"state":"unavailable"}), 503),
-        (
-            Some(json!({"state":"unavailable","refusal":"authority-unavailable"})),
-            json!({"state":"unavailable","refusal":"authority-unavailable"}),
-            503,
-        ),
-        (
-            Some(json!({"state":"disabled"})),
-            json!({"state":"disabled"}),
-            200,
-        ),
-    ] {
-        let f = Fixture {
-            window,
-            ..Fixture::default()
-        };
-        let reply = run(get(
-            &f,
-            Some(authenticated(None)),
-            Query {
-                audience: Some("daily"),
-                provider_send_window: Some("true"),
-            },
-            copy(),
-            || panic!("must not read clock"),
-        ))
-        .unwrap();
-        assert_eq!(reply.status, status);
-        assert_eq!(body(&reply), json!({"providerSendWindow":expected}));
-        assert_eq!(*f.calls.lock().unwrap(), ["window"]);
-    }
-}
-
-#[test]
 fn starts_primary_reads_together_and_only_projects_exact_context_jobs() {
     let f = Fixture {
         require_parallel_reads: true,
@@ -264,7 +219,6 @@ fn starts_primary_reads_together_and_only_projects_exact_context_jobs() {
         Some(authenticated(Some(&scope))),
         Query {
             audience: Some("Daily"),
-            provider_send_window: Some("TRUE"),
         },
         copy(),
         || {
@@ -289,14 +243,7 @@ fn starts_primary_reads_together_and_only_projects_exact_context_jobs() {
     assert_eq!(body["activeJobs"]["completeness"], "complete");
     assert_eq!(
         *f.calls.lock().unwrap(),
-        [
-            "window",
-            "readiness",
-            "profiles",
-            "recent",
-            "active",
-            "spend"
-        ]
+        ["readiness", "profiles", "recent", "active", "spend"]
     );
 }
 
@@ -312,7 +259,6 @@ fn unavailable_snapshot_alone_uses_incomplete_fallback_and_daily_projection() {
         Some(authenticated(Some(&scope))),
         Query {
             audience: Some("daily"),
-            provider_send_window: None,
         },
         copy(),
         || NOW.into(),
@@ -326,7 +272,6 @@ fn unavailable_snapshot_alone_uses_incomplete_fallback_and_daily_projection() {
     assert_eq!(
         *f.calls.lock().unwrap(),
         [
-            "window",
             "readiness",
             "profiles",
             "recent",
@@ -352,12 +297,9 @@ fn absent_scope_never_reads_jobs_and_failed_sources_do_not_read_spend_or_fallbac
         body(&reply)["activeJobs"],
         json!({"items":[],"completeness":"complete"})
     );
-    assert_eq!(
-        *f.calls.lock().unwrap(),
-        ["window", "readiness", "profiles", "spend"]
-    );
+    assert_eq!(*f.calls.lock().unwrap(), ["readiness", "profiles", "spend"]);
 
-    for failed in ["window", "readiness", "profiles", "recent", "active"] {
+    for failed in ["readiness", "profiles", "recent", "active"] {
         let f = Fixture {
             fail: Some(failed),
             ..Fixture::default()

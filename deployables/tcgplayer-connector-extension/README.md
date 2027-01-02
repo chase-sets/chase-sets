@@ -20,3 +20,11 @@ logical lane timing in IndexedDB, never URLs, headers, cookies or request data.
 The standalone operator extension remains available until the platform build's
 pairing, polling, SetNames and sealed-product parity is independently verified
 and retirement is explicitly approved.
+
+`pnpm run staging-pass --client-id <staging client>` checks the seller build on
+staging with a test seller: it signs in, adds a connection, pairs from the
+connection page, lets the extension do one job, takes its access away and
+disconnects the connection. Needs
+`CONNECTOR_STAGING_PERSONA_MAGIC_LINK_SECRET` (see
+`docs/runbooks/credential-rotation.md`). TCGplayer is never asked: its export is
+answered by the command.

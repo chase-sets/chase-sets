@@ -444,6 +444,7 @@ export async function answered(bench: Bench) {
     edition(7235, "1st Edition", single, { reason: "confirm-raw-listings" }),
     edition(7236, "Unlimited", single, { reason: "confirm-raw-listings" }),
   ]);
+  await answers(bench, "another edition than its only one", 7234, "printing:unlimited", 1, "needs-you");
   await answers(bench, "that a card of one edition is raw", 7231, "raw", 1, "matched");
   await answers(bench, "that one of another edition is raw", 7232, "raw", 1, "needs-you");
   await answers(bench, "that one with another number is raw", 7233, "raw", 1, "needs-you");
