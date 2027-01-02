@@ -614,8 +614,9 @@ describeDb("applies a migration data step atomically", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
       await bootstrap([indexMigration], pool);
-      expect(warn).toHaveBeenCalledTimes(1);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("invalid index data_step_writes_source_idx"));
+      // Another warning may name the tables of earlier cases that are still unlogged.
+      const told = warn.mock.calls.filter(([line]) => String(line).includes("invalid index"));
+      expect(told).toEqual([[expect.stringContaining("invalid index data_step_writes_source_idx")]]);
     } finally {
       warn.mockRestore();
     }

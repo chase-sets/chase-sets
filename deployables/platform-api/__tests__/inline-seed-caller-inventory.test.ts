@@ -140,7 +140,11 @@ describe("inline seed caller inventory (deployable callers)", () => {
     expectSeedWithRealControlPlanePort(pools.control, {
       disposableRepresentativeCatalogReplay: true,
       substepTimeoutMs: 600_000,
-      schemaBootstrap: { lockAcquisitionTimeoutMs: 300_000, lockTimeoutRetryBudgetMs: 300_000 },
+      schemaBootstrap: {
+        lockAcquisitionTimeoutMs: 300_000,
+        lockTimeoutRetryBudgetMs: 300_000,
+        logTables: "count",
+      },
     });
     expect(withSchemaBootstrapLock).toHaveBeenCalledWith(
       pools.schemaBootstrapLockPool,
