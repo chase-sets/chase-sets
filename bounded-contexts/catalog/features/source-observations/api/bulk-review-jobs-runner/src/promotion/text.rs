@@ -7,6 +7,7 @@ const ROLLOUT: &str = include_str!("../../../governance/catalog-integration-roll
 const PROFILES: &str = include_str!("../../../providers/provider-integration-profile-store.ts");
 const REGISTRY: &str = include_str!("../../../providers/registry.ts");
 const TCGDEX: &str = include_str!("../../../providers/tcgdex-client.ts");
+const PRINTS: &str = include_str!("../../../providers/tcgdex/print-pictures.ts");
 const CANDIDATES: &str = include_str!("../../../../domain/catalog-merge-candidate.ts");
 const DOMAIN: &str = include_str!("../../../../domain/domain.ts");
 const ALIASES: &str = include_str!("../../../../../alias-equivalence/read-model/projection.ts");
@@ -39,7 +40,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "catalog-merge-candidate-application.ts",
-            0xac84_a490_258e_9592
+            0x0591_bc2a_c81b_f537
         ),
         whole!("promotion/", "operator-picture.ts", 0xb408_1734_a3fb_dd5f),
         whole!(
@@ -146,7 +147,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "providers/",
             "bounded-http-object.ts",
-            0x41c0_012f_a99a_629a
+            0x05f5_24e4_f0ec_c9af
         ),
         whole!("providers/", "magic-finishes.ts", 0x5177_f1f4_51a9_cdee),
         whole!("providers/", "picture-hosts.ts", 0xf492_9781_674b_bee5),
@@ -474,15 +475,21 @@ fn the_rules_are_the_incumbent_text() {
         ),
         (
             TCGDEX,
-            "const scrydexCardBack = ",
+            "async function fetchPrintPicture(",
             "\nfunction sanitizeTcgdexCardPayload(",
-            0x4630_1769_2c70_5e3c,
+            0xa37a_212d_c7f8_5040,
+        ),
+        (
+            PRINTS,
+            "export const scrydexCardBack = ",
+            "\n",
+            0x60a2_c69c_1e05_2aa8,
         ),
         (
             TCGDEX,
             "const PICTURE_TIMEOUT_MS = ",
             "\n}\n",
-            0xde5c_48bd_e3f3_736e,
+            0x9897_051f_592c_7033,
         ),
         (
             REGISTRY,

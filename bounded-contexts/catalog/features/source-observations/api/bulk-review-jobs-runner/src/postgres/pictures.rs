@@ -72,6 +72,8 @@ pub struct Studio {
     limit: Duration,
     /// How long a picture may take to come, with every address it leads to.
     patience: Duration,
+    /// `scrydexCardBack`
+    card_back: String,
 }
 
 impl std::fmt::Debug for Studio {
@@ -234,6 +236,7 @@ impl Studio {
             turn: Semaphore::new(1),
             limit: LIMIT,
             patience: DEADLINE,
+            card_back: pictures::SCRYDEX_CARD_BACK.into(),
         })
     }
 
@@ -276,7 +279,7 @@ impl Studio {
                 ..
             } => {
                 let body = self.fetched(*way, provider, address).await?;
-                if *way == Way::Scrydex && is_card_back(&body) {
+                if *way == Way::Scrydex && hash(&body) == self.card_back {
                     return Err(Miss {
                         cause: Some(Cause::NotFound),
                         why: Why::Absent,
@@ -651,11 +654,9 @@ fn reply(made: &[u8]) -> Option<Reply> {
     })
 }
 
-/// `scrydexCardBack`
-fn is_card_back(body: &[u8]) -> bool {
+fn hash(body: &[u8]) -> String {
     let digest = Sha256::digest(body);
-    let hash: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    hash == pictures::SCRYDEX_CARD_BACK
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 enum Unread {

@@ -568,9 +568,11 @@ async fn scrydex_may_lack_a_prints_picture_and_may_only_be_busy() {
     let here = Here::new(|line| match line.rsplit('/').nth(1).unwrap_or_default() {
         "webp" => answer("200 OK", "image/webp", b"picture"),
         "png" => answer("200 OK", "image/png", b"<p>"),
+        "back" => answer("200 OK", "image/png", b"back"),
         code => answer(&format!("{code} Refused"), "", b""),
     });
-    let studio = studio(&here.base, &script);
+    let mut studio = studio(&here.base, &script);
+    studio.card_back = sha256("back");
     for (file, cause, why) in [
         ("404", Cause::NotFound, Why::Absent),
         ("403", Cause::Invalid, Why::Answered(403)),
@@ -578,6 +580,7 @@ async fn scrydex_may_lack_a_prints_picture_and_may_only_be_busy() {
         ("503", Cause::Passing, Why::Unreached),
         ("webp", Cause::Invalid, Why::Answered(200)),
         ("png", Cause::Invalid, Why::NoPicture),
+        ("back", Cause::NotFound, Why::Absent),
     ] {
         let address = pictures::of_print(file);
         let order = fetch(Way::Scrydex, "tcgdex", &address);
@@ -588,7 +591,6 @@ async fn scrydex_may_lack_a_prints_picture_and_may_only_be_busy() {
             assert_eq!(unmade.words, words);
         }
     }
-    assert!(!is_card_back(b"picture"));
 }
 
 #[tokio::test]

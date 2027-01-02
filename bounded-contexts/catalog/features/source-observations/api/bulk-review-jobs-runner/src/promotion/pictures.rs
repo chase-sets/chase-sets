@@ -517,6 +517,11 @@ pub fn only(item: &Item) -> Option<&Value> {
     }
 }
 
+/// `namesPrintPicture`
+pub fn names_print(facts: &Value) -> bool {
+    base(facts).is_some_and(is_of_print)
+}
+
 /// `hasOtherPrintPicture`: whether the record names a picture of this very print, and the Item's was
 /// made from another file.
 pub fn is_of_another_print(facts: &Value, picture: &Value) -> bool {

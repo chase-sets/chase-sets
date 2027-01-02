@@ -1323,6 +1323,32 @@ describe("TCGdex client", () => {
     }
   });
 
+  it.each(["says it has", "turns out to have"])("takes no picture that %s more than 10 MiB", async (how) => {
+    const part = new Uint8Array(4 * 1024 * 1024);
+    let sent = 0;
+    const fetcher: typeof globalThis.fetch = async () =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            sent += 1;
+            controller.enqueue(part);
+          },
+        }),
+        { headers: how === "says it has" ? { "content-length": String(10 * 1024 * 1024 + 1) } : {} },
+      );
+    await expect(
+      normalizeTcgdexImageAsset({
+        profile: tcgdexPokemonTcgProviderProfile,
+        imageBaseUrl: "https://assets.tcgdex.net/en/swsh/swsh3/136",
+        storageBaseKey: "catalog/items/cat_test/product-image",
+        observedAt: "2026-05-19T00:00:00.000Z",
+        fetcher,
+        assetStorage: { putObject: vi.fn() },
+      }),
+    ).rejects.toMatchObject({ message: "response-too-large", cause: { code: "response-too-large" } });
+    expect(sent).toBeLessThanOrEqual(5);
+  });
+
   it("fails promotion asset normalization when a declared high quality asset cannot be mirrored", async () => {
     const fetcher: typeof globalThis.fetch = async (input) =>
       String(input) === "https://assets.tcgdex.net/en/swsh/swsh3/136/high.webp"

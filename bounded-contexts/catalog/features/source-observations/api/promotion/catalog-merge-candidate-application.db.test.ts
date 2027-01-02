@@ -2318,6 +2318,59 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       expect(fixture.fetcher).toHaveBeenCalledOnce();
     });
 
+    it("stays while the card's records name different ones", async () => {
+      const second = { observationId: "obs_synthetic_second", externalKey: "synthetic-second" };
+      const other = "https://images.scrydex.com/pokemon/base1-4s/large";
+      const first = charizard(shared);
+      const fixture = await arrange([first, { ...first, observation: { ...first.observation, ...second } }]);
+      fixture.fetcher.mockResolvedValueOnce(
+        new Response(new Uint8Array(await scan("#f4c700").webp().toBuffer()), {
+          headers: { "content-type": "image/webp" },
+        }),
+      );
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      fixture.fetcher.mockClear();
+      const name = (pictures: readonly [string, string], sourceRecordHash: string) =>
+        pictures.forEach((url, index) =>
+          fixture.recordObservation({
+            ...charizard(url).observation,
+            ...(index === 1 ? second : {}),
+            sourceRecordHash,
+          }),
+        );
+      const expectToStay = async (job: string) => {
+        const before = fixture.item();
+        await expect(fixture.apply(job)).resolves.toMatchObject({ status: "skipped-not-eligible" });
+        expect(fixture.item()).toEqual(before);
+      };
+
+      name([own, other], "synthetic-differs");
+      await expectToStay("job_synthetic_differs");
+      expect(fixture.fetcher).not.toHaveBeenCalled();
+
+      name([own, own], "synthetic-agrees");
+      fixture.fetcher.mockResolvedValueOnce(await ownPicture());
+      await expect(fixture.apply("job_synthetic_agrees")).resolves.toMatchObject({ status: "promoted" });
+
+      // The Item has the picture one of them names, and the other one's does not take turns with it.
+      name([own, other], "synthetic-differs-again");
+      await expectToStay("job_synthetic_differs_again");
+      expect(fixture.fetcher).toHaveBeenCalledOnce();
+    });
+
+    it("gets its corners cut when the print's own cannot be had", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const fixture = await arrangeShared();
+      fixture.forgetCardShape();
+      fixture.fetcher.mockResolvedValueOnce(new Response(null, { status: 404 }));
+      await expect(fixture.apply("job_synthetic_corners")).resolves.toMatchObject({
+        status: "promoted",
+        diagnosticCode: "asset-processing-failed",
+      });
+      expect(fixture.item().productAssetSets).toMatchObject([{ sourcePolicy: { sourceUrlHost: "assets.tcgdex.net" } }]);
+      expect(JSON.stringify(fixture.item().productAssetSets)).not.toContain("-trim-alpha-v1-");
+    });
+
     it("stays when the print's own cannot be had", async () => {
       vi.spyOn(console, "warn").mockImplementation(() => undefined);
       const fixture = await arrangeShared();

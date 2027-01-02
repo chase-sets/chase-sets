@@ -36,3 +36,6 @@ export function printPicture(
 export function isPrintPicture(imageBaseUrl: string | null | undefined): boolean {
   return imageBaseUrl?.startsWith(scrydexPictures) === true;
 }
+
+/** What Scrydex answers, as if all were well, for a file it does not have: the back of a card. */
+export const scrydexCardBack = "d977d02a927053e6c5b697d30fbadcf97bbe191992ae058bc1bfe10954169633";

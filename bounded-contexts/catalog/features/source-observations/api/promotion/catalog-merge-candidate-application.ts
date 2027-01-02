@@ -28,6 +28,7 @@ import {
 } from "../../../catalog-items/read-model/display-identity";
 import {
   SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
+  type SourceObservationPokemonCardNormalized,
   type SourceObservationState,
   type SourceObservationYugiohCardPrintNormalized,
 } from "../../domain/domain";
@@ -1211,10 +1212,14 @@ async function backfillAppliedCandidateItem(
     describing.some(({ current }) => differsFromItem(current, correctable, snapshot, item))
       ? await resolveCurrentAuthors(ports, describing)
       : [];
-  const printMembers = describing.filter(
-    ({ current }) => sharedPicture !== null && hasOtherPrintPicture(current.normalized, sharedPicture),
-  );
-  const printAuthors = printMembers.length > 0 ? await resolveCurrentAuthors(ports, printMembers) : [];
+  // Those that name the Item's own picture are asked too, so records that disagree leave it as it is.
+  const printMembers = describing.filter(({ current }) => namesPrintPicture(current.normalized));
+  const namesAnother = (normalized: SourceObservationState["normalized"]) =>
+    sharedPicture !== null && hasOtherPrintPicture(normalized, sharedPicture);
+  const namingAuthors = printMembers.some(({ current }) => namesAnother(current.normalized))
+    ? await resolveCurrentAuthors(ports, printMembers)
+    : [];
+  const printAuthors = namingAuthors.some(({ normalized }) => namesAnother(normalized)) ? namingAuthors : [];
   const nameFieldId = correctable.find(({ factKey }) => factKey === "name")?.fieldId;
   const acceptsFact = (state: CatalogItemState, stored: readonly StoredEvent[], correction: FieldCorrection) =>
     acceptsCorrection(state, stored, plan, unit.candidateId, correction) &&
@@ -1274,11 +1279,12 @@ async function backfillAppliedCandidateItem(
       !pictureAuthors.some(imageEvidence))
   )
     return null;
-  // Made before the target is held, so nothing else waits for it. One that gets another picture needs no new sizes.
-  const recut =
-    uncutPicture && cardShape && printAuthors.length === 0
-      ? await cutCardPicture(ports.deps, plan.catalogItemId as CatalogItemId, uncutPicture, cardShape)
+  const cut = async () =>
+    uncutPicture && cardShape
+      ? cutCardPicture(ports.deps, plan.catalogItemId as CatalogItemId, uncutPicture, cardShape)
       : null;
+  // Made before the target is held, so nothing else waits for it. One that gets another picture needs no new sizes.
+  const earlyCut = printAuthors.length === 0 ? await cut() : null;
   const session = await acquireCandidateTarget(ports, {
     candidateId: unit.candidateId,
     snapshot,
@@ -1305,7 +1311,7 @@ async function backfillAppliedCandidateItem(
   )
     return null;
   verifyBoundTargetHistory(baseline, plan, "applied-prefix");
-  let pictureFailure = recut?.pictureFailure;
+  let pictureFailure = earlyCut?.pictureFailure;
   const noteFailure = (error: unknown) => {
     pictureFailure = pictureFailureWords(error);
   };
@@ -1326,6 +1332,8 @@ async function backfillAppliedCandidateItem(
     isDeepStrictEqual(onlyPicture(target), sharedPicture) &&
     !showsOperatorPicture(String(target.id), session.evidence);
   const [printPicture] = (replacesShared && (await prepared(printAuthors))?.productAssetSets) || [];
+  const recut = printAuthors.length > 0 && !printPicture ? await cut() : earlyCut;
+  pictureFailure ??= recut?.pictureFailure;
   const diagnostic: Partial<FailedPicture> = pictureFailure
     ? { diagnosticCode: "asset-processing-failed", pictureFailure }
     : {};
@@ -2046,12 +2054,19 @@ function uncutCardPicture(item: CatalogItemState): ProductAssetSet | null {
   return picture && predatesCardShape(picture) ? picture : null;
 }
 
+/** Whether the record names a picture of this very print. */
+function namesPrintPicture(
+  normalized: SourceObservationState["normalized"],
+): normalized is SourceObservationPokemonCardNormalized & { imageBaseUrl: string } {
+  return (
+    normalized?.kind === "pokemon-card" && normalized.imageBaseUrl !== null && isPrintPicture(normalized.imageBaseUrl)
+  );
+}
+
 /** Whether the record names a picture of this very print, and the Item's was made from another file. */
 function hasOtherPrintPicture(normalized: SourceObservationState["normalized"], picture: ProductAssetSet): boolean {
   return (
-    normalized?.kind === "pokemon-card" &&
-    normalized.imageBaseUrl !== null &&
-    isPrintPicture(normalized.imageBaseUrl) &&
+    namesPrintPicture(normalized) &&
     sameKey(picture.sourcePolicy.sourceProviderKey, "tcgdex") &&
     !isMadeFrom(picture, normalized.imageBaseUrl)
   );

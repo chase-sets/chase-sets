@@ -6,8 +6,8 @@ import {
   tcgdexPictureFile,
 } from "./tcgdex/card-corrections";
 import { tcgdexCardReferencesByVariant, tcgdexCardVariants } from "./tcgdex/card-variants";
-import { isPrintPicture, printPicture } from "./tcgdex/print-pictures";
-import { BoundedHttpObjectError } from "./bounded-http-object";
+import { isPrintPicture, printPicture, scrydexCardBack } from "./tcgdex/print-pictures";
+import { BoundedHttpObjectError, readBoundedBody } from "./bounded-http-object";
 import { fetchKnownPicture } from "./picture-hosts";
 import { createProviderReadPatience, readProviderPatiently, type ProviderReadPatience } from "./patient-provider-read";
 import { CatalogProviderOptionQueryUnavailableError } from "./provider-option-query-cache";
@@ -519,6 +519,7 @@ export async function normalizeTcgdexImageAsset(input: {
 }
 
 const PICTURE_TIMEOUT_MS = 15_000;
+const PICTURE_MAX_BYTES = 10 * 1024 * 1024;
 
 /** The cause of a failure says whether TCGdex has no picture there, sent something else or could not answer just now. */
 async function fetchTcgdexPicture(
@@ -536,7 +537,7 @@ async function fetchTcgdexPicture(
     });
     const { status } = response;
     if (response.ok) {
-      const body = new Uint8Array(await response.arrayBuffer());
+      const body = await readBoundedBody(response, PICTURE_MAX_BYTES, signal);
       const contentType = response.headers.get("content-type")?.split(";")[0]?.trim() || expectedType;
       if (contentType === expectedType) return body;
       throw new Error(`TCGdex high quality asset must be ${expectedType} for ${url}.`, {
@@ -552,6 +553,10 @@ async function fetchTcgdexPicture(
       ),
     });
   } catch (error) {
+    if (error instanceof BoundedHttpObjectError) {
+      const cause = error.code === "deadline-exceeded" ? new BoundedHttpObjectError("transport-failed") : error;
+      throw new Error(error.message, { cause });
+    }
     // Fetch reports a refused or dropped connection as a TypeError, and the limit as the signal's own error.
     if (!(error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError"))) throw error;
     throw new Error(error.message, { cause: new BoundedHttpObjectError("transport-failed") });
@@ -570,9 +575,6 @@ async function fetchPokemonTcgDataPicture(url: string, fetcher: typeof globalThi
     throw new Error(error.message, { cause: new BoundedHttpObjectError("response-invalid", error.cause.httpStatus) });
   }
 }
-
-/** What Scrydex answers, as if all were well, for a file it does not have: the back of a card. */
-const scrydexCardBack = "d977d02a927053e6c5b697d30fbadcf97bbe191992ae058bc1bfe10954169633";
 
 /** A print's own picture as WebP. The back of a card counts as no picture. */
 async function fetchPrintPicture(url: string, fetcher: typeof globalThis.fetch): Promise<Uint8Array> {

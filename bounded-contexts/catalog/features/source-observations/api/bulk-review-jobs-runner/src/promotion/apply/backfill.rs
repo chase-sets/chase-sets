@@ -44,6 +44,8 @@ pub struct Found {
     session: Session,
     profiles: Vec<Pinned>,
     order: Option<Order>,
+    /// What is asked for instead where the print's own picture can't be had.
+    recut: Option<Order>,
     /// The card's one picture, if the order is for the print's own in its place.
     shared: Option<Value>,
     /// Whether it has a picture that cannot even be asked for.
@@ -294,17 +296,22 @@ async fn look<S: Store>(
             corrections.push(change);
         }
     }
+    // Those that name the Item's own picture are asked too, so records that disagree leave it as it is.
+    let names_another = |facts: &Value| {
+        let mut shared = shared.iter();
+        shared.any(|shared| pictures::is_of_another_print(facts, shared))
+    };
     let printed = described.iter().map(|of| &of.current);
     let printed: Vec<_> = printed
-        .filter(|of| {
-            let mut shared = shared.iter();
-            shared.any(|shared| pictures::is_of_another_print(of.facts(), shared))
-        })
+        .filter(|of| pictures::names_print(of.facts()))
         .collect();
-    let printed = match printed.is_empty() {
-        true => Vec::new(),
-        false => current_authors(store, unit, &printed).await?,
+    let mut printed = match printed.iter().any(|of| names_another(of.facts())) {
+        true => current_authors(store, unit, &printed).await?,
+        false => Vec::new(),
     };
+    if !printed.iter().any(|of| names_another(of.revision.facts())) {
+        printed.clear();
+    }
     if is_alone && corrections.is_empty() && printed.is_empty() {
         return Ok(None);
     }
@@ -393,20 +400,18 @@ async fn look<S: Store>(
             && pictures::only(target).is_some_and(|held| alike(held, shared))
             && !operator::shows(&session.evidence, id)
     });
-    let order = if !printed.is_empty() {
-        let printed: Vec<&Author> = printed.iter().collect();
-        shared.as_ref().and_then(|_| chosen(&printed))
-    } else if let Some(uncut) = uncut.filter(|uncut| is_still(target, uncut)) {
-        Some(Order::Recut {
-            item: id.into(),
-            current: uncut,
-            corner,
-        })
-    } else if lacks_picture(target, baseline) {
-        chosen(&pictured)
-    } else {
-        None
-    };
+    let recut = uncut.filter(|uncut| is_still(target, uncut));
+    let mut recut = recut.map(|uncut| Order::Recut {
+        item: id.into(),
+        current: uncut,
+        corner,
+    });
+    let printed: Vec<&Author> = printed.iter().collect();
+    let order = shared.as_ref().and_then(|_| chosen(&printed));
+    let order = order.or_else(|| match recut.take() {
+        None if lacks_picture(target, baseline) => chosen(&pictured),
+        recut => recut,
+    });
     let variant = variant_field.zip(variant).map(|(field, value)| Change {
         field,
         value: value.into(),
@@ -416,6 +421,7 @@ async fn look<S: Store>(
         session,
         profiles: pins,
         order,
+        recut,
         shared,
         is_unpictured,
         back,
@@ -430,6 +436,19 @@ async fn look<S: Store>(
 
 fn is_still(item: &Item, picture: &Value) -> bool {
     pictures::uncut(item).is_some_and(|held| alike(held, picture))
+}
+
+impl Found {
+    /// The picture to ask for after this one: where there is none of the print itself, the Item's own is
+    /// cut to its card's shape.
+    pub(super) fn instead(&mut self, made: Option<&Made>) -> Option<Order> {
+        if matches!(made?, Ok(Some(_))) {
+            return None;
+        }
+        self.order = Some(self.recut.take()?);
+        self.is_unpictured |= matches!(made?, Err(_));
+        self.order.clone()
+    }
 }
 
 /// The last step: what is still lacking is written together.
@@ -455,6 +474,7 @@ async fn added<S: Store>(
         mut session,
         profiles,
         order,
+        recut: _,
         shared,
         is_unpictured,
         back,
@@ -480,6 +500,9 @@ async fn added<S: Store>(
     match order.as_ref().zip(made.as_ref()) {
         Some((Order::Recut { current, .. }, Ok(Some(set)))) => {
             commands.extend(pictures::replaced(&target, current, set));
+            if is_unpictured {
+                assets = pictures::without();
+            }
         }
         Some((Order::Recut { .. }, Ok(None) | Err(_))) => {
             assets = pictures::without();
