@@ -61,7 +61,7 @@
       "id": "channels.outbound-operations",
       "schedule": {
         "kind": "durable",
-        "laneCount": "channelsOutboundOperationLaneCount"
+        "laneCount": 1
       },
       "runnerExport": "createChannelsOutboundRunners",
       "group": "outbound-jobs",
