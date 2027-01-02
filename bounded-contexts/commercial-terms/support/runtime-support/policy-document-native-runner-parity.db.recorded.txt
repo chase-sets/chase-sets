@@ -1,0 +1,680 @@
+# What TypeScript did in policy-document-native-runner-parity.db.test.ts. Written by that spec, not by hand.
+postgres 16 18
+event commercial-terms.agreement.created 2
+event commercial-terms.agreement.revised 4
+event commercial-terms.schedule.created 10
+event commercial-terms.schedule.revised 14
+event platform-policy.document.created 6
+event platform-policy.document.revised 3
+
+## setup, after 0 events d41d8cd9
+  {"$":"undefined"}
+
+## empty, after 0 events d41d8cd9
+  0
+select platform_policy_documents 26d31064
+select platform_policy_document_history 92b62f0b
+select event_subscription_applications 6e8f1a69
+select event_projection_blocked_streams b46beed4
+select event_projection_poison_events cfb1f4e9
+select pg_class 00c48827
+  {"name":"commercial_terms_account_pages"}
+  {"name":"event_configuration_guard_history"}
+  {"name":"event_configuration_journal_heads"}
+  {"name":"event_configuration_store_identity"}
+  {"name":"event_projection_blocked_streams"}
+  {"name":"event_projection_cascade_progress"}
+  {"name":"event_projection_checkpoints"}
+  {"name":"event_projection_group_generations"}
+  {"name":"event_projection_group_revisions"}
+  {"name":"event_projection_measure_publication_parts"}
+  {"name":"event_projection_poison_events"}
+  {"name":"event_projection_recovery_markers"}
+  {"name":"event_store_aggregate_snapshots"}
+  {"name":"event_store_events"}
+  {"name":"event_store_streams"}
+  {"name":"event_subscription_applications"}
+  {"name":"event_subscription_checkpoints"}
+  {"name":"platform_policy_document_history"}
+  {"name":"platform_policy_documents"}
+select commercial_terms_account_pages 37d66b30
+  {"name":"commercial_terms_account_pages","count":0}
+  {"name":"event_configuration_guard_history","count":0}
+  {"name":"event_configuration_journal_heads","count":0}
+  {"name":"event_configuration_store_identity","count":0}
+  {"name":"event_projection_blocked_streams","count":0}
+  {"name":"event_projection_cascade_progress","count":0}
+  {"name":"event_projection_checkpoints","count":0}
+  {"name":"event_projection_group_generations","count":1}
+  {"name":"event_projection_group_revisions","count":1}
+  {"name":"event_projection_measure_publication_parts","count":0}
+  {"name":"event_projection_poison_events","count":0}
+  {"name":"event_projection_recovery_markers","count":1}
+  {"name":"event_store_aggregate_snapshots","count":0}
+  {"name":"event_store_events","count":0}
+  {"name":"event_store_streams","count":0}
+  {"name":"event_subscription_applications","count":0}
+  {"name":"event_subscription_checkpoints","count":1}
+  {"name":"platform_policy_document_history","count":0}
+  {"name":"platform_policy_documents","count":0}
+select event_subscription_checkpoints 554c8221
+  {"pos":"0","marker":"0","owner":"terms-policy-setup"}
+select event_projection_group_generations dfd6f4c2
+  {"projection_name":"platform-policy-document-projection","state":"active","rebuilding":false,"projection_revision":1}
+
+## a, after 20 events 23c31317
+  16
+select platform_policy_documents 26d31064
+  {"document_id":"cag_a","policy_key":"commercial-terms.agreement.acc-01abc-x","context_name":"commercial-terms","schema_summary":"{ label, accountId, marketplaceSalesFeePercentageBps, marketplaceSalesFeeFixedAmount, shippingAllowancePercentageBps }","status":"retired","value":"{\"label\": \"Negotiated\", \"accountId\": \" acc_01ABC_x\\n\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"created_at":"2026-07-01 00:00:07+00","updated_at":"2026-07-01 00:00:08+00","stream_version":"2"}
+  {"document_id":"cag_b","policy_key":"commercial-terms.agreement.acc-2","context_name":"commercial-terms","schema_summary":"fixture","status":"active","value":"{\"label\": \"Standard\", \"accountId\": \"acc_2\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"created_at":"2026-07-01 00:00:09+00","updated_at":"2026-07-01 00:00:10+00","stream_version":"2"}
+  {"document_id":"cts_a","policy_key":"commercial-terms.schedule.personal","context_name":"commercial-terms","schema_summary":"{ label, accountType, marketplaceSalesFeePercentageBps, marketplaceSalesFeeFixedAmount, shippingAllowancePercentageBps }","status":"active","value":"{\"label\": \"Shared\", \"accountType\": \"personal\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"created_at":"2026-07-01 00:00:00+00","updated_at":"2026-07-01 00:00:02+00","stream_version":"3"}
+  {"document_id":"cts_b","policy_key":"commercial-terms.schedule.business","context_name":"commercial-terms","schema_summary":"{ label, accountType, marketplaceSalesFeePercentageBps, marketplaceSalesFeeFixedAmount, shippingAllowancePercentageBps }","status":"draft","value":"{\"label\": \"Standard\", \"accountType\": \"business\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 500, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"created_at":"2026-07-01 00:00:03+00","updated_at":"2026-07-01 00:00:03+00","stream_version":"1"}
+  {"document_id":"cts_c","policy_key":"commercial-terms.schedule.enterprise","context_name":"commercial-terms","schema_summary":"{ label, accountType, marketplaceSalesFeePercentageBps, marketplaceSalesFeeFixedAmount, shippingAllowancePercentageBps }","status":"active","value":"{\"label\": \"Standard\", \"accountType\": \"enterprise\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": null, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"created_at":"2026-07-01 00:00:04+00","updated_at":"2026-07-01 00:00:06+00","stream_version":"3"}
+  {"document_id":"cts_loose","policy_key":"commercial-terms.schedule.personal","context_name":"commercial-terms","schema_summary":"{ label, accountType, marketplaceSalesFeePercentageBps, marketplaceSalesFeeFixedAmount, shippingAllowancePercentageBps }","status":"active","value":"{\"label\": \"Standard\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"created_at":"2026-07-01 00:00:13+00","updated_at":"2026-07-01 00:00:15+00","stream_version":"3"}
+  {"document_id":"pol_a","policy_key":"commercial-terms.fixture","context_name":"commercial-terms","schema_summary":"fixture","status":"active","value":"[9007199254740992, 0.9259338926496359, \"q\\\"é\\n\"]","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"created_at":"2026-07-01 00:00:11+00","updated_at":"2026-07-01 00:00:12+00","stream_version":"2"}
+select platform_policy_document_history 92b62f0b
+  {"event_id":"evt_00000000000000000000000001","document_id":"cts_a","policy_key":"commercial-terms.schedule.personal","event_type":"created","actor_user_id":"usr_author","status":"active","value":"{\"label\": \"Standard\", \"accountType\": \"personal\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:00+00"}
+  {"event_id":"evt_00000000000000000000000002","document_id":"cts_a","policy_key":"commercial-terms.schedule.personal","event_type":"revised","actor_user_id":"usr_reviser","status":"active","value":"{\"label\": \"Reduced\", \"accountType\": \"personal\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":"2026-12-31 18:30:00+00","recorded_at":"2026-07-01 00:00:01+00"}
+  {"event_id":"evt_00000000000000000000000003","document_id":"cts_a","policy_key":"commercial-terms.schedule.personal","event_type":"revised","actor_user_id":"usr_shared","status":"active","value":"{\"label\": \"Shared\", \"accountType\": \"personal\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:02+00"}
+  {"event_id":"evt_00000000000000000000000004","document_id":"cts_b","policy_key":"commercial-terms.schedule.business","event_type":"created","actor_user_id":"usr_audit","status":"draft","value":"{\"label\": \"Standard\", \"accountType\": \"business\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 500, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:03+00"}
+  {"event_id":"evt_00000000000000000000000005","document_id":"cts_c","policy_key":"commercial-terms.schedule.enterprise","event_type":"created","actor_user_id":"usr_audit","status":"active","value":"{\"label\": \"Standard\", \"accountType\": \"enterprise\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 500, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:04+00"}
+  {"event_id":"evt_00000000000000000000000006","document_id":"cts_c","policy_key":"commercial-terms.schedule.enterprise","event_type":"revised","actor_user_id":"usr_audit","status":"active","value":"{\"label\": \"Standard\", \"accountType\": \"enterprise\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:05+00"}
+  {"event_id":"evt_00000000000000000000000007","document_id":"cts_c","policy_key":"commercial-terms.schedule.enterprise","event_type":"revised","actor_user_id":"usr_audit","status":"active","value":"{\"label\": \"Standard\", \"accountType\": \"enterprise\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": null, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:06+00"}
+  {"event_id":"evt_00000000000000000000000008","document_id":"cag_a","policy_key":"commercial-terms.agreement.acc-01abc-x","event_type":"created","actor_user_id":"usr_author","status":"active","value":"{\"label\": \"Standard\", \"accountId\": \" acc_01ABC_x\\n\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:07+00"}
+  {"event_id":"evt_00000000000000000000000009","document_id":"cag_a","policy_key":"commercial-terms.agreement.acc-01abc-x","event_type":"revised","actor_user_id":"usr_reviser","status":"retired","value":"{\"label\": \"Negotiated\", \"accountId\": \" acc_01ABC_x\\n\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:08+00"}
+  {"event_id":"evt_00000000000000000000000010","document_id":"cag_b","policy_key":"commercial-terms.agreement.acc-2","event_type":"created","actor_user_id":"usr_audit","status":"active","value":"{\"label\": \"Standard\", \"accountId\": \"acc_2\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:09+00"}
+  {"event_id":"evt_00000000000000000000000011","document_id":"cag_b","policy_key":"commercial-terms.agreement.acc-2","event_type":"revised","actor_user_id":"usr_reviser","status":"active","value":"{\"label\": \"Standard\", \"accountId\": \"acc_2\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:10+00"}
+  {"event_id":"evt_00000000000000000000000012","document_id":"pol_a","policy_key":"commercial-terms.fixture","event_type":"created","actor_user_id":"usr_shared","status":"active","value":"{\"label\": \"Standard\", \"accountType\": \"personal\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:11+00"}
+  {"event_id":"evt_00000000000000000000000013","document_id":"pol_a","policy_key":"commercial-terms.fixture","event_type":"revised","actor_user_id":"usr_audit","status":"active","value":"[9007199254740992, 0.9259338926496359, \"q\\\"é\\n\"]","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:12+00"}
+  {"event_id":"evt_00000000000000000000000014","document_id":"cts_loose","policy_key":"commercial-terms.schedule.personal","event_type":"created","actor_user_id":"usr_author","status":"active","value":"{\"label\": 1000000000000000000000, \"accountType\": \"personal\", \"marketplaceSalesFeeFixedAmount\": {\"amount\": [0.15, null]}, \"shippingAllowancePercentageBps\": false, \"marketplaceSalesFeePercentageBps\": \"9 %\"}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:13+00"}
+  {"event_id":"evt_00000000000000000000000015","document_id":"cts_loose","policy_key":"commercial-terms.fixture","event_type":"revised","actor_user_id":"usr_shared","status":"active","value":"\"plain\"","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:14+00"}
+  {"event_id":"evt_00000000000000000000000016","document_id":"cts_loose","policy_key":"commercial-terms.schedule.personal","event_type":"revised","actor_user_id":"usr_reviser","status":"active","value":"{\"label\": \"Standard\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:15+00"}
+select event_subscription_applications 6e8f1a69
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000001","stream_id":"commercial-terms.schedule-cts_a","stream_version":"1","global_position":"1","event_type":"commercial-terms.schedule.created","status":"applied","output_global_positions":null}
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000002","stream_id":"commercial-terms.schedule-cts_a","stream_version":"2","global_position":"2","event_type":"commercial-terms.schedule.revised","status":"applied","output_global_positions":null}
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000003","stream_id":"commercial-terms.schedule-cts_a","stream_version":"3","global_position":"3","event_type":"platform-policy.document.revised","status":"applied","output_global_positions":null}
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000004","stream_id":"commercial-terms.schedule-cts_b","stream_version":"1","global_position":"4","event_type":"commercial-terms.schedule.created","status":"applied","output_global_positions":null}
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000005","stream_id":"commercial-terms.schedule-cts_c","stream_version":"1","global_position":"5","event_type":"commercial-terms.schedule.created","status":"applied","output_global_positions":null}
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000006","stream_id":"commercial-terms.schedule-cts_c","stream_version":"2","global_position":"6","event_type":"commercial-terms.schedule.revised","status":"applied","output_global_positions":null}
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000007","stream_id":"commercial-terms.schedule-cts_c","stream_version":"3","global_position":"7","event_type":"commercial-terms.schedule.revised","status":"applied","output_global_positions":null}
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000008","stream_id":"commercial-terms.agreement-cag_a","stream_version":"1","global_position":"8","event_type":"commercial-terms.agreement.created","status":"applied","output_global_positions":null}
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000009","stream_id":"commercial-terms.agreement-cag_a","stream_version":"2","global_position":"9","event_type":"commercial-terms.agreement.revised","status":"applied","output_global_positions":null}
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000010","stream_id":"commercial-terms.agreement-cag_b","stream_version":"1","global_position":"10","event_type":"platform-policy.document.created","status":"applied","output_global_positions":null}
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000011","stream_id":"commercial-terms.agreement-cag_b","stream_version":"2","global_position":"11","event_type":"commercial-terms.agreement.revised","status":"applied","output_global_positions":null}
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000012","stream_id":"platform-policy.document-pol_a","stream_version":"1","global_position":"12","event_type":"platform-policy.document.created","status":"applied","output_global_positions":null}
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000013","stream_id":"platform-policy.document-pol_a","stream_version":"2","global_position":"13","event_type":"platform-policy.document.revised","status":"applied","output_global_positions":null}
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000014","stream_id":"commercial-terms.schedule-cts_loose","stream_version":"1","global_position":"14","event_type":"commercial-terms.schedule.created","status":"applied","output_global_positions":null}
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000015","stream_id":"commercial-terms.schedule-cts_loose","stream_version":"2","global_position":"15","event_type":"platform-policy.document.revised","status":"applied","output_global_positions":null}
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000016","stream_id":"commercial-terms.schedule-cts_loose","stream_version":"3","global_position":"16","event_type":"commercial-terms.schedule.revised","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams b46beed4
+select event_projection_poison_events cfb1f4e9
+select pg_class 00c48827
+  = 1-19
+select commercial_terms_account_pages 37d66b30
+  = 1-15
+  {"name":"event_subscription_applications","count":16}
+  = 17-17
+  {"name":"platform_policy_document_history","count":16}
+  {"name":"platform_policy_documents","count":7}
+select event_subscription_checkpoints 554c8221
+  {"pos":"20","marker":"20","owner":"terms-policy-incumbent"}
+select event_projection_group_generations dfd6f4c2
+  = 1-1
+
+## b-incumbent, after 21 events bb5d9869
+  1
+select platform_policy_documents 26d31064
+  = 1-3
+  {"document_id":"cts_b","policy_key":"commercial-terms.schedule.business","context_name":"commercial-terms","schema_summary":"{ label, accountType, marketplaceSalesFeePercentageBps, marketplaceSalesFeeFixedAmount, shippingAllowancePercentageBps }","status":"active","value":"{\"label\": \"By the incumbent\", \"accountType\": \"business\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"created_at":"2026-07-01 00:00:03+00","updated_at":"2026-07-01 00:00:20+00","stream_version":"2"}
+  = 5-7
+select platform_policy_document_history 92b62f0b
+  = 1-16
+  {"event_id":"evt_00000000000000000000000021","document_id":"cts_b","policy_key":"commercial-terms.schedule.business","event_type":"revised","actor_user_id":"usr_reviser","status":"active","value":"{\"label\": \"By the incumbent\", \"accountType\": \"business\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:20+00"}
+select event_subscription_applications 6e8f1a69
+  = 1-16
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000021","stream_id":"commercial-terms.schedule-cts_b","stream_version":"2","global_position":"21","event_type":"commercial-terms.schedule.revised","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams b46beed4
+select event_projection_poison_events cfb1f4e9
+select pg_class 00c48827
+  = 1-19
+select commercial_terms_account_pages 37d66b30
+  = 1-15
+  {"name":"event_subscription_applications","count":17}
+  = 17-17
+  {"name":"platform_policy_document_history","count":17}
+  = 19-19
+select event_subscription_checkpoints 554c8221
+  {"pos":"21","marker":"21","owner":"terms-policy-incumbent"}
+select event_projection_group_generations dfd6f4c2
+  = 1-1
+
+## b, after 22 events e9f0d0ac
+  1
+select platform_policy_documents 26d31064
+  = 1-3
+  {"document_id":"cts_b","policy_key":"commercial-terms.schedule.business","context_name":"commercial-terms","schema_summary":"{ label, accountType, marketplaceSalesFeePercentageBps, marketplaceSalesFeeFixedAmount, shippingAllowancePercentageBps }","status":"active","value":"{\"label\": \"Natively\", \"accountType\": \"business\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"created_at":"2026-07-01 00:00:03+00","updated_at":"2026-07-01 00:00:21+00","stream_version":"3"}
+  = 5-7
+select platform_policy_document_history 92b62f0b
+  = 1-17
+  {"event_id":"evt_00000000000000000000000022","document_id":"cts_b","policy_key":"commercial-terms.schedule.business","event_type":"revised","actor_user_id":"usr_reviser","status":"active","value":"{\"label\": \"Natively\", \"accountType\": \"business\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:21+00"}
+select event_subscription_applications 6e8f1a69
+  = 1-17
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000022","stream_id":"commercial-terms.schedule-cts_b","stream_version":"3","global_position":"22","event_type":"commercial-terms.schedule.revised","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams b46beed4
+select event_projection_poison_events cfb1f4e9
+select pg_class 00c48827
+  = 1-19
+select commercial_terms_account_pages 37d66b30
+  = 1-15
+  {"name":"event_subscription_applications","count":18}
+  = 17-17
+  {"name":"platform_policy_document_history","count":18}
+  = 19-19
+select event_subscription_checkpoints 554c8221
+  {"pos":"22","marker":"22","owner":"terms-policy-incumbent"}
+select event_projection_group_generations dfd6f4c2
+  = 1-1
+
+## x, after 23 events 981a549e
+  1
+select platform_policy_documents 26d31064
+  = 1-3
+  {"document_id":"cts_b","policy_key":"commercial-terms.schedule.business","context_name":"commercial-terms","schema_summary":"{ label, accountType, marketplaceSalesFeePercentageBps, marketplaceSalesFeeFixedAmount, shippingAllowancePercentageBps }","status":"active","value":"{\"label\": \"By one worker\", \"accountType\": \"business\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"created_at":"2026-07-01 00:00:03+00","updated_at":"2026-07-01 00:00:22+00","stream_version":"4"}
+  = 5-7
+select platform_policy_document_history 92b62f0b
+  = 1-18
+  {"event_id":"evt_00000000000000000000000023","document_id":"cts_b","policy_key":"commercial-terms.schedule.business","event_type":"revised","actor_user_id":"usr_reviser","status":"active","value":"{\"label\": \"By one worker\", \"accountType\": \"business\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:22+00"}
+select event_subscription_applications 6e8f1a69
+  = 1-18
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000023","stream_id":"commercial-terms.schedule-cts_b","stream_version":"4","global_position":"23","event_type":"commercial-terms.schedule.revised","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams b46beed4
+select event_projection_poison_events cfb1f4e9
+select pg_class 00c48827
+  = 1-19
+select commercial_terms_account_pages 37d66b30
+  = 1-15
+  {"name":"event_subscription_applications","count":19}
+  = 17-17
+  {"name":"platform_policy_document_history","count":19}
+  = 19-19
+select event_subscription_checkpoints 554c8221
+  {"pos":"23","marker":"23","owner":"terms-policy-incumbent"}
+select event_projection_group_generations dfd6f4c2
+  = 1-1
+update event_subscription_checkpoints 192b01c1
+  changed 1
+update event_projection_recovery_markers ec61df7c
+  changed 1
+
+## r, after 23 events 981a549e
+  19
+select platform_policy_documents 26d31064
+  = 1-7
+select platform_policy_document_history 92b62f0b
+  = 1-19
+select event_subscription_applications 6e8f1a69
+  = 1-19
+select event_projection_blocked_streams b46beed4
+select event_projection_poison_events cfb1f4e9
+select pg_class 00c48827
+  = 1-19
+select commercial_terms_account_pages 37d66b30
+  = 1-19
+select event_subscription_checkpoints 554c8221
+  = 1-1
+select event_projection_group_generations dfd6f4c2
+  = 1-1
+delete platform_policy_document_history 4a1889ee
+  changed 3
+delete platform_policy_documents 46ce5ae8
+  changed 2
+delete event_projection_recovery_markers f043ce76
+  changed 1
+
+## c, after 23 events 981a549e
+  "completed"
+select platform_policy_documents 26d31064
+  = 1-7
+select platform_policy_document_history 92b62f0b
+  = 1-19
+select event_subscription_applications 6e8f1a69
+  = 1-19
+select event_projection_blocked_streams b46beed4
+select event_projection_poison_events cfb1f4e9
+select pg_class 00c48827
+  = 1-19
+select commercial_terms_account_pages 37d66b30
+  = 1-19
+select event_subscription_checkpoints 554c8221
+  = 1-1
+select event_projection_group_generations dfd6f4c2
+  = 1-1
+
+## k, after 24 events ec905478
+  1
+select platform_policy_documents 26d31064
+  = 1-3
+  {"document_id":"cts_b","policy_key":"commercial-terms.schedule.business","context_name":"commercial-terms","schema_summary":"{ label, accountType, marketplaceSalesFeePercentageBps, marketplaceSalesFeeFixedAmount, shippingAllowancePercentageBps }","status":"active","value":"{\"label\": \"Once\", \"accountType\": \"business\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"created_at":"2026-07-01 00:00:03+00","updated_at":"2026-07-01 00:00:23+00","stream_version":"5"}
+  = 5-7
+select platform_policy_document_history 92b62f0b
+  = 1-19
+  {"event_id":"evt_00000000000000000000000024","document_id":"cts_b","policy_key":"commercial-terms.schedule.business","event_type":"revised","actor_user_id":"usr_reviser","status":"active","value":"{\"label\": \"Once\", \"accountType\": \"business\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:23+00"}
+select event_subscription_applications 6e8f1a69
+  = 1-19
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000024","stream_id":"commercial-terms.schedule-cts_b","stream_version":"5","global_position":"24","event_type":"commercial-terms.schedule.revised","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams b46beed4
+select event_projection_poison_events cfb1f4e9
+select pg_class 00c48827
+  = 1-19
+select commercial_terms_account_pages 37d66b30
+  = 1-15
+  {"name":"event_subscription_applications","count":20}
+  = 17-17
+  {"name":"platform_policy_document_history","count":20}
+  = 19-19
+select event_subscription_checkpoints 554c8221
+  {"pos":"24","marker":"24","owner":"terms-policy-incumbent"}
+select event_projection_group_generations dfd6f4c2
+  = 1-1
+
+## j, after 25 events 79e93b56
+  1
+select platform_policy_documents 26d31064
+  {"document_id":"cag_a","policy_key":"commercial-terms.agreement.acc-01abc-x","context_name":"commercial-terms","schema_summary":"{ label, accountId, marketplaceSalesFeePercentageBps, marketplaceSalesFeeFixedAmount, shippingAllowancePercentageBps }","status":"active","value":"{\"label\": \"With its ledger row\", \"accountId\": \" acc_01ABC_x\\n\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"created_at":"2026-07-01 00:00:07+00","updated_at":"2026-07-01 00:00:24+00","stream_version":"3"}
+  = 2-7
+select platform_policy_document_history 92b62f0b
+  = 1-20
+  {"event_id":"evt_00000000000000000000000025","document_id":"cag_a","policy_key":"commercial-terms.agreement.acc-01abc-x","event_type":"revised","actor_user_id":"usr_reviser","status":"active","value":"{\"label\": \"With its ledger row\", \"accountId\": \" acc_01ABC_x\\n\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:24+00"}
+select event_subscription_applications 6e8f1a69
+  = 1-20
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000025","stream_id":"commercial-terms.agreement-cag_a","stream_version":"3","global_position":"25","event_type":"commercial-terms.agreement.revised","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams b46beed4
+select event_projection_poison_events cfb1f4e9
+select pg_class 00c48827
+  = 1-19
+select commercial_terms_account_pages 37d66b30
+  = 1-15
+  {"name":"event_subscription_applications","count":21}
+  = 17-17
+  {"name":"platform_policy_document_history","count":21}
+  = 19-19
+select event_subscription_checkpoints 554c8221
+  {"pos":"25","marker":"25","owner":"terms-policy-incumbent"}
+select event_projection_group_generations dfd6f4c2
+  = 1-1
+
+## d-status, after 26 events 6ff5133a
+  1
+select platform_policy_documents 26d31064
+  = 1-5
+  {"document_id":"cts_d","policy_key":"commercial-terms.schedule.personal","context_name":"commercial-terms","schema_summary":"{ label, accountType, marketplaceSalesFeePercentageBps, marketplaceSalesFeeFixedAmount, shippingAllowancePercentageBps }","status":"5","value":"{\"label\": \"Standard\", \"accountType\": \"personal\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"created_at":"2026-07-01 00:00:25+00","updated_at":"2026-07-01 00:00:25+00","stream_version":"1"}
+  = 6-7
+select platform_policy_document_history 92b62f0b
+  = 1-21
+  {"event_id":"evt_00000000000000000000000026","document_id":"cts_d","policy_key":"commercial-terms.schedule.personal","event_type":"created","actor_user_id":"usr_author","status":"5","value":"{\"label\": \"Standard\", \"accountType\": \"personal\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:25+00"}
+select event_subscription_applications 6e8f1a69
+  = 1-21
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000026","stream_id":"commercial-terms.schedule-cts_d","stream_version":"1","global_position":"26","event_type":"commercial-terms.schedule.created","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams b46beed4
+select event_projection_poison_events cfb1f4e9
+select pg_class 00c48827
+  = 1-19
+select commercial_terms_account_pages 37d66b30
+  = 1-15
+  {"name":"event_subscription_applications","count":22}
+  = 17-17
+  {"name":"platform_policy_document_history","count":22}
+  {"name":"platform_policy_documents","count":8}
+select event_subscription_checkpoints 554c8221
+  {"pos":"26","marker":"26","owner":"terms-policy-incumbent"}
+select event_projection_group_generations dfd6f4c2
+  = 1-1
+
+## d-type, after 27 events 0423e2ce
+  1
+select platform_policy_documents 26d31064
+  = 1-6
+  {"document_id":"cts_e","policy_key":"commercial-terms.schedule.5","context_name":"commercial-terms","schema_summary":"{ label, accountType, marketplaceSalesFeePercentageBps, marketplaceSalesFeeFixedAmount, shippingAllowancePercentageBps }","status":"active","value":"{\"label\": \"Standard\", \"accountType\": 5, \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"created_at":"2026-07-01 00:00:26+00","updated_at":"2026-07-01 00:00:26+00","stream_version":"1"}
+  = 7-8
+select platform_policy_document_history 92b62f0b
+  = 1-22
+  {"event_id":"evt_00000000000000000000000027","document_id":"cts_e","policy_key":"commercial-terms.schedule.5","event_type":"created","actor_user_id":"usr_author","status":"active","value":"{\"label\": \"Standard\", \"accountType\": 5, \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:26+00"}
+select event_subscription_applications 6e8f1a69
+  = 1-22
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000027","stream_id":"commercial-terms.schedule-cts_e","stream_version":"1","global_position":"27","event_type":"commercial-terms.schedule.created","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams b46beed4
+select event_projection_poison_events cfb1f4e9
+select pg_class 00c48827
+  = 1-19
+select commercial_terms_account_pages 37d66b30
+  = 1-15
+  {"name":"event_subscription_applications","count":23}
+  = 17-17
+  {"name":"platform_policy_document_history","count":23}
+  {"name":"platform_policy_documents","count":9}
+select event_subscription_checkpoints 554c8221
+  {"pos":"27","marker":"27","owner":"terms-policy-incumbent"}
+select event_projection_group_generations dfd6f4c2
+  = 1-1
+
+## d-id, after 28 events cbf698bb
+  1
+select platform_policy_documents 26d31064
+  {"document_id":"5","policy_key":"commercial-terms.schedule.personal","context_name":"commercial-terms","schema_summary":"{ label, accountType, marketplaceSalesFeePercentageBps, marketplaceSalesFeeFixedAmount, shippingAllowancePercentageBps }","status":"active","value":"{\"label\": \"Standard\", \"accountType\": \"personal\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"created_at":"2026-07-01 00:00:27+00","updated_at":"2026-07-01 00:00:27+00","stream_version":"1"}
+  = 1-9
+select platform_policy_document_history 92b62f0b
+  = 1-23
+  {"event_id":"evt_00000000000000000000000028","document_id":"5","policy_key":"commercial-terms.schedule.personal","event_type":"created","actor_user_id":"usr_author","status":"active","value":"{\"label\": \"Standard\", \"accountType\": \"personal\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:27+00"}
+select event_subscription_applications 6e8f1a69
+  = 1-23
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000028","stream_id":"commercial-terms.schedule-cts_f","stream_version":"1","global_position":"28","event_type":"commercial-terms.schedule.created","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams b46beed4
+select event_projection_poison_events cfb1f4e9
+select pg_class 00c48827
+  = 1-19
+select commercial_terms_account_pages 37d66b30
+  = 1-15
+  {"name":"event_subscription_applications","count":24}
+  = 17-17
+  {"name":"platform_policy_document_history","count":24}
+  {"name":"platform_policy_documents","count":10}
+select event_subscription_checkpoints 554c8221
+  {"pos":"28","marker":"28","owner":"terms-policy-incumbent"}
+select event_projection_group_generations dfd6f4c2
+  = 1-1
+
+## d-revised-id, after 29 events 220b3b37
+  1
+select platform_policy_documents 26d31064
+  {"document_id":"5","policy_key":"commercial-terms.schedule.personal","context_name":"commercial-terms","schema_summary":"{ label, accountType, marketplaceSalesFeePercentageBps, marketplaceSalesFeeFixedAmount, shippingAllowancePercentageBps }","status":"active","value":"{\"label\": \"Standard\", \"accountType\": \"personal\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"created_at":"2026-07-01 00:00:27+00","updated_at":"2026-07-01 00:00:28+00","stream_version":"2"}
+  = 2-10
+select platform_policy_document_history 92b62f0b
+  = 1-24
+  {"event_id":"evt_00000000000000000000000029","document_id":"5","policy_key":"commercial-terms.schedule.personal","event_type":"revised","actor_user_id":"usr_reviser","status":"active","value":"{\"label\": \"Standard\", \"accountType\": \"personal\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:28+00"}
+select event_subscription_applications 6e8f1a69
+  = 1-24
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000029","stream_id":"commercial-terms.schedule-cts_f","stream_version":"2","global_position":"29","event_type":"commercial-terms.schedule.revised","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams b46beed4
+select event_projection_poison_events cfb1f4e9
+select pg_class 00c48827
+  = 1-19
+select commercial_terms_account_pages 37d66b30
+  = 1-15
+  {"name":"event_subscription_applications","count":25}
+  = 17-17
+  {"name":"platform_policy_document_history","count":25}
+  = 19-19
+select event_subscription_checkpoints 554c8221
+  {"pos":"29","marker":"29","owner":"terms-policy-incumbent"}
+select event_projection_group_generations dfd6f4c2
+  = 1-1
+
+## s, after 30 events a62a621c
+  threw "Failed to read global events from Postgres event store."
+
+## s-mended, after 30 events b636910d
+  1
+select platform_policy_documents 26d31064
+  = 1-4
+  {"document_id":"cts_b","policy_key":"commercial-terms.schedule.business","context_name":"commercial-terms","schema_summary":"{ label, accountType, marketplaceSalesFeePercentageBps, marketplaceSalesFeeFixedAmount, shippingAllowancePercentageBps }","status":"active","value":"{\"label\": \"Mended\", \"accountType\": \"business\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"created_at":"2026-07-01 00:00:03+00","updated_at":"2026-07-01 00:00:29+00","stream_version":"6"}
+  = 6-10
+select platform_policy_document_history 92b62f0b
+  = 1-25
+  {"event_id":"evt_00000000000000000000000030","document_id":"cts_b","policy_key":"commercial-terms.schedule.business","event_type":"revised","actor_user_id":"usr_reviser","status":"active","value":"{\"label\": \"Mended\", \"accountType\": \"business\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:29+00"}
+select event_subscription_applications 6e8f1a69
+  = 1-25
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000030","stream_id":"commercial-terms.schedule-cts_b","stream_version":"6","global_position":"30","event_type":"commercial-terms.schedule.revised","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams b46beed4
+select event_projection_poison_events cfb1f4e9
+select pg_class 00c48827
+  = 1-19
+select commercial_terms_account_pages 37d66b30
+  = 1-15
+  {"name":"event_subscription_applications","count":26}
+  = 17-17
+  {"name":"platform_policy_document_history","count":26}
+  = 19-19
+select event_subscription_checkpoints 554c8221
+  {"pos":"30","marker":"30","owner":"terms-policy-incumbent"}
+select event_projection_group_generations dfd6f4c2
+  = 1-1
+
+## e, after 40 events cfb01e54
+  9
+select platform_policy_documents 26d31064
+  = 1-4
+  {"document_id":"cts_b","policy_key":"commercial-terms.schedule.business","context_name":"commercial-terms","schema_summary":"{ label, accountType, marketplaceSalesFeePercentageBps, marketplaceSalesFeeFixedAmount, shippingAllowancePercentageBps }","status":"active","value":"{\"label\": \"Still moving\", \"accountType\": \"business\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"created_at":"2026-07-01 00:00:03+00","updated_at":"2026-07-01 00:00:39+00","stream_version":"7"}
+  = 6-9
+  {"document_id":"cts_q5","policy_key":"commercial-terms.fixture","context_name":"commercial-terms","schema_summary":"fixture","status":"active","value":"null","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"created_at":"2026-07-01 00:00:36+00","updated_at":"2026-07-01 00:00:36+00","stream_version":"1"}
+  = 10-10
+select platform_policy_document_history 92b62f0b
+  = 1-26
+  {"event_id":"evt_00000000000000000000000037","document_id":"cts_q5","policy_key":"commercial-terms.fixture","event_type":"created","actor_user_id":"usr_shared","status":"active","value":"null","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:36+00"}
+  {"event_id":"evt_00000000000000000000000040","document_id":"cts_b","policy_key":"commercial-terms.schedule.business","event_type":"revised","actor_user_id":"usr_reviser","status":"active","value":"{\"label\": \"Still moving\", \"accountType\": \"business\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:39+00"}
+select event_subscription_applications 6e8f1a69
+  = 1-26
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000032","stream_id":"commercial-terms.schedule-cts_q1","stream_version":"2","global_position":"32","event_type":"commercial-terms.schedule.revised","status":"poison","output_global_positions":null}
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000033","stream_id":"commercial-terms.agreement-cag_q2","stream_version":"1","global_position":"33","event_type":"commercial-terms.agreement.created","status":"poison","output_global_positions":null}
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000035","stream_id":"commercial-terms.schedule-cts_q3","stream_version":"1","global_position":"35","event_type":"commercial-terms.schedule.created","status":"poison","output_global_positions":null}
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000036","stream_id":"commercial-terms.schedule-cts_q4","stream_version":"1","global_position":"36","event_type":"commercial-terms.schedule.created","status":"poison","output_global_positions":null}
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000037","stream_id":"commercial-terms.schedule-cts_q5","stream_version":"1","global_position":"37","event_type":"platform-policy.document.created","status":"applied","output_global_positions":null}
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000038","stream_id":"commercial-terms.schedule-cts_q5","stream_version":"2","global_position":"38","event_type":"commercial-terms.schedule.revised","status":"poison","output_global_positions":null}
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000039","stream_id":"commercial-terms.schedule-cts_q6","stream_version":"1","global_position":"39","event_type":"commercial-terms.schedule.revised","status":"poison","output_global_positions":null}
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000040","stream_id":"commercial-terms.schedule-cts_b","stream_version":"7","global_position":"40","event_type":"commercial-terms.schedule.revised","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams b46beed4
+  {"stream_id":"commercial-terms.agreement-cag_q2","first_blocked_global_position":"33","first_blocked_stream_version":"1","last_seen_global_position":"34","deferred_event_count":1,"state":"blocked"}
+  {"stream_id":"commercial-terms.schedule-cts_q1","first_blocked_global_position":"32","first_blocked_stream_version":"2","last_seen_global_position":"32","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"commercial-terms.schedule-cts_q3","first_blocked_global_position":"35","first_blocked_stream_version":"1","last_seen_global_position":"35","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"commercial-terms.schedule-cts_q4","first_blocked_global_position":"36","first_blocked_stream_version":"1","last_seen_global_position":"36","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"commercial-terms.schedule-cts_q5","first_blocked_global_position":"38","first_blocked_stream_version":"2","last_seen_global_position":"38","deferred_event_count":0,"state":"blocked"}
+  {"stream_id":"commercial-terms.schedule-cts_q6","first_blocked_global_position":"39","first_blocked_stream_version":"1","last_seen_global_position":"39","deferred_event_count":0,"state":"blocked"}
+select event_projection_poison_events cfb1f4e9
+  {"event_id":"evt_00000000000000000000000032","projection_name":"platform-policy-document-projection","projection_kind":"subscription","target_context_name":"commercial-terms","source_context_name":"commercial-terms","projection_revision":null,"subscription_version":1,"stream_id":"commercial-terms.schedule-cts_q1","stream_version":"2","event_type":"commercial-terms.schedule.revised","global_position":"32","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000033","projection_name":"platform-policy-document-projection","projection_kind":"subscription","target_context_name":"commercial-terms","source_context_name":"commercial-terms","projection_revision":null,"subscription_version":1,"stream_id":"commercial-terms.agreement-cag_q2","stream_version":"1","event_type":"commercial-terms.agreement.created","global_position":"33","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000035","projection_name":"platform-policy-document-projection","projection_kind":"subscription","target_context_name":"commercial-terms","source_context_name":"commercial-terms","projection_revision":null,"subscription_version":1,"stream_id":"commercial-terms.schedule-cts_q3","stream_version":"1","event_type":"commercial-terms.schedule.created","global_position":"35","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000036","projection_name":"platform-policy-document-projection","projection_kind":"subscription","target_context_name":"commercial-terms","source_context_name":"commercial-terms","projection_revision":null,"subscription_version":1,"stream_id":"commercial-terms.schedule-cts_q4","stream_version":"1","event_type":"commercial-terms.schedule.created","global_position":"36","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000038","projection_name":"platform-policy-document-projection","projection_kind":"subscription","target_context_name":"commercial-terms","source_context_name":"commercial-terms","projection_revision":null,"subscription_version":1,"stream_id":"commercial-terms.schedule-cts_q5","stream_version":"2","event_type":"commercial-terms.schedule.revised","global_position":"38","failure_kind":"poison","state":"blocked","retry_count":0}
+  {"event_id":"evt_00000000000000000000000039","projection_name":"platform-policy-document-projection","projection_kind":"subscription","target_context_name":"commercial-terms","source_context_name":"commercial-terms","projection_revision":null,"subscription_version":1,"stream_id":"commercial-terms.schedule-cts_q6","stream_version":"1","event_type":"commercial-terms.schedule.revised","global_position":"39","failure_kind":"poison","state":"blocked","retry_count":0}
+select pg_class 00c48827
+  = 1-19
+select commercial_terms_account_pages 37d66b30
+  = 1-4
+  {"name":"event_projection_blocked_streams","count":6}
+  = 6-10
+  {"name":"event_projection_poison_events","count":6}
+  = 12-15
+  {"name":"event_subscription_applications","count":34}
+  = 17-17
+  {"name":"platform_policy_document_history","count":28}
+  {"name":"platform_policy_documents","count":11}
+select event_subscription_checkpoints 554c8221
+  {"pos":"40","marker":"40","owner":"terms-policy-incumbent"}
+select event_projection_group_generations dfd6f4c2
+  = 1-1
+
+## e-retry, after 40 events cfb01e54
+  "still-blocked"
+select platform_policy_documents 26d31064
+  = 1-11
+select platform_policy_document_history 92b62f0b
+  = 1-28
+select event_subscription_applications 6e8f1a69
+  = 1-34
+select event_projection_blocked_streams b46beed4
+  = 1-6
+select event_projection_poison_events cfb1f4e9
+  = 1-2
+  {"event_id":"evt_00000000000000000000000035","projection_name":"platform-policy-document-projection","projection_kind":"subscription","target_context_name":"commercial-terms","source_context_name":"commercial-terms","projection_revision":null,"subscription_version":1,"stream_id":"commercial-terms.schedule-cts_q3","stream_version":"1","event_type":"commercial-terms.schedule.created","global_position":"35","failure_kind":"poison","state":"blocked","retry_count":1}
+  = 4-6
+select pg_class 00c48827
+  = 1-19
+select commercial_terms_account_pages 37d66b30
+  = 1-19
+select event_subscription_checkpoints 554c8221
+  = 1-1
+select event_projection_group_generations dfd6f4c2
+  = 1-1
+
+## e-retry-none, after 40 events cfb01e54
+  "already-resolved"
+select platform_policy_documents 26d31064
+  = 1-11
+select platform_policy_document_history 92b62f0b
+  = 1-28
+select event_subscription_applications 6e8f1a69
+  = 1-34
+select event_projection_blocked_streams b46beed4
+  = 1-6
+select event_projection_poison_events cfb1f4e9
+  = 1-6
+select pg_class 00c48827
+  = 1-19
+select commercial_terms_account_pages 37d66b30
+  = 1-19
+select event_subscription_checkpoints 554c8221
+  = 1-1
+select event_projection_group_generations dfd6f4c2
+  = 1-1
+
+## e-created, after 41 events f983bf6d
+  1
+select platform_policy_documents 26d31064
+  = 1-9
+  {"document_id":"cts_q1","policy_key":"commercial-terms.fixture","context_name":"commercial-terms","schema_summary":"fixture","status":"active","value":"{\"accountType\": \"business\"}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"created_at":"2026-07-01 00:00:40+00","updated_at":"2026-07-01 00:00:40+00","stream_version":"1"}
+  = 10-11
+select platform_policy_document_history 92b62f0b
+  = 1-28
+  {"event_id":"evt_00000000000000000000000041","document_id":"cts_q1","policy_key":"commercial-terms.fixture","event_type":"created","actor_user_id":"usr_shared","status":"active","value":"{\"accountType\": \"business\"}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:40+00"}
+select event_subscription_applications 6e8f1a69
+  = 1-34
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000041","stream_id":"platform-policy.document-cts_q1","stream_version":"1","global_position":"41","event_type":"platform-policy.document.created","status":"applied","output_global_positions":null}
+select event_projection_blocked_streams b46beed4
+  = 1-6
+select event_projection_poison_events cfb1f4e9
+  = 1-6
+select pg_class 00c48827
+  = 1-19
+select commercial_terms_account_pages 37d66b30
+  = 1-15
+  {"name":"event_subscription_applications","count":35}
+  = 17-17
+  {"name":"platform_policy_document_history","count":29}
+  {"name":"platform_policy_documents","count":12}
+select event_subscription_checkpoints 554c8221
+  {"pos":"41","marker":"41","owner":"terms-policy-incumbent"}
+select event_projection_group_generations dfd6f4c2
+  = 1-1
+
+## e-retry-late, after 41 events f983bf6d
+  "resolved"
+select platform_policy_documents 26d31064
+  = 1-9
+  {"document_id":"cts_q1","policy_key":"commercial-terms.fixture","context_name":"commercial-terms","schema_summary":"fixture","status":"active","value":"{\"label\": \"Late\", \"accountType\": \"business\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"created_at":"2026-07-01 00:00:40+00","updated_at":"2026-07-01 00:00:31+00","stream_version":"2"}
+  = 11-12
+select platform_policy_document_history 92b62f0b
+  = 1-26
+  {"event_id":"evt_00000000000000000000000032","document_id":"cts_q1","policy_key":"commercial-terms.fixture","event_type":"revised","actor_user_id":"usr_reviser","status":"active","value":"{\"label\": \"Late\", \"accountType\": \"business\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:31+00"}
+  = 27-29
+select event_subscription_applications 6e8f1a69
+  = 1-26
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000032","stream_id":"commercial-terms.schedule-cts_q1","stream_version":"2","global_position":"32","event_type":"commercial-terms.schedule.revised","status":"applied","output_global_positions":null}
+  = 28-35
+select event_projection_blocked_streams b46beed4
+  = 1-1
+  {"stream_id":"commercial-terms.schedule-cts_q1","first_blocked_global_position":"32","first_blocked_stream_version":"2","last_seen_global_position":"32","deferred_event_count":0,"state":"resolved"}
+  = 3-6
+select event_projection_poison_events cfb1f4e9
+  {"event_id":"evt_00000000000000000000000032","projection_name":"platform-policy-document-projection","projection_kind":"subscription","target_context_name":"commercial-terms","source_context_name":"commercial-terms","projection_revision":null,"subscription_version":1,"stream_id":"commercial-terms.schedule-cts_q1","stream_version":"2","event_type":"commercial-terms.schedule.revised","global_position":"32","failure_kind":"poison","state":"resolved","retry_count":1}
+  = 2-6
+select pg_class 00c48827
+  = 1-19
+select commercial_terms_account_pages 37d66b30
+  = 1-17
+  {"name":"platform_policy_document_history","count":30}
+  = 19-19
+select event_subscription_checkpoints 554c8221
+  = 1-1
+select event_projection_group_generations dfd6f4c2
+  = 1-1
+
+## e-retry-corrected, after 41 events 60b94d75
+  "resolved"
+select platform_policy_documents 26d31064
+  = 1-3
+  {"document_id":"cag_q2","policy_key":"commercial-terms.agreement.acc-q2","context_name":"commercial-terms","schema_summary":"{ label, accountId, marketplaceSalesFeePercentageBps, marketplaceSalesFeeFixedAmount, shippingAllowancePercentageBps }","status":"active","value":"{\"label\": \"Deferred\", \"accountId\": \"acc_q2\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"created_at":"2026-07-01 00:00:32+00","updated_at":"2026-07-01 00:00:33+00","stream_version":"2"}
+  = 4-12
+select platform_policy_document_history 92b62f0b
+  = 1-27
+  {"event_id":"evt_00000000000000000000000033","document_id":"cag_q2","policy_key":"commercial-terms.agreement.acc-q2","event_type":"created","actor_user_id":"usr_author","status":"active","value":"{\"label\": \"Standard\", \"accountId\": \"acc_q2\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:32+00"}
+  {"event_id":"evt_00000000000000000000000034","document_id":"cag_q2","policy_key":"commercial-terms.agreement.acc-q2","event_type":"revised","actor_user_id":"usr_reviser","status":"active","value":"{\"label\": \"Deferred\", \"accountId\": \"acc_q2\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:33+00"}
+  = 28-30
+select event_subscription_applications 6e8f1a69
+  = 1-27
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000033","stream_id":"commercial-terms.agreement-cag_q2","stream_version":"1","global_position":"33","event_type":"commercial-terms.agreement.created","status":"applied","output_global_positions":null}
+  {"projection_key":"platform-policy-document-projection:commercial-terms:v1","event_id":"evt_00000000000000000000000034","stream_id":"commercial-terms.agreement-cag_q2","stream_version":"2","global_position":"34","event_type":"commercial-terms.agreement.revised","status":"applied","output_global_positions":null}
+  = 29-35
+select event_projection_blocked_streams b46beed4
+  {"stream_id":"commercial-terms.agreement-cag_q2","first_blocked_global_position":"33","first_blocked_stream_version":"1","last_seen_global_position":"34","deferred_event_count":1,"state":"resolved"}
+  = 2-6
+select event_projection_poison_events cfb1f4e9
+  = 1-1
+  {"event_id":"evt_00000000000000000000000033","projection_name":"platform-policy-document-projection","projection_kind":"subscription","target_context_name":"commercial-terms","source_context_name":"commercial-terms","projection_revision":null,"subscription_version":1,"stream_id":"commercial-terms.agreement-cag_q2","stream_version":"1","event_type":"commercial-terms.agreement.created","global_position":"33","failure_kind":"poison","state":"resolved","retry_count":1}
+  = 3-6
+select pg_class 00c48827
+  = 1-19
+select commercial_terms_account_pages 37d66b30
+  = 1-15
+  {"name":"event_subscription_applications","count":36}
+  = 17-17
+  {"name":"platform_policy_document_history","count":32}
+  {"name":"platform_policy_documents","count":13}
+select event_subscription_checkpoints 554c8221
+  = 1-1
+select event_projection_group_generations dfd6f4c2
+  = 1-1
+
+## e-after, after 41 events 60b94d75
+  0
+select platform_policy_documents 26d31064
+  = 1-13
+select platform_policy_document_history 92b62f0b
+  = 1-32
+select event_subscription_applications 6e8f1a69
+  = 1-36
+select event_projection_blocked_streams b46beed4
+  = 1-6
+select event_projection_poison_events cfb1f4e9
+  = 1-6
+select pg_class 00c48827
+  = 1-19
+select commercial_terms_account_pages 37d66b30
+  = 1-19
+select event_subscription_checkpoints 554c8221
+  = 1-1
+select event_projection_group_generations dfd6f4c2
+  = 1-1
+delete event_projection_recovery_markers f043ce76
+  changed 1
+
+## h, after 41 events 60b94d75
+  threw "Projection group 'commercial-terms.platform-policy-document-projection' cannot complete rebuild with blocked streams."
+select platform_policy_documents 26d31064
+  = 1-13
+select platform_policy_document_history 92b62f0b
+  = 1-22
+  {"event_id":"evt_00000000000000000000000027","document_id":"cts_e","policy_key":"commercial-terms.schedule.5","event_type":"created","actor_user_id":"usr_author","status":"active","value":"{\"label\": \"Standard\", \"accountType\": \"5\", \"marketplaceSalesFeeFixedAmount\": \"0.15\", \"shippingAllowancePercentageBps\": 450, \"marketplaceSalesFeePercentageBps\": 900}","effective_from":"2026-01-01 00:00:00+00","effective_until":null,"recorded_at":"2026-07-01 00:00:26+00"}
+  = 24-32
+select event_subscription_applications 6e8f1a69
+  = 1-36
+select event_projection_blocked_streams b46beed4
+  = 1-6
+select event_projection_poison_events cfb1f4e9
+  = 1-6
+select pg_class 00c48827
+  = 1-19
+select commercial_terms_account_pages 37d66b30
+  = 1-19
+select event_subscription_checkpoints 554c8221
+  = 1-1
+select event_projection_group_generations dfd6f4c2
+  {"projection_name":"platform-policy-document-projection","state":"rebuilding","rebuilding":true,"projection_revision":1}
