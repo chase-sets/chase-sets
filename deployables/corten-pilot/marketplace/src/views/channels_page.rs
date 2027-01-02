@@ -1986,6 +1986,7 @@ fn EbayNewListingsProblem<'a>(p: Pilot, id: &'a str, group: &'a crate::ebay_new_
         "setup" => (p.ebay_new_problem_setup(), p.ebay_new_problem_setup_hint()),
         "price" => (p.ebay_new_problem_price(), p.ebay_new_problem_price_hint()),
         "condition" => (p.ebay_new_problem_condition(), p.ebay_new_problem_condition_hint()),
+        "photos" => (p.ebay_new_problem_photos(), p.ebay_new_problem_photos_hint()),
         "settings" => (p.ebay_new_problem_settings(), p.ebay_new_problem_settings_hint()),
         "sealed" => (p.ebay_new_problem_sealed(), p.ebay_new_problem_sealed_hint()),
         _ => (p.ebay_new_problem_game(), p.ebay_new_problem_game_hint()),

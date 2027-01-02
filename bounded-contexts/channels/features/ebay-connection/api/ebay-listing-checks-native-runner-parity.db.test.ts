@@ -31,6 +31,7 @@ import { createChannelCredentialRuntime } from "../../credentials/api/runtime";
 import { encodeEnvelopeAad } from "../../credentials/domain/codecs";
 import { ebaySubjectRootKeyId } from "../../ebay-account-deletion/domain/subject";
 import { deriveChannelSelectedOptionKey } from "../../listing-composition/domain/canonical";
+import type { OwnPhoto } from "../../ebay-publication/domain/new-listing";
 import { buildChannelConnectionFactsProjectionHandlers } from "../../listing-composition/read-model/facts-projection";
 import { parseEbayOAuthConfiguration } from "../domain/configuration";
 import { censusLimits } from "../domain/legacy-listings";
@@ -212,7 +213,7 @@ async function mirror(raw: PgTransactionalPool) {
 /** What a deployment has: an application, unless it lacks one, and a keyring. */
 type Host = Readonly<{ application?: false; keyring?: false; environment?: "production"; wakes?: true }>;
 /** The photos of each seller's listings, which Marketplace has. */
-const photos = new Map<string, Map<string, readonly string[]>>();
+const photos = new Map<string, Map<string, readonly OwnPhoto[]>>();
 
 function services({ channels: target, stock }: Side, host: Host = {}) {
   const { id, secret, ruName } = application;
@@ -946,7 +947,7 @@ it.skipIf(!config)(
         if (photo !== false)
           photos.set(
             accountId,
-            new Map([...(photos.get(accountId) ?? []), [listingId, ["https://photos.example/" + listingId + ".webp"]]]),
+            new Map([...(photos.get(accountId) ?? []), [listingId, [{ url: "https://photos.example/" + listingId + ".webp", side: null }]]]),
           );
       };
 

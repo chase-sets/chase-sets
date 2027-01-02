@@ -32,7 +32,7 @@ type Delivery = Parameters<typeof readSellerListingPhotos>[1];
 async function read(evidence: readonly unknown[], from: Readonly<{ delivery: Delivery }> = { delivery }) {
   const query = vi.fn(async () => ({ rows: [{ listing_id: "lst_1", evidence }] }));
   const photos = await readSellerListingPhotos({ query } as unknown as PgQueryable, from.delivery, "acc_1");
-  return { photos: photos.get("lst_1"), query };
+  return { photos: photos.get("lst_1")?.map((photo) => photo.url), told: photos.get("lst_1"), query };
 }
 
 const url = (photoId: string, role: string) =>
@@ -59,6 +59,17 @@ describe("photos other marketplaces can show", () => {
       photo("private", 2, [variant("private", "catalog-detail", 700, 980, "marketplace/accounts/acc_1/lst_1")]),
     ]);
     expect(photos).toBeUndefined();
+  });
+
+  it("says which side a photo shows when the seller said so", async () => {
+    const sized = (id: string, at: number) => photo(id, at, [variant(id, "catalog-detail", 700, 980)]);
+    const { told } = await read([
+      { ...sized("a", 0), viewKind: "front", slotId: "front-photo" },
+      { ...sized("b", 1), viewKind: null, slotId: "back" },
+      { ...sized("c", 2), viewKind: "condition", slotId: "condition-overview" },
+      sized("d", 3),
+    ]);
+    expect(told?.map(({ side }) => side)).toEqual(["front", "back", null, null]);
   });
 
   it("stops at the most photos a listing may have", async () => {
