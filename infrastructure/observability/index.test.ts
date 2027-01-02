@@ -1320,8 +1320,6 @@ describe("projection freshness observability", () => {
       receiptSourceCount: 1,
       receiptEventCount: 2,
       dependencies: [{ targetContextName: "checkout", projectionName: "checkout.session-projection" }],
-      wakeRequestCount: 0,
-      workSignalError: null,
       pending: [],
     });
 
@@ -1345,8 +1343,6 @@ describe("projection freshness observability", () => {
       },
     });
     expect(records.pending).toEqual([]);
-    expect(records.wakeRequests).toEqual([]);
-    expect(records.workSignalErrors).toEqual([]);
   });
 
   it("stops both receipt counts at 3, because a caller chooses them", () => {
@@ -1368,8 +1364,6 @@ describe("projection freshness observability", () => {
         receiptSourceCount,
         receiptEventCount,
         dependencies: [],
-        wakeRequestCount: 0,
-        workSignalError: null,
         pending: [],
       }).evaluations[0];
       return [attributes.receipt_source_count, attributes.receipt_event_count];
@@ -1397,8 +1391,6 @@ describe("projection freshness observability", () => {
       receiptSourceCount: 1,
       receiptEventCount: 1,
       dependencies: [],
-      wakeRequestCount: 2,
-      workSignalError: "present",
       pending: [
         {
           targetContextName: "checkout",
@@ -1438,23 +1430,6 @@ describe("projection freshness observability", () => {
         },
       },
     ]);
-    expect(records.wakeRequests).toEqual([
-      {
-        wakeRequestCount: 2,
-        attributes: {
-          outcome: "timeout",
-          wait_mode: "target-context",
-        },
-      },
-    ]);
-    expect(records.workSignalErrors).toEqual([
-      {
-        attributes: {
-          outcome: "timeout",
-          wait_mode: "target-context",
-        },
-      },
-    ]);
     expect(JSON.stringify(records)).not.toContain("chk_");
     expect(JSON.stringify(records)).not.toContain("account_");
     expect(JSON.stringify(records)).not.toContain("todd.skelton");
@@ -1479,8 +1454,6 @@ describe("projection freshness observability", () => {
       receiptSourceCount: 0,
       receiptEventCount: 0,
       dependencies: [{ targetContextName: "checkout", projectionName: "checkout.session-projection" }],
-      wakeRequestCount: 0,
-      workSignalError: null,
       pending: [],
     });
 
@@ -1514,8 +1487,6 @@ describe("projection freshness observability", () => {
       receiptSourceCount: 1,
       receiptEventCount: 1,
       dependencies: [{ targetContextName: "checkout", projectionName: "checkout.session-projection" }],
-      wakeRequestCount: 0,
-      workSignalError: null,
       pending: [],
     });
 

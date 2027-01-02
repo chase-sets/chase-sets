@@ -79,6 +79,18 @@ deploys.
   streams, configured topic families, route tuning, retention, wake-signal status,
   and per-context outbox heads during incidents. Where the native host holds the
   streams, it tells the active streams, topics and outbox heads only.
+- Previews hold streams in the API's native host (container `platform-api-native`),
+  staging and production in the TypeScript API
+  ([how](../../deployables/platform-api/native/README.md#streams)). Both count
+  their streams in the same place. To hand them back, edit
+  `scripts/render-platform-helm-values.mjs`, render and release: take `realtime`
+  out of `nativeApiPreviewContexts` for `/api/realtime`, and name the job streams
+  in `nativeApiPreviewExcept`, which becomes `PLATFORM_API_NATIVE_EXCEPT`
+  ([point 8](../../deployables/platform-api/native/README.md#configuration)).
+  Open pages connect again and go on from the event they had last.
+- With `SMOKE_REQUIRE_REALTIME=true`, as in previews, `pnpm run smoke:platform`
+  opens the public stream and waits up to 20 seconds for its first event, which
+  finds a server or a proxy that holds it back.
 - During frequent deployments, watch `process_draining`,
   `too_many_realtime_streams`, and reconnect rates. A brief 429 window can occur
   after forced process exit while stream limiter TTLs expire; clients should retry

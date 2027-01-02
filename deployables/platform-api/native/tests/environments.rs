@@ -227,6 +227,7 @@ const CHANGES: &[&str] = &[
     "POST /api/identity/users/{id}/contact-methods/{contactMethodId}/verify",
     "POST /api/identity/users/{id}/reactivate",
     "POST /api/identity/users/{id}/suspend",
+    "POST /api/inventory/channel-skus/tcgplayer/confirm-printings",
     "POST /api/inventory/channel-skus/tcgplayer/form",
     "POST /api/inventory/channel-skus/tcgplayer/{skuId}/answer",
     "POST /api/inventory/channel-skus/tcgplayer/{skuId}/ignore",
@@ -556,7 +557,10 @@ const NOT_IN_PREVIEWS: &[&str] = &[
 /// is not answered goes here with it.
 const TOOLS_NOT_IN_PREVIEWS: &[&str] = &[
     // Without `catalog-providers`.
+    "catalog.confirm-scope-sync-batch",
     "catalog.create-scopes-from-proposals",
+    "catalog.preview-scope-sync-batch",
+    "catalog.run-provider-refresh",
     // Without the account at the carrier.
     "checkout.select-saved-address",
     "fulfillment.advance-shipment",
@@ -957,8 +961,7 @@ fn a_change_is_native_in_staging_only_where_that_was_decided() {
 /// A preview is where a change can be tried before staging makes it.
 #[test]
 fn a_preview_makes_every_change_of_the_contexts_it_answers() {
-    let except = setting(PREVIEW, "PLATFORM_API_NATIVE_EXCEPT").unwrap();
-    assert!(except.split(',').all(|route| route.starts_with("GET ")));
+    assert_eq!(setting(PREVIEW, "PLATFORM_API_NATIVE_EXCEPT"), None);
     let named = setting(PREVIEW, "PLATFORM_API_NATIVE_CONTEXTS").unwrap();
     let mounts = CONTEXTS.iter().map(|context| context.mount);
     let mounts = mounts.filter(|mount| named.split(',').any(|name| name == mount.name));
@@ -1026,13 +1029,31 @@ fn a_host_opens_the_database_of_every_context_its_reads_wait_for() {
     }
 }
 
+/// So that a context this host gains is tried in the browser suites that it answers alone.
+#[test]
+fn the_development_stack_knows_every_context() {
+    let listed = include_str!("../../../../scripts/dev-native-api.mjs")
+        .split_once("export const contextsInNoPreview = [")
+        .and_then(|(_, rest)| rest.split_once("];"))
+        .expect("the list")
+        .0
+        .replace("healthContext", "\"platform-health\"");
+    let mut known: Vec<_> = listed.split('"').skip(1).step_by(2).collect();
+    let previews = setting(PREVIEW, "PLATFORM_API_NATIVE_CONTEXTS").expect("previews name some");
+    known.extend(previews.split(','));
+    known.sort_unstable();
+    let mut all: Vec<_> = CONTEXTS.iter().map(|one| one.mount.name).collect();
+    all.sort_unstable();
+    assert_eq!(known, all);
+}
+
 #[test]
 fn production_makes_no_change_natively() {
     assert_eq!(changes(PRODUCTION), [""; 0]);
 }
 
 /// A context that reads the platform's own database brings its setting along, and that alone would turn streams on.
-/// Previews count the calls of agents' tools there, and `no_environment_answers_with_a_stream` holds their streams back.
+/// Previews count the calls of agents' tools there, and their open streams.
 #[test]
 fn only_previews_count_natively() {
     assert!(configured(PREVIEW).streams.is_some());
@@ -1058,12 +1079,12 @@ fn no_environment_answers_for_the_health_of_the_typescript_api() {
 
 /// Calls of agents' tools are counted where streams are, so a host that answers those would answer these too.
 #[test]
-fn no_environment_answers_with_a_stream() {
-    for values in [STAGING, PREVIEW, PRODUCTION] {
+fn only_previews_answer_with_streams() {
+    for (values, all) in [(STAGING, 0), (PREVIEW, ROUTES.len()), (PRODUCTION, 0)] {
         let config = configured(values);
         let rules = config.ownership.answered();
         let streams = rules.filter(|rule| ROUTES.contains(&rule.path));
-        assert_eq!(streams.count(), 0);
+        assert_eq!(streams.count(), all);
     }
 }
 

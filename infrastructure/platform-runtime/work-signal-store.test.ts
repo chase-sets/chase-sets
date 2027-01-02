@@ -573,7 +573,7 @@ describe("work signal store", () => {
       checkpointKey: "checkout.checkout-session-projection:catalog",
     };
 
-    // ADR 0010 / #1235: wake intents, readiness rows, and waiter rows are a
+    // ADR 0010 / #1235: wake intents and readiness rows are a
     // privacy boundary for every origin, not just relay-guarded metadata.
     await expect(
       store.enqueueProjectionWakeIntent({
@@ -599,10 +599,9 @@ describe("work signal store", () => {
       }),
     ).rejects.toThrow(/metadata key 'metadata.streamId' is not allowed/);
     await expect(
-      store.addCheckpointWaiter({
+      store.recordCheckpointReady({
         ...target,
-        requiredPosition: 40,
-        origin: "api-wait",
+        readyPosition: 42,
         metadata: { entries: [{ paymentIntentId: "pi_1" }] },
       }),
     ).rejects.toThrow(/metadata key 'metadata.entries.0.payment/);
@@ -772,7 +771,7 @@ describe("work signal store", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("records checkpoint readiness and satisfies matching waiters atomically", async () => {
+  it("records checkpoint readiness and its notification atomically", async () => {
     const calls: Array<{ sql: string; values: readonly unknown[] }> = [];
     const store = createPostgresWorkSignalStore(
       {
@@ -788,17 +787,6 @@ describe("work signal store", () => {
                   projection_name: String(values[3]),
                   ready_position: String(values[4]),
                   ready_cursor: values[5] as string | null,
-                }),
-              ],
-              rowCount: 1,
-            };
-          }
-          if (sql.includes("SELECT") && sql.includes("platform_projection_checkpoint_waiters")) {
-            return {
-              rows: [
-                checkpointWaiterRow({
-                  waiter_id: String(values[0]),
-                  satisfied_at: "2026-06-10T12:00:01.000Z",
                 }),
               ],
               rowCount: 1,
@@ -821,22 +809,9 @@ describe("work signal store", () => {
       }),
     ).resolves.toMatchObject({ checkpointKey: "checkout.checkout-session-projection:catalog", readyPosition: 42n });
 
-    await expect(
-      store.addCheckpointWaiter({
-        waiterId: "waiter_1",
-        checkpointKey: "checkout.checkout-session-projection:catalog",
-        sourceContextName: "catalog",
-        targetContextName: "checkout",
-        projectionName: "checkout-session-projection",
-        requiredPosition: 40,
-        requiredCursor: "catalog:40",
-        origin: "api-wait",
-      }),
-    ).resolves.toMatchObject({ waiterId: "waiter_1", satisfiedAt: new Date("2026-06-10T12:00:01.000Z") });
-
-    expect(calls[2].sql).toContain("SELECT pg_notify($1, $2)");
-    expect(calls[2].values[0]).toBe("platform_projection_checkpoint_readiness");
-    expect(JSON.parse(String(calls[2].values[1]))).toMatchObject({
+    expect(calls[1].sql).toContain("SELECT pg_notify($1, $2)");
+    expect(calls[1].values[0]).toBe("platform_projection_checkpoint_readiness");
+    expect(JSON.parse(String(calls[1].values[1]))).toMatchObject({
       kind: "projection.checkpoint-ready",
       payload: {
         checkpointKey: "checkout.checkout-session-projection:catalog",
@@ -849,7 +824,7 @@ describe("work signal store", () => {
     });
   });
 
-  it("never late-satisfies expired waiters and never satisfies new waiters from expired readiness", async () => {
+  it("never names the table of checkpoint waiters, which a later release drops", async () => {
     const calls: Array<{ sql: string; values: readonly unknown[] }> = [];
     const store = createPostgresWorkSignalStore(
       {
@@ -858,10 +833,7 @@ describe("work signal store", () => {
           if (sql.includes("INSERT INTO platform_projection_checkpoint_readiness")) {
             return { rows: [checkpointReadinessRow()], rowCount: 1 };
           }
-          if (sql.includes("SELECT") && sql.includes("platform_projection_checkpoint_waiters")) {
-            return { rows: [checkpointWaiterRow()], rowCount: 1 };
-          }
-          return { rows: [], rowCount: 0 };
+          return { rows: sql.includes("readiness_count") ? [{}] : [], rowCount: 0 };
         },
       },
       { now: () => NOW },
@@ -874,41 +846,10 @@ describe("work signal store", () => {
       projectionName: "checkout-session-projection",
       readyPosition: 42,
     });
-    await store.addCheckpointWaiter({
-      waiterId: "waiter_1",
-      checkpointKey: "checkout.checkout-session-projection:catalog",
-      sourceContextName: "catalog",
-      targetContextName: "checkout",
-      projectionName: "checkout-session-projection",
-      requiredPosition: 40,
-      origin: "api-wait",
-    });
     await store.cleanupExpiredWorkSignals({ before: NOW, limit: 10 });
+    await store.summarizeCheckpointSignals();
 
-    // Readiness recording must not resurrect waiters that already expired
-    // (their callers have already timed out fail-closed) or re-satisfy
-    // already-satisfied waiters.
-    const satisfyOnReadiness = calls.find(
-      (call) =>
-        call.sql.includes("UPDATE platform_projection_checkpoint_waiters") &&
-        call.sql.includes("required_position <= $3::bigint"),
-    );
-    expect(satisfyOnReadiness?.sql).toContain("expires_at > now()");
-    expect(satisfyOnReadiness?.sql).toContain("satisfied_at IS NULL");
-
-    // Late waiter registration must not be satisfied by readiness rows that
-    // already expired, so stale readiness can never unblock a fresh wait.
-    const satisfyOnRegistration = calls.find((call) =>
-      call.sql.includes("FROM platform_projection_checkpoint_readiness readiness"),
-    );
-    expect(satisfyOnRegistration?.sql).toContain("readiness.ready_position >= waiters.required_position");
-    expect(satisfyOnRegistration?.sql).toContain("readiness.expires_at > now()");
-
-    // Cleanup may only prune waiters that expired or were already satisfied;
-    // a live unsatisfied waiter is never deleted out from under its caller.
-    const waiterPrune = calls.find((call) => call.sql.includes("DELETE FROM platform_projection_checkpoint_waiters"));
-    expect(waiterPrune?.sql).toContain("expires_at <= $1::timestamptz");
-    expect(waiterPrune?.sql).toContain("satisfied_at <= $1::timestamptz");
+    expect(calls.filter((call) => call.sql.includes("waiter"))).toEqual([]);
   });
 
   it("exposes bounded cleanup and queue summary queries", async () => {
@@ -954,7 +895,6 @@ describe("work signal store", () => {
       expiredWakeIntents: 2,
       prunedWakeIntents: 2,
       prunedCheckpointReadiness: 2,
-      prunedCheckpointWaiters: 2,
       reclaimedPinnedWakeIntents: 2,
       reclaimedOrphanTransactions: 1,
       remainingPinnedWakeIntents: 1,
@@ -983,8 +923,7 @@ describe("work signal store", () => {
     expect(calls[2].sql).toContain("AND (wake.state <> 'claimed' OR wake.claimed_until <= $1::timestamptz)");
     expect(calls[2].sql).toContain("activity.backend_xid = wake.xmax");
     expect(calls[2].sql).not.toContain("FOR UPDATE");
-    expect(calls[5].sql).toContain("satisfied_at <= $1::timestamptz");
-    expect(calls[6].sql).toContain("stale_claim_count");
+    expect(calls[5].sql).toContain("stale_claim_count");
   });
 
   it("summarizes wake intents grouped by lane, origin, and state with structural fields only", async () => {
@@ -1059,38 +998,19 @@ describe("work signal store", () => {
     expect(calls[0].sql).not.toContain("last_error");
   });
 
-  it("summarizes checkpoint readiness and waiter health without exposing row payloads", async () => {
+  it("summarizes checkpoint readiness without exposing row payloads", async () => {
     const calls: Array<{ sql: string; values: readonly unknown[] }> = [];
     const store = createPostgresWorkSignalStore({
       query: async (sql: string, values: readonly unknown[] = []) => {
         calls.push({ sql, values });
-        if (sql.includes("readiness_count")) {
-          return {
-            rows: [
-              {
-                readiness_count: "5",
-                expired_readiness_count: "1",
-                latest_ready_recorded_at: "2026-06-10T11:59:45.000Z",
-              },
-            ],
-            rowCount: 1,
-          };
-        }
-        if (sql.includes("pending_waiter_count")) {
-          return {
-            rows: [
-              {
-                pending_waiter_count: "2",
-                expired_pending_waiter_count: "1",
-                satisfied_waiter_count: "7",
-                oldest_pending_waiter_at: "2026-06-10T11:57:00.000Z",
-              },
-            ],
-            rowCount: 1,
-          };
-        }
         return {
-          rows: [{ origin: "api-wait", waiter_count: "2" }],
+          rows: [
+            {
+              readiness_count: "5",
+              expired_readiness_count: "1",
+              latest_ready_recorded_at: "2026-06-10T11:59:45.000Z",
+            },
+          ],
           rowCount: 1,
         };
       },
@@ -1100,16 +1020,9 @@ describe("work signal store", () => {
       readinessCount: 5,
       expiredReadinessCount: 1,
       latestReadyRecordedAt: new Date("2026-06-10T11:59:45.000Z"),
-      pendingWaiterCount: 2,
-      expiredPendingWaiterCount: 1,
-      satisfiedWaiterCount: 7,
-      oldestPendingWaiterAt: new Date("2026-06-10T11:57:00.000Z"),
-      pendingWaiterOrigins: [{ origin: "api-wait", waiterCount: 2 }],
     });
 
     expect(calls.map((call) => call.sql).join("\n")).not.toContain("metadata");
-    expect(calls[2].sql).toContain("WHERE satisfied_at IS NULL");
-    expect(calls[2].sql).toContain("GROUP BY origin");
   });
 });
 
@@ -1161,25 +1074,6 @@ function checkpointReadinessRow(overrides: Partial<Record<string, unknown>> = {}
     metadata: {},
     recorded_at: "2026-06-10T12:00:00.000Z",
     expires_at: "2026-06-10T12:10:00.000Z",
-    ...overrides,
-  };
-}
-
-function checkpointWaiterRow(overrides: Partial<Record<string, unknown>> = {}) {
-  return {
-    waiter_id: "waiter_1",
-    checkpoint_key: "checkout.checkout-session-projection:catalog",
-    source_context_name: "catalog",
-    target_context_name: "checkout",
-    projection_name: "checkout-session-projection",
-    required_position: "40",
-    required_cursor: "catalog:40",
-    origin: "api-wait",
-    correlation_id: "corr_1",
-    metadata: {},
-    created_at: "2026-06-10T12:00:00.000Z",
-    expires_at: "2026-06-10T12:05:00.000Z",
-    satisfied_at: null,
     ...overrides,
   };
 }

@@ -587,6 +587,16 @@ fn a_card_variant_proves_a_printing_or_the_seller_is_asked() {
             "Holofoil",
             product.to_owned(),
         ),
+        (
+            Some("Premium Parallel Set - Poke Ball"),
+            "Reverse Holofoil",
+            product.to_owned(),
+        ),
+        (
+            Some("Parallel Set - Energy Foil"),
+            "Holofoil",
+            "printing-not-in-catalog".into(),
+        ),
         (Some("Standard Set"), "Unlimited", product.to_owned()),
         (
             Some("1st Edition"),

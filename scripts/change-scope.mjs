@@ -182,7 +182,7 @@ const cortenMarketplaceBrowserPatterns = [
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
   /^deployables\/corten-pilot\/e2e\/(?!admin\/|public\/|account-payment-stripe-embed\.uat\.spec\.ts$|support\/stripe-embed-uat-identity\.ts$)/,
-  /^scripts\/(?:dev-system|dev-system-config|dev-native-api|platform-compose-ingress)\.mjs$/,
+  /^scripts\/(?:dev-system|dev-system-config|dev-native-api|dev-provider-stand-ins|platform-compose-ingress)\.mjs$/,
 ];
 // The Corten admin browser tests run the kept admin browser specs in deployables/corten-pilot/e2e/admin
 // against the Corten pilot's admin, which serves production. A change to the pilot's admin or platform
@@ -196,7 +196,7 @@ const cortenAdminBrowserPatterns = [
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
   /^deployables\/corten-pilot\/e2e\/admin\/(?!catalog-staging-provider-sync\.uat\.spec\.ts$|support\/(?:whole-game-rehearsal|whole-game-credential-probe-test-support|representative-catalog-evidence)\.ts$)/,
-  /^scripts\/(?:dev-system|dev-system-config|dev-native-api|platform-compose-ingress|browser-e2e-readiness)\.mjs$/,
+  /^scripts\/(?:dev-system|dev-system-config|dev-native-api|dev-provider-stand-ins|platform-compose-ingress|browser-e2e-readiness)\.mjs$/,
 ];
 // The Corten public browser tests run the kept public browser specs in deployables/corten-pilot/e2e/public
 // against the Corten pilot's public app, which serves production. A change to the pilot's public or platform code, its build inputs, those
@@ -208,7 +208,7 @@ const cortenPublicBrowserPatterns = [
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
   /^deployables\/corten-pilot\/e2e\/public\//,
-  /^scripts\/(?:dev-system|dev-system-config|dev-native-api|platform-compose-ingress|browser-e2e-readiness)\.mjs$/,
+  /^scripts\/(?:dev-system|dev-system-config|dev-native-api|dev-provider-stand-ins|platform-compose-ingress|browser-e2e-readiness)\.mjs$/,
 ];
 const boundedContextManifest = /^bounded-contexts\/[^/]+\/context\.json$/;
 // The served Corten images build with the pilot workspace lock, which resolves these local
@@ -290,6 +290,9 @@ const foreignTestInputPatterns = new Map([
       /^bounded-contexts\/[^/]+\/tests\/worker-graph\.contract\.json$/,
       /^bounded-contexts\/discovery\/features\/item-detail\/read-model\/item-detail-runner\/src\/lib\.rs$/,
       /^bounded-contexts\/discovery\/features\/google-shopping-operations\/read-model\/feed-row-projection-backend\/src\/apply\.rs$/,
+      /^bounded-contexts\/(?:checkout\/features\/cart|inventory\/features\/inventory-items)\/integrations\/catalog\/catalog-item-runner\/src\/lib\.rs$/,
+      /^bounded-contexts\/collections\/features\/saved-lists\/integrations\/catalog\/catalog-product-runner\/src\/lib\.rs$/,
+      /^bounded-contexts\/marketplace\/features\/listings\/integrations\/supply\/catalog-item-runner\/src\/lib\.rs$/,
     ],
   ],
   [
