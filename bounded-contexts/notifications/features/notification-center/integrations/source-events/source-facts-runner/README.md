@@ -65,7 +65,7 @@ pending notification from the parties as they are then, as the incumbent does.
 ## Payment disputes
 
 The crate also runs `notifications-payment-dispute-outbox-projection`, a group of its own whose
-one source is Payments. The host serves it as `notice-disputes`, which only staging lists. Each
+one source is Payments. The host serves it as `notice-disputes`, which both environments list. Each
 `payments.payment-disputed` tells the seller of each of the payment's orders whether the bank asks
 about the payment, closed its question, disputed it, or how the dispute ended.
 

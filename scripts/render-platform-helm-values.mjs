@@ -500,6 +500,14 @@ export const doksProductionNativeProjectionGroups = [
   "support-refund",
   // What buyers, sellers and operators are told of eight other contexts' facts. It opens ten sessions, the most of all.
   "notice-facts",
+  // What became of the reports on feedback cases.
+  "case-delivery",
+  // What each context keeps of a payment dispute, and the notices that tell a seller of one.
+  "dispute-holds",
+  "dispute-orders",
+  "dispute-support",
+  "metrics-disputes",
+  "notice-disputes",
 ];
 // The groups without TypeScript handlers (`standalone` in native-shared-groups.ts). Nothing but the host runs them,
 // so a list that leaves one out is refused here, and a release waits until its new worker runs each of them
@@ -549,16 +557,9 @@ export const doksStagingNativeProjectionGroups = [
   "desired-state",
   // The stock an order asks for.
   "order-reserve",
-  // The typed quantity a channel sale takes, the postage of labels, and what became of the reports on feedback cases.
+  // The typed quantity a channel sale takes, and the postage of labels.
   "channel-sold",
   "label-postage",
-  "case-delivery",
-  // What each context keeps of a payment dispute, and the notices that tell a seller of one.
-  "dispute-holds",
-  "dispute-orders",
-  "dispute-support",
-  "metrics-disputes",
-  "notice-disputes",
   // The orders of accepted offers, and of the part of a batch whose sale ended early. They know no tax but zero, so a
   // worker that has to ask a tax provider may not list them.
   "offer-accept",
@@ -612,9 +613,16 @@ export const doksProductionNativeJobs = [
   "job:pricing.recommendation-jobs.lane-1",
   "marketplace.unlisted-stock-work",
   "channels-live-export-snapshots",
+  // Checkout holds and stopped checkouts whose time is up, closed sessions, carrier events tried again, and orders whose
+  // payment was refunded in full.
+  "inventory.checkout-hold-expiry",
+  "auth.session-closure-recovery",
+  "fulfillment.carrier-event-retry",
+  "ordering.refunded-order-cancellation",
+  "ordering.interrupted-order-release",
 ];
 // Staging also hands the host the dispatchers that send each context's email, the lane of sellers' price uploads, and
-// seven that finish what a request, a reader or a provider's message left open.
+// five that finish what a reader or an operator left open.
 export const doksStagingNativeJobs = [
   ...doksProductionNativeJobs,
   "auth.notification-dispatcher",
@@ -629,12 +637,7 @@ export const doksStagingNativeJobs = [
   "settlement.notification-dispatcher",
   "job:pricing.bulk-reprice-jobs.lane-1",
   "channels-tcgplayer-orders",
-  "inventory.checkout-hold-expiry",
   "catalog.product-measure-sweep",
-  "auth.session-closure-recovery",
-  "fulfillment.carrier-event-retry",
-  "ordering.refunded-order-cancellation",
-  "ordering.interrupted-order-release",
   // Google Shopping's lanes ask Google nothing while the sync is off, as it is there: what is due becomes a dry run.
   "job:discovery.google-shopping-full-sync-jobs.lane-1",
   "job:discovery.google-shopping-incremental-sync-jobs.lane-1",
