@@ -23,14 +23,16 @@ type SetRecordEvent = Readonly<{
 
 /**
  * Mirrors Catalog's card sets: the name a card's subtitle starts with, the set's official code and its
- * languages. Any other reference record is passed over. Each write leaves a later version alone.
+ * languages. Any other reference record is kept without a code, so nothing finds it, but with its status: Catalog can
+ * make a published record a set, or a set something else, without publishing it again. Each write leaves a later
+ * version alone.
  */
 export function buildInventoryCatalogCardSetProjectionHandlers(db: PgQueryable): ProjectorHandlerMap {
   const write = async (event: SetRecordEvent) => {
     const { typeKey, name, attributes } = event.data as SetRecordData;
-    if (!SET_TYPE_KEYS.has(typeKey)) return;
-    const code = attributes?.["official-set-code"];
-    const languages = attributes?.["language-editions"];
+    const facts = SET_TYPE_KEYS.has(typeKey) ? attributes : null;
+    const code = facts?.["official-set-code"];
+    const languages = facts?.["language-editions"];
     await db.query(
       `INSERT INTO inventory_catalog_card_sets
          (reference_record_id, name, set_code, language_codes, status, last_stream_version, updated_at)

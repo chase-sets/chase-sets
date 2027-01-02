@@ -423,12 +423,13 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       name: string,
       attributes: Record<string, unknown>,
       events: readonly string[] = ["created", "published"],
+      typeKeys: Readonly<{ created?: string; revised?: string }> = {},
     ) => {
       const handlers = buildInventoryCatalogCardSetProjectionHandlers(pools.inventory);
       for (const [index, kind] of events.entries()) {
         const type = `catalog.reference-record.${kind}`;
         const snapshot = {
-          typeKey: "expansion",
+          typeKey: (kind === "revised" ? typeKeys.revised : typeKeys.created) ?? "expansion",
           key: id,
           name: { defaultLocale: "en", values: { en: name } },
           description: "",
@@ -605,6 +606,16 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       await record("ref_other", "黒炎の支配者", japanese("SV3X"), ["created", "published", "deprecated"]);
       // The set is known now: the waiting listing is due by itself, with nothing listed again.
       expect(await reads()).toEqual([["7001001", "520001"]]);
+    });
+
+    it.each([
+      ["becomes a set after it was published", { created: "series" }, [["7001001", "520001"]]],
+      ["stops being a set after it was published", { revised: "series" }, []],
+    ] as const)("follows a record that %s", async (_, typeKeys, expected) => {
+      await record("ref_sv3", "黒炎の支配者", japanese("SV3"), ["created", "published", "revised"], typeKeys);
+      await addCard({ id: "cat_geeta", productId: "520001" });
+      await list();
+      expect(await reads()).toEqual(expected);
     });
 
     it("keeps its turn behind a listing that was due before it", async () => {
