@@ -782,7 +782,7 @@ jobs:
             else
               echo "Corten ${PILOT} pages: compiled." >> "$GITHUB_STEP_SUMMARY"
               if [ "${#cache_from[@]}" -gt 0 ] && git diff --quiet "$commit" HEAD -- \
-                "Dockerfile.corten-app*" deployables/corten-pilot bounded-contexts/discovery \
+                "Dockerfile.corten-app*" deployables/corten-pilot packages/design-system bounded-contexts/discovery \
                 infrastructure/event-core-postgres/native infrastructure/observability/native; then
                 echo "::warning::Corten ${PILOT} pages compiled although nothing they are built from changed since ${commit}."
               fi

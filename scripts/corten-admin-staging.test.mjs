@@ -650,7 +650,10 @@ describe("Corten admin staging deployment", () => {
       expect(leg({ buildLog, earlierImage: "" })).toMatchObject({ summary: compiled, warned: false });
       const unchanged = leg({ buildLog });
       expect(unchanged).toMatchObject({ summary: compiled, warned: true });
-      expect(unchanged.calls).toContain(`git diff --quiet ${earlierCommits[1]} HEAD -- Dockerfile.corten-app* `);
+      // The export writes the colors and icons from the design system without committing them.
+      expect(unchanged.calls).toContain(
+        `git diff --quiet ${earlierCommits[1]} HEAD -- Dockerfile.corten-app* deployables/corten-pilot packages/design-system `,
+      );
     });
 
     it("builds from cold when no earlier release image exists", () => {
