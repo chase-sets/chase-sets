@@ -794,7 +794,7 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_PRINTS,
             "",
             "the pictures of single prints",
-            0xe59f_f244_5038_89b6,
+            0x6a31_4ade_bba8_4d8c,
         ),
         (
             TCGDEX_CLIENT,

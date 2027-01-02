@@ -9,7 +9,7 @@ type ListedPrints = Readonly<Record<string, Readonly<Record<string, Readonly<Rec
 
 const scrydexPictures = "https://images.scrydex.com/pokemon/";
 /**
- * The prints by their set at TCGdex, their number and their variant's key. Each file was looked at before it was
+ * The prints by their set at TCGdex, their number and their variant's key. Each file was fetched before it was
  * listed: most cards have one picture at Scrydex too, and a file it lacks is answered with a card's back.
  */
 const listed = new Map(Object.entries<ListedPrints[string]>(prints));
