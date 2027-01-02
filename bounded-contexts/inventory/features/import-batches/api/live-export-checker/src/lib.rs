@@ -27,6 +27,9 @@ pub(crate) const UNIT_KIND: &str = "create-snapshot-v1";
 /// What Inventory says of an export it cannot read.
 const INVALID: &str =
     "Import source snapshot is invalid; reselect the source or reconcile this attempt.";
+/// The most columns and bytes a row may have: `importRowLimits`.
+const MOST_COLUMNS: usize = 2_000;
+const MOST_BYTES: usize = 256 * 1024;
 const REUSED: &str = "Inventory import request ID was already used for different source content.";
 
 /// One Live export, as Channels admitted it.
@@ -115,9 +118,14 @@ impl Export<'_> {
             if refusal.is_some() {
                 continue;
             }
-            match row.stock() {
-                Ok(_) => leaves.extend(leaf(&row)),
-                Err(reason) => {
+            // Nobody reads the stock of a row that is refused by itself.
+            let wrong = match row.refusal() {
+                None => row.stock().err(),
+                Some(_) => None,
+            };
+            match wrong {
+                None => leaves.extend(leaf(&row)),
+                Some(reason) => {
                     let number = row.number;
                     refusal = Some(format!(
                         "Invalid TCGplayer Live stock row {number}: {reason}."
@@ -166,6 +174,45 @@ impl Listing {
         js::trim(text.unwrap_or_default())
     }
 
+    /// `importRowWithinLimits`: why a row is not read, if it has too many columns or is too long.
+    fn refusal(&self) -> Option<String> {
+        let (number, delta) = (self.number, self.delta.to_string());
+        let kept = self.columns.iter();
+        let kept = kept.filter(|(name, _)| *name != DELTA && *name != PRICE);
+        let kept = kept.map(|(name, text)| (name.as_str(), text.as_str().unwrap_or_default()));
+        let own = [(DELTA, delta.as_str()), (PRICE, self.price.as_str())];
+        let (columns, bytes) = kept
+            .chain(own)
+            .fold((0, 0), |(columns, bytes), (name, text)| {
+                (columns + 1, bytes + name.len() + text.len())
+            });
+        if columns > MOST_COLUMNS {
+            return Some(format!(
+                "Row {number} has more than 2,000 columns, the most one row may have. Leave out those you don't need, then import it again."
+            ));
+        }
+        (bytes > MOST_BYTES).then(|| {
+            format!(
+                "Row {number} is larger than 256 KiB, the most one row may have. Shorten it, then import it again."
+            )
+        })
+    }
+
+    /// `refusedRow`: such a row keeps its number and why.
+    fn refused(&self, why: &str) -> Value {
+        let values = json!({ "importSkipReason": why, "pendingQuantityDelta": "0" });
+        let mut row = json!({
+            "rowNumber": self.number,
+            "values": values,
+            "rawRow": values,
+            "externalReference": null,
+            "externalReferences": [],
+            "selectedOptionCandidates": [],
+        });
+        row["rowFingerprint"] = fingerprint(&row).into();
+        row
+    }
+
     /// Whether every text of the row is free of what a sheet cannot hold.
     fn printable(&self) -> bool {
         let kept = self.columns.iter();
@@ -198,6 +245,9 @@ impl Listing {
     /// The row as the snapshot keeps it, with its own fingerprint. None is a text
     /// that `safeText` refuses, or a row `stock` does.
     pub(crate) fn row(&self, location: Option<&str>) -> Option<Value> {
+        if let Some(why) = self.refusal() {
+            return Some(self.refused(&why));
+        }
         let location = location.unwrap_or_default();
         let title = match self.column("Product Name") {
             "" => self.column("Title"),
