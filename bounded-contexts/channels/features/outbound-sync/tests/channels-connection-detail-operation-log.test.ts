@@ -13,10 +13,10 @@ import { readStagedHolds } from "../api/staged-holds";
 const marketplaceOpenApiPath = path.resolve(import.meta.dirname, "../../../../../docs/api/marketplace.openapi.json");
 
 describe("channels-connection-detail-operation-log", () => {
-  it("shows seller action first, then ranks each group by listing count", async () => {
+  it("shows seller action first, then what stops every listing, and ranks each group by listing count", async () => {
     const query = vi.fn().mockResolvedValue({
       rows: [
-        { reason: "staged-unavailable", listings: 30, reconnect_id: null },
+        { reason: "staged-unavailable", listings: 1, reconnect_id: null },
         { reason: "staged-invalid", listings: 2, reconnect_id: null },
         { reason: "staged-signIn", listings: 3, reconnect_id: null },
         { reason: "staged-session", listings: 1, reconnect_id: "own" },

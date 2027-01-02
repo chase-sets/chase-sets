@@ -1,5 +1,5 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { stagedHoldReasons } from "../domain/contracts";
+import { connectionWideStagedHolds, stagedHoldReasons } from "../domain/contracts";
 import { heldRaiseReason } from "../domain/held-raise";
 import { mapStagedHold, needsSeller, raiseHold, unconfirmedHold, type StagedHold } from "../domain/staged-hold";
 import { readRaiseHold } from "../../tcgplayer-orders/read-model/raise-hold";
@@ -62,16 +62,36 @@ export async function sessionRecoveredDuring(db: PgQueryable, connectionId: stri
   return result.rows.length > 0;
 }
 
+/**
+ * What waits for each reason. A change for a listing without a TCGplayer row isn't handed to the extension, so nobody
+ * records why it waits: the missing row tells. What the extension did report comes first while it still decides when
+ * the change is tried again. A blocked listing's last change isn't wanted any more and is never counted for a missing
+ * row, but one that takes a listing down is, whatever became of its row.
+ */
 export async function readStagedHolds(db: PgQueryable, scope: { accountId: string; connectionId?: string }) {
   const result = await db.query<{ reason: string; listings: number; reconnect_id: string | null }>(
-    `SELECT o.last_rejection_code AS reason, count(DISTINCT o.listing_id)::int AS listings,
-       CASE WHEN o.last_rejection_code='staged-session' THEN c.connection_id END AS reconnect_id
+    `SELECT held.reason, count(DISTINCT o.listing_id)::int AS listings,
+       CASE WHEN held.reason='staged-session' THEN c.connection_id END AS reconnect_id
      FROM channel_connections c JOIN channel_outbound_operations o USING (connection_id)
+     LEFT JOIN channels_channel_listing_links link ON link.connection_id=o.connection_id
+       AND link.listing_id=o.listing_id AND link.channel_listing_id=o.channel_listing_id
+     CROSS JOIN LATERAL (SELECT CASE
+       WHEN o.status<>'pending' OR link.listing_id IS NULL OR link.external_listing_id IS NOT NULL
+         THEN o.last_rejection_code
+       WHEN link.publish_state='blocked' AND o.operation_kind<>'delist' THEN NULLIF(o.last_rejection_code,'staged-unlinked')
+       WHEN o.last_rejection_code = ANY($3::text[]) AND (o.operation_kind='delist' OR o.next_attempt_at > $4::timestamptz)
+         THEN o.last_rejection_code
+       ELSE 'staged-unlinked' END AS reason) held
      WHERE c.account_id=$1 AND c.provider_key='tcgplayer' AND c.status='active'
        AND ($2::text IS NULL OR c.connection_id=$2)
-       AND o.status IN ('pending','in-flight') AND o.last_rejection_code = ANY($3::text[])
-     GROUP BY o.last_rejection_code, reconnect_id ORDER BY reconnect_id`,
-    [scope.accountId, scope.connectionId ?? null, stagedHoldReasons.map((reason) => `staged-${reason}`)],
+       AND o.status IN ('pending','in-flight') AND held.reason = ANY($3::text[])
+     GROUP BY held.reason, reconnect_id ORDER BY reconnect_id`,
+    [
+      scope.accountId,
+      scope.connectionId ?? null,
+      stagedHoldReasons.map((reason) => `staged-${reason}`),
+      new Date().toISOString(),
+    ],
   );
   return stagedHoldReasons
     .flatMap((reason) => {
@@ -79,7 +99,7 @@ export async function readStagedHolds(db: PgQueryable, scope: { accountId: strin
         .filter((row) => row.reason === `staged-${reason}`)
         .map((row) => ({ reason, listings: row.listings, reconnectId: row.reconnect_id }));
     })
-    .sort((a, b) => sellerFirst(a.reason, b.reason) || b.listings - a.listings);
+    .sort((a, b) => mostUrgentFirst(a.reason, b.reason) || b.listings - a.listings);
 }
 
 /** Everything keeping a seller's TCGplayer listings from changing, with what only they can clear first. */
@@ -95,7 +115,7 @@ export async function readSellerHolds(
   const holds = [
     ...staged.map((hold) => ({ reason: hold.reason, ...mapStagedHold(hold) })),
     ...unconfirmed.map((hold) => ({ reason: hold.reason, ...unconfirmedHold(hold) })),
-  ].sort((a, b) => sellerFirst(a.reason, b.reason) || b.heldListings - a.heldListings);
+  ].sort((a, b) => mostUrgentFirst(a.reason, b.reason) || b.heldListings - a.heldListings);
   // A raise that waits stops nothing else, so what does stop the seller's listings comes before it.
   const blocking = holds.filter((hold) => needsSeller(hold.reason)).length;
   return raises.length ? [...holds.slice(0, blocking), ...raises, ...holds.slice(blocking)] : holds;
@@ -120,6 +140,12 @@ async function readRaiseHolds(db: PgQueryable, scope: { accountId: string; conne
   return holds;
 }
 
-function sellerFirst(a: string, b: string): number {
-  return Number(needsSeller(b)) - Number(needsSeller(a));
+function mostUrgentFirst(a: string, b: string): number {
+  return urgency(b) - urgency(a);
+}
+
+/** What the seller must clear, then what stops every listing, then what stops only some. */
+function urgency(reason: string): number {
+  if (needsSeller(reason)) return 2;
+  return connectionWideStagedHolds.some((wide) => wide === reason) ? 1 : 0;
 }
