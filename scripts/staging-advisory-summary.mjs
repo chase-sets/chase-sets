@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// Records what a staging advisory run found: the evidence summary that delivery health reads, the step summary, and the
-// seed's own error for the incident comment. After the checkout it runs whatever else failed. It imports only Node
-// built-ins because the workflow extracts this one file from its own commit; the evidence belongs to the workspace.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+// Records what a staging advisory run found: the evidence summary that delivery health reads, and the step summary.
+// After the checkout it runs whatever else failed. It imports only Node built-ins because the workflow extracts this
+// one file from its own commit; the evidence belongs to the workspace.
+import { appendFileSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-function summarizeStagingAdvisory(env, { seedError, checkedAt }) {
+function summarizeStagingAdvisory(env, { checkedAt }) {
   const requested = {
     releaseCommit: env.RELEASE_COMMIT,
     platformImage: env.PLATFORM_IMAGE,
@@ -14,12 +14,11 @@ function summarizeStagingAdvisory(env, { seedError, checkedAt }) {
   };
   const phases = {
     "advisory-preflight": env.ADVISORY_PREFLIGHT_OUTCOME,
-    "scenario-seed": env.SCENARIO_SEED_OUTCOME,
     "marketplace-e2e": env.MARKETPLACE_E2E_OUTCOME,
   };
   const superseding = env.OBSERVED_SUPERSEDING_IDENTITY;
   const evidence = {
-    schemaVersion: "staging-advisory-evidence/v2",
+    schemaVersion: "staging-advisory-evidence/v3",
     checkedAt,
     ...requested,
     admission: { outcome: env.ADMISSION_OUTCOME, error: env.ADVISORY_PREFLIGHT_ERROR },
@@ -38,7 +37,6 @@ function summarizeStagingAdvisory(env, { seedError, checkedAt }) {
       windowCensus: JSON.parse(env.WINDOW_CENSUS),
     },
     postWindow: { outcome: env.POST_WINDOW_OUTCOME, error: env.POST_WINDOW_ERROR },
-    scenarioSeed: { outcome: env.SCENARIO_SEED_OUTCOME },
     marketplaceE2e: { outcome: env.MARKETPLACE_E2E_OUTCOME },
     failedPhases: Object.keys(phases).filter((phase) => phases[phase] !== "success"),
   };
@@ -46,11 +44,9 @@ function summarizeStagingAdvisory(env, { seedError, checkedAt }) {
 
 | Evidence | Outcome | Promotion impact |
 | --- | --- | --- |
-| Scenario seed | ${env.SCENARIO_SEED_OUTCOME} | Advisory |
 | Marketplace deployed E2E | ${env.MARKETPLACE_E2E_OUTCOME} | Advisory |
 
 Admission: ${env.ADMISSION_OUTCOME} — ${env.ADVISORY_PREFLIGHT_ERROR}
-Scenario seed bootstrap error: ${seedError || "none captured"}
 Post-window freshness: ${env.FRESHNESS_STATUS} — ${env.FRESHNESS_REASON}
 Observed release: ${env.OBSERVED_RELEASE_COMMIT || "unknown"}@${env.OBSERVED_PLATFORM_IMAGE_DIGEST || "unknown"}
 Published at (UTC): ${env.POST_WINDOW_PUBLICATION_AT || "unknown"}
@@ -69,15 +65,8 @@ function main(env, workspace) {
   }
   const directory = join(workspace, "artifacts/staging-advisory-evidence");
   mkdirSync(directory, { recursive: true });
-  // The seed command writes this record on failure too, so the pod's bootstrap error survives its continue-on-error step.
-  const seedRecord = join(directory, "scenario-seed.json");
-  const seedText = existsSync(seedRecord) ? readFileSync(seedRecord, "utf8").trim() : "";
-  const seedError = seedText ? (JSON.parse(seedText).bootstrapError ?? "") : "";
-  const delimiter = "SCENARIO_SEED_ERROR_EOF";
-  appendFileSync(env.GITHUB_OUTPUT, `scenario_seed_error<<${delimiter}\n${seedError}\n${delimiter}\n`);
-
   const checkedAt = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
-  const { evidence, report } = summarizeStagingAdvisory(env, { seedError, checkedAt });
+  const { evidence, report } = summarizeStagingAdvisory(env, { checkedAt });
   writeFileSync(join(directory, "summary.json"), `${JSON.stringify(evidence, null, 2)}\n`);
   appendFileSync(env.GITHUB_STEP_SUMMARY, report);
 }

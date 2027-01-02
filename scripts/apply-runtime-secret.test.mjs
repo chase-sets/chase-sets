@@ -80,6 +80,7 @@ describe.skipIf(process.platform === "win32").each(environments)(
   (environment) => {
     const job = jobs[`deploy-${environment}`];
     const step = job.steps.find(({ name }) => name === `Apply ${environment} Kubernetes runtime secrets`);
+    const storage = environment === "staging" ? "STAGING_RUNTIME_" : "";
     const token = "synthetic-collector-token";
     const headers = `X-Chase-Sets-Observability-Token=${token}`;
     // Every variable holds the name of the GitHub secret the workflow binds to it.
@@ -143,8 +144,8 @@ describe.skipIf(process.platform === "win32").each(environments)(
       ]);
       expect(data.map(([key]) => key)).toEqual(keys);
       expect(Object.fromEntries(data.filter(([key, value]) => key !== value))).toEqual({
-        CATALOG_ASSET_S3_ACCESS_KEY_ID: "SPACES_ACCESS_ID",
-        CATALOG_ASSET_S3_SECRET_ACCESS_KEY: "SPACES_SECRET_KEY",
+        CATALOG_ASSET_S3_ACCESS_KEY_ID: `${storage}SPACES_ACCESS_ID`,
+        CATALOG_ASSET_S3_SECRET_ACCESS_KEY: `${storage}SPACES_SECRET_KEY`,
         CHASE_SETS_OTLP_TOKEN: token,
         OTEL_EXPORTER_OTLP_HEADERS: headers,
         PLATFORM_PREVIEW_POSTGRES_ADMIN_URL: "",
@@ -163,6 +164,17 @@ describe.skipIf(process.platform === "win32").each(environments)(
       expect(stdout + stderr).not.toContain("unusable-value");
       expect(documents).toEqual([]);
     });
+
+    it.each(["CATALOG_ASSET_S3_ACCESS_KEY_ID", "CATALOG_ASSET_S3_SECRET_ACCESS_KEY"])(
+      "applies nothing without %s",
+      (name) => {
+        const { status, stderr, documents } = applied({ [name]: "" });
+
+        expect(status).toBe(1);
+        expect(stderr).toContain(`${name} must be set. The Kubernetes Secret was not changed.`);
+        expect(documents).toEqual([]);
+      },
+    );
 
     it.each(["", undefined])("applies nothing when the namespace is %j", (namespace) => {
       const { status, stderr, documents } = applied({ CHASE_SETS_KUBERNETES_NAMESPACE: namespace });

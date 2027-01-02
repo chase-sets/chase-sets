@@ -1750,7 +1750,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             CANDIDATE_ROUTES,
             "export function catalogMergeCandidateListParamsFromQuery(",
-            "  app.post(\"/merge-candidates/generate\"",
+            "  app.post(\"/admin/merge-candidates/:candidateId/promote\"",
             0x2370_b120_c4fd_06ef,
         ),
         (
@@ -2165,7 +2165,7 @@ fn the_typescript_is_the_one_this_follows() {
             CANDIDATE_ROUTES,
             "function isRecord(",
             "",
-            0xf931_db2a_7007_a6c2,
+            0xff5d_8630_29d9_ad98,
         ),
         (
             BULK_JOB_ROUTES,
@@ -3295,12 +3295,11 @@ const OBSERVATION_READS_LEFT: [&str; 7] = [
 ];
 
 /// What else of source observations is left: promotions, imports and what they are set up with.
-const OBSERVATION_CHANGES_LEFT: [(&str, &str); 7] = [
+const OBSERVATION_CHANGES_LEFT: [(&str, &str); 6] = [
     ("POST", "/bulk-promote/jobs"),
     ("POST", "/bulk-promote/preview"),
     ("POST", "/catalog-sync-scope/runs"),
     ("POST", "/integration-jobs"),
-    ("POST", "/merge-candidates/generate"),
     (
         "POST",
         "/provider-profiles/{providerKey}/{profileVersion}/activate",
