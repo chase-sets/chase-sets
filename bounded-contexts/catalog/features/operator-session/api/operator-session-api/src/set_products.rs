@@ -5,6 +5,7 @@
 pub(crate) mod cards;
 pub(crate) mod contract;
 pub(crate) mod links;
+mod pokemon;
 
 use crate::{
     CATALOG, OperatorSession, Refused, grants,

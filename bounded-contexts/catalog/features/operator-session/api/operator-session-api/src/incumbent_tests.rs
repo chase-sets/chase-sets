@@ -31,6 +31,12 @@ const LINKS: &str =
 const MATCHING: &str = include_str!(
     "../../../../source-observations/api/providers/tcgplayer/card-product-matching.ts"
 );
+const POKEMON: &str = include_str!(
+    "../../../../source-observations/api/providers/tcgplayer/pokemon-card-product-matching.ts"
+);
+const VOCABULARY: &str = include_str!(
+    "../../../../../../../contracts/tcgplayer-market-observations/option-vocabulary.ts"
+);
 const DISCOVERY: &str = include_str!("../../../../provider-scope-discovery/api/runtime.ts");
 const SEALED: &str =
     include_str!("../../../../source-observations/api/providers/tcgplayer/adapter.ts");
@@ -198,7 +204,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "export const tcgplayerCardProductObservationLimits =",
                 "export type TcgplayerCardProduct =",
             ),
-            0x81fd_89a6_fefe_ff13,
+            0xbfb6_e7d4_54c8_41b5,
         ),
         (
             part(
@@ -211,10 +217,46 @@ fn the_typescript_is_the_one_this_follows() {
         (
             part(
                 LINKS,
+                "const providerKey = \"tcgplayer\";",
+                "/**\n * Gives the Items of one scope",
+            ),
+            0xc44e_26d2_9dd8_a57e,
+        ),
+        (
+            part(LINKS, "function matchByVersion(", "\n}\n"),
+            0x0f24_4918_eabc_8411,
+        ),
+        (
+            part(
+                POKEMON,
+                "const sharedFinishes:",
+                "\n  return { matches, exclusions };",
+            ),
+            0x571f_0ecf_573b_4853,
+        ),
+        (
+            part(
+                VOCABULARY,
+                "export const tcgplayerSharedPrintings = [",
+                "\n] as const",
+            ),
+            0xe9ac_9528_4f34_3ed1,
+        ),
+        (
+            part(
+                VOCABULARY,
+                "export function tcgplayerSharedProductKey(",
+                "\n}\n",
+            ),
+            0x56b6_77a1_f915_d47e,
+        ),
+        (
+            part(
+                LINKS,
                 "export async function linkTcgplayerCardProducts(",
                 "\n}\n",
             ),
-            0x897d_287f_2a28_93c6,
+            0x7c4f_b894_9433_cb6e,
         ),
         (
             part(
@@ -222,7 +264,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "// Marketplace names carry marks",
                 "\n  return { matches: matches.filter(sole)",
             ),
-            0xb201_4e5e_7269_218d,
+            0x13e9_050f_0eaa_60ef,
         ),
         (
             part(

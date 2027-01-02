@@ -32,6 +32,7 @@ describeParity(
     "products that are not there": async () => (await setProducts()).nothing,
     "which Items take a set's cards": async () => (await setProducts()).links,
     "which Items take cards with a rarity": async () => (await setProducts()).rarities,
+    "which Items take the finishes of a card": async () => (await setProducts()).shared,
     "cards that cannot be kept": async () => (await setProducts()).unlinked,
     logs: async () => (await session()).logs,
   },

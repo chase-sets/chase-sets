@@ -110,7 +110,7 @@ the extension sends, before anything is stored.
 
 ## The products of a set
 
-1. They answer a request for one set, of sealed products or, for two games, of cards. `X-Catalog-Observation-Request-V2`
+1. They answer a request for one set, of sealed products or, for three games, of cards. `X-Catalog-Observation-Request-V2`
    names the request, always. The grant counts and the address is looked at as for the names of sets.
 2. An answer comes in parts, in any order, and then an end that names them all. `X-Catalog-Sealed-Part-Index` says which
    part it is, from 0 to 499; without it, it is the end. A part is at most 2 MiB and has up to 24 sealed products or 500
@@ -128,7 +128,13 @@ the extension sends, before anything is stored.
 5. A card becomes the product id of the one Item that is its exact printing: an Item that was promoted from the same
    set, by the card's number and, in its name or rarity, the art. It is a reference on the Item and nothing else. A card
    that fits none, or more than one, or whose Item has another product, is named in the answer and in the job's result,
-   with why. So is one whose Item was archived since.
+   with why. So is one whose Item was archived or given another product since, and one whose product is on another Item.
+   Who has a product is asked of the Items' events as well, because the read model may be behind them and shows a
+   product only on the Item that got it last.
+   Each finish of a Pokemon card is an Item of its own, and several can share one product: the first has `product:1`,
+   and another one `product:1:foil`, `product:1:1st-edition` or `product:1:reverse-holofoil`. They are known by the
+   card's number and its name without the marks that only describe it. A finish that waits for its Item keeps its
+   place, and where one is sold by itself the others get nothing.
 6. Whether a request is for sealed products is looked up before anything else is done with its end. Their end is the
    TypeScript API's: it makes observations and candidates of them. It finds the parts wherever they were kept, because
    both keep them in the same rows.

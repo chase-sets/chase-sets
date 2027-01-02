@@ -2,15 +2,24 @@
 //! card source has no such id, and TCGplayer's card adds nothing else, so it becomes a reference on the
 //! Item that exists.
 
-use super::cards::{Card, Linked, Printing, matched};
-use chase_sets_catalog_bulk_review_jobs_runner::promotion::{
-    Entry,
-    item::{self, Item},
+use super::{
+    cards::{self, Card, Linked, Match, Printing, Reference},
+    pokemon::{self, Finish},
+};
+use chase_sets_catalog_bulk_review_jobs_runner::{
+    postgres::targets::HOLDERS,
+    promotion::{
+        Entry,
+        item::{self, Item},
+    },
 };
 use chase_sets_catalog_scope_sync_batch_runner::postgres::products::Open;
 use chase_sets_projection_runner::postgres::{Error, Handler, job::Write};
 use serde_json::{Value, json};
-use std::{borrow::Cow, collections::HashMap};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+};
 use tokio_postgres::{Row, types::FromSql};
 
 /// In the order they were sent in.
@@ -34,11 +43,24 @@ const PRINTINGS: &str = "SELECT DISTINCT item.catalog_item_id,
           AND item.status <> 'archived'";
 const REFERENCES: &str = "SELECT external_key, catalog_item_id FROM catalog_external_catalog_item_references
         WHERE provider_key = 'tcgplayer' AND (catalog_item_id = ANY($1::text[]) OR external_key = ANY($2::text[]))";
+/// Every finish, promoted or not: one that is promoted after this was read must still keep its place.
+const FINISHES: &str = "SELECT DISTINCT candidate.identity_json->>'collectorNumber',
+                    candidate.identity_json->>'variantKey'
+               FROM catalog_merge_candidates candidate
+              WHERE candidate.scope_record_id = $1 AND candidate.status <> 'rejected'
+                AND candidate.identity_json->>'productForm' = 'single'
+                AND candidate.identity_json->>'languageCode' = 'en'
+                AND candidate.identity_json->>'collectorNumber' IS NOT NULL";
 const HISTORIES: &str = "SELECT stream_id, event_type, payload, stream_version
      FROM event_store_events
      WHERE stream_id = ANY($1)
      ORDER BY stream_id, stream_version";
 
+const LINKED: &str = "catalog.catalog-item.external-catalog-item-reference-linked";
+/// The printings that can share a product with a plain one.
+const SHARED: [&str; 3] = ["foil", "1st-edition", "reverse-holofoil"];
+
+const POKEMON: &str = "pokemon";
 const PROVIDER: &str = "tcgplayer";
 const ACCOUNT: &str = "acc_identity_system";
 /// How many Items are read, and written, at once.
@@ -73,31 +95,91 @@ pub async fn link(handler: &mut Handler<'_>, open: &Open, user: &str) -> Result<
     let game = game.ok_or(Error::State)?.to_owned();
     let cards = handler.rows(CARDS, &[&open.request()]).await?;
     let cards = cards.iter().map(card).collect::<Result<Vec<_>, _>>()?;
-    let form = format!("{game}-card-print");
+    let form = match game.as_str() {
+        POKEMON => "single".to_owned(),
+        _ => format!("{game}-card-print"),
+    };
     let printings = handler.rows(PRINTINGS, &[&open.record, &form]).await?;
     let printings = printings.iter().map(printing);
     let printings = printings.collect::<Result<Vec<_>, _>>()?;
-    let linked = linked(handler, &cards, &printings).await?;
+    let keys = cards.iter().flat_map(|card| {
+        let shared = SHARED.map(|printing| format!("{}:{printing}", name(card.id)));
+        [name(card.id)].into_iter().chain(shared)
+    });
+    let keys: Vec<String> = keys.collect();
+    let references = references(handler, &printings, &keys).await?;
+    let holders = holders(handler, &keys).await?;
 
-    let found = matched(&game, &cards, &printings, &linked);
+    let (matches, mut left_out) = match game.as_str() {
+        POKEMON => {
+            let finishes = handler.rows(FINISHES, &[&open.record]).await?;
+            let finishes = finishes.iter().map(finish);
+            let finishes = finishes.collect::<Result<Vec<_>, _>>()?;
+            let all = with_holders(&references, &keys, &holders);
+            let found = pokemon::matched(&cards, &printings, &finishes, &all);
+            (found.matches, found.left_out)
+        }
+        _ => {
+            let found = cards::matched(&game, &cards, &printings, &linked(&references));
+            let matches = found.matches.into_iter().map(|(card, printing)| Match {
+                card,
+                item: printings[printing].item.clone(),
+                key: name(cards[card].id),
+            });
+            (matches.collect(), found.left_out)
+        }
+    };
+
+    let mut of_item: HashMap<&str, Vec<&Reference>> = HashMap::new();
+    for reference in &references {
+        let own = of_item.entry(&reference.item).or_default();
+        own.push(reference);
+    }
+    let has_another = |one: &Match| {
+        let mut own = of_item.get(one.item.as_str()).into_iter().flatten();
+        own.any(|held| held.product() != cards::product(&one.key))
+    };
     let mut done = Done::default();
-    let mut left_out = found.left_out;
-    for part in found.matches.chunks(PART) {
-        let streams = part
-            .iter()
-            .map(|(_, at)| format!("{}{}", item::STREAM, printings[*at].item));
-        let streams: Vec<String> = streams.collect();
+    // By the place of their match, in whose order they are told.
+    let mut refused: Vec<(usize, usize, &str)> = Vec::new();
+    let mut open = Vec::new();
+    for (place, one) in matches.iter().enumerate() {
+        let stream = format!("{}{}", item::STREAM, one.item);
+        match holders.get(&one.key) {
+            // The read model shows a key on the Item it was last given to, and its stream who has it.
+            Some(held) if held.iter().any(|held| *held != stream) => {
+                let code = "marketplace-product-on-another-item";
+                refused.push((place, one.card, code));
+            }
+            Some(_) if !has_another(one) => done.same += 1,
+            _ => open.push((place, stream, one)),
+        }
+    }
+    let mut open = open.as_slice();
+    while !open.is_empty() {
+        let mut streams = HashSet::new();
+        // An Item that gets two keys gets them one after the other.
+        let part = open.iter().take(PART);
+        let part = part.take_while(|(_, stream, _)| streams.insert(stream.as_str()));
+        let (part, rest) = open.split_at(part.count());
+        open = rest;
+        let streams: Vec<String> = part.iter().map(|(_, stream, _)| stream.clone()).collect();
         let mut histories = histories(handler, &streams).await?;
         let mut writes = Vec::new();
-        for (stream, (at, _)) in streams.into_iter().zip(part) {
+        for (stream, (place, _, one)) in streams.into_iter().zip(part) {
             let history = histories.remove(&stream).unwrap_or_default();
             let command = json!({
                 "type": "LinkExternalCatalogItemReference",
                 "providerKey": PROVIDER,
-                "externalKey": name(cards[*at].id),
+                "externalKey": one.key,
             });
             let held = Item::read(&history).map_err(|_| Error::State)?;
+            let is_given = has_product(&held, cards::product(&one.key));
             match held.decide(&command) {
+                // An Item archived since the read model was written takes no link, nor does one that was
+                // given another product since. The set's other cards do.
+                _ if is_given => refused.push((*place, one.card, REFUSED)),
+                Err(_) => refused.push((*place, one.card, REFUSED)),
                 Ok(Some(written)) => {
                     let Cow::Borrowed(kind) = written.kind else {
                         return Err(Error::State.into());
@@ -110,13 +192,13 @@ pub async fn link(handler: &mut Handler<'_>, open: &Open, user: &str) -> Result<
                     });
                 }
                 Ok(None) => done.same += 1,
-                // An Item archived since the read model was written takes no link. The set's other cards do.
-                Err(_) => left_out.push((*at, "catalog-item-refused")),
             }
         }
         let written = handler.append_as(user, ACCOUNT, writes).await;
         written.map_err(Failed::Unwritten)?;
     }
+    refused.sort_by_key(|(place, _, _)| *place);
+    left_out.extend(refused.into_iter().map(|(_, card, code)| (card, code)));
     let told = |(at, code): (usize, &str)| {
         let card: &Card = &cards[at];
         json!({ "productId": card.id, "code": code, "label": label(card) })
@@ -125,25 +207,89 @@ pub async fn link(handler: &mut Handler<'_>, open: &Open, user: &str) -> Result<
     Ok(done)
 }
 
-/// The references of these Items, and of these cards wherever they are.
-async fn linked(
+const REFUSED: &str = "catalog-item-refused";
+
+/// `hasAnotherProduct`
+fn has_product(item: &Item, product: &str) -> bool {
+    let held = item.told["externalCatalogItemReferences"].as_array();
+    held.into_iter().flatten().any(|held| {
+        let key = held["externalKey"].as_str().unwrap_or_default();
+        held["providerKey"] == PROVIDER && cards::product(key) != product
+    })
+}
+
+/// The references of these Items, and these keys wherever they are.
+async fn references(
     handler: &Handler<'_>,
-    cards: &[Card],
     printings: &[Printing],
-) -> Result<Linked, Error> {
+    keys: &[String],
+) -> Result<Vec<Reference>, Error> {
     let items: Vec<&str> = printings.iter().map(|one| one.item.as_str()).collect();
-    let keys: Vec<String> = cards.iter().map(|card| name(card.id)).collect();
+    let rows = handler.rows(REFERENCES, &[&items, &keys]).await?;
+    let reference = |row: &Row| {
+        Ok(Reference {
+            key: get(row, 0)?,
+            item: get(row, 1)?,
+        })
+    };
+    rows.iter().map(reference).collect()
+}
+
+/// `linkedStreams`: the streams that have each of these keys now.
+async fn holders(
+    handler: &Handler<'_>,
+    keys: &[String],
+) -> Result<HashMap<String, Vec<String>>, Error> {
+    let mut holders: HashMap<String, Vec<String>> = HashMap::new();
+    for row in &handler.rows(&HOLDERS, &[&PROVIDER, &keys]).await? {
+        let (key, stream, kind): (String, String, String) =
+            (get(row, 0)?, get(row, 1)?, get(row, 2)?);
+        if kind == LINKED {
+            holders.entry(key).or_default().push(stream);
+        }
+    }
+    Ok(holders)
+}
+
+/// What the read model shows and what it has not reached yet, each link once.
+fn with_holders(
+    references: &[Reference],
+    keys: &[String],
+    holders: &HashMap<String, Vec<String>>,
+) -> Vec<Reference> {
+    let stored = keys.iter().filter_map(|key| holders.get_key_value(key));
+    let stored = stored.flat_map(|(key, streams)| {
+        let items = streams
+            .iter()
+            .filter_map(|one| one.strip_prefix(item::STREAM));
+        items.map(|item| Reference {
+            key: key.clone(),
+            item: item.to_owned(),
+        })
+    });
+    let mut met = HashSet::new();
+    let all = references.iter().cloned().chain(stored);
+    all.filter(|one| met.insert(one.clone())).collect()
+}
+
+fn linked(references: &[Reference]) -> Linked {
     let mut linked = Linked::default();
-    for row in &handler.rows(REFERENCES, &[&items, &keys]).await? {
-        let (key, item): (String, String) = (get(row, 0)?, get(row, 1)?);
+    for Reference { key, item } in references {
         // One that is called otherwise is no card of this list, but its Item has it.
         let id = key.strip_prefix("product:");
         let id = id.filter(|id| !id.starts_with(['0', '+']));
         let id: i32 = id.and_then(|id| id.parse().ok()).unwrap_or(0);
         linked.cards.entry(item.clone()).or_default().insert(id);
-        linked.items.insert(id, item);
+        linked.items.insert(id, item.clone());
     }
-    Ok(linked)
+    linked
+}
+
+fn finish(row: &Row) -> Result<Finish, Error> {
+    Ok(Finish {
+        number: get(row, 0)?,
+        variant: get(row, 1)?,
+    })
 }
 
 async fn histories(

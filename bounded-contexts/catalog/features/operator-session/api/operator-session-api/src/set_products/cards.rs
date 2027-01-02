@@ -25,6 +25,34 @@ pub struct Printing {
     pub variant: Option<String>,
 }
 
+/// A key that TCGplayer's card has here, and the Item that has it: `product:1`, or `product:1:foil` where
+/// another printing has the plain one.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Reference {
+    pub key: String,
+    pub item: String,
+}
+
+impl Reference {
+    /// The product the key is of, as it is written there.
+    pub fn product(&self) -> &str {
+        product(&self.key)
+    }
+}
+
+pub fn product(key: &str) -> &str {
+    key.split(':').nth(1).unwrap_or_default()
+}
+
+/// The key an Item is to have of a card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Match {
+    /// Its place among the cards.
+    pub card: usize,
+    pub item: String,
+    pub key: String,
+}
+
 /// The references there are: the cards each Item has, and the Item each card is on.
 #[derive(Debug, Default)]
 pub struct Linked {
@@ -39,7 +67,7 @@ pub struct Found {
     pub left_out: Vec<(usize, &'static str)>,
 }
 
-const AMBIGUOUS: &str = "marketplace-product-ambiguous";
+pub const AMBIGUOUS: &str = "marketplace-product-ambiguous";
 
 /// The arts a One Piece card can have besides its ordinary one, by the mark TCGplayer gives each.
 const ARTS: [(&str, &str); 5] = [
@@ -147,15 +175,15 @@ pub fn matched(game: &str, cards: &[Card], printings: &[Printing], linked: &Link
 }
 
 /// Places by what they have in common, in the order each was first met.
-struct Groups(Vec<(String, Vec<usize>)>, HashMap<String, usize>);
+pub struct Groups(pub Vec<(String, Vec<usize>)>, HashMap<String, usize>);
 
 impl Groups {
-    fn of(&self, key: &str) -> &[usize] {
+    pub fn of(&self, key: &str) -> &[usize] {
         self.1.get(key).map_or(&[], |at| &self.0[*at].1)
     }
 }
 
-fn grouped(keys: impl Iterator<Item = String>) -> Groups {
+pub fn grouped(keys: impl Iterator<Item = String>) -> Groups {
     let mut groups = Groups(Vec::new(), HashMap::new());
     for (place, key) in keys.enumerate() {
         let Groups(all, at) = &mut groups;
@@ -177,7 +205,7 @@ fn printed(number: &str) -> String {
 }
 
 /// Case and punctuation differ by source.
-fn plain(text: &str) -> String {
+pub fn plain(text: &str) -> String {
     let lower = text.nfkd().collect::<String>().to_lowercase();
     let is_told = |one: &char| {
         let group = one.general_category_group();

@@ -42,6 +42,7 @@ const nobodys = "00000000-0000-4000-8000-000000000001";
 const observedAt = "2026-12-31T23:59:59.000Z";
 const held = "catalog_sealed_request_parts";
 const linkedEvent = "catalog.catalog-item.external-catalog-item-reference-linked";
+const unlinkedEvent = "catalog.catalog-item.external-catalog-item-reference-unlinked";
 
 /** A part of an answer has its place, and the end of one has none. */
 const sending =
@@ -113,6 +114,11 @@ const duels: CardSet = {
   scope: "duel",
   game: "yugioh",
   is: { productLineId: 2, setId: 4_100, setName: "Parity Duel" },
+};
+const finishes: CardSet = {
+  scope: "finish",
+  game: "pokemon",
+  is: { productLineId: 3, setId: 5_100, setName: "Parity Finish" },
 };
 const ofSet = ({ scope, game }: CardSet) => ({
   productDomain: game,
@@ -433,53 +439,56 @@ type Print = Readonly<{
   number: string;
   variant?: string;
   status?: string;
-  /** The products its events and the read model have for it. */
-  has?: readonly number[];
+  /** The products its events and the read model have for it, by their id or their whole key. */
+  has?: readonly (number | string)[];
   since?: readonly (readonly [string, JsonObject])[];
 }>;
+const keyOf = (product: number | string) => (typeof product === "number" ? `product:${product}` : product);
+const reference = (product: number | string) => ({ providerKey: "tcgplayer", externalKey: keyOf(product) });
+
+/** What a card's own source says of it, with the Item that was made of it or none yet. */
+const candidate = (
+  key: string,
+  { name, number, variant }: Print,
+  { scope, game }: CardSet,
+  itemId: string | null,
+): Row => ({
+  candidate_id: `cand_${key}`,
+  scope_record_id: scopeOf(scope),
+  identity_fingerprint: `f_${key}`,
+  status: itemId ? "promoted" : "ready",
+  identity_json: {
+    productForm: game === "pokemon" ? "single" : `${game}-card-print`,
+    languageCode: "en",
+    collectorNumber: number,
+    variantKey: variant ?? null,
+  },
+  proposed_catalog_item_facts_json: { name },
+  promotion_intent: "create-catalog-item",
+  applied_catalog_item_id: itemId,
+});
 
 /** An Item that was made of a card's own source. */
-async function printed(
-  bench: Bench,
-  n: number,
-  { name, number, variant, status, has = [], since = [] }: Print,
-  { scope, game }: CardSet = pirates,
-) {
+async function printed(bench: Bench, n: number, print: Print, set: CardSet = pirates) {
+  const { name, status, has = [], since = [] } = print;
   const itemId = made(n);
   const words = (text: string) => ({ defaultLocale: "en", values: { en: text } });
-  const reference = (productId: number) => ({ providerKey: "tcgplayer", externalKey: `product:${productId}` });
   await told(bench, `catalog.item-${itemId}`, [
     [
       "catalog.catalog-item.created",
       { itemId, languageCode: "en", title: words(name), subtitle: null, description: words("") },
     ],
-    ...has.map((productId): readonly [string, JsonObject] => [linkedEvent, reference(productId)]),
+    ...has.map((product): readonly [string, JsonObject] => [linkedEvent, reference(product)]),
     ...since,
   ]);
   await add(bench, "catalog_items", [{ catalog_item_id: itemId, title: name, status: status ?? "active" }]);
-  await add(bench, "catalog_merge_candidates", [
-    {
-      candidate_id: `cand_${itemId}`,
-      scope_record_id: scopeOf(scope),
-      identity_fingerprint: `f_${itemId}`,
-      status: "promoted",
-      identity_json: {
-        productForm: `${game}-card-print`,
-        languageCode: "en",
-        collectorNumber: number,
-        variantKey: variant ?? null,
-      },
-      proposed_catalog_item_facts_json: { name },
-      promotion_intent: "create-catalog-item",
-      applied_catalog_item_id: itemId,
-    },
-  ]);
+  await add(bench, "catalog_merge_candidates", [candidate(itemId, print, set, itemId)]);
   await add(
     bench,
     "catalog_external_catalog_item_references",
-    has.map((productId) => ({
+    has.map((product) => ({
       provider_key: "tcgplayer",
-      external_key: `product:${productId}`,
+      external_key: keyOf(product),
       catalog_item_id: itemId,
     })),
   );
@@ -492,6 +501,15 @@ const items = ({ compare, databases }: Bench, name: string) =>
     (side) => databases.on(side, "catalog"),
     `SELECT to_jsonb(e)::text AS row FROM event_store_events e
       WHERE stream_id LIKE 'catalog.item-%' ORDER BY stream_id, stream_version`,
+  );
+
+/** The read model has every product that an Item was given. */
+const caughtUp = (bench: Bench) =>
+  both(
+    bench,
+    `INSERT INTO catalog_external_catalog_item_references (provider_key, external_key, catalog_item_id)
+      SELECT payload->>'providerKey', payload->>'externalKey', substr(stream_id, 14) FROM event_store_events
+      WHERE event_type = '${linkedEvent}' AND stream_id LIKE 'catalog.item-%' ON CONFLICT DO NOTHING`,
   );
 
 /** Cards, each of which an Item takes or not. */
@@ -512,6 +530,19 @@ export async function links(bench: Bench) {
       { name: "Jinbe", number: "OP01-021" },
       { name: "Jinbe", number: "OP01-021" },
       { name: "Usopp", number: "OP01-022" },
+      // A stream can have a product that the read model does not show, its own or one of this set.
+      { name: "Vivi", number: "OP01-023", since: [[linkedEvent, reference(537)]] },
+      { name: "Kaya", number: "OP01-024" },
+      { name: "Kaya", number: "P-024", since: [[linkedEvent, reference(538)]] },
+      { name: "Koby", number: "OP01-026", since: [[linkedEvent, reference(990)]] },
+      {
+        name: "Helmeppo",
+        number: "OP01-027",
+        since: [
+          [linkedEvent, reference(540)],
+          [unlinkedEvent, reference(540)],
+        ],
+      },
     ];
     for (const [n, print] of prints.entries()) await printed(bench, n, print);
     for (const n of many) await printed(bench, 100 + n, { name: `Extra ${n}`, number: `OP02-${n}` });
@@ -530,9 +561,13 @@ export async function links(bench: Bench) {
       one(534, { productName: "Usopp (Unheard Of)", number: "OP01-022" }),
       one(535, { productName: "No Number" }),
       one(536, { productName: "Nobody's", number: "OP01-099", rarityName: "Rare" }),
+      one(537, { productName: "Vivi", number: "OP01-023" }),
+      one(538, { productName: "Kaya", number: "OP01-024" }),
+      one(539, { productName: "Koby", number: "OP01-026" }),
+      one(540, { productName: "Helmeppo", number: "OP01-027" }),
     ]);
     const others = cards(many.map((n) => one(1_000 + n, { productName: `Extra ${n}`, number: `OP02-${n}` })));
-    const all = end([some, others], 133);
+    const all = end([some, others], 137);
 
     let request = await asking(bench, "the cards of a set", grants, dawns);
     const sends = (name: string, status: number, body: unknown, place?: number) =>
@@ -544,10 +579,10 @@ export async function links(bench: Bench) {
     await sends("the other cards", 200, others, 1);
     await sends("an end before the first", 409, all);
     await sends("some cards", 200, some, 0);
-    await sends("an end with one of two", 409, end([some], 13));
-    await sends("an end in another order", 409, end([others, some], 133));
-    await sends("an end that counts otherwise", 409, end([some, others], 132));
-    await sends("an end with another part", 409, end([some, `${others} `], 133));
+    await sends("an end with one of two", 409, end([some], 17));
+    await sends("an end in another order", 409, end([others, some], 137));
+    await sends("an end that counts otherwise", 409, end([some, others], 136));
+    await sends("an end with another part", 409, end([some, `${others} `], 137));
     await sends("the end of the cards", 200, all);
     await items(bench, "once the cards were sent");
     await kept(bench, "once the cards were sent");
@@ -556,13 +591,7 @@ export async function links(bench: Bench) {
     await sends("another end of the cards", 409, end([], 0));
     await items(bench, "once they were sent again");
 
-    // The read model has the new products by now.
-    await both(
-      bench,
-      `INSERT INTO catalog_external_catalog_item_references (provider_key, external_key, catalog_item_id)
-        SELECT payload->>'providerKey', payload->>'externalKey', substr(stream_id, 14) FROM event_store_events
-        WHERE event_type = '${linkedEvent}' AND stream_id LIKE 'catalog.item-%' ON CONFLICT DO NOTHING`,
-    );
+    await caughtUp(bench);
     request = await asking(bench, "the same cards", grants, dawns);
     await sends("some cards, later", 200, some, 0);
     await sends("the other cards, later", 200, others, 1);
@@ -610,6 +639,93 @@ export async function rarities(bench: Bench) {
     await compare.same("the end of cards with rarities", 200, sending(grants, end([body], 6), request.of));
     await items(bench, "cards with rarities");
     await kept(bench, "cards with rarities");
+  });
+}
+
+/** Each finish of a Pokemon card is an Item of its own, and several can be one product. */
+export async function shared(bench: Bench) {
+  const { compare } = bench;
+  await beginning(bench, "the grant of an extension that sends finishes", async (grants) => {
+    await prepare(bench, finishes);
+    const prints: readonly Print[] = [
+      { name: "Mew", number: "7", variant: "reverse-holo" },
+      { name: "Mew", number: "7", variant: "standard" },
+      { name: "Fearow \u03b4", number: "18", variant: "standard", has: [5_002] },
+      { name: "Fearow \u03b4", number: "18", variant: "holofoil" },
+      { name: "Ralts", number: "60", variant: "standard", since: [[linkedEvent, reference(5_003)]] },
+      { name: "Ralts", number: "60", variant: "1st-edition" },
+      { name: "Abra", number: "43", variant: "standard" },
+      { name: "Abra", number: "43", variant: "shadowless" },
+      { name: "Abra", number: "43", variant: "1st-edition" },
+      { name: "Amoonguss", number: "11", variant: "standard" },
+      { name: "Amoonguss", number: "11", variant: "poke-ball" },
+      { name: "Hoppip", number: "12", variant: "reverse-holo" },
+      { name: "Bidoof", number: "13", variant: "standard" },
+      { name: "Bidoof", number: "13", variant: "reverse-holo" },
+      { name: "Eevee", number: "14", variant: "standard", has: [5_010] },
+      { name: "Eevee", number: "14", variant: "reverse-holo" },
+      { name: "Eevee", number: "PR14", variant: "standard", since: [[linkedEvent, reference("product:5010:foil")]] },
+      { name: "Zubat", number: "15", variant: "standard", since: [[linkedEvent, reference(5_999)]] },
+      { name: "Paras", number: "16", variant: "standard", has: [5_998] },
+      { name: "Snom", number: "17", variant: "reverse-holo", has: [5_013] },
+      { name: "Snom", number: "17", variant: "standard" },
+      { name: "Flab\u00e9b\u00e9", number: "SV1", variant: "holofoil", has: [5_014, "product:5014:foil"] },
+      { name: "Onix", number: "19", variant: "standard", has: [5_015] },
+      { name: "Onix", number: "GYM19", variant: "standard", since: [[linkedEvent, reference(5_015)]] },
+      { name: "Gloom", number: "20", variant: "standard" },
+      { name: "Gloom", number: "20", variant: "standard" },
+      { name: "Tepig", number: "21", variant: "standard" },
+    ];
+    for (const [n, print] of prints.entries()) await printed(bench, 500 + n, print, finishes);
+    // One that waits for its Item, one that was refused, and a second finish of one Item.
+    const hoppip = { name: "Hoppip", number: "012", variant: "standard" };
+    const tepig = { name: "Tepig", number: "21", variant: "reverse-holo" };
+    await add(bench, "catalog_merge_candidates", [
+      candidate("hoppip", hoppip, finishes, null),
+      { ...candidate("mew", { name: "Mew", number: "7", variant: "shadowless" }, finishes, null), status: "rejected" },
+      candidate("tepig", tepig, finishes, made(526)),
+    ]);
+
+    const body = cards(
+      [
+        one(5_001, { productName: "Mew - 007/101", number: "007/101" }),
+        one(5_002, { productName: "Fearow (Delta Species)", number: "018/101" }),
+        one(5_003, { productName: "Ralts (060)", number: "060/101" }),
+        one(5_004, { productName: "Abra", number: "043/101", rarityName: "Common" }),
+        one(5_005, { productName: "Amoonguss", number: "011/101" }),
+        one(5_006, { productName: "Amoonguss (Poke Ball Pattern)", number: "011/101" }),
+        one(5_007, { productName: "Hoppip", number: "012/101" }),
+        one(5_008, { productName: "Bidoof", number: "013/101" }),
+        one(5_009, { productName: "Bidoof (Reverse Holofoil)", number: "013/101" }),
+        one(5_010, { productName: "Eevee", number: "014/101" }),
+        one(5_011, { productName: "Zubat", number: "015/101" }),
+        one(5_012, { productName: "Paras", number: "016/101" }),
+        one(5_013, { productName: "Snom", number: "017/101" }),
+        one(5_014, { productName: "Flabebe (Full Art)", number: "SV01/SV94" }),
+        one(5_015, { productName: "Onix", number: "019/101" }),
+        one(5_016, { productName: "Gloom", number: "020/101" }),
+        one(5_017, { productName: "Tepig", number: "021/101" }),
+        one(5_018, { productName: "Mew (Prerelease) [Staff]", number: "007/101" }),
+        one(5_019, { productName: "Mewtwo", number: "007/101" }),
+        one(5_020, { productName: "Pidgey", number: "099/101" }),
+        one(5_021, { productName: "Pidgey" }),
+      ],
+      finishes.is,
+    );
+    const all = end([body], 21);
+    const round = async (name: string) => {
+      const request = await asking(bench, name, grants, ofSet(finishes));
+      await compare.same(`${name}, their part`, 200, sending(grants, body, request.of, 0));
+      await compare.same(`${name}, their end`, 200, sending(grants, all, request.of));
+      await items(bench, name);
+      await kept(bench, name);
+    };
+    await round("cards with finishes");
+    await round("the same finishes before the read model has them");
+    await caughtUp(bench);
+    // The one that waited has its Item now.
+    await printed(bench, 540, hoppip, finishes);
+    await round("the same finishes once one more has its Item");
   });
 }
 
