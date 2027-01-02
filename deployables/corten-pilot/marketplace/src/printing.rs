@@ -5,7 +5,10 @@ use std::{collections::BTreeMap, time::Duration};
 pub use platform::printing::{named, unsaid};
 
 use crate::{
-    api::{CartLine, ContentLine, Item, LinkedItem, ListingRow, OfferMatch, Search as _, SellListRow, SellerListing, SessionLine, SubmittedOffer},
+    api::{
+        CartLine, ContentLine, Item, LinkedItem, ListingRow, OfferMatch, Search as _, SellListRow, SellerListing, SessionLine,
+        SubmittedOffer,
+    },
     app::Config,
 };
 

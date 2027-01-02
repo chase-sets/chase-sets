@@ -10364,7 +10364,8 @@ async fn a_product_shows_what_is_inside_and_a_part_shows_the_products_it_comes_i
         words.split_once("Base Set").unwrap().1.split_whitespace().collect::<Vec<_>>().join(" ")
     };
     // Each says its printing, asked for once for all of them.
-    let of = |name: &str| notes(inside, name).strip_prefix(LONGEST).unwrap_or_else(|| panic!("{name}: {inside}")).trim().to_owned();
+    let of =
+        |name: &str| notes(inside, name).strip_prefix(LONGEST).unwrap_or_else(|| panic!("{name}: {inside}")).trim().to_owned();
     assert_eq!(of("The promo"), "Quantity: 2 Randomized: 1 when included");
     assert_eq!(of("The pack"), "Randomized");
     assert_eq!(of("The coin"), "Quantity: 1");
