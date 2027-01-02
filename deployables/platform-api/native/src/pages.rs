@@ -35,6 +35,8 @@ pub struct Page {
     origin: Option<String>,
     /// Whether it matters here.
     is_judged: bool,
+    /// What was taken off the request.
+    sent: Vec<(HeaderName, HeaderValue)>,
 }
 
 /// Takes what a browser says of the page off a request whose route has a rule of its own about that, or none.
@@ -49,17 +51,28 @@ pub fn taken(path: &str, headers: &mut HeaderMap) -> Option<Page> {
         return None;
     }
     let origin = text_of(headers, header::ORIGIN.as_str());
-    headers.remove(header::ORIGIN);
-    headers.remove(SITE);
+    let mut sent = Vec::new();
+    for name in [header::ORIGIN, SITE] {
+        sent.extend((headers.get_all(&name).iter()).map(|value| (name.clone(), value.clone())));
+        headers.remove(&name);
+    }
     Some(Page {
         origin: origin.filter(|origin| !origin.is_empty()),
         is_judged,
+        sent,
     })
 }
 
 impl Page {
     pub fn is_judged(&self) -> bool {
         self.is_judged && self.origin.is_some()
+    }
+
+    /// Puts them back once Corten is past, since a signature may cover them.
+    pub fn give_back(&self, headers: &mut HeaderMap) {
+        for (name, value) in &self.sent {
+            headers.append(name, value.clone());
+        }
     }
 
     /// The origin its browser is told, or the refusal. `own` is the address the caller used.
@@ -267,6 +280,10 @@ mod tests {
             let page = taken(path, &mut headers);
             assert_eq!(page.as_ref().map(Page::is_judged), is_judged, "{path}");
             assert_eq!(headers.is_empty(), page.is_some(), "{path}");
+            if let Some(page) = page {
+                page.give_back(&mut headers);
+            }
+            assert_eq!(headers, sent(), "{path}");
         }
     }
 

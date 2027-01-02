@@ -207,7 +207,7 @@ impl Native {
         page: &Page,
         owned: Owned,
         signal: Signal,
-        request: Request,
+        mut request: Request,
     ) -> Response {
         let headers = request.headers();
         let own = page.is_judged().then(|| {
@@ -221,6 +221,7 @@ impl Native {
         let mut response = if owned.rule.method == Method::OPTIONS {
             pages::asked_before()
         } else {
+            page.give_back(request.headers_mut());
             self.answer(owned, signal, request).await
         };
         if let Some(origin) = origin {
