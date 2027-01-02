@@ -247,8 +247,9 @@ What the extension relies on, and so what a change here must keep:
 2. It sends a refresh once. Without an answer in 30 seconds, or with any but new tokens, the seller has to pair again.
    So an exchange is never handed on, and it is made in this order:
    1. Look the code or the refresh token up in Auth. Change nothing.
-   2. In one transaction of Channels, lock the connection, check that the pairing lets this grant in, and release the
-      work that waited for it.
+   2. In one transaction of Channels, lock the connection, check that the pairing lets this grant in and that the grant
+      is still at the revision of step 1, and release the work that waited for it. So an exchange whose token another
+      one has used up meanwhile releases nothing.
    3. In one transaction of Auth, check the code or the refresh token again under its lock and replace it with the new
       tokens. If more than 20 seconds have gone by, stop before this.
 
@@ -404,8 +405,7 @@ Where it differs from the TypeScript:
 3. Whether the person who paired is still a member is not asked in an exchange, because nothing depends on it there.
    For a code, the TypeScript gives the tokens in Auth before it asks Channels. So where the pairing is over already, it
    has used up the code when it refuses, and this has not. Both answer 400 `invalid-credential`. For a refresh token
-   both ask Channels first. The TypeScript does not compare the client until Auth gives the tokens, so a request with
-   another client's id is 503 there while Channels does not answer, and 400 here.
+   both ask Channels first.
 4. A body that holds half a surrogate pair is 400 `invalid-request`, and a claim with one is handed on.
 5. A claim, what is brought and a report read the policy each time, and are 503 while they cannot.
 6. A connection whose history cannot be read is 503 for a claim, for what is brought and for a report.

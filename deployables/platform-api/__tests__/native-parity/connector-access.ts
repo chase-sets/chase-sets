@@ -1,6 +1,7 @@
 import type { Bench } from "./bench";
 import { insert } from "./callers";
 import { operation } from "./channels-listings";
+import { stream } from "./channels-manual";
 import { named } from "./channels-words";
 import { context, doors, everywhere } from "./channels-writes";
 import type { AskOf, Door } from "./compare";
@@ -23,6 +24,7 @@ import {
   shows,
 } from "./connector-pairing";
 import { sides, type Side } from "./databases";
+import * as blocked from "./identity-attempts";
 import { ago, hour, minute } from "./times";
 
 const both = (text: string): held.Both => ({ typescript: text, native: text });
@@ -162,6 +164,32 @@ export async function recovered(bench: Bench) {
     }>("SELECT session_recovered_reservations::text AS said FROM channel_connector_pairings WHERE connection_id = $1", [named(connection)]);
     compare.note("the reservations that were under way", rows[0]?.said === "{res-1,res-2}" ? null : `${rows[0]?.said}`);
   }
+
+  // Another refresh with the same token is done while this one waits for the connection, and work is held after that.
+  const { connection, client, refresh } = await paired(bench);
+  const row = operation((operations += 1), { connection_id: named(connection), last_rejection_code: "staged-session" });
+  await blocked.blocking(
+    bench,
+    (db) => db.query("SELECT FROM event_store_streams WHERE stream_id = $1 FOR UPDATE", [stream(connection)]),
+    async (release) => {
+      const late = no(bench, "a refresh that comes too late", byRefresh(client, refresh), "front");
+      await blocked.waiting(bench, context);
+      await granted(bench, connection, "revision = revision + 1, refresh_hash = repeat('0', 64)");
+      for (const side of sides) await insert(databases.on(side, context), "channel_outbound_operations", row);
+      await release();
+      await late;
+    },
+    context,
+  );
+  for (const side of sides) {
+    const { rows } = await databases.on(side, context).query<{
+      code: string;
+    }>("SELECT last_rejection_code AS code FROM channel_outbound_operations");
+    const codes = rows.map(({ code }) => code).join();
+    compare.note(`what was held since, in ${side}`, codes === "staged-session" ? null : `is ${codes}`);
+  }
+  await everywhere(bench, "DELETE FROM channel_outbound_operations");
+  await shows(bench, connection, "paired");
   await alike(bench, "after what waited");
 }
 

@@ -201,9 +201,9 @@ fn the_typescript_is_the_one_this_follows() {
             FEED,
             "async function exchange(",
             inner,
-            0xea50_591d_2f12_e6cd,
+            0xde61_b286_00ee_6365,
         ),
-        (FEED, "async function admit(", inner, 0x8660_c294_cd5b_0722),
+        (FEED, "async function admit(", inner, 0x7af1_6f3e_e0e1_bcc9),
         (FEED, "async function revoke(", inner, 0x4565_273f_c655_0299),
         (
             LIVENESS,
@@ -239,9 +239,15 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             GRANTS,
+            "function connectorExchange(",
+            whole,
+            0xd263_2745_590d_db2d,
+        ),
+        (
+            GRANTS,
             "function createConnectorOAuthServiceForPort(",
             whole,
-            0x95aa_ac00_560e_45a2,
+            0x0a28_229f_bdc9_99a3,
         ),
         (
             FEED,
