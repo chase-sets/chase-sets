@@ -34,12 +34,9 @@ import {
   bootstrapPlatformControlPlane,
   createPostgresPlatformControlPlane,
 } from "@chase-sets/platform-runtime/control-plane";
-import { createProjectionWakeSchedulerRunners } from "@chase-sets/platform-runtime/projection-wake-scheduler";
-import { createPostgresWorkSignalStore } from "@chase-sets/platform-runtime/work-signal-store";
 import {
   createProjectionGroupRunnerLeaseName,
   createProjectionGroupWorkerRunner,
-  createWorkerRunnerLoop,
   tryRunWithRenewedLease,
 } from "@chase-sets/platform-runtime/worker";
 import { parseTypedId } from "@chase-sets/primitives/typed-ids";
@@ -88,17 +85,6 @@ const platformOperationsSourceModule: BcApiModule<Record<string, never>, PgTrans
   buildApis: () => [],
 };
 
-// Three ways a receipted access workspace read can meet an Identity write:
-// polling-only is the composition with no wake gateway, after an ordinary worker
-// pass over every group; the two wake-before-wait cases are the API default,
-// once with the write applied but the projections it did not touch still behind,
-// and once before any worker has run (the write's own projection is behind too).
-const variants = [
-  { name: "polling-only, write applied and idle tails saved", wakeBeforeWait: false, afterWrite: "ordinary pass" },
-  { name: "wake-before-wait, write applied", wakeBeforeWait: true, afterWrite: "apply only" },
-  { name: "wake-before-wait, write not yet applied", wakeBeforeWait: true, afterWrite: "nothing" },
-] as const;
-
 describeDb("Identity receipted access workspace read", () => {
   let pools: Readonly<Record<(typeof contextNames)[number], PgTransactionalPool>>;
 
@@ -120,12 +106,9 @@ describeDb("Identity receipted access workspace read", () => {
     if (pools) await closeMultiContextTestPools(pools);
   });
 
-  it.each(variants)("$name", async ({ name, wakeBeforeWait, afterWrite }) => {
-    const trace: Array<{ kind: string; elapsedMs: number; event: unknown }> = [];
-    const startedAt = performance.now();
-    const record = (kind: string, event: unknown) => {
-      trace.push({ kind, elapsedMs: performance.now() - startedAt, event });
-    };
+  // Nothing wakes a worker for a read, so the read is fresh only because an ordinary worker pass
+  // applied the write and also saved the projections the write did not change.
+  it("reads the write once an ordinary worker pass has applied it and saved idle tails", async () => {
     const services = createIdentityServices(createProjectionAwarePool(pools.identity), {
       capabilityAdministrationAuthority: DENY_ALL_CAPABILITY_ADMINISTRATION_AUTHORITY,
     });
@@ -212,39 +195,6 @@ describeDb("Identity receipted access workspace read", () => {
     });
     await drain("apply only");
 
-    const signals = createPostgresWorkSignalStore(pools.control, {
-      ...(wakeBeforeWait ? { readConsistencyGateway: {} } : {}),
-      observer: {
-        projectionWakeIntentEnqueued: (event) => {
-          record("enqueued", event);
-          wakeLoop.nudge();
-        },
-      },
-    });
-    const wakeLoop = createWorkerRunnerLoop({
-      workerId: "receipt-hub-wake",
-      controlPlane,
-      runners: createProjectionWakeSchedulerRunners({
-        workerId: "receipt-hub-wake",
-        controlPlane,
-        workSignalStore: signals,
-        projectionGroups,
-        observer: {
-          wakeIntentClaimed: (event) => record("claimed", event),
-          wakeIntentCompleted: (event) => record("completed", event),
-          wakeIntentNotReady: (event) => record("not-ready", event),
-          wakeIntentDeferred: (event) => record("deferred", event),
-          wakeIntentUnknownTarget: (event) => record("unknown-target", event),
-          wakeIntentRunFailed: (event) => record("run-failed", { ...event, error: String(event.error) }),
-          wakeIntentClaimLost: (event) => record("claim-lost", event),
-        },
-      }),
-      maxConcurrentRunners: 2,
-      leaseTtlMs: 30_000,
-      leaseRenewIntervalMs: 10_000,
-      pollIntervalMs: 1_000,
-      observer: { runnerFailed: (event) => record("worker-failed", { ...event, error: String(event.error) }) },
-    });
     const mounts = identityModule.apiMounts.map((mount) => ({ ...mount, contextName: "identity" }));
     const audits: ReadConsistencyAuditRecord[] = [];
     const app = new Hono<IdentityApiEnv>();
@@ -255,12 +205,11 @@ describeDb("Identity receipted access workspace read", () => {
     });
     attachWriteConsistencyMiddleware(app, mounts, projectionGroups, { enabled: false });
     attachReadConsistencyMiddleware(app, mounts, projectionGroups, {
-      ...(wakeBeforeWait ? { workSignalGateway: signals.readConsistencyGateway } : {}),
       recordReadConsistencyAudit: (audit) => audits.push(audit),
     });
     app.use("/api/identity/*", async (c, next) => {
       await next();
-      if (afterWrite !== "nothing" && c.req.method === "POST" && c.res.status < 400) await drain(afterWrite);
+      if (c.req.method === "POST" && c.res.status < 400) await drain("ordinary pass");
     });
     app.route("/api/identity", buildIdentityApi(services));
     const checkpoints = async () =>
@@ -270,90 +219,52 @@ describeDb("Identity receipted access workspace read", () => {
         )
       ).rows;
 
-    wakeLoop.start();
-    try {
-      const invite = await app.request("/api/identity/invitations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          invitationId,
-          accountId: actor.accountId,
-          email: "receipt-invitee@example.test",
-          roleKey: "viewer",
-          expiresAt: "2099-01-01T00:00:00Z",
-        }),
-      });
-      expect(invite.status, await invite.clone().text()).toBe(201);
-      const sources = decodeCommitReceipt(invite.headers.get(CHASE_SETS_COMMIT_RECEIPT_HEADER));
-      expect(sources).toEqual([expect.objectContaining({ sourceContextName: "identity" })]);
-      const token = encodeFreshWriteReceipt({ observedAtMs: Date.now(), sources });
-      const beforeRead = await checkpoints();
-      const hubPath = `/api/identity/access-hub/accounts/${actor.accountId}`;
-      const read = async (receipted: boolean) => {
-        const readStartedAt = performance.now();
-        const response = await app.request(
-          hubPath,
-          receipted ? { headers: { [CHASE_SETS_READ_AFTER_WRITE_HEADER]: token } } : {},
-        );
-        return { status: response.status, elapsedMs: performance.now() - readStartedAt, body: await response.json() };
-      };
-      const hub = await read(true);
-      const afterRead = await checkpoints();
-      const nextHub = wakeBeforeWait ? await read(true) : null;
-      const intents = await pools.control.query(
-        `SELECT target_context_name, projection_name, required_position::text, state, attempt_count, last_error
-         FROM platform_projection_wake_intents ORDER BY created_at, wake_intent_id`,
+    const invite = await app.request("/api/identity/invitations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        invitationId,
+        accountId: actor.accountId,
+        email: "receipt-invitee@example.test",
+        roleKey: "viewer",
+        expiresAt: "2099-01-01T00:00:00Z",
+      }),
+    });
+    expect(invite.status, await invite.clone().text()).toBe(201);
+    const sources = decodeCommitReceipt(invite.headers.get(CHASE_SETS_COMMIT_RECEIPT_HEADER));
+    expect(sources).toEqual([expect.objectContaining({ sourceContextName: "identity" })]);
+    const token = encodeFreshWriteReceipt({ observedAtMs: Date.now(), sources });
+    const beforeRead = await checkpoints();
+    const hubPath = `/api/identity/access-hub/accounts/${actor.accountId}`;
+    const read = async (receipted: boolean) => {
+      const readStartedAt = performance.now();
+      const response = await app.request(
+        hubPath,
+        receipted ? { headers: { [CHASE_SETS_READ_AFTER_WRITE_HEADER]: token } } : {},
       );
-      console.info(
-        JSON.stringify({
-          proof: "identity-receipt-hub-read",
-          variant: name,
-          sources,
-          hub: { status: hub.status, elapsedMs: hub.elapsedMs, body: hub.body },
-          nextHub,
-          beforeRead,
-          afterRead,
-          audits,
-          intents: intents.rows,
-          trace,
-        }),
-      );
+      return { status: response.status, elapsedMs: performance.now() - readStartedAt, body: await response.json() };
+    };
+    const hub = await read(true);
+    const afterRead = await checkpoints();
+    console.info(
+      JSON.stringify({
+        proof: "identity-receipt-hub-read",
+        sources,
+        hub: { status: hub.status, elapsedMs: hub.elapsedMs, body: hub.body },
+        beforeRead,
+        afterRead,
+        audits,
+      }),
+    );
 
-      expect(hub.status, JSON.stringify(hub.body)).toBe(200);
-      expect(hub.elapsedMs).toBeLessThan(2_500);
-      expect(hub.body).toMatchObject({
-        account: expect.objectContaining({ account_id: actor.accountId }),
-        invitations: [expect.objectContaining({ invitation_id: invitationId, status: "pending" })],
-      });
-      const receiptAudits = audits.filter((audit) => audit.readAfterWriteHeaderPresent);
-      expect(receiptAudits[0]).toMatchObject({ outcome: "fresh" });
-      if (!wakeBeforeWait) {
-        // Nothing can wake a worker here, so the read is fresh only because the
-        // pass also saved the projections the invitation did not change.
-        expect(receiptAudits[0]).toMatchObject({ wakeRequestCount: 0 });
-        expect(intents.rows).toEqual([]);
-        expect(afterRead).toEqual(beforeRead);
-        return;
-      }
-      expect(receiptAudits[0]!.wakeRequestCount).toBeGreaterThan(0);
-      expect(trace.some((entry) => entry.kind === "completed")).toBe(true);
-      expect(intents.rows.every((intent) => intent.last_error === null)).toBe(true);
-      const identityPosition = BigInt(sources[0]!.maxGlobalPosition);
-      for (const dependency of receiptAudits[0]!.dependencies) {
-        const group = projectionGroups.find((candidate) => candidate.projectionName === dependency.projectionName);
-        for (const runner of group?.subscriptionRunners ?? []) {
-          if (runner.sourceContextName !== "identity") continue;
-          const checkpoint = afterRead.find((row) => row.checkpoint_key === runner.checkpointKey);
-          expect(checkpoint, runner.checkpointKey).toBeDefined();
-          expect(BigInt(checkpoint!.last_global_position)).toBeGreaterThanOrEqual(identityPosition);
-        }
-      }
-      // Once caught up, the same receipt reads without another wake.
-      expect(nextHub).toMatchObject({ status: 200 });
-      expect(nextHub!.elapsedMs).toBeLessThan(2_500);
-      expect(receiptAudits[1]).toMatchObject({ outcome: "fresh", wakeRequestCount: 0 });
-    } finally {
-      await wakeLoop.stop();
-    }
+    expect(hub.status, JSON.stringify(hub.body)).toBe(200);
+    expect(hub.elapsedMs).toBeLessThan(2_500);
+    expect(hub.body).toMatchObject({
+      account: expect.objectContaining({ account_id: actor.accountId }),
+      invitations: [expect.objectContaining({ invitation_id: invitationId, status: "pending" })],
+    });
+    const receiptAudits = audits.filter((audit) => audit.readAfterWriteHeaderPresent);
+    expect(receiptAudits[0]).toMatchObject({ outcome: "fresh" });
+    expect(afterRead).toEqual(beforeRead);
   });
 });

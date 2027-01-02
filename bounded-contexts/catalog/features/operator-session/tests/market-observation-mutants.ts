@@ -1,10 +1,7 @@
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { expect } from "vitest";
-import * as contract from "@chase-sets/tcgplayer-market-observations";
-import { redactProviderCredentialReadinessEvidence } from "@chase-sets/provider-credentials";
 import { OperatorSessionRequestError, readBody } from "../api/request";
-import { operatorExtensionContext } from "../api/set-name-observations";
 import {
   observationPollVersion,
   operatorEnvironments,
@@ -22,16 +19,12 @@ export function mutant(needle: string, replacement: string): typeof createMarket
     .replace(/import[\s\S]*?from "[^"]+";?/g, "")
     .replace(/^export /gm, "");
   const bindings = {
-    ...contract,
     observationPollVersion,
     operatorEnvironments,
     operatorOrigins,
     parseObservationPoll,
     resolvePublicRequestOrigin,
-    redactProviderCredentialReadinessEvidence,
     OperatorSessionRequestError,
-    readBody,
-    operatorExtensionContext,
   };
   return new Function(...Object.keys(bindings), `${source}\nreturn createMarketObservationRoutes;`)(
     ...Object.values(bindings),
