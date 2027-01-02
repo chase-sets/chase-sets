@@ -757,7 +757,6 @@ const printingConfirmationValues = [
   channelSkuPrintingConfirmationDimensionId,
 ] as const;
 
-
 /** Why a card cannot take the printing of the SKU being confirmed. */
 export type ChannelSkuPrintingRefusal = "another-printing" | "still-matching" | "other-stock";
 
