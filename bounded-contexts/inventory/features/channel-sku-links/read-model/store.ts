@@ -924,10 +924,12 @@ export async function writeChannelSkuResolutionUnderAssertion(
  * A SKU asked whether it is raw or a slab which the seller neither marked as a slab nor set aside:
  * `all-raw` has answered it.
  */
-const askedFormSql =
-  "state = 'needs-you' AND reason = 'choose-form' AND NOT seller_marked_slab AND NOT ignored AND seller_selection = '[]'::jsonb";
+const askedFormSql = "state = 'needs-you' AND reason = 'choose-form' AND NOT seller_marked_slab AND NOT ignored";
 
-/** Puts the SKUs among `skuIds` that `all-raw` has answered back to matching, from the facts already read. */
+/**
+ * Puts the SKUs among `skuIds` that `all-raw` has answered back to matching, from the facts already
+ * read. What the seller answered besides, such as a confirmed printing, stays and is matched with.
+ */
 async function reopenAskedForms(
   db: PgQueryable,
   accountId: string,
@@ -964,6 +966,9 @@ export async function reopenRawChannelSkuForms(
   const skuIds = sortedSkuIds(asked.rows.map((row) => row.sku_id));
   if (skuIds.length === 0) return 0;
   return withPgTransaction(pool, async (db) => {
+    // The statement can have changed since, and these may be questions asked under the new one.
+    const statement = await lockChannelSkuFormAssertion(db, input.accountId, "share", input.now);
+    if (statement.assertion !== "all-raw") return 0;
     await lockChannelSkuFences(db, input.accountId, skuIds);
     return reopenAskedForms(db, input.accountId, skuIds, input.now);
   });
@@ -1103,7 +1108,6 @@ export async function setChannelSkuFormAssertion(
            'dimensionId', dimension_id, 'optionIds', question_options) END,
          catalog_item_id = CASE WHEN raw_candidate IS NULL THEN NULL ELSE catalog_item_id END,
          dimension_id = NULL, question_options = '[]'::jsonb, raw_candidate = NULL,
-         seller_selection = CASE WHEN raw_candidate IS NULL THEN '[]'::jsonb ELSE seller_selection END,
          attempts = CASE WHEN raw_candidate IS NULL THEN 0 ELSE attempts END,
          next_attempt_at = CASE WHEN raw_candidate IS NULL THEN $5::timestamptz ELSE next_attempt_at END,
          claim_generation = claim_generation + 1, revision = revision + 1, updated_at = $5

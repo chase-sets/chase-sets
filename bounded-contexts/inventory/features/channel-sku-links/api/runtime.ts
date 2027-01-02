@@ -276,7 +276,9 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
    * the SKU is being resolved is never matched as raw. Each attempt also reads the Catalog Item
    * afresh, and the write holds it unchanged, so printing evidence Catalog changes meanwhile is
    * never written over. A SKU whose printing only its card settles is asked about instead when the
-   * seller has another printing of the card, which the write checks as it checks an answer.
+   * seller has another printing of the card, which the write checks as it checks an answer. A SKU
+   * matched again keeps what the seller answered about it, and a printing they confirmed is checked
+   * and, if the card went to another meanwhile, asked about in the same way.
    */
   async function resolveAndWrite(
     row: ChannelSkuLinkRow,
@@ -291,7 +293,7 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       | { claimGeneration: number }
     >,
   ) {
-    const sellerSelection = "sellerSelection" in fence ? fence.sellerSelection : [];
+    let sellerSelection = "sellerSelection" in fence ? fence.sellerSelection : row.sellerSelection;
     const sellerMarkedSlab = row.sellerMarkedSlab || ("markSlab" in fence && fence.markSlab);
     const answered = "printingConfirmation" in fence ? fence.printingConfirmation : undefined;
     let holdsOtherPrinting = false;
@@ -315,13 +317,18 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         row.listing.number || null,
       );
       const settled = resolution.kind === "matched" && resolution.printingSettledByCard;
-      const printingConfirmation = answered ?? (settled ? { printing: facts.printing, alone: false } : undefined);
+      const confirmed = sellerSelection.some(
+        (entry) => entry.dimensionId === channelSkuPrintingConfirmationDimensionId,
+      );
+      const printingConfirmation =
+        answered ?? (settled || confirmed ? { printing: facts.printing, alone: false } : undefined);
       const written = await writeChannelSkuResolutionUnderAssertion(deps.db, {
         accountId: row.accountId,
         skuId: row.skuId,
         revision: row.revision,
         write: writeFor(facts, resolution, target?.catalogItemId ?? null),
         ...fence,
+        sellerSelection,
         printingConfirmation,
         assertionRevision: statement.revision,
         catalogEvidence: target
@@ -338,6 +345,9 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
       if (written === "stale") return null;
       if (written === "another-printing" && !answered) {
         holdsOtherPrinting = true;
+        sellerSelection = sellerSelection.filter(
+          (entry) => entry.dimensionId !== channelSkuPrintingConfirmationDimensionId,
+        );
         continue;
       }
       if (written === "another-printing" || written === "still-matching" || written === "other-stock")

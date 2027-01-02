@@ -2122,6 +2122,38 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       expect(await Promise.all(skus.map(linkRow))).toEqual(settled);
     });
 
+    it("leaves a question alone when the seller stops saying all raw while an export takes questions back", async () => {
+      await stockGradedUnit();
+      await listAndEnrich(links());
+      const say = (assertion: string) =>
+        pools.inventory.query(
+          `UPDATE inventory_channel_sku_form_assertions SET assertion = $1, asserted_at = $2, revision = revision + 1
+           WHERE account_id = 'acc_seller'`,
+          [assertion, now()],
+        );
+      await say("all-raw");
+      const before = await Promise.all(skus.map(linkRow));
+      let found = 0;
+      const db = {
+        query: async (text: string, params?: unknown[]) => {
+          const result = await pools.inventory.query(text, params as never);
+          if (text.includes("statement.assertion = 'all-raw'")) {
+            found += result.rows.length;
+            await say("raw-except-marked");
+          }
+          return result;
+        },
+        connect: () => pools.inventory.connect(),
+      } as unknown as PgTransactionalPool;
+      await links(db).noteListedSkus({
+        accountId: "acc_seller",
+        connectionId: "conn_1",
+        listings: skus.map((skuId) => ({ skuId, listing: listing(`Card ${skuId}`) })),
+      });
+      expect(found).toBe(3);
+      expect(await Promise.all(skus.map(linkRow))).toEqual(before);
+    });
+
     it("lets the seller start a listing over, linked or not, and decides it without their earlier answers", async () => {
       const service = links();
       await listAndEnrich(service);
