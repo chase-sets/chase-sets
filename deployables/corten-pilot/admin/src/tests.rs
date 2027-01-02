@@ -3108,6 +3108,8 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
         (
             Method::GET,
             path @ ("/scope-records/scp_done/journey"
+            | "/scope-records/scp_importing/journey"
+            | "/scope-records/scp_newer_importing/journey"
             | "/scope-records/scp_newer/journey"
             | "/scope-records/scp_newer_running/journey"
             | "/scope-records/scp_empty/journey"),
@@ -3126,6 +3128,7 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
             | "/scope-records/scp_next/journey"
             | "/scope-records/scp_promoting/journey"
             | "/scope-records/scp_failures/journey"
+            | "/scope-records/scp_ready_importing/journey"
             | "/scope-records/scp_cancelled/journey"
             | "/scope-records/scp_stopped/journey"),
         ) => {
@@ -3232,6 +3235,28 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
             ],
         }))
         .into_response(),
+        (Method::GET, "/provider-scope-mappings/coverage/scp_units") => {
+            let mapping = |id: &str, form: &str, status: &str| {
+                let unit = format!("tcgplayer:pokemon:{form}:source-observation-import");
+                json!({ "mappingId": id, "confidence": "exact", "unitKey": unit, "reviewStatus": status })
+            };
+            let sealed = mapping("map_sealed", "sealed-product", "accepted");
+            Json(json!({
+                "scopeRecordId": "scp_units",
+                "scopeName": "Delta Species",
+                "lifecycleStatus": "active",
+                "providers": [
+                    { "providerKey": "scrydex", "unitKey": "scrydex:cards", "state": "mapped",
+                      "mapping": { "mappingId": "map_sc", "confidence": "exact" },
+                      "mappings": [{ "mappingId": "map_sc", "confidence": "exact", "unitKey": "scrydex:cards", "reviewStatus": "accepted" }],
+                      "unitsWithoutMapping": ["scrydex:sealed"] },
+                    { "providerKey": "tcgplayer", "unitKey": sealed["unitKey"], "state": "synced", "mapping": sealed,
+                      "mappings": [mapping("map_cards", "single-card", "proposed"), sealed, mapping("map_old", "supplies", "rejected")],
+                      "syncedObservations": 4, "promotedObservations": 0 },
+                ],
+            }))
+            .into_response()
+        }
         (Method::GET, "/provider-scope-mappings/coverage/scp_gone") => {
             refusal(StatusCode::NOT_FOUND, "not_found", "Scope record not found.")
         }
@@ -3284,9 +3309,21 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
             answer.headers_mut().remove(header::CONTENT_LENGTH);
             answer
         }
-        (Method::POST, "/provider-scope-mappings/commands" | "/provider-scope-mappings/propose") => {
-            written(StatusCode::OK, "map_1")
+        (Method::POST, "/provider-scope-mappings/commands") => {
+            let sent: Value = serde_json::from_str(body).unwrap();
+            // "map_moved" was rejected since the page was drawn.
+            let reviewed = |id: &Value| {
+                let status = if id == "map_moved" { "rejected" } else { "accepted" };
+                json!({ "mappingId": id, "reviewStatus": status, "version": 2 })
+            };
+            let applied: Vec<Value> = sent["mappingIds"].as_array().unwrap().iter().map(reviewed).collect();
+            let mut answer = written(StatusCode::OK, "map_1");
+            *answer.body_mut() =
+                Json(json!({ "intent": sent["intent"], "applied": applied, "count": applied.len() })).into_response().into_body();
+            answer.headers_mut().remove(header::CONTENT_LENGTH);
+            answer
         }
+        (Method::POST, "/provider-scope-mappings/propose") => written(StatusCode::OK, "map_1"),
         (Method::POST, "/reference-records/scp_paf/publish") => written(StatusCode::OK, "scp_paf"),
         (Method::POST, "/source-observations/merge-candidate-bulk-jobs/job_run/cancel") => written(StatusCode::OK, "job_run"),
         (Method::POST, "/source-observations/merge-candidate-bulk-jobs/job_done/cancel") => {
@@ -3310,12 +3347,15 @@ fn scope_promotion(id: &str) -> Response {
         "scp_done" => ("completed", 227, 3, 0, Value::Null),
         "scp_newer" => ("completed", 227, 0, 0, Value::Null),
         "scp_newer_running" => ("running", 9, 0, 0, Value::Null),
+        "scp_importing" | "scp_newer_importing" => ("completed", 227, 0, 0, Value::Null),
+        "scp_ready_importing" => ("completed", 227, 3, 0, Value::Null),
         "scp_empty" => return Json(json!({ "promotion": null })).into_response(),
         _ => return refusal(StatusCode::NOT_FOUND, "not_found", "Not found."),
     };
     Json(json!({ "promotion": { "status": status, "completed": completed, "total": 227, "failed": failed, "ahead": ahead,
                                 "ownJobId": own },
-                 "newerCards": if id.starts_with("scp_newer") { 94 } else { 0 } }))
+                 "newerCards": if id.starts_with("scp_newer") { 94 } else { 0 },
+                 "importing": id.ends_with("importing") }))
     .into_response()
 }
 
@@ -7154,6 +7194,33 @@ async fn a_scopes_page_says_that_its_promotion_waits_or_runs_and_does_not_offer_
 }
 
 #[tokio::test]
+async fn a_scopes_page_does_not_offer_to_promote_it_while_it_is_imported() {
+    let pilot = Pilot::new().await;
+    let promote = r#"data-catalog-merge-candidate-bulk-promote="true""#;
+    let importing = "An import of this scope is queued or running.";
+
+    let (journey, actions) = promotion_parts(&pilot, "scp_importing").await;
+    assert!(actions.contains(importing) && !actions.contains(promote), "{actions}");
+    assert!(journey.contains(importing) && !journey.contains("This scope is complete"), "{journey}");
+    assert!(actions.contains(r#"data-catalog-merge-candidate-bulk-defer="true""#), "{actions}");
+    let (journey, actions) = promotion_parts(&pilot, "scp_done").await;
+    assert!(!actions.contains(importing) && actions.contains(promote), "{actions}");
+    assert!(!journey.contains(importing), "{journey}");
+
+    // Nor does the journey send anyone to the button that is not there; its counts stay.
+    for (id, count) in
+        [("scp_newer_importing", "To promote again: 94"), ("scp_ready_importing", "Candidates ready to promote: 227")]
+    {
+        let (journey, actions) = promotion_parts(&pilot, id).await;
+        assert!(journey.contains(importing) && journey.contains("Importing") && journey.contains(count), "{id}: {journey}");
+        for words in ["Use Promote all ready", "Promote again", "This scope is ready to promote"] {
+            assert!(!journey.contains(words), "{id} {words}: {journey}");
+        }
+        assert!(!actions.contains(promote), "{id}: {actions}");
+    }
+}
+
+#[tokio::test]
 async fn a_scopes_page_says_how_its_last_promotion_ended() {
     let pilot = Pilot::new().await;
     let promote = r#"data-catalog-merge-candidate-bulk-promote="true""#;
@@ -7475,7 +7542,10 @@ async fn a_scopes_coverage_writes_send_the_commands_and_redirect_with_the_toast(
     assert_eq!(
         sent,
         [
-            ("/api/catalog/provider-scope-mappings/commands".to_owned(), json!({ "intent": "accept", "mappingIds": ["map_1"] })),
+            (
+                "/api/catalog/provider-scope-mappings/commands".to_owned(),
+                json!({ "intent": "accept", "mappingIds": ["map_1"], "waitingOnly": true })
+            ),
             (
                 "/api/catalog/provider-scope-mappings/commands".to_owned(),
                 json!({ "intent": "revoke", "mappingIds": ["map_2"], "reason": "Wrong set" })
@@ -7552,6 +7622,50 @@ async fn a_scope_can_propose_and_accept_a_no_equivalent_mapping_without_set_coor
             "dispositionReason": "OCG-only set",
         })
     );
+}
+
+/// A set's sealed products and its cards are two units of one provider: each has a row with its name and
+/// its own decision, and Accept all takes every one that waits.
+#[tokio::test]
+async fn a_scopes_coverage_decides_each_unit_of_a_provider_apart() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/catalog/scope-coverage/scp_units", Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let html = main_of(&html);
+    let rows: Vec<&str> = html.split("<tr").filter(|row| row.contains("tcgplayer")).collect();
+    let [all, cards, sealed, old] = rows[..] else { panic!("the provider and its three units: {rows:?}") };
+    assert!(old.contains(">rejected<") && !old.contains("map_old"), "a decided unit says so and offers no accept: {old}");
+    assert!(all.contains("synced") && all.contains(">4") && !all.contains("<form"), "{all}");
+    let has = |row: &str, unit: &str, intent: &str, mapping: &str| {
+        let decides = format!(r#"name="intent" value="{intent}"><input type="hidden" name="mapping_ids" value="{mapping}""#);
+        row.contains(unit) && row.contains(&decides)
+    };
+    assert!(has(cards, "tcgplayer:pokemon:single-card:source-observation-import", "accept", "map_cards"), "{cards}");
+    assert!(has(sealed, "tcgplayer:pokemon:sealed-product:source-observation-import", "revoke", "map_sealed"), "{sealed}");
+    assert!(!cards.contains("map_sealed") && !sealed.contains("map_cards"), "{cards} {sealed}");
+    assert!(
+        html.contains(r#"name="mapping_ids" value="map_cards"><input type="hidden" name="all" value="1">"#),
+        "Accept all reaches the unit beside an accepted one: {html}"
+    );
+    let missing = html.split("<tr").find(|row| row.contains("scrydex:sealed"));
+    let missing = missing.unwrap_or_else(|| panic!("a needed unit without a mapping has its row: {html}"));
+    assert!(missing.contains("not-offered") && missing.contains(r#"name="unit_key" value="scrydex:sealed""#), "{missing}");
+}
+
+/// A page drawn before somebody rejected a mapping: accepting leaves it rejected, and the page counts what it accepted.
+#[tokio::test]
+async fn a_late_accept_on_a_scope_says_what_it_accepted() {
+    let pilot = Pilot::new().await;
+    for (form, done) in [
+        ("intent=accept&mapping_ids=map_1,map_moved&all=1", "&done=available_accepted&count=1"),
+        ("intent=accept&mapping_ids=map_moved&all=1", "&done=mapping_decided"),
+        ("intent=accept&mapping_ids=map_moved", "&done=mapping_decided"),
+    ] {
+        let (status, headers, _) = pilot.send(post("/catalog/scopes/scp_paf/coverage", form, false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        let to = headers[header::LOCATION].to_str().unwrap();
+        assert!(to.ends_with(done), "{form}: {to}");
+    }
 }
 
 #[tokio::test]

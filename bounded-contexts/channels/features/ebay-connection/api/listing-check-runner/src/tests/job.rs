@@ -107,12 +107,16 @@ fn calls_are_reserved_and_spent_as_the_incumbent_does() {
     );
     assert_eq!((budget::APP_CALLS, budget::CALLS), (2000, 33));
     assert_eq!(budget::WINDOW_SECONDS, 24.0 * 60.0 * 60.0);
-    assert_eq!(spent(1967, 33, (11, 341), 12), None);
-    assert_eq!(spent(1967, 33, (12, 372), 12), Some(Spent::Seller));
-    assert_eq!(spent(1967, 33, (12, 120), 12), Some(Spent::Seller));
-    assert_eq!(spent(1967, 33, (47, 119), 12), None);
-    assert_eq!(spent(1967, 33, (48, 119), 12), Some(Spent::Seller));
-    assert_eq!(spent(1968, 33, (12, 372), 12), Some(Spent::App));
+    assert_eq!(spent(1967, 33, (11, 341), 12, 2000), None);
+    assert_eq!(spent(1967, 33, (12, 372), 12, 2000), Some(Spent::Seller));
+    assert_eq!(spent(1967, 33, (12, 120), 12, 2000), Some(Spent::Seller));
+    assert_eq!(spent(1967, 33, (47, 119), 12, 2000), None);
+    assert_eq!(spent(1967, 33, (48, 119), 12, 2000), Some(Spent::Seller));
+    assert_eq!(spent(1968, 33, (12, 372), 12, 2000), Some(Spent::App));
+    assert_eq!(spent(967, 33, (1, 33), 2, 1000), None);
+    assert_eq!(spent(967, 33, (2, 66), 2, 1000), Some(Spent::Seller));
+    assert_eq!(spent(967, 33, (7, 19), 2, 1000), None);
+    assert_eq!(spent(968, 33, (0, 0), 2, 1000), Some(Spent::App));
 }
 
 #[test]

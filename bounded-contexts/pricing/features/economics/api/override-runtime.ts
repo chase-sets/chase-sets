@@ -6,6 +6,7 @@ import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import {
   decideEconomicsOverride,
   EconomicsOverrideConflictError,
@@ -61,7 +62,7 @@ export function createEconomicsOverrideRuntime(
         });
         return result.state;
       } catch (error) {
-        if (!isEventStoreConcurrencyConflict(error)) throw error;
+        if (!isStoreConflict(error)) throw error;
         const actual = await repository.load(streamId);
         throw new EconomicsOverrideConflictError(command.expectedVersion, actual.version);
       }
@@ -91,10 +92,6 @@ export async function loadEconomicsOverridesAt(
     .map((stored) => codec.decode({ eventType: stored.eventType, payload: stored.payload }))
     .filter((event) => Date.parse(requireRfc3339Instant(event.data.occurredAt, "override occurredAt")) <= cutoff);
   return foldEvents(initialEconomicsOverridesState(key), evolveEconomicsOverrides, applicable);
-}
-
-function isEventStoreConcurrencyConflict(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === "concurrency_conflict";
 }
 
 export function economicsOverrideStreamId(key: EconomicsOverrideKey): string {

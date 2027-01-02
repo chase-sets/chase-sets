@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import type { CommercialTermsPolicyRuntime } from "../../../support/runtime-support/policy-runtime";
 import type { CommercialTermsApiEnv } from "../../../api";
 import { createAuthenticityFeeRoutes } from "./route";
@@ -225,5 +226,24 @@ describe("commercial terms authenticity fee routes", () => {
     const response = await app.request("/sch_other");
 
     expect(response.status).toBe(404);
+  });
+
+  it.each([
+    ["createPolicyDocument", "POST", "/"],
+    ["revisePolicyDocument", "PUT", "/pol_1"],
+  ] as const)("does not call a change invalid that may be stored: %s", async (service, method, path) => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const failing = vi.fn().mockRejectedValue(await lostCommitAnswer());
+      const response = await createApp({ [service]: failing }, ["commercial-terms.manage"]).request(path, {
+        method,
+        body: JSON.stringify({ ...samplePolicyValue, status: "active", effectiveFrom: "2026-05-03T00:00:00.000Z" }),
+        headers: { "Content-Type": "application/json" },
+      });
+      expect(failing).toHaveBeenCalledOnce();
+      expect(response.status).toBe(500);
+    } finally {
+      logged.mockRestore();
+    }
   });
 });
