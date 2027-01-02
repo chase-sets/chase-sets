@@ -1,7 +1,8 @@
 import { extractIdFromStreamId } from "@chase-sets/event-core";
-import type { ProjectorHandlerMap } from "@chase-sets/event-core/projector";
+import { defineProjectorHandlers, type ProjectorHandlerMap } from "@chase-sets/event-core/projector";
+import type { ChaseSetsEventPayloads } from "@chase-sets/event-core/public-event-payloads";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { coerceLocalizedTextMap, resolveLocalizedTextMap, type LocalizedTextMap } from "@chase-sets/localization";
+import { coerceLocalizedTextMap, resolveLocalizedTextMap } from "@chase-sets/localization";
 
 export const INVENTORY_CATALOG_CARD_SET_PROJECTION = "inventory-catalog-card-set-projection";
 
@@ -9,15 +10,18 @@ const REFERENCE_RECORD_STREAM_PREFIX = "catalog.reference-record-";
 /** Catalog keeps a set of cards under either type, by product line. */
 const SET_TYPE_KEYS: ReadonlySet<unknown> = new Set(["expansion", "set"]);
 
-type SetRecordData = Readonly<{
-  typeKey: string;
-  name: LocalizedTextMap | string;
-  attributes?: Readonly<Record<string, unknown>> | null;
-}>;
-type SetRecordEvent = Readonly<{
+type ReferenceRecordPayloads = Pick<
+  ChaseSetsEventPayloads,
+  | "catalog.reference-record.created"
+  | "catalog.reference-record.revised"
+  | "catalog.reference-record.published"
+  | "catalog.reference-record.deprecated"
+  | "catalog.reference-record.archived"
+>;
+type RecordEvent<TData = unknown> = Readonly<{
   streamId: string;
   streamVersion: number;
-  data: unknown;
+  data: TData;
   timing: Readonly<{ recordedAt: string }>;
 }>;
 
@@ -28,8 +32,8 @@ type SetRecordEvent = Readonly<{
  * version alone.
  */
 export function buildInventoryCatalogCardSetProjectionHandlers(db: PgQueryable): ProjectorHandlerMap {
-  const write = async (event: SetRecordEvent) => {
-    const { typeKey, name, attributes } = event.data as SetRecordData;
+  const write = async (event: RecordEvent<ReferenceRecordPayloads["catalog.reference-record.revised"]>) => {
+    const { typeKey, name, attributes } = event.data;
     const facts = SET_TYPE_KEYS.has(typeKey) ? attributes : null;
     const code = facts?.["official-set-code"];
     const languages = facts?.["language-editions"];
@@ -51,7 +55,7 @@ export function buildInventoryCatalogCardSetProjectionHandlers(db: PgQueryable):
       ],
     );
   };
-  const settle = (status: "active" | "deprecated" | "archived") => async (event: SetRecordEvent) => {
+  const settle = (status: "active" | "deprecated" | "archived") => async (event: RecordEvent) => {
     await db.query(
       `UPDATE inventory_catalog_card_sets SET status = $2, last_stream_version = $3, updated_at = $4
        WHERE reference_record_id = $1 AND last_stream_version < $3`,
@@ -63,11 +67,11 @@ export function buildInventoryCatalogCardSetProjectionHandlers(db: PgQueryable):
       ],
     );
   };
-  return {
+  return defineProjectorHandlers<ReferenceRecordPayloads>({
     "catalog.reference-record.created": write,
     "catalog.reference-record.revised": write,
     "catalog.reference-record.published": settle("active"),
     "catalog.reference-record.deprecated": settle("deprecated"),
     "catalog.reference-record.archived": settle("archived"),
-  };
+  });
 }

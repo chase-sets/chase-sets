@@ -13,8 +13,6 @@ const cardSetTable = `CREATE TABLE IF NOT EXISTS inventory_catalog_card_sets (
   last_stream_version bigint NOT NULL,
   updated_at timestamptz NOT NULL
 )`;
-const cardSetCodeIndex = `CREATE INDEX IF NOT EXISTS inventory_catalog_card_sets_code_idx
-  ON inventory_catalog_card_sets (set_code)`;
 
 export const inventoryCatalogItemSchemaSql = `
 CREATE TABLE IF NOT EXISTS inventory_catalog_items (
@@ -117,7 +115,8 @@ CREATE INDEX IF NOT EXISTS inventory_catalog_gtins_catalog_item_idx
 
 ${cardSetTable};
 
-${cardSetCodeIndex};
+CREATE INDEX IF NOT EXISTS inventory_catalog_card_sets_code_idx
+  ON inventory_catalog_card_sets (set_code);
 `;
 
 export const inventoryCatalogItemSchemaMigrations: readonly BcSchemaMigration[] = [
@@ -152,6 +151,14 @@ export const inventoryCatalogItemSchemaMigrations: readonly BcSchemaMigration[] 
   {
     migrationId: "20270102_inventory_catalog_card_sets",
     description: "Mirror Catalog's card sets with their official codes and languages.",
-    statements: [cardSetTable, cardSetCodeIndex],
+    statements: [cardSetTable],
+  },
+  {
+    migrationId: "20270102_inventory_catalog_card_sets_code_idx",
+    description: "Find a card set by its official code.",
+    statements: [
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS inventory_catalog_card_sets_code_idx
+  ON inventory_catalog_card_sets (set_code)`,
+    ],
   },
 ];
