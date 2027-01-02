@@ -302,6 +302,8 @@ export type StockRefusal =
   | "certificate"
   | "location"
   | "card"
+  // The card has no product for this grader and grade yet.
+  | "grade"
   | "unchecked"
   // It became an item before, which has none in stock now.
   | "sold-out";

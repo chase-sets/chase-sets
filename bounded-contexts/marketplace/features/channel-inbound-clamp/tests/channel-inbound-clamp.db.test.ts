@@ -530,6 +530,82 @@ describeDb("manual-sync-dark-inbound-clamp and recovery", () => {
     expect((await services.listings.loadListingState(input.listingIds[0])).status).toBe("active");
   });
 
+  it("never pauses again what a run let go, and a release that ends late leaves it to the next run", async () => {
+    const services = createMarketplaceServices(pools.marketplace);
+    for (const listingId of ["lst_requested", "lst_sibling"])
+      await seedActiveListing(pools.marketplace, services, listingId, "itm_shared");
+    const publishListing = vi.fn(services.listings.publishListing);
+    const clamp = createMarketplaceChannelInboundClampRuntime(pools.marketplace, {
+      ...services.listings,
+      publishListing: async (params, eventContext) => {
+        if (params.listingId === "lst_sibling" && publishListing.mock.calls.length < 2)
+          throw new Error("synthetic publication failure");
+        return publishListing(params, eventContext);
+      },
+    });
+    const run = (runId: string) => ({
+      accountId: "acc_seller",
+      connectionId: "connection-names",
+      runId,
+      listingIds: ["lst_requested", "lst_sibling"],
+    });
+    const statuses = async () => [
+      (await services.listings.loadListingState("lst_requested")).status,
+      (await services.listings.loadListingState("lst_sibling")).status,
+    ];
+    expect((await clamp.engage(run("first"), context)).kind).toBe("engaged");
+    expect(await clamp.recover(run("first"), context)).toMatchObject({ kind: "recovery", heldListingCount: 1 });
+    expect(await statuses()).toEqual(["active", "paused"]);
+
+    expect((await clamp.engage(run("first"), context)).kind).toBe("recovery");
+    expect(await statuses()).toEqual(["active", "paused"]);
+    expect(await clamp.engage(run("second"), context)).toMatchObject({ kind: "engaged", clampedListingCount: 2 });
+    expect(await statuses()).toEqual(["paused", "paused"]);
+
+    await clamp.recover(run("first"), context);
+    expect(await statuses()).toEqual(["paused", "paused"]);
+    expect(publishListing).toHaveBeenCalledOnce();
+    expect(await clamp.recover(run("second"), context)).toMatchObject({ kind: "released", heldListingCount: 0 });
+    expect(await statuses()).toEqual(["active", "active"]);
+  });
+
+  it("leaves it to another run to pause what an older release puts back behind a run", async () => {
+    const services = createMarketplaceServices(pools.marketplace);
+    for (const listingId of ["lst_requested", "lst_sibling"])
+      await seedActiveListing(pools.marketplace, services, listingId, "itm_shared");
+    const run = (runId: string) => ({
+      accountId: "acc_seller",
+      connectionId: "connection-stalled",
+      runId,
+      listingIds: ["lst_requested", "lst_sibling"],
+    });
+    const clamp = services.channelInboundClamp;
+    let second: unknown;
+    const stalled = createMarketplaceChannelInboundClampRuntime(pools.marketplace, {
+      ...services.listings,
+      publishListing: async (params, eventContext) => {
+        if (params.listingId === "lst_sibling") second = await clamp.engage(run("second"), context);
+        return services.listings.publishListing(params, eventContext);
+      },
+    });
+    const statuses = async () => [
+      (await services.listings.loadListingState("lst_requested")).status,
+      (await services.listings.loadListingState("lst_sibling")).status,
+    ];
+    await clamp.engage(run("first"), context);
+    await stalled.recover(run("first"), context);
+    expect(second).toMatchObject({ kind: "engaged", clampedListingCount: 2 });
+    expect(await statuses()).toEqual(["paused", "active"]);
+
+    expect((await clamp.engage(run("second"), context)).kind).toBe("recovery");
+    expect(await statuses()).toEqual(["paused", "active"]);
+    expect((await clamp.engage(run("third"), context)).kind).toBe("engaged");
+    expect(await statuses()).toEqual(["paused", "paused"]);
+
+    for (const runId of ["first", "second", "third"]) await clamp.recover(run(runId), context);
+    expect(await statuses()).toEqual(["active", "active"]);
+  });
+
   it("refuses duplicate and foreign requested membership without pausing either account", async () => {
     const services = createMarketplaceServices(pools.marketplace);
     await seedActiveListing(pools.marketplace, services, "lst_owned", "itm_owned");

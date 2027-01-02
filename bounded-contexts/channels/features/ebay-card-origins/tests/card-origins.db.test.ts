@@ -201,8 +201,13 @@ async function shop() {
     return matches.listingMatches(target);
   };
 
-  // Marketplace's side: it remembers what each run paused, and puts only that back.
-  const paused = new Map<string, string[]>();
+  // Marketplace's side: it remembers what each run paused, and puts only that back, unless another run holds it too. A
+  // run that paused a listing once, or let it go, never pauses it again.
+  const held = new Map<string, Set<string>>();
+  const letGo = new Set<string>();
+  const holders = (listingId: string) => [...held.values()].filter((listings) => listings.has(listingId)).length;
+  /** Listings that can't go back on sale for now. */
+  const stuck = new Set<string>();
   const status = (ids: readonly string[], from: string, to: string) =>
     db
       .query<{ listing_id: string }>(
@@ -211,14 +216,28 @@ async function shop() {
         [ids, from, to],
       )
       .then(({ rows }) => rows.map(({ listing_id }) => listing_id));
-  const engage = vi.fn(async ({ runId, listingIds }: { runId: string; listingIds: readonly string[] }) => {
-    paused.set(runId, [...(paused.get(runId) ?? []), ...(await status(listingIds, "active", "paused"))]);
-    return { kind: "engaged" as const };
-  });
+  const pause = async ({ runId, listingIds }: { runId: string; listingIds: readonly string[] }) => {
+    const mine = held.get(runId) ?? new Set();
+    const allowed = listingIds.filter((listingId) => !letGo.has(runId + listingId) && !mine.has(listingId));
+    const paused = await status(allowed, "active", "paused");
+    for (const listingId of allowed) if (paused.includes(listingId) || holders(listingId)) mine.add(listingId);
+    held.set(runId, mine);
+    const { rowCount } = await db.query(
+      "SELECT 1 FROM channels_listing_publication_facts WHERE listing_id=ANY($1::text[]) AND listing_status='active'",
+      [listingIds],
+    );
+    return { kind: rowCount ? ("recovery" as const) : ("engaged" as const) };
+  };
+  const engage = vi.fn(pause);
   const recover = vi.fn(async ({ runId }: { runId: string }) => {
-    await status(paused.get(runId) ?? [], "paused", "active");
-    paused.delete(runId);
-    return { kind: "released" as const, heldListingCount: 0 };
+    const mine = held.get(runId) ?? new Set();
+    for (const listingId of mine) {
+      if (stuck.has(listingId)) continue;
+      mine.delete(listingId);
+      letGo.add(runId + listingId);
+      if (!holders(listingId)) await status([listingId], "paused", "active");
+    }
+    return { kind: mine.size ? ("recovery" as const) : ("released" as const), heldListingCount: mine.size };
   });
   /** A worker that just started, so it looks at everything again. */
   const worker = (censusLimits = limits) =>
@@ -270,6 +289,8 @@ async function shop() {
     origins,
     engage,
     recover,
+    pause,
+    stuck,
     mayGoOnSale: (inventoryItemId: string, accountId = owner) => authority.mayGoOnSale({ accountId, inventoryItemId }),
     /** What is on sale here once the job has gone over the cards. */
     onSale: async () => {
@@ -287,6 +308,30 @@ async function shop() {
       return answer(itemId, accountId);
     },
     due: () => db.query("UPDATE channels_ebay_card_origins SET retry_at=now()"),
+    /** A second listing here of the same card. */
+    listTwice: () =>
+      db.query(
+        `INSERT INTO channels_listing_publication_facts
+         (listing_id,account_id,inventory_item_id,catalog_item_id,quantity_cap,selected_options,selected_option_key,listing_status,item_title,updated_at,listing_stream_version)
+         SELECT 'listing-second',account_id,inventory_item_id,catalog_item_id,quantity_cap,selected_options,selected_option_key,listing_status,item_title,updated_at,1
+         FROM channels_listing_publication_facts WHERE listing_id='listing-card'`,
+      ),
+    /** Listings of the card that are for sale once the job has gone over it. */
+    listed: async () => {
+      await origins.processCardOrigins();
+      const { rows } = await db.query<{ id: string }>(
+        "SELECT listing_id AS id FROM channels_listing_publication_facts WHERE listing_status='active' AND inventory_item_id=$1 ORDER BY id",
+        [card],
+      );
+      return rows.map(({ id }) => id);
+    },
+    /** Its eBay listing is found again and ends once more. */
+    endsAgain: async () => {
+      ebay.search[onEbay.card] = 1;
+      await ask({ intent: "scan" });
+      delete ebay.search[onEbay.card];
+      await ask({ intent: "scan" });
+    },
   };
 }
 
@@ -510,6 +555,102 @@ describe("a card that was added from an eBay listing", () => {
     expect(await s.onSale()).toEqual([card, managed]);
     // Both pauses are let go, because the first may still be one of them.
     expect(new Set(s.recover.mock.calls.map(([{ runId }]) => runId))).toEqual(runs);
+  });
+
+  const names = (calls: readonly (readonly [{ runId: string }, ...unknown[]])[]) => calls.map(([{ runId }]) => runId);
+
+  it.each(["is lost", "comes late"])(
+    "is paused anew once its listings began to go back, when the answer to the last pause %s",
+    async (answer) => {
+      const s = await shop();
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      await s.listTwice();
+      delete s.ebay.search[onEbay.card];
+      await s.check();
+      s.stuck.add("listing-second");
+      s.engage.mockImplementationOnce(async (run) => {
+        const paused = await s.pause(run);
+        if (answer === "is lost") throw new Error("lost");
+        // Another worker has begun to put them back by then.
+        await s.confirm(card);
+        await s.look();
+        return paused;
+      });
+      await s.listed();
+      if (answer === "is lost") await s.confirm(card);
+      expect(await s.listed()).toEqual(["listing-card"]);
+
+      await s.endsAgain();
+      s.engage.mockRejectedValueOnce(new Error("down"));
+      expect(await s.listed()).toEqual(["listing-card"]);
+      await s.due();
+      expect(await s.listed()).toEqual([]);
+      const [first, again, retried, ...more] = names(s.engage.mock.calls);
+      expect(again).not.toBe(first);
+      // A repeat within the same time goes under the same name.
+      expect([retried, more]).toEqual([again, []]);
+      expect((await s.origins.missingCards(owner)).cards.map(({ itemId }) => itemId)).toEqual([card]);
+
+      // Nothing puts them back before the seller says so.
+      s.stuck.clear();
+      s.recover.mockClear();
+      await s.due();
+      expect(await s.listed()).toEqual([]);
+      expect(s.recover).not.toHaveBeenCalled();
+      await s.confirm(card);
+      expect(await s.listed()).toEqual(["listing-card", "listing-second"]);
+      expect(names(s.recover.mock.calls)).toEqual([first, again]);
+      warn.mockRestore();
+    },
+  );
+
+  it("is paused again although the release before this one left no sign that its listings went back", async () => {
+    const s = await shop();
+    delete s.ebay.search[onEbay.card];
+    await s.check();
+    await s.onSale();
+    const [[{ runId }]] = s.engage.mock.calls as unknown as [[{ runId: string }]];
+    await s.recover({ runId });
+    await s.db.query("UPDATE channels_ebay_card_origins SET held_at=NULL WHERE item_id=$1", [card]);
+    for (let tries = 1; tries < 4; tries++) {
+      await s.due();
+      expect(await s.onSale()).toEqual([card, managed]);
+    }
+    await s.due();
+    expect(await s.onSale()).toEqual([managed]);
+  });
+
+  it("is paused under a further name when an older release put a listing back behind the pause", async () => {
+    const s = await shop();
+    await s.listTwice();
+    delete s.ebay.search[onEbay.card];
+    await s.check();
+    expect(await s.listed()).toEqual([]);
+    s.stuck.add("listing-second");
+    await s.confirm(card);
+    expect(await s.listed()).toEqual(["listing-card"]);
+
+    await s.endsAgain();
+    s.engage.mockImplementationOnce(async (run) => {
+      await s.pause(run);
+      await s.db.query(
+        "UPDATE channels_listing_publication_facts SET listing_status='active' WHERE listing_id='listing-second'",
+      );
+      return { kind: "recovery" };
+    });
+    for (let tries = 1; tries < 4; tries++) {
+      expect(await s.listed()).toEqual(["listing-second"]);
+      await s.due();
+    }
+    expect(await s.listed()).toEqual([]);
+    const [first, second, ...tries] = names(s.engage.mock.calls);
+    const third = tries.pop();
+    expect(tries).toEqual([second, second]);
+    expect(new Set([first, second, third]).size).toBe(3);
+
+    s.stuck.clear();
+    await s.confirm(card);
+    expect(await s.listed()).toEqual(["listing-card", "listing-second"]);
   });
 
   it("is paused when it comes on sale only after its eBay listing was gone", async () => {
