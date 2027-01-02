@@ -81,6 +81,7 @@
           "discovery:discovery-item-detail-projection",
           "discovery:discovery-market-projection",
           "discovery:discovery-search-item-projection",
+          "inventory:inventory-catalog-card-set-projection",
           "inventory:inventory-catalog-item-projection",
           "marketplace:marketplace-catalog-item-projection",
           "marketplace:marketplace-catalog-picture-projection",
@@ -568,9 +569,9 @@
   },
   "migration": {
     "summary": {
-      "projectionCount": 221,
+      "projectionCount": 222,
       "statusCounts": [
-        { "status": "push-enabled", "count": 166 },
+        { "status": "push-enabled", "count": 167 },
         { "status": "push-eligible", "count": 55 },
         { "status": "disabled", "count": 0 },
         { "status": "opted-out", "count": 0 }
@@ -1811,6 +1812,19 @@
         "sourceContextCount": 1,
         "enabledSourceContextCount": 1,
         "sourceContextNames": ["identity"],
+        "consumesDurableWakeIntents": true,
+        "optOutReason": null,
+        "optOutReviewBy": null
+      },
+      {
+        "projectionKey": "inventory:inventory-catalog-card-set-projection",
+        "targetContextName": "inventory",
+        "projectionName": "inventory-catalog-card-set-projection",
+        "owner": "Inventory",
+        "status": "push-enabled",
+        "sourceContextCount": 1,
+        "enabledSourceContextCount": 1,
+        "sourceContextNames": ["catalog"],
         "consumesDurableWakeIntents": true,
         "optOutReason": null,
         "optOutReviewBy": null

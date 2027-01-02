@@ -40,6 +40,7 @@ import {
   withInventoryMutationTargetAccount,
 } from "./support/runtime-support/mutation-attempt";
 import { orderReservationHoldId } from "./features/reservations/api/order-reservation-workflow";
+import { buildInventoryCatalogCardSetProjectionHandlers } from "./features/inventory-items/integrations/catalog/card-set-projection";
 import { buildInventoryCatalogItemProjectionHandlers } from "./features/inventory-items/integrations/catalog/projection";
 import { buildInventoryFulfillmentSourceProjectionHandlers } from "./features/restock-decisions/read-model/projection";
 import { buildInventoryTurnaroundPublicationHandlers } from "./features/turnaround/read-model/projection";
@@ -103,6 +104,8 @@ const baseModule = defineBoundedContextModule<InventoryServices, PgTransactional
       manifest: inventoryContextManifest,
       handlers: {
         "catalog.inventory-catalog-item-projection": () => buildInventoryCatalogItemProjectionHandlers(services.db),
+        "catalog.inventory-catalog-card-set-projection": () =>
+          buildInventoryCatalogCardSetProjectionHandlers(services.db),
         "marketplace.inventory-turnaround-publication-projection": () =>
           buildInventoryTurnaroundPublicationHandlers(services.db),
         "fulfillment.inventory-order-dispatch-workflow": () => buildOrderDispatchWorkflowHandlers(services),

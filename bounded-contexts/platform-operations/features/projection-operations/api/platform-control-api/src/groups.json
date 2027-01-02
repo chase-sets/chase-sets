@@ -465,25 +465,6 @@
     ]
   },
   {
-    "context": "inventory",
-    "name": "inventory-storage-location-projection",
-    "kind": "projection",
-    "revision": 1,
-    "isTruncated": true,
-    "isRequired": false,
-    "sources": ["inventory"],
-    "tables": ["inventory_storage_locations"],
-    "subscriptions": [
-      {
-        "key": "inventory-storage-location-projection:inventory:v1",
-        "name": "inventory.inventory-storage-location-projection",
-        "kind": "projection",
-        "source": "inventory",
-        "version": 1
-      }
-    ]
-  },
-  {
     "context": "ordering",
     "name": "ordering-postage-policy-projection",
     "kind": "projection",
@@ -684,17 +665,17 @@
   },
   {
     "context": "inventory",
-    "name": "inventory-item-ledger-projection",
+    "name": "inventory-storage-location-projection",
     "kind": "projection",
     "revision": 1,
     "isTruncated": true,
     "isRequired": false,
     "sources": ["inventory"],
-    "tables": ["inventory_item_ledger"],
+    "tables": ["inventory_storage_locations"],
     "subscriptions": [
       {
-        "key": "inventory-item-ledger-projection:inventory:v1",
-        "name": "inventory.inventory-item-ledger-projection",
+        "key": "inventory-storage-location-projection:inventory:v1",
+        "name": "inventory.inventory-storage-location-projection",
         "kind": "projection",
         "source": "inventory",
         "version": 1
@@ -935,17 +916,17 @@
   },
   {
     "context": "inventory",
-    "name": "inventory-item-projection",
+    "name": "inventory-item-ledger-projection",
     "kind": "projection",
     "revision": 1,
     "isTruncated": true,
     "isRequired": false,
     "sources": ["inventory"],
-    "tables": ["inventory_items"],
+    "tables": ["inventory_item_ledger"],
     "subscriptions": [
       {
-        "key": "inventory-item-projection:inventory:v1",
-        "name": "inventory.inventory-item-projection",
+        "key": "inventory-item-ledger-projection:inventory:v1",
+        "name": "inventory.inventory-item-ledger-projection",
         "kind": "projection",
         "source": "inventory",
         "version": 1
@@ -1106,17 +1087,17 @@
   },
   {
     "context": "inventory",
-    "name": "inventory-hold-projection",
+    "name": "inventory-item-projection",
     "kind": "projection",
     "revision": 1,
     "isTruncated": true,
     "isRequired": false,
     "sources": ["inventory"],
-    "tables": ["inventory_holds"],
+    "tables": ["inventory_items"],
     "subscriptions": [
       {
-        "key": "inventory-hold-projection:inventory:v1",
-        "name": "inventory.inventory-hold-projection",
+        "key": "inventory-item-projection:inventory:v1",
+        "name": "inventory.inventory-item-projection",
         "kind": "projection",
         "source": "inventory",
         "version": 1
@@ -1338,17 +1319,17 @@
   },
   {
     "context": "inventory",
-    "name": "inventory-hold-collision-projection",
+    "name": "inventory-hold-projection",
     "kind": "projection",
     "revision": 1,
     "isTruncated": true,
     "isRequired": false,
     "sources": ["inventory"],
-    "tables": ["inventory_hold_collisions"],
+    "tables": ["inventory_holds"],
     "subscriptions": [
       {
-        "key": "inventory-hold-collision-projection:inventory:v1",
-        "name": "inventory.inventory-hold-collision-projection",
+        "key": "inventory-hold-projection:inventory:v1",
+        "name": "inventory.inventory-hold-projection",
         "kind": "projection",
         "source": "inventory",
         "version": 1
@@ -1528,17 +1509,17 @@
   },
   {
     "context": "inventory",
-    "name": "inventory-channel-stock-allocation-projection",
+    "name": "inventory-hold-collision-projection",
     "kind": "projection",
     "revision": 1,
     "isTruncated": true,
     "isRequired": false,
     "sources": ["inventory"],
-    "tables": ["inventory_channel_stock_allocations"],
+    "tables": ["inventory_hold_collisions"],
     "subscriptions": [
       {
-        "key": "inventory-channel-stock-allocation-projection:inventory:v1",
-        "name": "inventory.inventory-channel-stock-allocation-projection",
+        "key": "inventory-hold-collision-projection:inventory:v1",
+        "name": "inventory.inventory-hold-collision-projection",
         "kind": "projection",
         "source": "inventory",
         "version": 1
@@ -1623,17 +1604,17 @@
   },
   {
     "context": "inventory",
-    "name": "inventory-reservation-projection",
+    "name": "inventory-channel-stock-allocation-projection",
     "kind": "projection",
     "revision": 1,
     "isTruncated": true,
     "isRequired": false,
     "sources": ["inventory"],
-    "tables": ["inventory_reservation_pages"],
+    "tables": ["inventory_channel_stock_allocations"],
     "subscriptions": [
       {
-        "key": "inventory-reservation-projection:inventory:v1",
-        "name": "inventory.inventory-reservation-projection",
+        "key": "inventory-channel-stock-allocation-projection:inventory:v1",
+        "name": "inventory.inventory-channel-stock-allocation-projection",
         "kind": "projection",
         "source": "inventory",
         "version": 1
@@ -1718,17 +1699,17 @@
   },
   {
     "context": "inventory",
-    "name": "inventory-restock-decision-projection",
+    "name": "inventory-reservation-projection",
     "kind": "projection",
     "revision": 1,
     "isTruncated": true,
     "isRequired": false,
     "sources": ["inventory"],
-    "tables": ["inventory_restock_decisions"],
+    "tables": ["inventory_reservation_pages"],
     "subscriptions": [
       {
-        "key": "inventory-restock-decision-projection:inventory:v1",
-        "name": "inventory.inventory-restock-decision-projection",
+        "key": "inventory-reservation-projection:inventory:v1",
+        "name": "inventory.inventory-reservation-projection",
         "kind": "projection",
         "source": "inventory",
         "version": 1
@@ -1775,17 +1756,17 @@
   },
   {
     "context": "inventory",
-    "name": "inventory-recovered-item-projection",
+    "name": "inventory-restock-decision-projection",
     "kind": "projection",
     "revision": 1,
     "isTruncated": true,
     "isRequired": false,
     "sources": ["inventory"],
-    "tables": ["inventory_recovered_items", "inventory_recovered_item_audit", "inventory_recovered_item_values"],
+    "tables": ["inventory_restock_decisions"],
     "subscriptions": [
       {
-        "key": "inventory-recovered-item-projection:inventory:v1",
-        "name": "inventory.inventory-recovered-item-projection",
+        "key": "inventory-restock-decision-projection:inventory:v1",
+        "name": "inventory.inventory-restock-decision-projection",
         "kind": "projection",
         "source": "inventory",
         "version": 1
@@ -2119,17 +2100,17 @@
   },
   {
     "context": "inventory",
-    "name": "inventory-turnaround-projection",
+    "name": "inventory-recovered-item-projection",
     "kind": "projection",
     "revision": 1,
     "isTruncated": true,
     "isRequired": false,
     "sources": ["inventory"],
-    "tables": ["inventory_turnaround_items", "inventory_turnaround_sales", "inventory_turnaround_receipt_entries"],
+    "tables": ["inventory_recovered_items", "inventory_recovered_item_audit", "inventory_recovered_item_values"],
     "subscriptions": [
       {
-        "key": "inventory-turnaround-projection:inventory:v1",
-        "name": "inventory.inventory-turnaround-projection",
+        "key": "inventory-recovered-item-projection:inventory:v1",
+        "name": "inventory.inventory-recovered-item-projection",
         "kind": "projection",
         "source": "inventory",
         "version": 1
@@ -2336,6 +2317,44 @@
         "kind": "projection",
         "source": "catalog",
         "version": 2
+      }
+    ]
+  },
+  {
+    "context": "inventory",
+    "name": "inventory-catalog-card-set-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": ["inventory_catalog_card_sets"],
+    "subscriptions": [
+      {
+        "key": "inventory-catalog-card-set-projection:catalog:v1",
+        "name": "inventory.catalog-card-set-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "inventory",
+    "name": "inventory-turnaround-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["inventory"],
+    "tables": ["inventory_turnaround_items", "inventory_turnaround_sales", "inventory_turnaround_receipt_entries"],
+    "subscriptions": [
+      {
+        "key": "inventory-turnaround-projection:inventory:v1",
+        "name": "inventory.inventory-turnaround-projection",
+        "kind": "projection",
+        "source": "inventory",
+        "version": 1
       }
     ]
   },

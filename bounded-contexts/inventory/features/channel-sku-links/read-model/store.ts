@@ -24,7 +24,7 @@ import {
   type ChannelSkuReviewPageShown,
 } from "../domain/review-look";
 import { channelSkuTriesBeforeHeld } from "../domain/seller-copy";
-import { cardKeySql, cardWordsSql, setWordsSql } from "./card-key";
+import { cardDigitsSql, cardKeySql, cardWordsSql, setWordsSql } from "./card-key";
 
 export type ChannelSkuLinkState = "matching" | "matched" | "needs-you" | "excluded";
 export type ChannelSkuListing = Readonly<{
@@ -104,19 +104,47 @@ function sameSetSql(link: string): string {
 }
 
 /**
+ * The one active Japanese card with the code of the listing's set (`SV3: Ruler of the Black Flame`) and its
+ * number; no row when there is none or several. Most Japanese cards are titled in Japanese only, so their names
+ * can't be compared with TCGplayer's. The code is compared within Japanese, where it names another set than in
+ * English, and a set name that Catalog gives two codes says nothing.
+ */
+function japaneseCardSql(link: string): string {
+  const setName = `${link}.listing->>'setName'`;
+  return `SELECT min(own.catalog_item_id) AS catalog_item_id, min(own.subtitle) AS subtitle, true AS by_set
+      FROM inventory_catalog_items AS own
+      WHERE ${link}.listing->>'condition' LIKE '% - Japanese' AND position(': ' in ${setName}) > 1
+        AND own.language_code = 'ja' AND own.status = 'active'
+        AND ${cardDigitsSql("own.card_number")} = ${cardDigitsSql(`${link}.listing->>'number'`)}
+        AND EXISTS (SELECT 1 FROM inventory_catalog_card_sets AS card_set
+          WHERE card_set.set_code = upper(btrim(split_part(${setName}, ': ', 1)))
+            AND card_set.status = 'active' AND 'ja' = ANY(card_set.language_codes)
+            AND starts_with(own.subtitle, card_set.name || ' #')
+            AND NOT EXISTS (SELECT 1 FROM inventory_catalog_card_sets AS other
+              WHERE other.name = card_set.name AND other.set_code <> card_set.set_code
+                AND other.status = 'active' AND 'ja' = ANY(other.language_codes)))
+      HAVING count(*) = 1`;
+}
+
+/**
  * The active Catalog cards a link resembles and has not been refused by, for a SKU Catalog does not
- * reference itself: `FROM` and `WHERE` clauses naming `card` and its TCGplayer `product`. Cards of
+ * reference itself: `FROM` and `WHERE` clauses naming `card` and its TCGplayer `product`. A card is found by
+ * its name and number, or a Japanese one by its set's code and number (`japaneseCardSql`). Cards of
  * the listing's own set are always worth a read, so one Catalog adds later is still found; those of
  * other sets only until `maxRefusedProducts` did not list the SKU.
  */
 function candidatesSql(link: string): string {
-  return `FROM inventory_catalog_items AS card
+  return `FROM (
+      SELECT named.catalog_item_id, named.subtitle, false AS by_set FROM inventory_catalog_items AS named
+      WHERE ${cardKeySql("named.title", "named.card_number")} = ${link}.card_key AND named.status = 'active'
+      UNION ALL
+      ${japaneseCardSql(link)}
+    ) AS card
     JOIN inventory_catalog_external_catalog_item_references AS product
       ON product.catalog_item_id = card.catalog_item_id AND product.provider_key = 'tcgplayer'
         AND product.external_key ~ '${productKeyPattern}'
-    WHERE ${cardKeySql("card.title", "card.card_number")} = ${link}.card_key AND card.status = 'active'
-      AND substr(product.external_key, 9) <> ALL(${link}.refused_product_ids)
-      AND (cardinality(${link}.refused_product_ids) < ${maxRefusedProducts} OR ${sameSetSql(link)})
+    WHERE substr(product.external_key, 9) <> ALL(${link}.refused_product_ids)
+      AND (card.by_set OR cardinality(${link}.refused_product_ids) < ${maxRefusedProducts} OR ${sameSetSql(link)})
       AND NOT EXISTS (SELECT 1 FROM inventory_catalog_external_product_references AS own
         WHERE own.provider_key = 'tcgplayer' AND own.external_key = 'sku:' || ${link}.sku_id)`;
 }
@@ -431,7 +459,7 @@ export async function claimDueChannelSkuLinksForOneProduct(
          CROSS JOIN LATERAL (
            SELECT substr(product.external_key, 9) AS product_id
            ${candidatesSql("link")}
-           ORDER BY ${sameSetSql("link")} DESC, length(product.external_key), product.external_key
+           ORDER BY card.by_set DESC, ${sameSetSql("link")} DESC, length(product.external_key), product.external_key
            LIMIT 1
          ) AS best
          WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.sku_id = $2`,
@@ -820,8 +848,9 @@ async function printingRefusal(
      SELECT DISTINCT link.facts->>'printing' AS printing, link.named, link.listing->>'number' AS number
      FROM open AS link
      WHERE link.named OR (link.facts IS NULL
-       AND link.card_key = (SELECT ${cardKeySql("item.title", "item.card_number")} FROM inventory_catalog_items AS item
-         WHERE item.catalog_item_id = $2)
+       AND (link.listing->>'condition' LIKE '% - Japanese'
+         OR link.card_key = (SELECT ${cardKeySql("item.title", "item.card_number")} FROM inventory_catalog_items AS item
+           WHERE item.catalog_item_id = $2))
        AND EXISTS (SELECT 1 ${candidatesSql("link")} AND card.catalog_item_id = $2))`,
     [...sku],
   );

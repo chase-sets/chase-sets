@@ -107,6 +107,20 @@ export const contextManifest = {
       projectionHandlerSetNames: ["inventory-catalog-item-projection"],
     },
     {
+      sourceContextName: "catalog",
+      projectionName: "inventory-catalog-card-set-projection",
+      subscriptionVersion: 1,
+      eventTypes: [
+        "catalog.reference-record.created",
+        "catalog.reference-record.revised",
+        "catalog.reference-record.published",
+        "catalog.reference-record.deprecated",
+        "catalog.reference-record.archived",
+      ],
+      order: 11,
+      projectionHandlerSetNames: ["inventory-catalog-card-set-projection"],
+    },
+    {
       sourceContextName: "ordering",
       projectionName: "inventory-order-reservation-workflow",
       subscriptionVersion: 1,
@@ -184,6 +198,13 @@ export const contextManifest = {
       ],
       requiredDuringBootstrap: true,
       resetStrategy: "replay-only",
+    },
+    {
+      projectionName: "inventory-catalog-card-set-projection",
+      sourceContextNames: ["catalog"],
+      ownedTables: ["inventory_catalog_card_sets"],
+      requiredDuringBootstrap: false,
+      resetStrategy: "truncate-owned-tables",
     },
     {
       projectionName: "inventory-order-reservation-workflow",

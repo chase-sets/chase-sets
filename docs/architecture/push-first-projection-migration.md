@@ -132,6 +132,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `identity:identity-user-preferences-projection` | Identity | **identity** | push-enabled | 1/1 |
 | `identity:identity-user-projection` | Identity | **identity** | push-enabled | 1/1 |
 | `identity:platform-policy-document-projection` | Identity | **identity** | push-enabled | 1/1 |
+| `inventory:inventory-catalog-card-set-projection` | Inventory | **catalog** | push-enabled | 1/1 |
 | `inventory:inventory-catalog-item-projection` | Inventory | **catalog** | push-enabled | 1/1 |
 | `inventory:inventory-channel-stock-allocation-projection` | Inventory | **inventory** | push-enabled | 1/1 |
 | `inventory:inventory-fulfillment-recovered-item-workflow` | Inventory | fulfillment | push-eligible | 0/1 |
@@ -259,7 +260,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `settlement:settlement-support-hold-projection` | Settlement | **payments**, **platform-operations**, **settlement** | push-enabled | 3/3 |
 | `settlement:settlement-support-hold-release-projection` | Settlement | **payments**, **platform-operations**, **settlement** | push-enabled | 3/3 |
 
-Totals: 147 `push-enabled`, 46 `push-eligible`, 0 `disabled`, 0 `opted-out`.
+Totals: 148 `push-enabled`, 46 `push-eligible`, 0 `disabled`, 0 `opted-out`.
 
 ## Read-After-Write Route Inventory (97)
 

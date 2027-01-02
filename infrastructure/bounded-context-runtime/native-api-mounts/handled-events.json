@@ -1479,6 +1479,17 @@
     }
   },
   "inventory": {
+    "inventory-catalog-card-set-projection:catalog:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "catalog.reference-record.archived",
+        "catalog.reference-record.created",
+        "catalog.reference-record.deprecated",
+        "catalog.reference-record.published",
+        "catalog.reference-record.revised"
+      ],
+      "streamPrefixes": null
+    },
     "inventory-catalog-item-projection:catalog:v5": {
       "projectionRevision": 1,
       "eventTypes": [

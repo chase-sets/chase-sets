@@ -11,6 +11,7 @@ import type { TcgplayerSkuFacts } from "@chase-sets/tcgplayer-market-observation
 import { module as inventoryModule } from "../../..";
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
+import { buildInventoryCatalogCardSetProjectionHandlers } from "../../inventory-items/integrations/catalog/card-set-projection";
 import { buildInventoryCatalogItemProjectionHandlers } from "../../inventory-items/integrations/catalog/projection";
 import { createInventoryCatalogItemRuntime } from "../../inventory-items/integrations/catalog/runtime";
 import { fenceChannelSkuImportGate, readChannelSkuImportGate } from "../api/import-gate";
@@ -412,6 +413,213 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       await addCard({ id: "cat_card", title, subtitle: "Any set", number: cardNumber, productId: "77" });
       await list(["7001001"], { productName, number });
       expect((await claim()).map((work) => work.productId)).toEqual(["77"]);
+    });
+  });
+
+  describe("listings of Japanese cards, found by their set's code and number", () => {
+    const claim = () => links().claimProductReadWork({ accountId: "acc_seller", limit: 20, leaseSeconds: 120 });
+    const record = async (
+      id: string,
+      name: string,
+      attributes: Record<string, unknown>,
+      events: readonly string[] = ["created", "published"],
+    ) => {
+      const handlers = buildInventoryCatalogCardSetProjectionHandlers(pools.inventory);
+      for (const [index, kind] of events.entries()) {
+        const type = `catalog.reference-record.${kind}`;
+        const snapshot = {
+          typeKey: "expansion",
+          key: id,
+          name: { defaultLocale: "en", values: { en: name } },
+          description: "",
+          attributes,
+          relationships: [],
+        };
+        const data = kind === "created" ? { referenceRecordId: id, ...snapshot } : kind === "revised" ? snapshot : {};
+        await handlers[type]!(
+          buildTransportEvent(type, data, {
+            id: `evt_${id}_${index}`,
+            streamId: `catalog.reference-record-${id}`,
+            streamVersion: index + 1,
+            tenantId: "tnt_1",
+            audit: { performedByUserId: "usr_1", forAccountId: "acc_1" },
+            timing: { occurredAt: now(), recordedAt: now() },
+          }),
+        );
+      }
+    };
+    const japanese = (code: string | null) => ({
+      "language-editions": ["ja"],
+      ...(code === null ? {} : { "official-set-code": code }),
+    });
+    const addCard = async (
+      card: Readonly<{
+        id: string;
+        title?: string;
+        set?: string;
+        number?: string;
+        language?: string;
+        productId?: string;
+      }>,
+    ) => {
+      const number = card.number ?? "103";
+      await pools.inventory.query(
+        `INSERT INTO inventory_catalog_items
+           (catalog_item_id, language_code, title, subtitle, status, product_schema, card_number)
+         VALUES ($1, $2, $3, $4, 'active', $5::jsonb, $6)`,
+        [
+          card.id,
+          card.language ?? "ja",
+          card.title ?? "オモダカ",
+          `${card.set ?? "黒炎の支配者"} #${number}`,
+          JSON.stringify(schema),
+          number,
+        ],
+      );
+      if (card.productId)
+        await pools.inventory.query(
+          `INSERT INTO inventory_catalog_external_catalog_item_references (provider_key, external_key, catalog_item_id)
+           VALUES ('tcgplayer', $1, $2)`,
+          [`product:${card.productId}`, card.id],
+        );
+    };
+    const list = (overrides: Partial<ChannelSkuListing> = {}, skuId = "7001001") =>
+      links().noteListedSkus({
+        accountId: "acc_seller",
+        connectionId: "conn_1",
+        listings: [
+          {
+            skuId,
+            listing: {
+              productLine: "Pokemon Japan",
+              setName: "SV3: Ruler of the Black Flame",
+              productName: "Geeta - 103/108",
+              number: "103/108",
+              condition: "Near Mint Holofoil - Japanese",
+              ...overrides,
+            },
+          },
+        ],
+      });
+    const answer = (
+      work: Awaited<ReturnType<typeof claim>>,
+      outcome: Parameters<ReturnType<typeof links>["recordEnrichment"]>[0]["results"][number]["outcome"],
+    ) =>
+      links().recordEnrichment({
+        accountId: "acc_seller",
+        results: work.map(({ skuId, evidenceDigest, claim: generation }) => ({
+          skuId,
+          evidenceDigest,
+          claim: generation,
+          outcome,
+        })),
+      });
+    const reads = async () => (await claim()).map(({ skuId, productId }) => [skuId, productId]);
+    const held = async () =>
+      (await links().readReviewItems({ accountId: "acc_seller", group: "excluded" })).items.map((item) => [
+        item.skuId,
+        item.reason,
+      ]);
+
+    it("links a card whose title has no Latin word through its product's own SKU list", async () => {
+      await record("ref_sv3", "黒炎の支配者", japanese("SV3"));
+      await addCard({ id: "cat_geeta", productId: "520001" });
+      await list();
+      const work = await claim();
+      expect(work.map(({ skuId, productId }) => [skuId, productId])).toEqual([["7001001", "520001"]]);
+      expect(
+        await answer(work, {
+          kind: "observed",
+          facts: facts("7001001", { productId: "520001", language: "Japanese" }),
+        }),
+      ).toMatchObject({ matched: 1 });
+      expect(
+        (await links().readMatchedProducts({ accountId: "acc_seller", skuIds: ["7001001"] })).map(
+          (match) => match.catalogItemId,
+        ),
+      ).toEqual(["cat_geeta"]);
+    });
+
+    it("makes no link from a wrong product id on the card", async () => {
+      await record("ref_sv3", "黒炎の支配者", japanese("SV3"));
+      await addCard({ id: "cat_geeta", productId: "999999" });
+      await list();
+      const work = await claim();
+      expect(work.map(({ productId }) => productId)).toEqual(["999999"]);
+      expect(await answer(work, { kind: "sku-absent" })).toMatchObject({ matched: 0 });
+      expect(await reads()).toEqual([]);
+      expect(await held()).toEqual([["7001001", "not-in-catalog"]]);
+      expect(await links().readMatchedProducts({ accountId: "acc_seller", skuIds: ["7001001"] })).toEqual([]);
+    });
+
+    it("reads nothing when two cards have the set's code and number, whether or not both name a product", async () => {
+      await record("ref_sv3", "黒炎の支配者", japanese("SV3"));
+      await addCard({ id: "cat_plain", productId: "520001" });
+      await addCard({ id: "cat_mirror" });
+      await list();
+      expect(await links().hasEnrichmentWork({ accountId: "acc_seller" })).toBe(false);
+      expect(await reads()).toEqual([]);
+      expect(await held()).toEqual([["7001001", "not-in-catalog"]]);
+      // Once one of them is gone, the other is the only card left.
+      await pools.inventory.query(
+        "UPDATE inventory_catalog_items SET status = 'archived' WHERE catalog_item_id = 'cat_mirror'",
+      );
+      expect(await reads()).toEqual([["7001001", "520001"]]);
+    });
+
+    it("compares a set's code within Japanese only", async () => {
+      await record("ref_en", "Obsidian Flames", { "language-editions": ["en"], "official-set-code": "SV3" });
+      await addCard({ id: "cat_en", language: "en", title: "オモダカ", set: "Obsidian Flames", productId: "1" });
+      await addCard({ id: "cat_ja_en_set", set: "Obsidian Flames", productId: "2" });
+      await list();
+      expect(await reads()).toEqual([]);
+      // An English listing never reaches the Japanese card either.
+      await record("ref_sv3", "黒炎の支配者", japanese("SV3"));
+      await addCard({ id: "cat_geeta", productId: "520001" });
+      await list({ condition: "Near Mint Holofoil" }, "7001002");
+      expect(await reads()).toEqual([["7001001", "520001"]]);
+      expect(await held()).toEqual([["7001002", "not-in-catalog"]]);
+    });
+
+    it.each([
+      ["another set", { setName: "SV4K: Ancient Roar" }],
+      ["another number", { number: "104/108", productName: "Geeta - 104/108" }],
+      ["no set code", { setName: "Ruler of the Black Flame" }],
+      ["no number", { number: "" }],
+    ] as const)("reads nothing for a listing with %s", async (_, overrides) => {
+      await record("ref_sv3", "黒炎の支配者", japanese("SV3"));
+      await addCard({ id: "cat_geeta", productId: "520001" });
+      await list(overrides);
+      expect(await reads()).toEqual([]);
+    });
+
+    it("passes over set records without a code, not published, or naming one set with two codes", async () => {
+      await addCard({ id: "cat_geeta", productId: "520001" });
+      await list();
+      await record("ref_seed", "黒炎の支配者", japanese(null));
+      await record("ref_sv3", "黒炎の支配者", japanese("SV3"), ["created"]);
+      expect(await reads()).toEqual([]);
+      await record("ref_sv3", "黒炎の支配者", japanese(" sv3 "), ["created", "revised", "published"]);
+      await record("ref_other", "黒炎の支配者", japanese("SV3X"));
+      expect(await reads()).toEqual([]);
+      await record("ref_other", "黒炎の支配者", japanese("SV3X"), ["created", "published", "deprecated"]);
+      // The set is known now: the waiting listing is due by itself, with nothing listed again.
+      expect(await reads()).toEqual([["7001001", "520001"]]);
+    });
+
+    it("keeps its turn behind a listing that was due before it", async () => {
+      await referenceSku("7001009");
+      await links().noteListedSkus({
+        accountId: "acc_seller",
+        connectionId: "conn_1",
+        listings: [{ skuId: "7001009", listing: listing("Eevee ex") }],
+      });
+      clock += 1_000;
+      await record("ref_sv3", "黒炎の支配者", japanese("SV3"));
+      await addCard({ id: "cat_geeta", productId: "520001" });
+      await list();
+      expect(await reads()).toEqual([["7001009", "610001"]]);
+      expect(await reads()).toEqual([["7001001", "520001"]]);
     });
   });
 
