@@ -483,7 +483,7 @@ export async function bootstrapContextDatabase(
     module.schemaMigrations ?? [],
     options,
   );
-  if (unlogged.length > 0) console.warn(unloggedTablesLine(module.contextName, unlogged));
+  if (unlogged.length > 0) console.warn(unloggedTablesLine(module.contextName, unlogged, options.logTables !== "count"));
 }
 
 export function composeModuleSchemaSql(module: Pick<BcApiModule, "schemaSql">): string {
@@ -524,7 +524,7 @@ export function composeSchemaSql(modules: readonly Pick<BcApiModule, "schemaSql"
   return schemaParts.join("\n\n");
 }
 
-/** Returns the tables it was asked to log and left unlogged. */
+/** Returns the tables that are still unlogged, unless it was told not to look. */
 export async function applyContextSchema(
   pool: PgTransactionalPool,
   schemaSql: string,
@@ -967,14 +967,14 @@ async function logProjectionTables(
 }
 
 /** The deployment finds the line by its beginning, and the native bootstrap says the same. */
-function unloggedTablesLine(contextName: string, tables: readonly UnloggedTable[]): string {
+function unloggedTablesLine(contextName: string, tables: readonly UnloggedTable[], isAskedToLog: boolean): string {
   const given = tables.filter((table) => table.is_given_up).map(({ name }) => name);
   const others = tables.filter((table) => !table.is_given_up).map(({ name }) => name);
   const first = others.slice(0, 5).join(", ") + (others.length > 5 ? ` and ${others.length - 5} more` : "");
   return [
     `[unlogged-tables] ${contextName}: ${tables.length} left, which a database crash empties.`,
     ...(given.length > 0 ? [`Too slow to log in a release, and no later one tries again: ${given.join(", ")}.`] : []),
-    ...(others.length > 0 ? [`Left to the next release: ${first}.`] : []),
+    ...(others.length > 0 ? [`${isAskedToLog ? "Left to the next release" : "Not logged here"}: ${first}.`] : []),
   ].join(" ");
 }
 

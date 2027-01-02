@@ -567,7 +567,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
 
         for (const leaves of ["count", { begin: 0, end: 60_000 }] as const) {
           expect(await line(side, leaves)).toEqual([
-            `[unlogged-tables] auth: 3 left, which a database crash empties. Left to the next release: ${markers}, identity_session_lookup, slow_pages.`,
+            `[unlogged-tables] auth: 3 left, which a database crash empties. ${leaves === "count" ? "Not logged here" : "Left to the next release"}: ${markers}, identity_session_lookup, slow_pages.`,
           ]);
           expect(await unlogged(side)).toEqual([markers, "identity_session_lookup", "slow_pages"]);
         }

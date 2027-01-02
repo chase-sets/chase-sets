@@ -825,7 +825,7 @@ describeDb("logs projection tables", () => {
     expect(logged.mock.calls.flat().join()).not.toContain("retryable failure");
     vi.restoreAllMocks();
   });
-  const expectLeft = (tables: readonly string[], givenUp: readonly string[] = []) =>
+  const expectLeft = (tables: readonly string[], givenUp: readonly string[] = [], why = "Left to the next release") =>
     expect(warned.mock.calls).toEqual([
       [
         [
@@ -833,7 +833,7 @@ describeDb("logs projection tables", () => {
           ...(givenUp.length > 0
             ? [`Too slow to log in a release, and no later one tries again: ${givenUp.join(", ")}.`]
             : []),
-          `Left to the next release: ${tables.join(", ")}.`,
+          `${why}: ${tables.join(", ")}.`,
         ].join(" "),
       ],
     ]);
@@ -879,7 +879,7 @@ describeDb("logs projection tables", () => {
     for (const logTables of ["count", { beginUntil: Date.now(), endAt: Date.now() + 60_000 }] as const) {
       warned.mockClear();
       await bootstrap({ logTables });
-      expectLeft(["a_pages", markers]);
+      expectLeft(["a_pages", markers], [], logTables === "count" ? "Not logged here" : undefined);
     }
     expect(await unlogged()).toEqual(["a_pages", markers]);
     await bootstrap(within(60_000));

@@ -82,8 +82,9 @@ pub enum Note {
         database: String,
         /// Too slow to log in a release. No bootstrap tries them again.
         given_up: Vec<String>,
-        /// The next bootstrap goes on with them.
         left: Vec<String>,
+        /// The next bootstrap goes on with those left. Where it is not, they stay as they are.
+        is_asked_to_log: bool,
     },
     /// The database has its schema. `migrations` are those it did not have before.
     Done {
@@ -125,6 +126,7 @@ impl fmt::Display for Note {
                 database,
                 given_up,
                 left,
+                is_asked_to_log,
             } => {
                 // The deployment finds the line by its beginning, and schema.ts says the same.
                 write!(
@@ -141,7 +143,12 @@ impl fmt::Display for Note {
                 }
                 if !left.is_empty() {
                     let first = &left[..left.len().min(5)];
-                    write!(f, " Left to the next release: {}", first.join(", "))?;
+                    let why = if *is_asked_to_log {
+                        "Left to the next release"
+                    } else {
+                        "Not logged here"
+                    };
+                    write!(f, " {why}: {}", first.join(", "))?;
                     if left.len() > first.len() {
                         write!(f, " and {} more", left.len() - first.len())?;
                     }

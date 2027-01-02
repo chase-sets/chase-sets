@@ -15,7 +15,7 @@ try {
     if (!pool) {
       throw new Error(`Platform worker bootstrap is missing the '${context.contextName}' database pool.`);
     }
-    await bootstrapContextDatabase(context.module, pool);
+    await bootstrapContextDatabase(context.module, pool, { logTables: "count" });
   }
 
   console.log("platform-worker bootstrap complete.");

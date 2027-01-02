@@ -434,6 +434,7 @@ impl Run<'_> {
                 database: database.name.clone(),
                 given_up,
                 left,
+                is_asked_to_log: limits.log_tables.is_some(),
             });
         }
         for (name, is_building) in self.invalid_indexes().await.map_err(&failed)? {
