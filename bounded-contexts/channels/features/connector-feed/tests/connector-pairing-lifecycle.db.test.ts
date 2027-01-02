@@ -607,6 +607,23 @@ describeDb("connector-pairing-lifecycle", () => {
       expect(await oauth.resolveToken(paired.tokens.access_token)).toBeNull();
     });
 
+    it("asks Channels nothing for a refresh that Auth would refuse", async () => {
+      const refresh = refreshOf(await pair());
+      const asked = vi.fn(async () => {});
+      for (const [sent, error] of [
+        [{ ...refresh, client_id: "cc_client_another" }, "invalid-credential"],
+        [{ ...refresh, refresh_token: "cc_rt_unknown" }, "invalid-credential"],
+        [{ ...refresh, code: "cc_code_extra" }, "invalid-request"],
+        [{ ...refresh, extra: "field" }, "invalid-request"],
+      ] as const) {
+        const response = await refreshHttp(feed(oauth, asked), sent);
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual({ error });
+      }
+      expect(asked).not.toHaveBeenCalled();
+      expect((await refreshHttp(feed(oauth, asked), refresh)).status).toBe(200);
+    });
+
     it("leaves the refresh token good while Auth can't answer", async () => {
       const refresh = refreshOf(await pair());
       const away = feed({
