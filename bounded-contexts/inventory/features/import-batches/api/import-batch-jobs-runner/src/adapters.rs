@@ -17,7 +17,8 @@ pub static PROFILES: LazyLock<Value> = LazyLock::new(|| {
 
 /// The most copies of a listing an export may show.
 const MOST: i64 = 1_000_000;
-const CUSTOM: &str = "Custom TCGplayer listings have no TCGplayer SKU to link.";
+/// `customTcgplayerListingReason`
+pub const CUSTOM: &str = "Custom TCGplayer listings have no TCGplayer SKU to link.";
 
 /// A row's columns and their texts, in the order its file or its stored copy has them.
 pub type Columns<'a> = [(&'a str, &'a str)];
@@ -278,6 +279,27 @@ fn options(profile: &'static Value, columns: &Columns<'_>) -> Vec<(String, Strin
         .collect()
 }
 
+/// `hasTcgplayerLiveColumns`
+fn is_live(mut names: impl Iterator<Item = impl AsRef<str>>) -> bool {
+    names.any(|name| ["tcgplayerid", "addtoquantity"].contains(&name.as_ref()))
+}
+
+/// `refusedRow`: a row that is not read keeps its number and why, and in a Live export that it is one of
+/// those.
+pub fn refused(source: &str, number: i32, columns: &Columns<'_>, why: &str) -> SourceRow {
+    let mut values = vec![("importSkipReason".to_owned(), why.to_owned())];
+    if source == "tcgplayer-csv" && is_live(columns.iter().map(|(name, _)| plain(name))) {
+        values.push(("pendingQuantityDelta".into(), "0".into()));
+    }
+    SourceRow {
+        number,
+        fingerprint: fingerprint(source, number, &values, &[], &[]),
+        values,
+        references: Vec::new(),
+        options: Vec::new(),
+    }
+}
+
 /// `fingerprint`: what a row is told apart by when its seller corrects it.
 fn fingerprint(
     source: &str,
@@ -326,8 +348,7 @@ fn live(
     let named: Vec<_> = named
         .map(|(name, text)| (plain(name), js::trim(text)))
         .collect();
-    let mut names = named.iter().map(|(name, _)| name.as_str());
-    let is_retained = !names.any(|name| ["tcgplayerid", "addtoquantity"].contains(&name));
+    let is_retained = !is_live(named.iter().map(|(name, _)| name));
     let was_read = kept("pendingQuantityDelta").is_some() && kept("tcgplayerSku").is_some();
     if is_retained && !was_read {
         return Ok(None);

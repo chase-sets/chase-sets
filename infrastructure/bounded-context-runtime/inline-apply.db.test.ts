@@ -185,7 +185,7 @@ describeDb("projection inline apply Postgres integration", () => {
         },
         timeoutMs: 0,
       }),
-    ).resolves.toEqual({ wakeRequestCount: 0, workSignalErrorPresent: false });
+    ).resolves.toEqual({});
   });
 
   it("ignores real non-subscribed receipt events once the subscribed subset is applied", async () => {
@@ -212,7 +212,7 @@ describeDb("projection inline apply Postgres integration", () => {
         },
         timeoutMs: 0,
       }),
-    ).resolves.toEqual({ wakeRequestCount: 0, workSignalErrorPresent: false });
+    ).resolves.toEqual({});
   });
 
   it("does not report an applied receipt event fresh while its stream is blocked", async () => {

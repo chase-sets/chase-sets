@@ -700,7 +700,7 @@ fn the_typescript_is_the_one_this_follows() {
             IMPORT_RUNTIME,
             "  function rowForManualResolution(",
             "\n  }\n",
-            0x455b_869a_a422_118c,
+            0x878c_522e_1c3b_8b15,
         ),
         (
             IMPORT_RUNTIME,
@@ -712,7 +712,7 @@ fn the_typescript_is_the_one_this_follows() {
             IMPORT_ROUTES,
             "function ebayProblem(",
             "\nfunction errorMessage(",
-            0xaed3_6ef4_6937_0490,
+            0x2b56_e9e8_9d16_d5f1,
         ),
         (
             IMPORT_ROUTES,
@@ -908,9 +908,9 @@ fn the_typescript_is_the_one_this_follows() {
             CSV,
             "export function parseImportCsvWithHeaders(",
             "\nfunction nativeInventoryExportOptionColumns(",
-            0x7fc8_df57_6489_e384,
+            0x0f23_c2ae_e3e5_633a,
         ),
-        (CSV, "function parseRecords(", "", 0x0bc6_a864_dadb_d39a),
+        (CSV, "function parseRecords(", "", 0x524f_9492_abcc_57d7),
         (
             LIVE_EXPORT,
             "export const tcgplayerLiveExportHeader",
@@ -2426,6 +2426,7 @@ fn an_agent_is_told_the_same_of_a_file() {
         (ADAPTERS, agent_changes::NO_SOURCE),
         (EBAY_CONFLICTS, agent_changes::CONFLICTS),
         (IMPORT_CSV, agent_changes::ENCODING),
+        (IMPORT_CSV, agent_changes::LARGE),
         (IMPORT_CSV, agent_changes::HEADERS),
         (IMPORT_CSV, agent_changes::COLUMNS),
         (IMPORT_CSV, agent_changes::WITHIN),
@@ -2585,6 +2586,7 @@ fn a_caller_reads_the_same_words() {
         (ROUTES, offline_sales::NOT_SURE),
         (IMPORT_ROUTES, import_rows::NOT_A_FIX),
         (IMPORT_RUNTIME, import_rows::CUSTOM),
+        (IMPORT_RUNTIME, import_rows::LEFT_OUT),
         (IMPORT_RUNTIME, imports::NOT_FOUND),
         (IMPORT_RUNTIME, import_commits::EXPIRED),
         (IMPORT_RUNTIME, import_commits::UNCHECKED),
@@ -2729,6 +2731,7 @@ fn a_file_is_refused_in_the_incumbent_words() {
     for (name, told) in [
         ("import.source.not.accepted", import_creates::UNREAD.into()),
         ("csv.encoding", unread(Unread::Encoding)),
+        ("csv.size", unread(Unread::Large(7))),
         ("csv.headers", unread(Unread::Headers(7))),
         ("csv.columns", unread(Unread::Columns(7))),
         ("csv.quotes", unread(Unread::Quotes(7, Quote::Open))),

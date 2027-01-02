@@ -23,6 +23,8 @@ import {
   doksProductionNativeProjectionGroups,
   doksProductionWorkerNativeGroupsEnv,
   doksProductionNativeJobs,
+  doksStandaloneNativeProjectionGroups,
+  listedNativeGroups,
   doksStagingNativeJobs,
   doksStagingNativeProjectionGroups,
   doksStagingWorkerNativeGroupsEnv,
@@ -42,6 +44,7 @@ import {
   contextEnvironmentToken,
   hostContexts,
   isNativeSharedGroupName,
+  standaloneGroups,
 } from "../deployables/platform-worker/src/native-shared-groups.ts";
 
 const repoRoot = path.resolve(".");
@@ -1163,6 +1166,18 @@ describe("render platform Helm values", () => {
     if (jobs.some((name) => counted.includes(name))) expect(value("WORKER_NATIVE_TELEMETRY")).toBe("native");
   });
 
+  it("lists every group only the native host can run, or renders nothing", () => {
+    expect(doksStandaloneNativeProjectionGroups).toEqual(standaloneGroups());
+    expect(listedNativeGroups(["notes", "cases"], ["cases"])).toBe("notes,cases");
+    expect(() => listedNativeGroups(["notes"], ["cases", "notes"])).toThrow(
+      "Only the native host runs cases: list them for it.",
+    );
+    // A worker started with the example's settings would refuse a list without them.
+    const example = readFileSync(path.join(repoRoot, "deployables/platform-worker/.env.example"), "utf8");
+    const listed = /^WORKER_NATIVE_PROJECTION_GROUPS=(.*)$/mu.exec(example)[1];
+    expect(() => listedNativeGroups(listed.split(","))).not.toThrow();
+  });
+
   it.each([
     ["staging", buildPlatformHelmStagingValues],
     ["production", buildPlatformHelmProductionValues],
@@ -1918,7 +1933,7 @@ spec:
     expect(
       Object.fromEntries(Object.entries(values.components).map(([name, component]) => [name, component.env.length])),
     ).toEqual({
-      "platform-api": 136,
+      "platform-api": 134,
       "platform-bootstrap": 63,
       "platform-worker": 134,
     });
