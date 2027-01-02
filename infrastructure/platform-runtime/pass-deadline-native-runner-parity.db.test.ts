@@ -577,7 +577,7 @@ it.skipIf(!config)(
         expect(receiptsOf(await probe("run"))).toEqual([`applied ${alone} 1`]);
         const sent = probe.trips();
         const begun = sent.findIndex((trip) => trip[0]!.startsWith("BEGIN"));
-        const ended = sent.findLastIndex((trip) => trip[0]!.endsWith("COMMIT"));
+        const ended = sent.map((trip) => trip[0]!.endsWith("COMMIT")).lastIndexOf(true);
         const shape = [
           opens,
           [/^SELECT stream_id FROM event_projection_blocked_streams /u],
