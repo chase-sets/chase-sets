@@ -266,6 +266,9 @@ const contextSchemaMigrations: readonly BcSchemaMigration[] = [
  * Each table is a transaction of its own, so a bootstrap that is cut short goes on with the next one. PostgreSQL logs
  * a table only after the tables it refers to. The recovery markers stay unlogged until no other table is: a crash in
  * between then still empties them, which is how a projection group notices that it lost rows.
+ *
+ * Whoever wants to read a table waits behind a lock that is still asked for. So it is asked for at most 2 s at a time,
+ * and readers have twice as long to themselves before the next try. After five tries the bootstrap's own retry goes on.
  */
 const logProjectionTablesMigration: BcSchemaMigration = {
   migrationId: "20270102_log_projection_tables",
@@ -275,6 +278,11 @@ const logProjectionTablesMigration: BcSchemaMigration = {
 DECLARE
   next_table regclass;
   left_over text;
+  misses integer := 0;
+  patience_ms integer := least(
+    nullif((SELECT setting::integer FROM pg_settings WHERE name = 'lock_timeout'), 0),
+    2000
+  );
 BEGIN
   LOOP
     SELECT relation.oid INTO next_table
@@ -282,7 +290,6 @@ BEGIN
     WHERE relation.relnamespace = current_schema()::regnamespace
       AND relation.relkind = 'r'
       AND relation.relpersistence = 'u'
-      AND relation.relname <> '${PROJECTION_RECOVERY_MARKERS_TABLE}'
       AND NOT EXISTS (
         SELECT FROM pg_constraint AS reference
         JOIN pg_class AS referred ON referred.oid = reference.confrelid
@@ -291,10 +298,30 @@ BEGIN
           AND reference.confrelid <> relation.oid
           AND referred.relpersistence = 'u'
       )
+      AND (
+        relation.relname <> '${PROJECTION_RECOVERY_MARKERS_TABLE}'
+        OR NOT EXISTS (
+          SELECT FROM pg_class AS other
+          WHERE other.relnamespace = relation.relnamespace
+            AND other.relkind = 'r'
+            AND other.relpersistence = 'u'
+            AND other.oid <> relation.oid
+        )
+      )
     ORDER BY relation.relname
     LIMIT 1;
     EXIT WHEN next_table IS NULL;
-    EXECUTE format('ALTER TABLE %s SET LOGGED', next_table);
+    PERFORM set_config('lock_timeout', patience_ms::text, true);
+    BEGIN
+      EXECUTE format('ALTER TABLE %s SET LOGGED', next_table);
+      misses := 0;
+    EXCEPTION WHEN lock_not_available THEN
+      misses := misses + 1;
+      PERFORM pg_sleep(patience_ms * 2 / 1000.0);
+      IF misses = 5 THEN
+        RAISE;
+      END IF;
+    END;
     COMMIT;
   END LOOP;
 
@@ -307,8 +334,6 @@ BEGIN
   IF left_over IS NOT NULL THEN
     RAISE EXCEPTION 'These unlogged tables refer to each other, so none can be logged first: %', left_over;
   END IF;
-
-  ALTER TABLE ${PROJECTION_RECOVERY_MARKERS_TABLE} SET LOGGED;
 END $$;`,
   ],
 };

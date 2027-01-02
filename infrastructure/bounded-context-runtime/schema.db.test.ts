@@ -830,6 +830,42 @@ describeDb("logs projection tables", () => {
     expect(rows).toEqual([{ id: "one", set_id: "base", marker: 7 }]);
   });
 
+  it("lets readers through between two tries for a table's lock", async () => {
+    await before("CREATE UNLOGGED TABLE a_pages (id text PRIMARY KEY)");
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const reader = await pool.connect();
+    const other = await pool.connect();
+    let running: Promise<void> | undefined;
+    try {
+      await reader.query("BEGIN");
+      await reader.query("SELECT FROM a_pages");
+      running = bootstrapContextDatabase({ contextName, schemaSql, schemaMigrations: [] }, pool, {
+        lockTimeoutMs: 200,
+      });
+      await vi.waitFor(
+        async () =>
+          expect(
+            (await pool.query("SELECT FROM pg_locks WHERE relation = 'a_pages'::regclass AND NOT granted")).rows,
+          ).toHaveLength(1),
+        { timeout: 10_000, interval: 10 },
+      );
+      // Behind the waiting lock, and answered although the first reader is still there.
+      await other.query("SELECT FROM a_pages");
+      expect(await unlogged()).toContain("a_pages");
+      await reader.query("COMMIT");
+      await running;
+      expect(await unlogged()).toEqual([]);
+      // The migration's own next try did it, not the bootstrap's.
+      expect(log.mock.calls.flat().join()).not.toContain("retryable failure");
+    } finally {
+      await reader.query("ROLLBACK");
+      reader.release();
+      other.release();
+      await running?.catch(() => undefined);
+      log.mockRestore();
+    }
+  });
+
   it("names tables that refer to each other and keeps the recovery markers unlogged", async () => {
     await before(`CREATE UNLOGGED TABLE a_pages (id text PRIMARY KEY);
       CREATE UNLOGGED TABLE b_cards (id text PRIMARY KEY REFERENCES a_pages (id));
