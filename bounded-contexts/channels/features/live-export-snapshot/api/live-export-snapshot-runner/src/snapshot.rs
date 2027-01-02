@@ -181,13 +181,20 @@ impl<'v> Snapshot<'v> {
     }
 
     /// The seller's listings with photos as a JSON list, as they are stored.
-    pub fn customs(&self) -> Option<String> {
-        let customs = self.customs.as_ref()?;
-        // Each of them was read before.
-        let read = |stored: &&RawValue| serde_json::from_str::<Value>(stored.get()).ok();
-        let told = customs.iter().filter_map(read);
-        let told: Vec<String> = told.map(|stored| js::stringify(&stored)).collect();
-        Some(format!("[{}]", told.join(",")))
+    pub fn customs(&self) -> Result<Option<String>, serde_json::Error> {
+        let Some(customs) = &self.customs else {
+            return Ok(None);
+        };
+        let mut text = String::from("[");
+        for stored in customs {
+            if text.len() > 1 {
+                text.push(',');
+            }
+            let stored: Value = serde_json::from_str(stored.get())?;
+            text.push_str(&js::stringify(&stored));
+        }
+        text.push(']');
+        Ok(Some(text))
     }
 
     /// What `of` makes of the row at a place.

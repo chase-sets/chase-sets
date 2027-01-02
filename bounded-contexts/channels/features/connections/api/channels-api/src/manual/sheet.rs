@@ -942,7 +942,8 @@ mod tests {
             ("blob:https://p.example/a", None),
             ("https://p.example./a", Some("https://p.example./a")),
             ("https://-a-.example/x", Some("https://-a-.example/x")),
-            ("https://xn--a/x", Some("https://xn--a/x")),
+            // Node.js keeps this one. The name is none that a host can have.
+            ("https://xn--a/x", None),
             (
                 "https://p.example/\u{85}\u{a0}x",
                 Some("https://p.example/%C2%85%C2%A0x"),

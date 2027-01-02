@@ -478,7 +478,7 @@ impl<'a> Claim<'a> {
             &snapshot.captured_at,
             &source,
         ];
-        let customs = snapshot.customs();
+        let customs = snapshot.customs().map_err(|_| Error::State)?;
         let [
             id,
             generation,

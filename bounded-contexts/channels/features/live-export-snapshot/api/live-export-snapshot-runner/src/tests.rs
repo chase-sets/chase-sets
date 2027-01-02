@@ -323,7 +323,7 @@ fn listings_with_photos_are_kept_apart_from_the_rows() {
             bytes: bytes as i64,
         };
         let snapshot = Snapshot::read(&sent, limits).unwrap();
-        let kept = snapshot.customs();
+        let kept = snapshot.customs().unwrap();
         let kept = kept.map(|kept| serde_json::from_str::<Value>(&kept).unwrap());
         assert_eq!(kept, customs);
         assert_eq!((snapshot.count(), snapshot.listed().len()), (2, 2));
