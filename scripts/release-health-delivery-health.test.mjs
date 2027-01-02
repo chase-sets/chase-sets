@@ -3176,7 +3176,7 @@ describe("facts kept from the previous record", () => {
     expect(endReads(amplefixture.ledger, ends)).toHaveLength(3);
   });
 
-  it("stops optional reads when the allowance is short, reports them unread and reads them next time", async () => {
+  it("starts no run or pull request once the allowance is short, finishes the one it began, reports the rest unread and reads it next time", async () => {
     const source = {
       ...history(),
       prRuns: [checked(500), checked(501, { run_attempt: 2, run_started_at: iso(45) })],
@@ -3219,8 +3219,20 @@ describe("facts kept from the previous record", () => {
         "truncated:pull-request-nested-data",
       ]),
     );
+    expect(none.record.completeness.reasons).toContain("source:request-allowance");
     expect(none.record.completeness.actualReleases.status).toBe("partial");
+    // An unread run is no release, an unread end no duration and an unread first attempt no outcome.
+    expect(releases(full.record).rolling7d.actual.runCount).toBe(3);
+    expect(releases(none.record).rolling7d).toMatchObject({ actual: { runCount: 0 }, staging: { eligible: 0 } });
     expect(timed(none.record)).toMatchObject({ sampleCount: 0, p90: null, collectionComplete: false });
+    const firstAttempts = ({ record }) => record.windows.rolling24h.prs.platformPr.pullRequest.firstAttempt;
+    expect(firstAttempts(full)).toMatchObject({ unknown: 0, coverage: "complete", collectionComplete: true });
+    expect(firstAttempts(none)).toMatchObject({
+      unknown: 1,
+      coverage: "partial",
+      collectionComplete: false,
+      successRate: null,
+    });
     expect(breaching(none)).toEqual(breaching(full));
     expect(none.facts).toMatchObject({ deployRuns: {}, timing: {}, pulls: {} });
 
@@ -3230,9 +3242,11 @@ describe("facts kept from the previous record", () => {
     expect(shortFixture.ledger).toEqual(noneFixture.ledger);
     expect(short.record.completeness.reasons).toEqual(none.record.completeness.reasons);
 
-    // Four more requests read a first attempt and the two newest runs, and a run that was begun is read to its end.
+    // Four more requests read a first attempt and the newest run, and leave one for the next run.
+    // It is read to its end, two requests past the limit: the check is made per run, not per request.
     const someFixture = transport(source);
     const some = await collect(someFixture, limited(noneFixture.ledger.length + 4));
+    expect(someFixture.ledger).toHaveLength(noneFixture.ledger.length + 6);
     expect(reads(someFixture.ledger, "jobs")).toEqual([401, 403]);
     expect(reads(someFixture.ledger, "artifacts")).toEqual([401, 403]);
     expect(someFixture.ledger.filter((path) => path.endsWith("/zip"))).toHaveLength(1);
@@ -3255,7 +3269,18 @@ describe("facts kept from the previous record", () => {
       "/pulls/8/files",
       "/pulls/8/reviews",
     ]);
-    expect(last.record.completeness.reasons).toEqual(["truncated:pull-request-nested-data"]);
+    expect(last.record.completeness.reasons).toEqual([
+      "source:request-allowance",
+      "truncated:pull-request-nested-data",
+    ]);
+
+    // With only exact ends withheld, the record still says that it is incomplete.
+    const timedOnly = { ...history(), prRuns: [checked(500)] };
+    const allTimed = transport(timedOnly);
+    await collect(allTimed, limited(5_000));
+    const untimed = await collect(transport(timedOnly), limited(allTimed.ledger.length - 1));
+    expect(untimed.record.completeness).toMatchObject({ status: "partial", reasons: ["source:request-allowance"] });
+    expect(timed(untimed.record)).toMatchObject({ sampleCount: 0, p90: null, collectionComplete: false });
     expect(Object.keys(last.facts.pulls)).toEqual(["8"]);
 
     // The next collection reads what was left and gives the numbers of one that read everything.
@@ -3399,6 +3424,20 @@ describe("facts kept from the previous record", () => {
     expect((await collect(transport(fresh))).facts.pulls).toEqual({});
     // Nor is one kept whose file list came back shorter than its own count.
     expect((await collect(transport({ ...source, pullChanged: { 7: 6 } }))).facts.pulls).toEqual({});
+
+    // A pull request whose files and reviews were not read is no sample of size, churn, reviews or scope.
+    const unread = await collect(transport(source, { remaining: "1500" }));
+    expect(measured(unread.record)).toMatchObject({
+      changedFiles: { sampleCount: 0, p50: null },
+      nonGeneratedChurn: { sampleCount: 0, p50: null },
+      reviewCounts: { submitted: 0, approved: 0 },
+      prScope: { evaluated: 0 },
+    });
+    expect(unread.record.windows.rolling24h.prs).toMatchObject({ created: 1, detailsUnread: 1 });
+    expect(first.record.windows.rolling24h.prs.detailsUnread).toBe(0);
+    expect(unread.record.completeness.reasons).toEqual(
+      expect.arrayContaining(["source:request-allowance", "truncated:pull-request-nested-data"]),
+    );
   });
 
   it("spends single, bounded requests on the previous record, and one when it does not answer", async () => {

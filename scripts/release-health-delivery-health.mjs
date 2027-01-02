@@ -210,10 +210,15 @@ async function collectSourceData({ options, policy, client, queryStart }) {
   // that answers its own requests. So the run lists are always read, and everything read per run or pull
   // request is optional: newest first, it stops after the policy's number of requests or when the lowest
   // remaining count of any answer reaches the policy's reserve. The next collections read the rest.
+  // The check is made once per run or pull request, not per request, so each parallel reader can finish
+  // the item it began: a collection can pass the limit by that item's own few requests for each reader.
+  let withheld = false;
   const spare = () => {
     const { requests, rateLimitRemaining: left } = client.status();
     const { requestLimit, allowanceReserve } = policy.collection;
-    return !(requests >= requestLimit) && !(Number.isFinite(left) && left <= allowanceReserve);
+    const open = !(requests >= requestLimit) && !(Number.isFinite(left) && left <= allowanceReserve);
+    withheld ||= !open;
+    return open;
   };
   // What is left unread is reported as a read that failed.
   const optionally = (source, collect, fallback) => {
@@ -289,9 +294,11 @@ async function collectSourceData({ options, policy, client, queryStart }) {
     }
     run.firstAttempt = validateFirstAttempt(await attemptCache.get(key), run, options.repository);
   });
-  const firstAttemptCollectionComplete =
+  const platformPrHistoryComplete =
     !sourceFailures.some((failure) => failure.source === "platform-pr-runs") &&
     !(client.status().truncated ?? []).includes(`workflow:${workflows.platformPr}`);
+  // First attempts are the first optional reads, so a read withheld by now was one of them.
+  const firstAttemptCollectionComplete = platformPrHistoryComplete && !withheld;
 
   await mapConcurrent(
     pulls.filter((pull) => pull.filesTruncated || pull.reviewsTruncated),
@@ -374,7 +381,7 @@ async function collectSourceData({ options, policy, client, queryStart }) {
     window,
     recentStart: buildWindows(window.end, policy.windows).rolling24h.start,
     concurrency: policy.collection.concurrency,
-    historyComplete: running() && firstAttemptCollectionComplete,
+    historyComplete: running() && platformPrHistoryComplete,
     repository: options.repository,
     client,
     spare,
@@ -417,7 +424,8 @@ async function collectSourceData({ options, policy, client, queryStart }) {
       ...unrecordedDeployFailures({ deployRuns, jobsByRun, circuits, historyComplete: deployHistoryComplete }),
     ],
     artifactFailures,
-    sourceFailures,
+    // One reason covers every kind of read the allowance withheld, also those without a reason of their own.
+    sourceFailures: withheld ? [...sourceFailures, { source: "request-allowance" }] : sourceFailures,
     apiStatus: client.status(),
     facts: {
       schemaVersion: FACTS_VERSION,
@@ -834,7 +842,9 @@ function summarizePullRequests(pulls, runs, generatedPaths, window) {
     window,
     (pull) => pull.mergedAt,
   );
-  const reviewTotals = created.reduce(
+  // A pull request whose files and reviews were not read is no sample of either.
+  const read = created.filter((pull) => !pull.nestedDataTruncated);
+  const reviewTotals = read.reduce(
     (total, pull) => ({
       submitted: total.submitted + nonNegativeInteger(pull.reviewCount),
       approved: total.approved + nonNegativeInteger(pull.approvedReviewCount),
@@ -863,16 +873,17 @@ function summarizePullRequests(pulls, runs, generatedPaths, window) {
       created.map((pull) => durationSeconds(pull.createdAt, pull.readyForReviewAt)),
     ),
     creationToMergeSeconds: percentileSummary(merged.map((pull) => durationSeconds(pull.createdAt, pull.mergedAt))),
-    changedFiles: percentileSummary(created.map((pull) => numberOrNull(pull.changedFiles))),
+    detailsUnread: created.length - read.length,
+    changedFiles: percentileSummary(read.map((pull) => numberOrNull(pull.changedFiles))),
     nonGeneratedChurn: percentileSummary(
-      created.map((pull) =>
+      read.map((pull) =>
         (pull.files ?? [])
           .filter((file) => !isGeneratedPath(file.filename ?? file.path, generatedPaths))
           .reduce((sum, file) => sum + nonNegativeInteger(file.additions) + nonNegativeInteger(file.deletions), 0),
       ),
     ),
     reviews: reviewTotals,
-    prScope: summarizePrScope(created),
+    prScope: summarizePrScope(read),
     platformPr: {
       pullRequest: { ...pullMetric, firstAttempt: summarizeFirstAttempts(runGroups.pullRequest) },
       mergeGroup: { ...mergeMetric, firstAttempt: summarizeFirstAttempts(runGroups.mergeGroup) },
@@ -1437,7 +1448,7 @@ export function renderDeliveryHealthMarkdown(record) {
     "",
     "### 24-hour event and stage posture",
     "",
-    `- PRs: ${current.prs.created} created; ${current.prs.merged} merged; ${current.prs.stillOpen} still open; reviews ${current.prs.reviews.submitted} submitted / ${current.prs.reviews.approved} approved.`,
+    `- PRs: ${current.prs.created} created; ${current.prs.merged} merged; ${current.prs.stillOpen} still open; reviews ${current.prs.reviews.submitted} submitted / ${current.prs.reviews.approved} approved${current.prs.detailsUnread ? `; files and reviews of ${current.prs.detailsUnread} not read` : ""}.`,
     `- Platform PR: ${current.prs.platformPr.pullRequest.cancellations + current.prs.platformPr.mergeGroup.cancellations} cancellations; ${current.prs.platformPr.combined.retries} retries. Intentional outcomes remain visible and are excluded from success denominators.`,
     `- Release: ${current.releases.dispatch.runCount} dispatch candidates; ${current.releases.actual.runCount} actual decisions; ${current.releases.actual.preMutationFailures} pre-mutation failures; ${current.releases.actual.supersededOrCoalesced} superseded/coalesced.`,
     `- Ephemeral verification: ${current.releases.ephemeral.automaticRuns} automatic runs; ${current.releases.ephemeral.manualRuns} manual proofs; ${current.releases.ephemeral.otherRuns} unclassified runs; ${current.releases.ephemeral.displaced} concurrency-displaced and ${current.releases.ephemeral.cancelledOther} other cancellations.`,
