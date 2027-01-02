@@ -116,6 +116,12 @@ pub async fn fill_contents(config: &Config, contents: &mut [ContentLine]) {
     }
 }
 
+/// An item whose page may be drawn again with a refused form, what comes in it named as on the page itself.
+pub async fn contents_named(config: &Config, mut item: Item) -> Item {
+    fill_contents(config, &mut item.contents).await;
+    item
+}
+
 /// Reads the printings of `rows` and gives each its own, where nothing else is read meanwhile.
 pub async fn fill<R: Row>(config: &Config, rows: &mut [R]) {
     Printings::of(config, &*rows).await.fill(rows);

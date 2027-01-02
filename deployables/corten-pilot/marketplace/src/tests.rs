@@ -10379,6 +10379,11 @@ async fn a_product_shows_what_is_inside_and_a_part_shows_the_products_it_comes_i
     assert_eq!(notes(products, "The tin"), "1 in each");
     assert_eq!(notes(products, "The bundle"), "Optional: 2 when included");
     assert!(!inside.contains("similarItem") && !products.contains("similarItem"), "no recommendation: {html}");
+    // A refused form draws the page again, its cards still told apart.
+    let (status, _, again) = pilot.send(post("/items/box/watch", "buyer", "", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{again}");
+    let refused = &again[again.find(r#"aria-labelledby="item-contents""#).unwrap()..];
+    assert_eq!(text(&refused[..refused.find("</section>").unwrap()]), words, "{refused}");
     // Neither part when the catalog has nothing to say.
     let (_, _, html) = pilot.send(get(ITEM_PAGE, None)).await;
     assert!(!html.contains("item-contents") && !html.contains("item-included-in"), "{html}");
