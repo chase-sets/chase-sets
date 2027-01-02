@@ -796,9 +796,9 @@ fn OrderCheck<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, panel: &'a SalesPanel,
                                     class={outline()}
                                     name={f.outcome}
                                     value="card"
-                                    aria-label={p.orders_to_check_this_one_named(title)}
+                                    aria-label={p.orders_to_check_this_card_named(title)}
                                 >
-                                    {p.orders_to_check_this_one()}
+                                    {p.orders_to_check_this_card()}
                                 </button>
                             </form>
                         }
