@@ -549,26 +549,6 @@ export async function getSubmittedOffer(
   return row ? mapOfferRow(row) : null;
 }
 
-export async function getPublicOffer(db: PgQueryable, offerId: string): Promise<MarketplaceOfferListRow | null> {
-  const result = await db.query<MarketplaceOfferPageRow>(
-    `SELECT
-       offer.*,
-       seller.average_rating_as_seller::text AS accepted_seller_average_rating,
-       COALESCE(seller.rating_count_as_seller, 0)::integer AS accepted_seller_review_count
-     FROM marketplace_offer_pages AS offer
-     LEFT JOIN marketplace_account_pages AS seller
-       ON seller.account_id = offer.accepted_seller_account_id
-     LEFT JOIN marketplace_account_pages AS buyer
-       ON buyer.account_id = offer.buyer_account_id
-     WHERE offer.offer_id = $1
-       AND ${buyerVisibleOfferPredicateSql("offer", "buyer")}`,
-    [offerId],
-  );
-
-  const row = result.rows[0];
-  return row ? mapOfferRow(row) : null;
-}
-
 export async function listOfferMatches(
   db: PgQueryable,
   params: Readonly<{

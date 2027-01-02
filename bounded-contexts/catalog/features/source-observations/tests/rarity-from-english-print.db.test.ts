@@ -6,6 +6,7 @@ import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createCatalogServices, type CatalogServices } from "../../../support/authoring-support/services";
 import { catalogMergeCandidateTargetId } from "../api/promotion/catalog-merge-candidate-application";
+import { gatherMergeCandidates } from "./gathered-merge-candidates.test-support";
 import { usePromotionPictures } from "./promotion-picture-fixture";
 import { useSeededCatalogDatabase } from "./seeded-catalog-database";
 
@@ -134,7 +135,7 @@ const namedCard = { ...plainCards[0]!, name: "イルカマンex", dexId: [964] }
     await project();
     if (!generatesCandidates) return;
     // A sync of the scope does this itself, and keeps the candidates already promoted.
-    await services.sourceObservations.generateCatalogMergeCandidates({ scope: { language: "ja" }, context });
+    await gatherMergeCandidates(pool, context, { language: "ja" });
     await project();
   }
 

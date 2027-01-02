@@ -22,7 +22,6 @@ import { classifyChanges } from "./change-scope.mjs";
 import { parseReleaseDeploymentScopeArgs, resolveReleaseDeploymentScope } from "./release-deployment-scope.mjs";
 import { listContextManifests } from "./lib/repo.mjs";
 import { GIT_LISTING_MAX_BUFFER, gitListingOptions } from "./lib/git-listing.mjs";
-import { JOB_DELETE_SECONDS, JOB_WAIT_SECONDS } from "./staging-scenario-seed-cleanup.mjs";
 import { classifyPlatformDeployRun, parsePlatformDeployIncidentOptions } from "./platform-deploy-incident.mjs";
 import { platformDeployRunScope, stagingRecoveryEvidence } from "./release-dispatch-contract.mjs";
 import { DEFAULT_MIN_AGE_HOURS } from "./production-db-restore-point-cleanup.mjs";
@@ -147,7 +146,6 @@ function executeOperatorBlock(block, overrides = {}, run = block.source.run) {
     CONTROL_FAILURE: "",
     CONTROL_NAME: "",
     ADVISORY_RESULT: "failure",
-    SCENARIO_SEED_ERROR: "",
     POST_WINDOW_ERROR: "none captured",
     POST_WINDOW_PUBLICATION_AT: "",
     OBSERVED_RELEASE_COMMIT: "",
@@ -318,8 +316,6 @@ async function executeAdvisoryPostWindow({
   deployRuns = 0,
   wholeWindowTotal,
   cancelled = false,
-  preempted = false,
-  seedFailure = false,
   driftOnly = false,
   unreadable = false,
   unsafeTimestamp = false,
@@ -621,8 +617,6 @@ async function executeAdvisoryPostWindow({
         outcome: "success",
         outputs: { admission_at: admissionAt ?? new Date(Date.now() - 120_000).toISOString() },
       },
-      scenario_seed: { outcome: seedFailure ? "failure" : "success" },
-      await_scenario_seed: { outcome: "success", outputs: { cleanup_outcome: preempted ? "stale" : "" } },
     };
     const resolvedEnv = Object.fromEntries(
       Object.entries({ ...declaredJobEnv, ...declaredStepEnv }).map(([name, value]) => [
@@ -727,7 +721,7 @@ function executeAdvisoryNotify({
         publication_at: "2026-10-27T01:00:00.000Z",
       },
     },
-    summarize: { outcome: "success", outputs: { scenario_seed_error: "none captured" } },
+    summarize: { outcome: "success", outputs: {} },
   };
   const job = workflow.jobs["staging-advisory-evidence"];
   const inputs = { release_commit: "a".repeat(40) };
@@ -1023,27 +1017,6 @@ function advisoryCondition(expression, steps) {
       const actual = field === "outcome" ? steps[id]?.outcome : steps[id]?.outputs?.[field.slice(8)];
       return operator === "==" ? actual === expected : actual !== expected;
     });
-}
-
-function executeAdvisoryMarker(protocol = "legacy", exit = 0) {
-  const root = mkdtempSync(join(tmpdir(), "advisory-marker-"));
-  const output = join(root, "output");
-  const job = parse(platformStagingAdvisoryEvidenceWorkflow).jobs["staging-advisory-evidence"];
-  const run = job.steps.find((step) => step.id === "advisory_preflight").run;
-  const marker = run.slice(run.indexOf('protocol="'), run.indexOf("export ADVISORY_WAIT_POLL_MS"));
-  try {
-    const result = spawnSync(
-      operatorBash,
-      ["-c", `set -euo pipefail\nnode() { printf '%s' "$PROTOCOL"; return "$NODE_EXIT"; }\n${marker}`],
-      {
-        env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, PROTOCOL: protocol, NODE_EXIT: String(exit) },
-        encoding: "utf8",
-      },
-    );
-    return { ...result, evidence: existsSync(output) ? readFileSync(output, "utf8") : "" };
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
 }
 
 describe("operator inputs before shell parsing (#8993)", () => {
@@ -7198,10 +7171,6 @@ cat "$GITHUB_OUTPUT"`,
       platformStagingAdvisoryEvidenceWorkflow,
       "Staging marketplace critical flows",
     );
-    const stagingScenarioSeedStep = workflowStep(
-      platformStagingAdvisoryEvidenceWorkflow,
-      "Seed staging Kubernetes scenario data",
-    );
     const stagingBuyNowProbesStep = workflowStep(platformProductionWorkflow, "Staging Buy Now freshness probes");
     const stagingBlockingProbeEvidenceStep = workflowStep(
       platformProductionWorkflow,
@@ -7216,7 +7185,6 @@ cat "$GITHUB_OUTPUT"`,
     const previewMoneySmokeStep = workflowStep(platformPrWorkflow, "Stripe money smoke");
     const markStagingDeployedIndex = platformProductionWorkflow.indexOf("- name: Mark staging applied");
 
-    expect(deployStagingJob).not.toContain("pnpm run platform:kubernetes-deployment -- scenario-seed");
     expect(deployStagingJob).not.toContain("pnpm run test:e2e:deployed");
     expect(deployProductionJob).not.toContain("staging-advisory-evidence");
     expect(deployProductionJob).toContain("- deploy-staging");
@@ -7232,22 +7200,16 @@ cat "$GITHUB_OUTPUT"`,
     expect(deployStagingJob.indexOf("- name: Dispatch advisory staging evidence")).toBeLessThan(
       deployStagingJob.indexOf("- name: Smoke check"),
     );
-    expect(advisoryEvidenceJob).toContain("timeout-minutes: 106");
+    expect(advisoryEvidenceJob).toContain("timeout-minutes: 75");
     expect(advisoryEvidenceJob).toContain("environment: staging");
     expect(advisoryEvidenceJob).not.toContain("group: platform-deploy-staging");
     expect(advisoryEvidenceJob).not.toContain("cancel-in-progress: false");
     expect(advisoryEvidenceJob).not.toContain("github.run_started_at");
     expect(platformStagingAdvisoryEvidenceWorkflow).toContain("group: platform-staging-advisory-evidence");
     expect(platformStagingAdvisoryEvidenceWorkflow).toContain("cancel-in-progress: false");
-    expect(stagingScenarioSeedStep).toContain("continue-on-error: true");
-    expect(stagingScenarioSeedStep).toContain("artifacts/staging-advisory-evidence/scenario-seed.json");
-    // Leave headroom over the 7 to 8 minute seed: the Job's active deadline is the CLI timeout less 60 seconds.
-    expect(stagingScenarioSeedStep).toContain("--timeout 14m");
-    expect(stagingScenarioSeedStep).toContain("timeout-minutes: 15");
     expect(stagingCriticalFlowStep).toContain("continue-on-error: true");
     expect(advisoryEvidenceJob).toContain("Upload staging advisory evidence");
     expect(advisoryEvidenceJob).toContain("staging-advisory-evidence-${{ github.run_id }}-${{ github.run_attempt }}");
-    expect(advisoryEvidenceJob).toContain("Fail scenario-seed advisory signal");
     expect(advisoryEvidenceJob).toContain("Fail marketplace E2E advisory signal");
     expect(advisoryEvidenceJob).toContain("Fail post-window advisory freshness signal");
     expect(stagingAdvisoryEvidenceUploadStep).toContain("if: always()");
@@ -7258,7 +7220,7 @@ cat "$GITHUB_OUTPUT"`,
     expect(stagingAdvisoryEvidenceUploadStep).toContain("retention-days: 30");
     expect(stagingAdvisoryEvidenceUploadStep).not.toContain("artifacts/playwright");
     expect(advisoryEvidenceJob.indexOf("- name: Upload staging advisory evidence")).toBeLessThan(
-      advisoryEvidenceJob.indexOf("- name: Fail scenario-seed advisory signal"),
+      advisoryEvidenceJob.indexOf("- name: Fail marketplace E2E advisory signal"),
     );
     expect(advisoryNotificationJob).toContain("needs: staging-advisory-evidence");
     expect(advisoryNotificationJob).toContain("issues: write");
@@ -7442,9 +7404,11 @@ cat "$GITHUB_OUTPUT"`,
     expect(previewMoneySmokeStep).toContain("STRIPE_MONEY_SMOKE_MARKETPLACE_WEB: absent");
 
     expect(platformProductionWorkflow).not.toContain("- name: Staging marketplace critical flows");
-    expect(platformProductionWorkflow).not.toContain("- name: Seed staging Kubernetes scenario data");
     expect(platformStagingAdvisoryEvidenceWorkflow).toContain("- name: Staging marketplace critical flows");
-    expect(platformStagingAdvisoryEvidenceWorkflow).toContain("- name: Seed staging Kubernetes scenario data");
+    // The browser lists read what staging holds; no release seeds it.
+    expect(`${platformProductionWorkflow}${platformStagingAdvisoryEvidenceWorkflow}`).not.toMatch(
+      /scenario[-_ ]seed/iu,
+    );
     expect(platformProductionWorkflow.indexOf("- name: Staging Buy Now freshness probes")).toBeLessThan(
       markStagingDeployedIndex,
     );
@@ -7640,16 +7604,6 @@ cat "$GITHUB_OUTPUT"`,
   });
 
   it("executes each post-window guard against the declared YAML environment", async () => {
-    const preempted = await executeAdvisoryPostWindow({ preempted: true });
-    expect(preempted.status).not.toBe(0);
-    expect(preempted.outputs.freshness_status).toBe("stale");
-    expect(preempted.outputs.freshness_reason).toContain("preempted");
-
-    const seedFailure = await executeAdvisoryPostWindow({ seedFailure: true });
-    expect(seedFailure.status).not.toBe(0);
-    expect(seedFailure.outputs.freshness_status).toBe("stale");
-    expect(seedFailure.outputs.freshness_reason).toContain("not successful");
-
     const cancelled = await executeAdvisoryPostWindow({ cancelled: true });
     expect(cancelled.status).not.toBe(0);
     expect(cancelled.outputs.freshness_reason).toContain("cancelled");
@@ -7886,23 +7840,7 @@ cat "$GITHUB_OUTPUT"`,
     expect(postWindowError.trace).not.toContain("Post-window evaluator: different preflight error");
   });
 
-  it("refuses advisory legacy or unavailable markers before seed admission", () => {
-    const job = parse(platformStagingAdvisoryEvidenceWorkflow).jobs["staging-advisory-evidence"];
-    const seed = job.steps.find((step) => step.id === "scenario_seed");
-    for (const [protocol, exit] of [
-      ["legacy", 0],
-      ["", 1],
-    ]) {
-      const result = executeAdvisoryMarker(protocol, exit);
-      expect(result.status, result.stderr).not.toBe(0);
-      expect(result.evidence).toContain("freshness_status=stale");
-      expect(result.evidence).toContain("admission_outcome=refused");
-      expect(advisoryCondition(seed.if, { advisory_preflight: { outcome: "failure" } })).toBe(false);
-    }
-    expect(executeAdvisoryMarker("owner-fenced-seed-yield/v1").status).toBe(0);
-  });
-
-  it("keeps every advisory deadline inside the complete 106-minute job budget", () => {
+  it("keeps every advisory deadline inside the complete 75-minute job budget", () => {
     const job = parse(platformStagingAdvisoryEvidenceWorkflow).jobs["staging-advisory-evidence"];
     const preflightIndex = job.steps.findIndex((step) => step.id === "advisory_preflight");
     const preflight = job.steps[preflightIndex];
@@ -7925,13 +7863,7 @@ cat "$GITHUB_OUTPUT"`,
     expect(605 + consumer["timeout-minutes"] * 60 + 55).toBeLessThanOrEqual(job["timeout-minutes"] * 60);
     const laterTimeoutTotal = later.reduce((sum, step) => sum + step["timeout-minutes"], 0);
     expect(cap + laterTimeoutTotal).toBeLessThanOrEqual(job["timeout-minutes"]);
-    expect(job["timeout-minutes"]).toBe(106);
-    const awaitStep = later.find((step) => step.id === "await_scenario_seed");
-    expect(JOB_WAIT_SECONDS).toBeLessThan(60 * awaitStep["timeout-minutes"] - JOB_DELETE_SECONDS);
-    const seed = later.find((step) => step.id === "scenario_seed");
-    const seedMinutes = Number(seed.run.match(/--timeout (\d+)m/u)?.[1]);
-    expect(seedMinutes).toBeLessThan(seed["timeout-minutes"]);
-    expect(seedMinutes * 60 - 60 + JOB_DELETE_SECONDS).toBeLessThan(JOB_WAIT_SECONDS);
+    expect(job["timeout-minutes"]).toBe(75);
     expect(Number(preflight.run.match(/export ADVISORY_WAIT_POLL_MS=(\d+)/u)?.[1])).toBe(30_000);
   });
 
@@ -7947,24 +7879,13 @@ cat "$GITHUB_OUTPUT"`,
     );
     expect(gates).toHaveLength(4);
     const marketplaceSignal = job.steps.find((step) => step.name === "Fail marketplace E2E advisory signal");
-    const seedSignal = job.steps.find((step) => step.name === "Fail scenario-seed advisory signal");
-    // A refused run never started its seed, so it reports the refusal and no seed failure.
-    for (const [preflight, seed, cleanup, expected, seedFailed] of [
-      ["failure", "skipped", "skipped", false, false],
-      ["cancelled", "skipped", "skipped", false, false],
-      ["success", "failure", "success", false, true],
-      ["success", "cancelled", "success", false, true],
-      ["success", "skipped", "skipped", false, true],
-      ["success", "success", "failure", false, false],
-      ["success", "success", "success", true, false],
+    for (const [preflight, expected] of [
+      ["failure", false],
+      ["cancelled", false],
+      ["success", true],
     ]) {
-      const steps = {
-        advisory_preflight: { outcome: preflight },
-        scenario_seed: { outcome: seed },
-        await_scenario_seed: { outcome: cleanup },
-      };
+      const steps = { advisory_preflight: { outcome: preflight } };
       for (const gate of gates) expect(advisoryCondition(gate.if, steps), gate.name).toBe(expected);
-      expect(advisoryCondition(seedSignal.if, steps)).toBe(seedFailed);
       expect(advisoryCondition(marketplaceSignal.if, { ...steps, marketplace_e2e: { outcome: "skipped" } })).toBe(
         expected,
       );
@@ -7977,8 +7898,6 @@ cat "$GITHUB_OUTPUT"`,
       expect(
         advisoryCondition(marketplaceSignal.if, {
           advisory_preflight: { outcome: "success" },
-          scenario_seed: { outcome: "success" },
-          await_scenario_seed: { outcome: "success" },
           marketplace_e2e: { outcome },
         }),
       ).toBe(expected);
@@ -7989,7 +7908,6 @@ cat "$GITHUB_OUTPUT"`,
       const refused = {
         advisory_preflight: { outcome },
         post_window: { outcome: "skipped" },
-        scenario_seed: { outcome: "skipped" },
       };
       expect(advisoryCondition(signal.if, refused)).toBe(true);
     }
@@ -8001,26 +7919,10 @@ cat "$GITHUB_OUTPUT"`,
       const steps = {
         advisory_preflight: { outcome: "success" },
         post_window: { outcome: status === "fresh" ? "success" : "failure", outputs: { freshness_status: status } },
-        scenario_seed: { outcome: "success" },
         marketplace_e2e: { outcome: "success" },
       };
       expect(advisoryCondition(signal.if, steps)).toBe(expected);
     }
-  });
-
-  it("carries the scenario seed bootstrap error into the advisory incident comment", () => {
-    // The seed step is continue-on-error, so the pod's bootstrap error only reaches a human if the summarize step lifts
-    // it out of the failure record (staging-advisory-summary.test.mjs) and the notify step repeats it on the incident.
-    const advisoryEvidenceJob = workflowJob(platformStagingAdvisoryEvidenceWorkflow, "staging-advisory-evidence");
-    const notifyStep = workflowStep(
-      platformStagingAdvisoryEvidenceWorkflow,
-      "Create, update, or resolve advisory evidence incident",
-    );
-    expect(advisoryEvidenceJob).toContain("scenario_seed_error: ${{ steps.summarize.outputs.scenario_seed_error }}");
-    expect(notifyStep).toContain(
-      "SCENARIO_SEED_ERROR: ${{ needs.staging-advisory-evidence.outputs.scenario_seed_error }}",
-    );
-    expect(notifyStep).toContain("- Scenario seed bootstrap error: ${SCENARIO_SEED_ERROR:-none captured}");
   });
 
   it("binds each deployed Playwright project to its own host and never crosses deployables", () => {
