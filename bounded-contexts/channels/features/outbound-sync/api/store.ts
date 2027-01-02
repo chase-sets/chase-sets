@@ -587,16 +587,17 @@ async function reserveClaimedOutboundOperations(
                WHERE link.connection_id=operation.connection_id AND link.listing_id=operation.listing_id
                  AND link.channel_listing_id=operation.channel_listing_id AND link.publish_state='blocked'
              ))
-             AND operation.operation_id = (
-               SELECT earliest.operation_id FROM channel_outbound_operations AS earliest
-               WHERE earliest.connection_id=operation.connection_id
-                 AND earliest.channel_listing_id=operation.channel_listing_id
-                 AND earliest.status='pending'
-               ORDER BY earliest.enqueued_at,
+             -- Only the first waiting change of each listing. They are read once per query: asked for each
+             -- change, the whole queue was read again every time while the server's statistics were older than a burst.
+             -- As an array the server always expects few of them and looks them up by hash, whatever its statistics say.
+             AND (operation.operation_id IN (SELECT unnest(ARRAY(
+               SELECT DISTINCT ON (earliest.channel_listing_id) earliest.operation_id
+               FROM channel_outbound_operations AS earliest
+               WHERE earliest.connection_id=$1 AND earliest.status='pending'
+               ORDER BY earliest.channel_listing_id, earliest.enqueued_at,
                         CASE earliest.operation_origin WHEN 'reconciliation-repair' THEN 1 ELSE 0 END,
                         earliest.operation_id
-               LIMIT 1
-             )
+             )))) IS TRUE
              AND NOT EXISTS (
                SELECT 1 FROM channel_outbound_operations AS active
                WHERE active.connection_id = operation.connection_id
