@@ -104,5 +104,40 @@ describeDb("changes for listings that have no TCGplayer row yet", () => {
     );
     expect((await claim()).listings).toEqual([]);
     expect(await waiting()).toEqual([["unlinked", 1]]);
+    // An extension that was handed the withdrawn one earlier had reported the missing row.
+    await h.db.query("UPDATE channel_outbound_operations SET last_rejection_code='staged-unlinked'");
+    expect(await waiting()).toEqual([["unlinked", 1]]);
+  });
+
+  it("shows what the extension reported, before the listings that only miss a row", async () => {
+    await unmatched(3);
+    await h.enqueue("gone", undefined, "delist");
+    await h.db.query("UPDATE channels_channel_listing_links SET external_listing_id=NULL WHERE listing_id='gone'");
+    const report = (listing: string, reason: string, retryAt: string) =>
+      h.db.query(
+        "UPDATE channel_outbound_operations SET last_rejection_code=$2,next_attempt_at=$3::timestamptz WHERE listing_id=$1",
+        [listing, reason, retryAt],
+      );
+    const later = new Date(Date.now() + 300_000).toISOString();
+    await report("gone", "staged-unavailable", later);
+    expect(await waiting()).toEqual([
+      ["unavailable", 1],
+      ["unlinked", 3],
+    ]);
+    await report("gone", "staged-session", later);
+    const [session] = await readStagedHolds(h.db, { accountId: target.accountId });
+    expect(session).toEqual({ reason: "session", listings: 1, reconnectId: target.connectionId });
+    // The same for any other change, until its next try is due. From then on only the missing row keeps it here.
+    await report("unmatched-1", "staged-unavailable", later);
+    expect(await waiting()).toEqual([
+      ["session", 1],
+      ["unavailable", 1],
+      ["unlinked", 2],
+    ]);
+    vi.setSystemTime(Date.now() + 300_000);
+    expect(await waiting()).toEqual([
+      ["session", 1],
+      ["unlinked", 3],
+    ]);
   });
 });
