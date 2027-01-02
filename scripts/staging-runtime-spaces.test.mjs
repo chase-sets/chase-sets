@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,9 +21,12 @@ const sentinels = [
   encodeURIComponent(secretAccessKey),
 ];
 const cli = fileURLToPath(new URL("./staging-runtime-spaces.mjs", import.meta.url));
-function execute(mode, env, source) {
+function execute(mode, env, source, entry = cli) {
   const args = source === undefined ? [] : [process.execPath, "-e", source];
-  return spawnSync(process.execPath, [cli, mode, ...args], { env: { ...process.env, ...env }, encoding: "utf8" });
+  return spawnSync(process.execPath, [entry, mode, ...args], {
+    env: { ...process.env, GITHUB_ACTIONS: "", ...env },
+    encoding: "utf8",
+  });
 }
 
 function expectNoCredentials(text) {
@@ -52,7 +55,7 @@ describe("staging runtime storage credential selection", () => {
     [JSON.stringify({ accessKeyId: `${accessKeyId}\r\n`, secretAccessKey }), `${stagingSpacesBundle}.accessKeyId`],
     [JSON.stringify({ accessKeyId, secretAccessKey, unknown: accessKeyId }), "unexpected fields"],
   ])("rejects an invalid supplied bundle before starting a child", (bundle, field) => {
-    const env = { ...legacy, [stagingSpacesBundle]: bundle };
+    const env = { ...legacy, [stagingSpacesBundle]: bundle, GITHUB_ACTIONS: "true" };
     for (const mode of ["validate", "apply", "run"]) {
       const result = execute(mode, env, mode === "validate" ? undefined : 'console.log("child-started")');
       expect(result.status).toBe(1);
@@ -68,6 +71,10 @@ describe("staging runtime storage credential selection", () => {
     expect(result.stderr).toContain(stagingSpacesLegacy[1]);
     expectNoCredentials(result.stderr);
   });
+
+  it.each(["a key", "a\u00e9key"])("rejects invalid legacy credential characters", (value) => {
+    expect(() => resolveStagingSpaces({ ...legacy, [stagingSpacesLegacy[0]]: value })).toThrow(stagingSpacesLegacy[0]);
+  });
 });
 
 const childCheck = `
@@ -76,44 +83,68 @@ const names = ["CATALOG_ASSET_S3", "MARKETPLACE_LISTING_PHOTO_S3"];
 if (!names.every(name => env[name + "_ACCESS_KEY_ID"] === ${JSON.stringify(accessKeyId)}
   && env[name + "_SECRET_ACCESS_KEY"] === ${JSON.stringify(secretAccessKey)})) process.exit(3);
 if (${JSON.stringify([stagingSpacesBundle, ...stagingSpacesLegacy])}.some(name => name in env)) process.exit(4);
-console.log("child ran", env.CATALOG_ASSET_S3_ACCESS_KEY_ID);
-console.error("child diagnostic", env.CATALOG_ASSET_S3_SECRET_ACCESS_KEY);
 `;
 
-it("keeps even a verbose applier from printing a key or its manifest", () => {
-  const result = execute("apply", bundled, childCheck);
+it("registers the selected pair and its diagnostic forms with the runner, not a local console", () => {
+  const result = execute("validate", { ...bundled, GITHUB_ACTIONS: "true" });
   expect(result.status).toBe(0);
-  expect(result.stdout).toBe("Applied staging runtime Secret.\n");
-  expect(result.stderr).toBe("");
+  const lines = result.stdout.trim().split(/\r?\n/);
+  expect(lines).toEqual(
+    expect.arrayContaining([
+      `::add-mask::${accessKeyId}`,
+      `::add-mask::${secretAccessKey}`,
+      `::add-mask::${Buffer.from(accessKeyId).toString("base64")}`,
+      `::add-mask::${Buffer.from(secretAccessKey).toString("base64")}`,
+      `::add-mask::${encodeURIComponent(secretAccessKey).replaceAll("%", "%25")}`,
+    ]),
+  );
+  expect(lines.every((line) => line.startsWith("::add-mask::"))).toBe(true);
+  for (const value of Object.values(legacy)) expect(result.stdout).not.toContain(value);
+  const fallback = execute("validate", { ...legacy, [stagingSpacesBundle]: "", GITHUB_ACTIONS: "true" });
+  expect(fallback.status).toBe(0);
+  for (const value of Object.values(legacy)) expect(fallback.stdout).toContain(`::add-mask::${value}`);
+  expect(execute("validate", bundled).stdout).toBe("");
 });
 
-it("redacts child diagnostics and only publishes evidence checked outside the artifact directory", () => {
+it.each([
+  ["apply", bundled, childCheck],
+  ["run", bundled, childCheck],
+  ["apply", { ...legacy, [stagingSpacesBundle]: "" }, ""],
+])("preserves %s stdout, failure diagnostics and exit status", (mode, env, check) => {
+  const result = execute(
+    mode,
+    env,
+    `${check} console.log("runtime Secret unchanged (42 keys)"); console.error("missing required field EXAMPLE"); process.exit(7);`,
+  );
+  expect(result.status).toBe(7);
+  expect(result.stdout).toContain("runtime Secret unchanged (42 keys)");
+  expect(result.stderr).toContain("missing required field EXAMPLE");
+  expectNoCredentials(result.stdout + result.stderr);
+});
+
+it("reports the system error code when the command cannot start", () => {
   const root = mkdtempSync(join(tmpdir(), "staging-runtime-spaces-test-"));
   try {
-    const file = join(root, "publish.json");
-    const env = { ...bundled, RUNNER_TEMP: root, REPRESENTATIVE_COMMERCE_STATE_EVIDENCE_OUT: file };
-    const child = `${childCheck}
-      const fs = require("node:fs");
-      const evidencePath = env.REPRESENTATIVE_COMMERCE_STATE_EVIDENCE_OUT;
-      if (evidencePath === ${JSON.stringify(file)}) process.exit(5);
-      const write = (evidence) => fs.writeFileSync(evidencePath, JSON.stringify(evidence));`;
-    const leaking = execute(
-      "run",
-      env,
-      `${child}
-      console.error(Buffer.from(env.CATALOG_ASSET_S3_SECRET_ACCESS_KEY).toString("base64"));
-      write({ leak: encodeURIComponent(env.CATALOG_ASSET_S3_SECRET_ACCESS_KEY) });`,
-    );
-    expect(leaking.status).toBe(1);
-    expect(leaking.stderr).toContain("was withheld");
-    expect(leaking.stdout).toContain("child ran");
-    expectNoCredentials(leaking.stdout + leaking.stderr);
-    expect(existsSync(file)).toBe(false);
+    const result = spawnSync(process.execPath, [cli, "apply", join(root, "no-such-command")], {
+      env: { ...process.env, ...bundled },
+      encoding: "utf8",
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Could not start staging runtime storage command (ENOENT)");
+    expectNoCredentials(result.stdout + result.stderr);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
-    const safe = execute("run", env, `${child} write({ verdict: "ready" });`);
-    expect(safe.status).toBe(0);
-    expectNoCredentials(safe.stdout + safe.stderr);
-    expect(readFileSync(file, "utf8")).toBe('{"verdict":"ready"}');
+it.skipIf(process.platform === "win32")("acts when invoked through a symlink", () => {
+  const root = mkdtempSync(join(tmpdir(), "staging-runtime-spaces-test-"));
+  try {
+    const link = join(root, "linked.mjs");
+    symlinkSync(cli, link);
+    const result = execute("apply", bundled, `${childCheck} console.log("ran");`, link);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("ran");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
