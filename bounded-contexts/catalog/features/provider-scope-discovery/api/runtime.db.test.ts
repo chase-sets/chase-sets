@@ -425,6 +425,35 @@ INSERT INTO catalog_provider_scope_observations (
     expect(secondSweep.mappingsProposed).toBe(0);
   });
 
+  it("only proposes a set code that the scan reads again in a later batch", async () => {
+    await insertScopeRecord({ id: "scope-paldean-fates", name: "Paldean Fates", officialSetCode: "PAF" });
+    const option = (value: string, label: string, abbreviation: string) => ({
+      value,
+      label,
+      parentValue: "sv",
+      metadata: { abbreviation },
+    });
+    const { runtime } = buildRuntime({
+      optionPagesByQueryKind: {
+        expansions: [
+          option("sv04.5", "Paldean Fates", "PAF"),
+          ...Array.from({ length: 30 }, (_, index) => option(`other-${index}`, `Other ${index}`, `OT${index}`)),
+          option("sv04.5p", "Paldean Fates Promos", "PAF"),
+        ],
+      },
+    });
+
+    const summary = await runtime.processScheduledRefresh({ context: TEST_CONTEXT });
+
+    expect(summary.failures).toBe(0);
+    const { rows } = await pools.catalog.query<{ status: string }>(
+      `SELECT DISTINCT payload->>'reviewStatus' AS status FROM event_store_events
+        WHERE event_type = 'catalog.provider-scope-mapping.proposed'
+          AND payload->>'scopeRecordId' = 'scope-paldean-fates'`,
+    );
+    expect(rows).toEqual([{ status: "proposed" }]);
+  });
+
   it("auto-accepts a unique normalized-name or accepted set-equivalent alias match", async () => {
     await insertScopeRecord({ id: "scope-name-match", name: "Journey Together", officialSetCode: null });
     await insertScopeRecord({ id: "scope-alias-match", name: "Scarlet & Violet—151", officialSetCode: null });

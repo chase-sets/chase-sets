@@ -25,7 +25,7 @@ use platform::{
     },
 };
 
-use super::{WriteForm, listing_new_page::handlers as picker, printing_line::PrintingLine, product_options::options};
+use super::{WriteForm, listing_new_page::handlers as picker, on_public, printing_line::PrintingLine, product_options::options};
 use crate::{
     api::{InventoryItem, StockReviewStatus, UnlistedStock, segment},
     app::url,
@@ -259,6 +259,10 @@ pub fn CreateItemForm<'a>(
                             <span class={Label}>{t.list_certification_number()}</span>
                             <input type="text" name={f.certification_number} value={&create.certification_number}>
                         </label>
+                        <p class={Hint}>
+                            {p.inventory_missing_grader()}" "
+                            <a href={&on_public("/contact")}>{p.inventory_missing_grader_link()}</a>
+                        </p>
                     } else if !create.certification_number.is_empty() {
                         // Kept until the options say the card is Graded.
                         <input type="hidden" name={f.certification_number} value={&create.certification_number}>

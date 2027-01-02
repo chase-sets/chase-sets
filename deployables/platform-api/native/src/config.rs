@@ -4,7 +4,7 @@
 use crate::{
     agent_commerce::{self, NAME as AGENT_COMMERCE},
     agent_tools::{Most, NAME as AGENT_TOOLS, grants_rule},
-    local_files,
+    authenticity_cases, local_files,
     ownership::{Ownership, OwnershipRefused},
     realtime,
     relay::{Upstream, UpstreamRefused},
@@ -46,6 +46,9 @@ pub const CONTEXTS: &str = "PLATFORM_API_NATIVE_CONTEXTS";
 pub const EXCEPT: &str = "PLATFORM_API_NATIVE_EXCEPT";
 /// The TypeScript API.
 pub const UPSTREAM: &str = "PLATFORM_API_UPSTREAM";
+/// What becomes of the requests this process does not answer. Unset, the TypeScript API answers them. `refused`
+/// shows what would be missing without it.
+const RELAYS: &str = "PLATFORM_API_RELAYS";
 /// How much memory the answers under way may hold together, in MiB. Unset, half of what the chart gives
 /// this process. A process that is given more can be told so here.
 const ANSWERS: &str = "PLATFORM_API_NATIVE_ANSWERS_MIB";
@@ -155,8 +158,8 @@ pub(crate) fn database_setting(name: &str) -> String {
     format!("DATABASE_URL_{context}")
 }
 
-/// The mounts that are no context and have no database of their own.
-const NO_DATABASE: [&str; 15] = [
+/// The mounts that are no context and have no database of their own, and the context that reads none here.
+const NO_DATABASE: [&str; 16] = [
     AGENT_AUTHORIZATIONS,
     AGENT_COMMERCE,
     AGENT_DOCUMENTS,
@@ -169,6 +172,7 @@ const NO_DATABASE: [&str; 15] = [
     OPERATOR_SESSION,
     POLICY_CONSOLE,
     SELLER_DESK,
+    authenticity_cases::NAME,
     local_files::NAME,
     realtime::NAME,
     webhooks::NAME,
@@ -201,6 +205,8 @@ impl fmt::Debug for Databases {
 
 pub struct Config {
     pub upstream: Upstream,
+    /// Whether this process answers alone, and refuses what it would relay.
+    pub is_alone: bool,
     pub ownership: Ownership,
     /// The routes another setting leaves to the TypeScript API, and why.
     pub handed_back: Vec<(&'static str, &'static str)>,
@@ -223,6 +229,7 @@ impl fmt::Debug for Config {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Config")
             .field("upstream", &self.upstream)
+            .field("is_alone", &self.is_alone)
             .field("ownership", &self.ownership)
             .field("handed_back", &self.handed_back)
             .field("databases", &self.databases)
@@ -378,6 +385,14 @@ impl Config {
             .ok_or(ConfigRefused::MissingUpstream)?
             .parse()
             .map_err(ConfigRefused::Upstream)?;
+        let is_alone = match set(RELAYS).as_deref() {
+            None => false,
+            Some("refused") => true,
+            Some(_) => {
+                let why = "must be refused, or not set";
+                return Err(ConfigRefused::UnusableSetting(RELAYS, why));
+            }
+        };
         let mut ownership = Ownership::new(
             known,
             &set(CONTEXTS).unwrap_or_default(),
@@ -483,6 +498,9 @@ impl Config {
         if stripe.is_none() {
             for (method, path) in ASKING_STRIPE.iter().copied().flatten() {
                 ownership.hand_back(method, path);
+            }
+            for asked in ASKED_OF_STRIPE {
+                ownership.lacks_setting(asked);
             }
         } else {
             for asked in ASKED_OF_STRIPE {
@@ -624,6 +642,7 @@ impl Config {
         ownership.has_room(room);
         Ok(Self {
             upstream,
+            is_alone,
             ownership,
             handed_back,
             databases: Databases {
@@ -711,6 +730,21 @@ mod tests {
             assert!(relay_only.ownership.contexts().is_empty());
             assert!(relay_only.databases.urls.is_empty());
             assert!(relay_only.settings.is_empty());
+        }
+    }
+
+    #[test]
+    fn it_refuses_what_it_does_not_answer_only_when_told_to() {
+        let told = |value| config(&[RELAYED, (RELAYS, value)]);
+        assert!(!config(&[RELAYED]).unwrap().is_alone);
+        assert!(!told(" ").unwrap().is_alone);
+        assert!(told("refused").unwrap().is_alone);
+        for wrong in ["true", "Refused", "allowed"] {
+            let why = "must be refused, or not set";
+            assert_eq!(
+                told(wrong).unwrap_err(),
+                ConfigRefused::UnusableSetting(RELAYS, why)
+            );
         }
     }
 

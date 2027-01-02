@@ -376,7 +376,7 @@ export async function putOnSale(bench: Bench) {
 
 /** An item that may still sell in an eBay listing does not go on sale, and nothing is stored of the attempt. */
 export async function stockElsewhere(bench: Bench) {
-  await begin(bench);
+  const fee = await begin(bench);
   const go = (one: string) => post(bench, one, publish, named());
   const [lent, unsure] = ["listing_listed_elsewhere", "listing_outside_check_unavailable"] as const;
   for (const [here, there] of doors) {
@@ -428,11 +428,33 @@ export async function stockElsewhere(bench: Bench) {
         await refused(bench, by(`an item, ${name}`), lent, go(one), { ...conflict, door: here });
     });
     await align(bench);
-    // How many are offered is not for Channels to say.
+    // How many a listing on sale offers is not for Channels to say. A new quantity puts one that sold back on sale.
     const offered = await stocked(bench, 9, [onSale]);
     await outside.added(bench, itemOf(offered));
     const fewer = post(bench, offered, quantity, of(3));
     await changed(bench, by("fewer of one that may sell elsewhere"), 3, fewer, done(offered, 3, set), there);
+    const before = (reasonBeforeSold: string) => [onSale, pausedFor("quantity-sold", { reasonBeforeSold })];
+    const waiting = await stocked(bench, 9, before("policy-input-missing"));
+    const parked = await stocked(bench, 9, before("seller"));
+    for (const one of [waiting, parked]) await outside.added(bench, itemOf(one));
+    const again = post(bench, sold, quantity, of(5, fee));
+    await storing(bench, by("more of one that may sell elsewhere"), 0, async () => {
+      for (const door of [here, there])
+        await refused(bench, by(`more of it at the ${door}`), lent, again, { ...conflict, door });
+      await refused(bench, by("more of one that waits"), lent, post(bench, waiting, quantity, of(5, fee)), {
+        ...conflict,
+        door: here,
+      });
+      await refused(bench, by("too many of it"), tooMany, post(bench, sold, quantity, of(10, fee)), { door: there });
+      await outside.silent(bench, () =>
+        refused(bench, by("more that nobody can say it of"), unsure, again, { status: 503, door: there }),
+      );
+    });
+    await align(bench);
+    const more = post(bench, parked, quantity, of(5, fee));
+    await changed(bench, by("more of one its seller had paused"), 4, more, done(parked, 5, set), here);
+    await outside.confirmed(bench, itemOf(sold));
+    await changed(bench, by("more of it once it is confirmed"), 6, again, done(sold, 7, set), there);
   }
   await bench.sync();
 }
@@ -718,7 +740,7 @@ export async function stockBroken(bench: Bench) {
   await bench.sync();
 }
 
-/** A COMMIT that answers too late: the listing is read again and tells what was stored. */
+/** A COMMIT that answers too late: nobody knows then, and the same request tells it once it is stored. */
 export async function stockUnanswered(bench: Bench) {
   await begin(bench);
   const put = post(bench, await stocked(bench, 9, [onSale]), quantity, of(3));
@@ -729,7 +751,7 @@ export async function stockUnanswered(bench: Bench) {
   ] as const) {
     const name = `${step} without an answer`;
     await slowly(bench, context, `marketplace.listing.${kind}`, async () => {
-      await bench.compare.same(name, 200, ask);
+      await bench.compare.same(name, 500, ask);
     });
     await align(bench);
     await storing(bench, `${name}, again`, 0, () => bench.compare.same(`${name}, again`, 200, ask, { door: "back" }));

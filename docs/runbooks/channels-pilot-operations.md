@@ -569,6 +569,10 @@ While the calls of one kind stay under ten times its number, the seller has four
   Manage can follow without another check. A store so large that both readings don't fit in the calls of
   one check is asked for a new one.
 - While a move would be refused, the page says why and from when it works, and doesn't offer it.
+- Once a day the `channels.ebay-card-origins` job looks by itself whether the listings are still for sale that
+  cards were added from ("Cards whose eBay listing sold or ended"). It has a number of its own: 2 in any 24 hours, or
+  up to 8 while they stay under 20 calls together. It starts only while all sellers together have used less than half of
+  the 2,000 calls, so the other half always stays for the checks that sellers ask for.
 
 ### When a listing check or a move stops
 
@@ -745,9 +749,10 @@ does not need a custom label. The sale is recorded and the order can be packed h
 sales take all the stock it has when the order is read. If there is less or more, or the card sold less
 than a day before it was added, the seller is asked first, on the eBay orders to check. The first sale has
 to be read within 90 days after the seller confirmed the listing. Later sales of that listing keep going to
-the same card until the account is disconnected, as long as its orders are read. They are read once Chase
-Sets has managed a listing of that connection, and while it has a listing that it manages or managed until
-30 days ago, or a card added in the last 90 days. The card's row in `channels_ebay_sale_links` has the
+the same card until the account is disconnected, as long as its orders are read. They are read while the
+connection has a listing that Chase Sets manages or managed until 30 days ago, or a card added in the last
+90 days. Reading starts within about ten minutes after the first card was added, and goes back to a day
+before that. The card's row in `channels_ebay_sale_links` has the
 variation `added` and ended in 1970, which means that it never was managed: the eBay listing itself is
 never changed, and nobody is told that it ended. The first order read after this was released reads the
 last 30 days once more, which `added_cards_read_at` in `channels_ebay_order_reads` marks.
@@ -785,15 +790,25 @@ A card added from an eBay listing can sell on eBay before Chase Sets manages tha
 selling twice, with the same switch as the rest of the eBay connection:
 
 - It can't be published here, and an offer on it can't be accepted, until its eBay listing is managed or the seller says
-  that the card is still there. Publishing answers `listing_listed_elsewhere`.
+  that the card is still there. Publishing answers `listing_listed_elsewhere`. So does a new quantity for a listing that
+  sold out, when that would put it back on sale. Nothing is stored then, the quantity included.
 - When eBay reports an order for the card's listing, or a listing check has read every listing of the seller and no
   longer finds it for sale, the `channels.ebay-card-origins` job pauses whatever is for sale here of the card, however it
   came on sale. It looks every 30 seconds. The pause reason is `channel-inbound-dark`, the same as during a manual sync.
 
-For a seller whose orders are not read (see above), and for a listing that ended without an order, the card is paused
-after the next listing check that finishes.
+A listing can also end without an order, and a seller may not let Chase Sets read their orders, or have added the card
+more than 90 days ago. So the same job looks for such listings once a day by itself. It does that for a connected seller
+who has a card in stock that was added more than a day ago, whose listing is not managed and of which nothing has
+changed as far as is known. Any finished listing check counts as the day's look. The look reads the listing search
+alone, changes nothing that the seller sees of their own checks, and is tried again after three hours when it did not
+finish. A listing that it can't find is left for the next look when a scan of the last day names it as moved.
+`cards_check_due_at` in `channels_ebay_seller_bindings` is when the next one may start, and `cards_read_at` when the
+last finished reading began. A warning named
+`the daily look at cards from eBay did not finish` gives the connection and the reason. `census-deferred` means that
+the calls for the day are used up, which needs nothing. With any other reason that returns for days, ask the seller to
+check their eBay listings, because the page then says what is wrong.
 
-A check that failed, stopped early or could not use the listing search changes nothing. Neither does a listing that
+A check or look that failed, stopped early or could not use the listing search changes nothing. Neither does a listing that
 eBay was just asked to move. Cards whose listing is managed are never paused this way, because their sales on eBay are
 counted here.
 
@@ -814,7 +829,8 @@ An API of an earlier release does not refuse yet, so during a rollout a card can
 pauses it once its eBay listing is known to have sold or ended. A card that was paused before and is on sale again is
 paused anew, five minutes after its last pause at the earliest.
 
-When Channels can't be read, publishing answers 503 `listing_outside_check_unavailable`, accepting an offer answers 503
+When Channels can't be read, publishing and that new quantity answer 503 `listing_outside_check_unavailable`, accepting an
+offer answers 503
 `offer_order_admission_unavailable`, and nothing is changed.
 
 ### Photos from a seller's eBay listings

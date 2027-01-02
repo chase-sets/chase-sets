@@ -41,6 +41,7 @@ use crate::{
     auth::{OfferReviewer, Viewer},
     cart_attempt::{self, State as Attempted},
     clock::Clock,
+    marketplace_attempt,
     printing::{self, Printings},
     selling::{SellListLine, sell_list_href},
     text::{OfferMatchesMsg, Pilot, SellListMsg},
@@ -176,6 +177,10 @@ async fn render(
     MATCH.read_found(&read, false);
     let mut offer = match read {
         Ok(Some(offer)) => offer,
+        // Only an unconfirmed decline has this status. A declined offer leaves the matches, so the list is left to show.
+        Ok(None) if status == StatusCode::BAD_GATEWAY => {
+            return req.redirect(&url::OfferMatches { place: Place { after_write: None } });
+        }
         Ok(None) => return Err(corten::Error::status(StatusCode::NOT_FOUND)),
         Err(error) => return read_failed(req, Some(viewer), error, None),
     };
@@ -261,7 +266,21 @@ pub(crate) async fn write(
             return render(&req, &viewer, &config, &headers, &id, Some(refusal.0), refusal.1).await;
         }
         "decline-offer" => {
-            match caller.decline_offer_match(&id, &crate::cart_attempt::attempt_id(attempt_text(&form.attempt_id))).await {
+            let attempt = cart_attempt::attempt_id(attempt_text(&form.attempt_id));
+            let mut declined = caller.decline_offer_match(&id, &attempt).await;
+            if let Err(CommandError::Api(error)) = &declined
+                && marketplace_attempt::lost(error)
+            {
+                // The same attempt again answers what the first one did. Any other answer says nothing of the first.
+                tracing::warn!("a decline has no known result, sending its attempt again: {error}");
+                declined = caller.decline_offer_match(&id, &attempt).await;
+                if let Err(error) = &declined {
+                    tracing::warn!("a decline sent again could not be confirmed either: {error:?}");
+                    let said = Some(p.offer_matches_decline_unconfirmed().to_owned());
+                    return render(&req, &viewer, &config, &headers, &id, said, StatusCode::BAD_GATEWAY).await;
+                }
+            }
+            match declined {
                 Ok(receipt) => {
                     MATCH.navigated(receipt.as_ref(), None);
                     return req

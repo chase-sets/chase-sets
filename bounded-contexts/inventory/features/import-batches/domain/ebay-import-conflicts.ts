@@ -77,6 +77,8 @@ export function checkEbayImportConflicts(
   }
   for (const row of rows) {
     const { values } = row;
+    // A row that was refused says nothing of a listing.
+    if (values.importSkipReason) continue;
     const rowNumber = sourceRowNumbers[row.rowNumber - 1] ?? row.rowNumber;
     if ([values.ebayItemId, values.ebayVariationId, values.ebayCertificate].some((id) => scientificNotation.test(id))) {
       report({ kind: "notation", row: rowNumber });

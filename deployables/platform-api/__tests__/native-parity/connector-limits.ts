@@ -1,11 +1,16 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import type { PgPoolClient } from "@chase-sets/event-core-postgres";
 import { atOnce, type Bench } from "./bench";
 import type { CallerName } from "./callers";
 import { stream } from "./channels-manual";
 import { named } from "./channels-words";
 import { align, context, dies, doors } from "./channels-writes";
-import { trap } from "./collections-failures";
-import { nativeHeaders, type Ask, type AskOf } from "./compare";
+import { trap, until } from "./collections-failures";
+import { nativeHeaders, type Answer, type Ask, type AskOf } from "./compare";
+import { claims } from "./connector-claims";
+import { brings } from "./connector-ingests";
+import { reports } from "./connector-reports";
 import * as fresh from "./freshness";
 import * as held from "./connector-pairing";
 import {
@@ -409,6 +414,99 @@ export async function relayed(bench: Bench) {
     await compare.same(`GET ${path}`, 404, { path }, relayed);
   const connection = await connected(bench);
   await compare.same("a connection", 200, at(`/connections/${named(connection)}`, "owner"), relayed);
+}
+
+/**
+ * The extension deletes its access when a claim, a report or what it brings is answered with 401, and when the end of
+ * its access is refused as `invalid-credential`. So nothing that is wrong with a host may be told in that way: a
+ * database that takes no connection, a pool that has none free, and a TypeScript API that is gone.
+ */
+export async function troubled(bench: Bench) {
+  const { compare, databases, hosts } = bench;
+  await held.forgotten(bench);
+  const { connection, client, access, refresh } = await paired(bench);
+  const of = (ask: AskOf) => (typeof ask === "function" ? ask("native") : ask);
+  const pulls = claims(
+    access,
+    connection,
+    { capabilities: ["tcgplayer-order-pull"] },
+    { "x-channel-dispatch-protocol": "1" },
+  );
+  const order = {
+    inboundKind: "order",
+    externalReference: "orders:t",
+    payload: { version: 1, records: [{ orderId: "1" }] },
+  };
+  const asks: readonly (readonly [name: string, ask: AskOf])[] = [
+    ["a claim", claims(access, connection)],
+    ["a claim for work", claims(access, connection, { maxOperations: 5 }, { "x-channel-dispatch-protocol": "1" })],
+    ["an order", brings(access, connection, order)],
+    ["a report", reports(access, connection, { reservationId: "r" })],
+    ["a refresh", held.byRefresh(client, refresh)],
+    ["access given up", held.revoking(access)],
+  ];
+  const kept = (name: string, { status, text }: Answer) => {
+    const deletes = status === 401 || /invalid-credential|"revoked"/u.test(text);
+    compare.note(name, status >= 500 && !deletes ? null : `is ${status} ${text.slice(0, 200)}`);
+  };
+  const all = async (when: string, chosen = asks) => {
+    for (const [name, ask] of chosen) kept(`${name} ${when}`, await compare.alone(name, "native", of(ask)));
+  };
+
+  const other = databases.on("native", "identity");
+  for (const name of ["auth", context] as const) {
+    const { rows } = await databases.on("native", name).query<{ name: string }>("SELECT current_database() AS name");
+    const allows = (is: boolean) => other.query(`ALTER DATABASE "${rows[0]!.name}" WITH ALLOW_CONNECTIONS ${is}`);
+    await allows(false);
+    try {
+      hosts.cut();
+      await all(`while the database of ${name} takes no connection`);
+    } finally {
+      await allows(true);
+    }
+  }
+
+  await bench.restart({ DATABASE_POOL_MAX: "1", DATABASE_POOL_CONNECTION_TIMEOUT_MS: "500" });
+  const holds = (table: string) => (one: PgPoolClient) => one.query(`LOCK TABLE ${table} IN ACCESS EXCLUSIVE MODE`);
+  await blocked.blocking(
+    bench,
+    holds("auth_connector_grants"),
+    async (release) => {
+      const first = compare.alone("the claim that has the connection", "native", of(claims(access, connection)));
+      await until("the wait for the lock", async () => {
+        const { rows } = await databases
+          .on("native", "auth")
+          .query<{
+            waits: boolean;
+          }>("SELECT EXISTS (SELECT FROM pg_locks l JOIN pg_database d ON d.oid = l.database WHERE d.datname = current_database() AND NOT l.granted) AS waits");
+        return rows[0]!.waits;
+      });
+      await all("while no connection is free");
+      await release();
+      await first;
+    },
+    "auth",
+  );
+
+  const gone = createServer((request, response) =>
+    request.url?.startsWith("/health") ? response.end("{}") : request.socket.destroy(),
+  );
+  await new Promise<void>((resolve) => gone.listen(0, "127.0.0.1", resolve));
+  try {
+    const { port } = gone.address() as AddressInfo;
+    await bench.restart({ PLATFORM_API_UPSTREAM: `http://127.0.0.1:${port}` });
+    await all("while the TypeScript API is gone", [
+      ["a claim that pulls orders", pulls],
+      ["a large order", brings(access, connection, { ...order, more: "a".repeat(1_048_576) })],
+    ]);
+  } finally {
+    await bench.restart();
+    gone.closeAllConnections();
+    gone.close();
+  }
+  await shows(bench, connection, "paired");
+  await compare.same("a claim after all that", 200, claims(access, connection));
+  await given(bench, held.byRefresh(client, refresh));
 }
 
 /** Neither the logs nor what is exported hold a code or a token. */

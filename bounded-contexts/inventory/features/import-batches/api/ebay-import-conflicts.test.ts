@@ -209,6 +209,10 @@ describe("eBay inventory import preflight", () => {
     ["ACE", "Ace Grading"],
     ["TAG", "Technical Authentication & Grading"],
     ["PSA", " psa "],
+    ["RCG", "Revolution Card Grading (RCG)"],
+    ["BCCG", "Beckett Collectors Club Grading (BCCG)"],
+    ["AGS", "Automated Grading Systems"],
+    ["FCG", "Forensic Card Grading"],
   ])("knows %s written as %s for one grading company", (company, written) => {
     expect(gradingCompanyKey(written)).toBe(company);
     const csvText = [header, `101,,${company},00123456,1`, `102,,${written},# 00123456,1`].join("\n");

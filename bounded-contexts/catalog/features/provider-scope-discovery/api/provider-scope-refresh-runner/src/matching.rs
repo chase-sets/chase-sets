@@ -3,7 +3,7 @@ use crate::{
     mapping::{Candidate, Standing},
     observation::{Observation, ProviderScope, Target},
     proposal::{Proposal, Review},
-    scope::{Kind, UNQUALIFIED},
+    scope::{Domain, Kind, UNQUALIFIED},
     text,
 };
 use serde_json::{Value, json};
@@ -133,6 +133,69 @@ impl Method {
     }
 }
 
+/// A set code as a unit gives it to an option of one scope and language.
+type Code<'a> = (&'a str, ProviderScope, &'static str, String);
+
+/// Which options of a whole scan have which set code.
+#[derive(Debug, Default)]
+pub struct Codes<'a> {
+    /// The first option with a code, and whether another one has it too.
+    of: HashMap<Code<'a>, (&'a str, bool)>,
+}
+
+impl<'a> Codes<'a> {
+    pub fn add(&mut self, target: &'a Target, observations: &'a [Observation]) {
+        for observation in observations {
+            for key in code_keys(observation) {
+                let code = Self::code(target, key);
+                let (first, is_shared) = self
+                    .of
+                    .entry(code)
+                    .or_insert((observation.external_id.as_str(), false));
+                *is_shared |= *first != observation.external_id;
+            }
+        }
+    }
+
+    fn code(target: &'a Target, key: String) -> Code<'a> {
+        (&target.unit_key, target.scope, target.language_code, key)
+    }
+
+    /// Whether another option has one of the codes of this one.
+    fn is_shared(&self, target: &Target, observation: &Observation) -> bool {
+        code_keys(observation).into_iter().any(|key| {
+            let found = self.of.get(&Codes::code(target, key));
+            found.is_some_and(|(first, is_shared)| *is_shared || *first != observation.external_id)
+        })
+    }
+}
+
+fn code_keys(observation: &Observation) -> Vec<String> {
+    let mut keys = Vec::new();
+    for code in observation.codes() {
+        merge(&mut keys, identifiers(code));
+    }
+    keys
+}
+
+/// `setNameWords`: the words that tell one set of a game from another.
+fn words(name: &str, domain: Domain) -> Vec<String> {
+    let game = match domain {
+        Domain::Pokemon => " pokemon ",
+        Domain::Magic => " magic the gathering ",
+        Domain::Yugioh => " yu gi oh ",
+        Domain::OnePiece => " one piece ",
+        Domain::Lorcana => " disney lorcana ",
+    };
+    let name = format!(" {} ", text::match_key(name)).replacen(game, " ", 1);
+    let words = name.split_ascii_whitespace().filter(|word| *word != "and");
+    let singular = |word: &str| {
+        let plural = word.strip_suffix('s').filter(|_| word.len() > 3);
+        plural.unwrap_or(word).to_owned()
+    };
+    words.map(singular).collect()
+}
+
 /// The scope records and proposals the observations of one target are matched with.
 pub struct Matcher<'a> {
     target: &'a Target,
@@ -195,15 +258,22 @@ impl<'a> Matcher<'a> {
 
     /// The mappings to propose for an observation. None where it matches nothing, so
     /// that a scope record is to be proposed for it. A rejected proposal it matches
-    /// gives no mapping.
-    pub fn candidates(&self, observation: &Observation) -> Option<Vec<Candidate>> {
+    /// gives no mapping. `codes` are those of everything the scan read.
+    pub fn candidates(
+        &self,
+        observation: &Observation,
+        codes: &Codes<'_>,
+    ) -> Option<Vec<Candidate>> {
         let (records, method, ambiguous) = self.matched(observation)?;
         Some(
             records
                 .into_iter()
                 .filter(|record| record.review != Some(Review::Rejected))
                 .map(|record| {
-                    let standing = if record.review.is_none() && !ambiguous {
+                    let is_certain = record.review.is_none()
+                        && !ambiguous
+                        && (method != Method::IdOrCode || self.is_safe(observation, record, codes));
+                    let standing = if is_certain {
                         Standing::AutoAccepted
                     } else {
                         Standing::Candidate
@@ -212,6 +282,28 @@ impl<'a> Matcher<'a> {
                 })
                 .collect(),
         )
+    }
+
+    /// `isSafeIdentityMatch`: the provider's own id names one set, unless it is only the
+    /// name of the set. A set code counts where no other set of the provider has it and
+    /// the provider's name has every word of a name of the record.
+    fn is_safe(&self, observation: &Observation, record: &Matchable, codes: &Codes<'_>) -> bool {
+        let own = identities([Some(observation.external_id.as_str())]);
+        if !observation.is_known_by_name() && own.iter().any(|key| record.identities.contains(key))
+        {
+            return true;
+        }
+        if codes.is_shared(self.target, observation) {
+            return false;
+        }
+        if self.target.language_code != UNQUALIFIED {
+            return true;
+        }
+        let theirs = words(&observation.label, self.target.domain);
+        record.names.iter().any(|name| {
+            let ours = words(name, self.target.domain);
+            !ours.is_empty() && ours.iter().all(|word| theirs.contains(word))
+        })
     }
 
     /// The mapping to propose onto the proposal stored for an observation, which later

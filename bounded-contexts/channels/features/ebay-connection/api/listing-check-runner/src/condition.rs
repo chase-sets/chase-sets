@@ -24,19 +24,32 @@ const STEPS: [(&str, &str); 7] = [
 const GRADED: &str = "LIKE_NEW";
 /// eBay's descriptor of who graded a card.
 pub const GRADER: &str = "27501";
-const GRADERS: [(&str, &str); 6] = [
+const GRADERS: [(&str, &str); 10] = [
     ("chc_seed_grading_company_psa", "275010"),
     ("chc_seed_grading_company_bgs", "275013"),
     ("chc_seed_grading_company_cgc", "275015"),
     ("chc_seed_grading_company_sgc", "275016"),
     ("chc_seed_grading_company_tag", "2750115"),
     ("chc_seed_grading_company_ace", "2750119"),
+    ("chc_seed_grading_company_rcg", "2750117"),
+    ("chc_seed_grading_company_bccg", "275011"),
+    (AGS, OTHER),
+    (FCG, OTHER),
+];
+const AGS: &str = "chc_seed_grading_company_ags";
+const FCG: &str = "chc_seed_grading_company_fcg";
+/// What eBay calls every company it has no name for.
+const OTHER: &str = "2750123";
+/// Those of ours among them, each with its names in a listing's title.
+const UNNAMED: [(&str, [&str; 2]); 2] = [
+    (AGS, ["ags", "automated grading systems"]),
+    (FCG, ["fcg", "forensic card grading"]),
 ];
 /// Its descriptor of the grade.
 pub const AWARDED: &str = "27502";
 /// Its descriptor of the certificate's number.
 pub const CERTIFICATE: &str = "27503";
-const GRADES: [(&str, &str); 13] = [
+const GRADES: [(&str, &str); 34] = [
     ("chc_seed_grade_pristine_10", "275020"),
     ("chc_seed_grade_gem_mint_10", "275020"),
     ("chc_seed_grade_mint_95", "275021"),
@@ -50,6 +63,27 @@ const GRADES: [(&str, &str); 13] = [
     ("chc_seed_grade_good_3", "2750214"),
     ("chc_seed_grade_good_2", "2750216"),
     ("chc_seed_grade_poor_1", "2750218"),
+    ("chc_seed_grade_crown_jewel_10", "275020"),
+    ("chc_seed_grade_legendary_10", "275020"),
+    ("chc_seed_grade_10", "275020"),
+    ("chc_seed_grade_9_5", "275021"),
+    ("chc_seed_grade_9", "275022"),
+    ("chc_seed_grade_8_5", "275023"),
+    ("chc_seed_grade_8", "275024"),
+    ("chc_seed_grade_7_5", "275025"),
+    ("chc_seed_grade_7", "275026"),
+    ("chc_seed_grade_6_5", "275027"),
+    ("chc_seed_grade_6", "275028"),
+    ("chc_seed_grade_5_5", "275029"),
+    ("chc_seed_grade_5", "2750210"),
+    ("chc_seed_grade_4_5", "2750211"),
+    ("chc_seed_grade_4", "2750212"),
+    ("chc_seed_grade_3_5", "2750213"),
+    ("chc_seed_grade_3", "2750214"),
+    ("chc_seed_grade_2_5", "2750215"),
+    ("chc_seed_grade_2", "2750216"),
+    ("chc_seed_grade_1_5", "2750217"),
+    ("chc_seed_grade_1", "2750218"),
 ];
 
 /// A condition as eBay states it (`EbayCondition`).
@@ -101,6 +135,49 @@ pub fn of(options: &[(String, String)], graded: bool) -> Option<Condition> {
         condition: UNGRADED.to_owned(),
         descriptors: vec![(STEP.to_owned(), value(CONDITION, &STEPS)?)],
     })
+}
+
+/// Who graded a slab with these options, where eBay has no name for them (`unnamedGrader`).
+pub fn unnamed_grader(options: &[(String, String)]) -> Option<&'static str> {
+    let (_, company) = options.iter().find(|(dimension, _)| dimension == COMPANY)?;
+    let known = UNNAMED.iter().find(|(known, _)| known == company)?;
+    Some(known.0)
+}
+
+/// Whether a listing's title names this company, and no other that eBay has no name for
+/// (`titleNamesGrader`).
+pub fn title_names_grader(title: Option<&str>, company: &str) -> bool {
+    let title = title.unwrap_or_default();
+    let mut named = UNNAMED
+        .iter()
+        .filter(|(_, names)| names.iter().any(|name| names_in(title, name)));
+    named.next().is_some_and(|(found, _)| *found == company) && named.next().is_none()
+}
+
+/// Whether a text has a name that no letter or number stands before, and no letter after.
+/// A title often has the grade right behind the name, as in "AGS10".
+fn names_in(text: &str, name: &str) -> bool {
+    // A letter of `\p{L}`, but for the circled ones and the signs for vowels, which count too.
+    let is_letter = |c: char| c.is_alphabetic() && !c.is_numeric();
+    // As a pattern without regard to case has it, a long s is an s.
+    let folded = |c: char| match c {
+        '\u{17f}' => 's',
+        _ => c.to_ascii_lowercase(),
+    };
+    let mut before = None;
+    for (at, c) in text.char_indices() {
+        if !before
+            .replace(c)
+            .is_some_and(|c| is_letter(c) || c.is_numeric())
+        {
+            let mut rest = text[at..].chars();
+            let is_named = name.chars().all(|c| rest.next().map(folded) == Some(c));
+            if is_named && !rest.next().is_some_and(is_letter) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// One comparable value for a condition and its descriptors, whichever side states it

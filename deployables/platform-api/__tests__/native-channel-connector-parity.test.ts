@@ -98,6 +98,7 @@ describeParity(
     "many at once": async () => (await limits()).races,
     "what is left to the TypeScript API": async () => (await limits()).relayed,
     "a look after a change": async () => (await limits()).readAfter,
+    "a host in trouble": async () => (await limits()).troubled,
     logs: async () => (await limits()).logs,
   },
 );
