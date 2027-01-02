@@ -24,7 +24,8 @@ An alert is told only of facts recorded at or after its own last change, in both
 runtimes: the candidate read compares the alert's `updated_at`, which is the
 recorded time of the alert's last event, with the fact's recorded time. A
 replay from the first event therefore tells nobody about a listing that is
-older than the alert.
+older than the alert. The same holds for an alert that its owner resumed
+after a listing was recorded and before this group applied it.
 
 ## Differences from the incumbent
 
