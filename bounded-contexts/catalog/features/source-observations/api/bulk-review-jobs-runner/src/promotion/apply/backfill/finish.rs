@@ -39,8 +39,8 @@ pub async fn refinished<'a, S: Store>(
             continue;
         }
         let (approved, now) = (approved.facts(), current.facts());
-        let label = |of: &Value| text(of, "cardVariantLabel").map(|label| js::trim(label).to_owned());
-        let is_renamed = label(approved) != label(now);
+        let [before, label] = [approved, now].map(|of| text(of, "cardVariantLabel").map(js::trim));
+        let is_renamed = before != label;
         let is_back = (is_corrected || is_renamed) && facts::same_product(approved, now);
         let is_printed = text(approved, "cardVariantSourceKey")
             .is_some_and(|source| now["variants"][source] == true);
