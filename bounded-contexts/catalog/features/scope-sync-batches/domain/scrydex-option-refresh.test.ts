@@ -35,7 +35,6 @@ describe("Scrydex bounded option refresh", () => {
         billingPeriod: syntheticPeriod,
       },
     },
-    providerSendWindow: { state: "disabled" },
     rolloutControls: { controls: [] },
     unitKeys: [],
     periodReserve: reserve,
@@ -129,21 +128,6 @@ describe("Scrydex bounded option refresh", () => {
     expect(result.admitted).toBe(true);
   });
 
-  it.each(["armed", "terminal", "unavailable", undefined])("refuses provider-send state %s", (state) => {
-    const result = evaluateScrydexOptionRefreshAdmission({
-      provider: {
-        providerKey: "scrydex",
-        readiness: "ready",
-        usageBudget: { readiness: "ready", freshness: "fresh", creditAllowance: 5000, creditBalance: 4000 },
-      },
-      providerSendWindow: state === undefined ? {} : { state },
-      rolloutControls: { controls: [] },
-      unitKeys: ["scrydex:one-piece:set:reference-data"],
-    });
-    expect(result.admitted).toBe(false);
-    expect(result.preflight.creditBalance).toBe(4000);
-  });
-
   it("refuses a non-open option-query control targeting Scrydex", () => {
     const result = evaluateScrydexOptionRefreshAdmission({
       provider: {
@@ -151,7 +135,6 @@ describe("Scrydex bounded option refresh", () => {
         readiness: "ready",
         usageBudget: { readiness: "ready", freshness: "fresh", creditAllowance: 5000, creditBalance: 4000 },
       },
-      providerSendWindow: { state: "disabled" },
       rolloutControls: {
         controls: [
           {

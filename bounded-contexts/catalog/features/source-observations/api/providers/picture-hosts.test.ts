@@ -53,7 +53,7 @@ describe("known picture hosts", () => {
   const ask = (answer: (url: string) => Response, url = picture, providerKey = "lorcanajson") => {
     const fetcher = vi.fn<typeof fetch>(async (input) => answer(String(input)));
     const asked = () => fetcher.mock.calls.map(([input]) => String(input));
-    const result = fetchKnownPicture({ provider: "catalog-mirror", providerKey, url, fetcher });
+    const result = fetchKnownPicture({ providerKey, url, fetcher });
     return { fetcher, asked, result };
   };
   const redirect = (location: string, status = 302) => new Response(null, { status, headers: { location } });

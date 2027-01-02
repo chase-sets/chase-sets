@@ -541,7 +541,7 @@ it.skipIf(!config)(
     const pools = createMultiContextTestPools({ admin: config.url.href });
     try {
       const fixture = await setup(pools.admin, config.marker);
-      const { source, inc, native, otherControl } = fixture;
+      const { source, inc, native, control, otherControl } = fixture;
       const targets = [native, inc];
       const everywhere = async (sql: string) => {
         for (const db of targets) await db.query(sql);
@@ -731,12 +731,19 @@ it.skipIf(!config)(
         };
         const versions = async () =>
           (await native.query("SELECT catalog_item_id,xmin::text FROM discovery_search_items ORDER BY 1")).rows;
-        for (const [type, payload] of [
-          ["category.revised", { name: "Halved", description: "Only this" }],
-          ["category.published", {}],
+        const gem = { optionId: "mint", label: "Gem", numericValue: 10 };
+        const clauses = [{ dimensionId: "finish", optionIds: ["foil"] }];
+        for (const [stream, type, payload] of [
+          ["category-series", "category.revised", { name: "Halved", description: "Only this" }],
+          ["category-series", "category.published", {}],
+          // An option that stays as it is shown, and one that no Blueprint allows.
+          ["dimension-grade", "dimension.option-revised", { ...gem, appliesWhen: clauses }],
+          ["dimension-grade", "dimension.option-revised", { ...gem, code: "gem" }],
+          ["dimension-grade", "dimension.option-added", { optionId: "fair", code: "fair", label: "Fair" }],
+          ["dimension-grade", "dimension.option-revised", { optionId: "fair", code: "fair", label: "Fair 2" }],
         ] as const) {
           const before = await versions();
-          const { globalPosition } = await append("category-series", type, payload);
+          const { globalPosition } = await append(stream, type, payload);
           expect(await probe(Number(globalPosition), 1)).toBe("matched");
           expect(await versions()).toEqual(before);
           await drained(String(globalPosition));
@@ -763,12 +770,48 @@ it.skipIf(!config)(
 
         // The incumbent starts a fan-out, native finishes it: same rule, its cursor row.
         await append("category-series", "category.revised", { name: "Handed over" });
-        await leased(otherControl, (ctx) => runner(native, source).runOnce({ ...ctx, settleIdleCheckpoints: true }));
+        await leased(control, (ctx) => runner(native, source).runOnce({ ...ctx, settleIdleCheckpoints: true }));
         const at = (await append("category-other", "category.revised", { name: "Other two" })).globalPosition;
         expect(await probe(Number(at), 2)).toBe("matched");
         await drained(String(at));
         await same();
         expect(await named("Handed over")).toBe(507);
+
+        // The same with an added option that no Blueprint allows: native ends it where it stands.
+        await append("dimension-grade", "dimension.option-added", { optionId: "poor", code: "poor", label: "Poor" });
+        await leased(control, (ctx) => runner(native, source).runOnce({ ...ctx, settleIdleCheckpoints: true }));
+        expect(await cursors(native)).toMatchObject([{ cursor_id: "many-500", completed: false }]);
+        const begun = await versions();
+        const later = { ...gem, label: "Gem 2", appliesWhen: clauses };
+        const then = Number((await append("dimension-grade", "dimension.option-revised", later)).globalPosition);
+        expect(await probe(then - 1, 501)).toBe("matched");
+        expect(await probe(then, 1)).toBe("matched");
+        expect(await versions()).not.toEqual(begun);
+        await drained(String(then));
+        await same();
+        expect(await cursors(native)).toEqual([]);
+
+        // The Blueprint that allows it refreshes its items by itself.
+        const optioned = async (label: string) =>
+          (
+            await native.query<{ n: number }>(
+              "SELECT count(*)::int AS n FROM discovery_search_items WHERE dimension_filter_values::text LIKE $1",
+              [`%"${label}"%`],
+            )
+          ).rows[0]!.n;
+        expect([await optioned("Poor"), await optioned("Gem 2")]).toEqual([0, 502]);
+        // The incumbent's retry of the refused slice left the cursor of an applied event behind.
+        await inc.query("DELETE FROM event_projection_cascade_progress");
+        await append("blueprint-case", "blueprint.dimensions-set", {
+          dimensionRules: [{ dimensionId: "grade", allowedOptionIds: ["mint", "poor"] }],
+        });
+        await pass();
+        expect(await optioned("Poor")).toBeGreaterThan(0);
+        // And from then on a change of it refreshes every item of the Dimension again.
+        await append("dimension-grade", "dimension.option-revised", { optionId: "poor", code: "poor", label: "Worn" });
+        expect(await pass()).toBe(500);
+        await pass();
+        expect([await optioned("Poor"), await optioned("Worn")]).toEqual([0, 10]);
       });
     } finally {
       await closeMultiContextTestPools(pools);

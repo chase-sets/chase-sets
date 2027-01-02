@@ -226,7 +226,8 @@ async fn refresh_item(handler: &Handler<'_>, item: Option<String>) -> Result<(),
 /// `refreshCatalogMirrorItemsByBlueprint`.
 async fn refresh_blueprint(handler: &Handler<'_>, blueprint: &str) -> Result<(), Error> {
     let schema = version_schema(handler, blueprint).await?;
-    write(
+    // Not `write`: one that waits for the next event would share that one's time.
+    execute(
         handler,
         BLUEPRINT_SCHEMA,
         &[
