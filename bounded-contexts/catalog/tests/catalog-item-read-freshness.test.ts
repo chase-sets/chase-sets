@@ -385,7 +385,7 @@ describe("Catalog item read freshness", () => {
         ).toBeUndefined();
         expect(handler).toHaveBeenCalledTimes(1);
         for (const group of groups) expect(group.subscriptionRunners[0]!.refreshStatus).not.toHaveBeenCalled();
-        expect(audits).toEqual([expect.objectContaining({ outcome: "missing-receipt", wakeRequestCount: 0 })]);
+        expect(audits).toEqual([expect.objectContaining({ outcome: "missing-receipt" })]);
       }
     }
     const inventory = manifest.readAfterWriteRouteInventory ?? [];

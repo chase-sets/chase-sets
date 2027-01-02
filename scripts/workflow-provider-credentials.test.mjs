@@ -543,8 +543,8 @@ runs:
     const benign = `jobs:
   release:
     steps:
-      - name: Validate promoted release record
-        run: node scripts/promoted-release.mjs validate --record record.json
+      - name: Validate release dispatch
+        run: node scripts/release-dispatch-contract.mjs
 `;
     const result = checkWorkflowSpacesEvidenceCredentials(benign, {
       workflowFile: ".github/workflows/platform-production.yml",

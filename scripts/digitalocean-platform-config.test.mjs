@@ -1278,7 +1278,7 @@ it("maps the optional wallet funding smoke and fail-closed production runtime ga
   const production = readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8");
   const deployProduction = production.slice(
     production.indexOf("  deploy-production:"),
-    production.indexOf("  dispatch-ephemeral-verification:"),
+    production.indexOf("  notify-production-deploy-incident:"),
   );
   for (const name of [
     "PRODUCTION_WALLET_FUNDING_APPROVED",
@@ -1641,7 +1641,7 @@ describe("Platform Deploy staging recovery", () => {
           { ...job, outputs: new Proxy(job.outputs, { get: (outputs, key) => outputs[key] ?? "" }) },
         ]),
       ),
-      { PLATFORM_EPHEMERAL_VERIFICATION_ENABLED: "true" },
+      {},
       steps,
       JSON.parse,
       (values, value) => values.includes(value),
@@ -2279,7 +2279,6 @@ describe("Platform Deploy staging recovery", () => {
       for (const job of [
         "deploy-production",
         "reconcile-managed-postgres-ca-production",
-        "dispatch-ephemeral-verification",
         "notify-production-deploy-incident",
         "notify-production-rollback-incident",
         "close-resolved-deploy-incidents",
@@ -2294,11 +2293,6 @@ describe("Platform Deploy staging recovery", () => {
       "node ./scripts/wait-for-release-checks.mjs",
     );
     expect(evalExpression(resolve.steps.find((step) => step.id === "recovery_mode").if, recovery)).toBe(false);
-    expect(
-      Object.entries(jobs)
-        .filter(([, job]) => job.steps?.some((step) => step.with?.name === "promoted-release"))
-        .map(([name]) => name),
-    ).toEqual(["deploy-production"]);
   });
 
   it("keeps blocking staging smoke without dispatching advisory evidence in recovery mode", () => {
@@ -2390,7 +2384,6 @@ describe("Platform Deploy staging recovery", () => {
     expect(admitted("reconcile-managed-postgres-ca-production", inputs, noDeploy)).toBe(true);
     expect(admitted("reconcile-managed-postgres-ca-staging", recovery, noDeploy)).toBe(false);
     const promoted = { ...needs, "deploy-production": jobResult("success") };
-    expect(admitted("dispatch-ephemeral-verification", inputs, promoted)).toBe(true);
     expect(admitted("close-resolved-deploy-incidents", inputs, promoted)).toBe(true);
     for (const [deploy_incident_open, closes] of [
       ["true", true],
@@ -2415,7 +2408,6 @@ describe("Platform Deploy staging recovery", () => {
         ...buildJobs,
         "deploy-staging",
         "deploy-production",
-        "dispatch-ephemeral-verification",
         "close-resolved-deploy-incidents",
       ],
     },
@@ -6942,14 +6934,6 @@ cat "$GITHUB_OUTPUT"`,
     expect(markerStep).toContain("production-release-marker.mjs publish");
     expect(transitionStep).toContain("production-release-marker.mjs retain-identity");
     expect(recoveryStep).not.toContain("id: production_marker");
-    for (const name of ["Write promoted release handoff", "Upload promoted release handoff"]) {
-      expect(workflowStep(productionJob, name)).toContain(
-        "if: steps.production_marker.outputs.marker_updated == 'true'",
-      );
-    }
-    expect(workflowStep(productionJob, "Write promoted release handoff")).toContain(
-      '--producer-run-attempt "${{ github.run_attempt }}"',
-    );
     expect(workflowStep(productionJob, "Resolve terminal release state")).toContain(
       "steps.production_marker.outputs.marker_updated || 'false'",
     );
