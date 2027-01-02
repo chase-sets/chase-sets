@@ -6,7 +6,7 @@ import {
   type liveExportUnknownReasons,
 } from "../../outbound-sync/domain/live-export-codec";
 import { tcgplayerLocalSnapshotRowCeiling } from "../../tcgplayer-csv/domain/contracts";
-import { parseTcgplayerFullExport } from "../../tcgplayer-csv/domain/csv";
+import { parseTcgplayerFullExportWithDiagnostics } from "../../tcgplayer-csv/domain/csv";
 import {
   assertDerivedTcgplayerSnapshot,
   type DerivedTcgplayerSnapshot,
@@ -184,9 +184,9 @@ export function createTcgplayerLiveExportExecutor(ports: Ports): ConnectorExecut
     } finally {
       plaintext.fill(0);
     }
-    const parsed = parseTcgplayerFullExport({ csv, surface: "live" }, { maxRecords: limits.maxRecords });
-    if (parsed.kind === "refused")
-      return terminal(parsed.reason === "record-limit-exceeded" ? "cap-exceeded" : "parse-refused");
+    const read = parseTcgplayerFullExportWithDiagnostics({ csv, surface: "live" }, { maxRecords: limits.maxRecords });
+    if ("kind" in read) return terminal(read.reason === "record-limit-exceeded" ? "cap-exceeded" : "parse-refused");
+    const { parsed, customListings } = read;
     if (
       parsed.surface !== "live" ||
       parsed.header.length !== authority.header.length ||
@@ -194,8 +194,11 @@ export function createTcgplayerLiveExportExecutor(ports: Ports): ConnectorExecut
     )
       return terminal("parse-refused");
     if (parsed.parsedRowCount > limits.maxRecords) return terminal("cap-exceeded");
+    // The server takes a listing's number up to 34 characters. With a longer one the listings count as not reported,
+    // so the rows still arrive and no listing looks as if it had ended.
+    const reported = customListings.every(({ externalId }) => externalId.length <= 34);
     const snapshot: DerivedTcgplayerSnapshot = {
-      parsed: { ...parsed, surface: "live" },
+      parsed: { ...parsed, surface: "live", ...(reported ? { customListings } : {}) },
       fileSha256: handoff.fileSha256,
       capturedAt: handoff.downloadedAt,
     };

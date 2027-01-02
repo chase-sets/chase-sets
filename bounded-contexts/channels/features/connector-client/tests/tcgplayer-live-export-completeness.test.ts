@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deriveLiveExportId } from "../../outbound-sync/api/live-export-payload";
-import { parseTcgplayerFullExport } from "../../tcgplayer-csv/domain/csv";
+import { parseTcgplayerFullExportWithDiagnostics } from "../../tcgplayer-csv/domain/csv";
 import { liveExportExternalReference } from "../domain/live-export-handoff";
 import {
   connectionId,
@@ -41,8 +41,9 @@ async function sha256(text: string) {
 }
 /** Exactly the executor's envelope bytes for a fixture CSV at the fixture clock. */
 async function measured(f: Fixture, csv: string) {
-  const parsed = parseTcgplayerFullExport({ csv, surface: "live" }, { maxRecords: f.limits.maxRecords });
-  if (parsed.kind !== "parsed") throw new Error("fixture-csv-refused");
+  const read = parseTcgplayerFullExportWithDiagnostics({ csv, surface: "live" }, { maxRecords: f.limits.maxRecords });
+  if ("kind" in read) throw new Error("fixture-csv-refused");
+  const parsed = { ...read.parsed, customListings: read.customListings };
   const fileSha256 = await sha256(csv);
   const payload = { parsed, fileSha256, capturedAt: new Date(f.now()).toISOString() };
   const externalReference = await liveExportExternalReference(
@@ -79,6 +80,24 @@ describe("tcgplayer-live-export-completeness", () => {
     const result = await run(f);
     expect(result).toMatchObject({ fetches: 1, posts: 1, raw: 0 });
     expect(result.outcome).toMatchObject({ kind: "live-export-complete", parsedRowCount: 3 });
+  });
+  it("names the listings with photos beside the rows, and says so when there are none", async () => {
+    for (const photoIds of [["C-77", "C-78"], []]) {
+      const f = await liveExportFixture();
+      f.provider.reply = () => ({ body: liveExportCsv(3, { photoIds }) });
+      const result = await run(f);
+      expect(result.outcome).toMatchObject({ kind: "live-export-complete", parsedRowCount: 3 });
+      const { parsed } = JSON.parse(f.platform.posts[0]!).payload;
+      expect(parsed.rows).toHaveLength(3);
+      expect(parsed.customListings.map((listing: { externalId: string }) => listing.externalId)).toEqual(photoIds);
+    }
+  });
+  it("sends the rows without the listings with photos when one number is longer than the server takes", async () => {
+    const f = await liveExportFixture();
+    f.provider.reply = () => ({ body: liveExportCsv(3, { photoIds: ["C-77", `C-${"7".repeat(33)}`] }) });
+    const result = await run(f);
+    expect(result.outcome).toMatchObject({ kind: "live-export-complete", parsedRowCount: 3 });
+    expect(JSON.parse(f.platform.posts[0]!).payload.parsed).not.toHaveProperty("customListings");
   });
   it.each([
     ["non-200", { status: 500, body: "x" }, "download-unproven"],
@@ -182,8 +201,8 @@ describe("tcgplayer-live-export-completeness guard mutants", () => {
     {
       name: "truncated tail repaired instead of refused",
       rewrite: [
-        'parseTcgplayerFullExport({ csv, surface: "live" }',
-        'parseTcgplayerFullExport({ csv: csv.slice(0, csv.lastIndexOf("\\n", csv.length - 2) + 1), surface: "live" }',
+        'parseTcgplayerFullExportWithDiagnostics({ csv, surface: "live" }',
+        'parseTcgplayerFullExportWithDiagnostics({ csv: csv.slice(0, csv.lastIndexOf("\\n", csv.length - 2) + 1), surface: "live" }',
       ],
       reply: { body: liveExportCsv(3).slice(0, -25) },
       candidate: "parse-refused",

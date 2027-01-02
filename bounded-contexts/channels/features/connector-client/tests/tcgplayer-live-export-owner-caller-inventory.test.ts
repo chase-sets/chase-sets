@@ -24,9 +24,12 @@ function inventory(files: readonly Source[]): string[] {
     // The landed parser's production callers: manual sync, this executor and the Live move verdict.
     "parseTcgplayerFullExport(": [
       `${channels}/features/tcgplayer-csv/domain/csv.ts`,
+      `${channels}/features/connector-client/domain/tcgplayer-live-move-readback-verdict.ts`,
+    ],
+    "parseTcgplayerFullExportWithDiagnostics(": [
+      `${channels}/features/tcgplayer-csv/domain/csv.ts`,
       `${channels}/features/tcgplayer-csv/api/runtime.ts`,
       `${channels}/features/connector-client/domain/tcgplayer-live-export-executor.ts`,
-      `${channels}/features/connector-client/domain/tcgplayer-live-move-readback-verdict.ts`,
     ],
     "createObjectStore(": [`${channels}/features/connector-client/integrations/connector-indexeddb.ts`],
     DownloadMyExportCSV: [`${channels}/features/connector-client/domain/live-export-authority.ts`],
