@@ -670,7 +670,7 @@ fn the_typescript_is_the_one_this_follows() {
             IMPORT_ROUTES,
             "const RESOLVE_ROW_KEYS = [",
             "\nexport function inventoryImportBatchRoutes(",
-            0x6aa1_6814_2f59_e800,
+            0x65ff_4346_ac01_adf4,
         ),
         (
             IMPORT_ROUTES,
@@ -724,7 +724,7 @@ fn the_typescript_is_the_one_this_follows() {
             IMPORT_ROUTES,
             "app.post(\"/\", async (c) => {",
             "\n  });\n",
-            0x1012_5a35_13ad_9e98,
+            0xb877_9621_5524_b44a,
         ),
         (
             IMPORT_RUNTIME,
@@ -772,7 +772,7 @@ fn the_typescript_is_the_one_this_follows() {
             IMPORT_ROUTES,
             "app.post(\"/:id/commit\"",
             "\n  });\n",
-            0x0848_3583_7f5e_4c68,
+            0x1388_4ad4_ebf5_0e4f,
         ),
         (
             IMPORT_RUNTIME,
@@ -1587,13 +1587,13 @@ fn the_typescript_is_the_one_this_follows() {
             ALLOCATION_RUNTIME,
             "  async function set(",
             "\n  return {\n",
-            0xc7c1_1111_db0f_146e,
+            0x6f55_2926_e1ee_07f8,
         ),
         (
             ALLOCATION_RUNTIME,
             "async function rehydrate(",
             "",
-            0x34f1_fbdd_9106_61c8,
+            0xcf94_71c3_eb07_c857,
         ),
         (
             ALLOCATION,

@@ -514,13 +514,13 @@ fn the_typescript_is_the_one_this_follows() {
             CLEARANCE_ROUTES,
             "app.post(\"/\", async (c) => {",
             "\n  });\n",
-            0xd365_955f_cc0e_2248,
+            0xfb11_c2c1_cd27_4861,
         ),
         (
             CLEARANCE_ROUTES,
             "app.put(\"/:id\", async (c) => {",
             "\n  });\n",
-            0x3f88_afce_515b_89d7,
+            0xb255_1d20_804e_fc0e,
         ),
         (
             BOUNDS_ROUTES,
@@ -556,13 +556,13 @@ fn the_typescript_is_the_one_this_follows() {
             BOUNDS_ROUTES,
             "app.post(\"/\", async (c) => {",
             "\n  });\n",
-            0xac66_b149_a76e_01fb,
+            0x8419_b3f9_5afc_3802,
         ),
         (
             BOUNDS_ROUTES,
             "app.put(\"/:id\", async (c) => {",
             "\n  });\n",
-            0x87a2_cddf_3fab_8d74,
+            0xc5f9_9148_af66_0bad,
         ),
         (
             CLEARANCE_POLICY,
