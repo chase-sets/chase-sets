@@ -991,11 +991,14 @@ describe("render platform Helm values", () => {
       "job:pricing.bulk-reprice-jobs.lane-1",
       "channels-tcgplayer-orders",
       "catalog.product-measure-sweep",
+      "settlement.liability-reconciliation",
+      "payments.reconciliation",
+      "ordering.payment-deadline-sweep",
       "job:discovery.google-shopping-full-sync-jobs.lane-1",
       "job:discovery.google-shopping-incremental-sync-jobs.lane-1",
       "job:discovery.google-shopping-diagnostics-jobs.lane-1",
     ]);
-    expect(new Set(doksStagingNativeJobs).size).toBe(60);
+    expect(new Set(doksStagingNativeJobs).size).toBe(63);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
@@ -1178,6 +1181,12 @@ describe("render platform Helm values", () => {
           name: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
           secret: true,
           secretKey: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
+          optional: true,
+        },
+        {
+          name: "UCP_BUSINESS_SIGNING_PUBLIC_JWKS",
+          secret: true,
+          secretKey: "UCP_BUSINESS_SIGNING_PUBLIC_JWKS",
           optional: true,
         },
       ],
