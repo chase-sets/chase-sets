@@ -16,7 +16,7 @@ import type { EbayAccountDeletionServices } from "../../features/ebay-account-de
 import type { createEbayReceiptExpiryStore } from "../../features/ebay-account-deletion/read-model/expiry";
 import type { EbayAccountDeletionConsumer } from "../../features/ebay-account-deletion/api/consumer";
 import type { ProjectionHandlerSet } from "@chase-sets/event-core/projector";
-import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
+import { readPolicyConsoleWritePort, type PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import type {
   ChannelConnectionServices,
   ChannelStorageLocationAuthorityResolver,
@@ -275,6 +275,7 @@ export function isChannelsServices(value: unknown): value is ChannelsServices {
     typeof Reflect.get(connectorFeed, "report") === "function" &&
     typeof Reflect.get(connectorFeed, "ingest") === "function" &&
     typeof Reflect.get(connectorFeed, "readAdmittedConnectorInboundEvents") === "function" &&
+    readPolicyConsoleWritePort(value) !== undefined &&
     Array.isArray(projectors) &&
     isObject(db)
   );
