@@ -768,7 +768,8 @@ It is not all that `bootstrap.ts` does:
    the TypeScript bootstrap.
 2. It brings no projection forward. The worker does that as soon as it runs, so the first sign-in of a new environment can have
    to wait for it. A page of Auth or Identity that read its events again would keep everybody out for that time, so
-   `native-projection-groups.test.ts` refuses a raised revision of one and says what to do instead.
+   `native-projection-groups.test.ts` refuses a raised revision of one and says what to do instead. Any other page whose
+   revision a release raises is late after it until the worker has read its events again.
 3. It knows no data profile. The data of `scenario-seed` and `representative-catalog` stays with the TypeScript.
 
 The chart runs it where `job.nativeCommand` is set, behind
