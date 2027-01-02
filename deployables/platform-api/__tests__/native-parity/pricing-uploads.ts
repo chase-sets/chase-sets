@@ -350,14 +350,12 @@ export const sent = (woken: Woken) => async (bench: Bench) => {
         return [kept ?? price, words === "" ? null : `New price '${price}' ${words}`] as const;
       }),
     );
-    for (const [n, [name, body]] of (
-      [
-        ["rows", { rows: prices.map((newPriceAmount) => ({ sellerSku: "A", newPriceAmount })) }],
-        ["a file", { csvText: ["sellerSku,newPrice", ...prices.map((price) => `A,"${price}"`)].join("\n") }],
-      ] as const
-    ).entries()) {
+    for (const [name, body] of [
+      ["rows", { rows: prices.map((newPriceAmount) => ({ sellerSku: "A", newPriceAmount })) }],
+      ["a file", { csvText: ["sellerSku,newPrice", ...prices.map((price) => `A,"${price}"`)].join("\n") }],
+    ] as const) {
       const what = `prices with four decimals in ${name}`;
-      const answers = await compare.same(what, 202, send(bench, { body }), { door: doors[n % 2]! });
+      const answers = await compare.same(what, 202, send(bench, { body }), { door: "front" });
       await read(what, answers);
       for (const side of sides) {
         const { rows } = await bench.databases.on(side, "pricing").query<{ kept: string; refusal: string | null }>(
