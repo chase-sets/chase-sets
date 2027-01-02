@@ -986,6 +986,8 @@ it.skipIf(!config)(
           },
         ]);
         const mint = [{ dimensionId: "dim_seed_condition", optionId: "chc_seed_condition_mint" }];
+        const damaged = [{ dimensionId: "dim_seed_condition", optionId: "chc_seed_condition_damaged" }];
+        const sides = [photo("pho_1", "front"), photo("pho_2", "back")];
         const waiting: Record<string, Data> = {
           P1: { priceAmount: null, priceCurrencyCode: null },
           M1: { productMeasureSnapshot: null },
@@ -1000,6 +1002,14 @@ it.skipIf(!config)(
           T3: { priceAmount: "249.99" },
           C1: { selectedOptions: mint, evidence: [photo("pho_1", "front")] },
           C2: { selectedOptions: mint, evidence: [photo("pho_1", "condition")] },
+          // A Damaged card shows both sides, each in a picture of its own. A slot says the side where no view does.
+          D1: { selectedOptions: damaged, evidence: sides.slice(0, 1) },
+          D2: { selectedOptions: damaged, evidence: sides },
+          D3: { selectedOptions: damaged, evidence: sides.map((side) => ({ ...side, viewKind: null })) },
+          D4: {
+            selectedOptions: damaged,
+            evidence: sides.map((side) => ({ ...side, assetSet: { ...side.assetSet, sourceHash: "one" } })),
+          },
         };
         const labels = Object.keys(waiting);
         for (const label of labels) {
@@ -1022,6 +1032,10 @@ it.skipIf(!config)(
           "on",
           "evidence-incomplete",
           "on",
+          "evidence-incomplete",
+          "on",
+          "on",
+          "evidence-incomplete",
         ]);
         const said = await system();
         for (const label of labels) await moved(label, 0);

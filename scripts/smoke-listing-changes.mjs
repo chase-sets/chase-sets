@@ -20,7 +20,7 @@ const UNITS = 2;
  * From 250.00 a listing needs a photo, and a card in one of these conditions always does. The card is one that somebody
  * sells for less, so this is never the lowest price.
  */
-const NEED_A_PHOTO = ["chc_seed_condition_mint", "chc_seed_condition_pristine"];
+const NEED_A_PHOTO = ["chc_seed_condition_mint", "chc_seed_condition_pristine", "chc_seed_condition_damaged"];
 const PRICE = "249.00";
 const LOWER_PRICE = "248.00";
 const OTHERS_ASK_LESS_THAN = 200;
