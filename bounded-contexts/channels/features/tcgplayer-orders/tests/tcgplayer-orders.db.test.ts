@@ -1425,9 +1425,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
       await interpret();
       expect(await openOrderAttention()).toEqual([]);
       expect(await observations()).toEqual([{ state: "completed" }]);
-      expect(await sales()).toMatchObject([
-        { payload: { inventoryItemId: "slab-1", appliedQuantity: 1, refusedQuantity: 0 } },
-      ]);
+      expect(await sales()).toMatchObject([{ payload: { inventoryItemId: "slab-1", requestedQuantity: 1 } }]);
     }
     const { rows } = await pools.inventory.query(
       "SELECT payload FROM event_store_events WHERE stream_id=$1 ORDER BY stream_version",

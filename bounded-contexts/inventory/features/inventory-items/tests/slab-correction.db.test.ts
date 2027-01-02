@@ -514,7 +514,7 @@ describeDb("correcting a graded card", () => {
     const old = await add();
     await recount(old);
     await recount(old, -1);
-    const corrected = itemOf(await correct(old));
+    const corrected = itemOf(await correct(old, { certificationNumber: "87654321" }));
     await drain();
     expect(await count(old)).toMatchObject({ correctedAt: await occurredAt(old, 3) });
     await recount(old);
