@@ -768,6 +768,33 @@ describe("connector-feed-audit-completeness", () => {
       }
     },
   );
+  it.each([
+    [new OutboundSyncError("execution-mode-mismatch", "raw-secret-sentinel"), "execution-mode-mismatch"],
+    [Object.assign(new Error("raw-secret-sentinel"), { code: "55P03" }), "55P03"],
+    [
+      new Error("raw-secret-sentinel", { cause: Object.assign(new Error("raw"), { code: "ECONNREFUSED" }) }),
+      "ECONNREFUSED",
+    ],
+    [Object.assign(new Error("raw-secret-sentinel"), { code: "raw secret sentinel" }), "unexpected"],
+  ])("logs which error an unavailable answer stands for, never its text", async (failure, error) => {
+    const h = http();
+    const logs = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      h.services.claim.mockImplementation(async (_input, _value, identify) => {
+        identify({ connectionId: "connection_test", pairingId: "pair_test" });
+        throw failure;
+      });
+      expect((await h.request("claim")).status).toBe(503);
+      expect(logs.mock.calls).toEqual([
+        [
+          "[channels] a connector request was answered as unavailable",
+          { route: "claim", connectionId: "connection_test", error, kind: failure.constructor.name },
+        ],
+      ]);
+    } finally {
+      logs.mockRestore();
+    }
+  });
   it("bounds unknown failures without logging their exception message", async () => {
     const h = http();
     const logs = vi.spyOn(console, "error").mockImplementation(() => {});

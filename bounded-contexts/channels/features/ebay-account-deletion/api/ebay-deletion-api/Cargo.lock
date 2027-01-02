@@ -219,6 +219,7 @@ dependencies = [
  "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
+ "tracing",
  "url",
 ]
 
