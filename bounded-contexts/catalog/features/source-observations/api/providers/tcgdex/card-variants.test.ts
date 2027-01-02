@@ -197,6 +197,27 @@ describe("the variants of a TCGdex card", () => {
       expect(labels(card).map(([label]) => label)).toEqual(["Standard Set*", "Parallel Set - Reverse Foil"]);
     });
 
+    it("are not the holo that packs had, when the card has no other finish than that and its reverse foil", () => {
+      const card = {
+        variants: { holo: true, reverse: true },
+        variants_detailed: [version("holo", 3, { foil: "cosmos" }), plain[1]],
+      };
+      expect(labels(card)).toEqual([
+        ["Standard Set Foil*", "tcgplayer product:3"],
+        [reverse[0], "tcgplayer product:1"],
+      ]);
+    });
+
+    it("go on beside an entry that is no version", () => {
+      const details = [...plain, 42, stamped("normal", 2, ["snowflake"], { specialPrint: "staff" })];
+      const card = { variants: { normal: true, reverse: true }, variants_detailed: details as typeof plain };
+      expect(labels(card).map(([label]) => label)).toEqual([
+        "Standard Set*",
+        "Parallel Set - Reverse Foil",
+        "Special Print - Snowflake Stamp",
+      ]);
+    });
+
     it("leave out a name that two finishes share", () => {
       const card = {
         variants: { normal: true, reverse: true },

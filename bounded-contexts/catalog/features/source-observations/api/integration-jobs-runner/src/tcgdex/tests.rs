@@ -196,12 +196,26 @@ fn a_print_that_did_not_come_in_a_booster_pack_is_an_item_of_its_own() {
     assert_eq!(beside[1], "Standard Set Foil tcgplayer product:2");
     assert_eq!(beside[3], "Cosmos Foil tcgplayer product:3");
 
+    // Without a normal print or a plain holo, packs had the holo with this foil.
+    let only = json!({ "variants": { "holo": true, "reverse": true }, "variants_detailed": [
+        cosmos.clone(),
+        { "type": "reverse", "thirdParty": { "tcgplayer": 1 } },
+    ] });
+    let in_packs = [
+        "Standard Set Foil* tcgplayer product:3",
+        "Reverse Foil tcgplayer product:1",
+    ];
+    assert_eq!(read("dp5", &only), in_packs);
+
     let marks = json!({ "normal": true, "reverse": true });
     let snow = |finish: &str| json!({ "type": finish, "stamp": "snowflake" });
     assert_eq!(
         read("dp5", &card(marks.clone(), &[snow("normal")])).len(),
         3
     );
+    // An entry that is no version says nothing.
+    let odd = card(marks.clone(), &[json!(42), snow("normal")]);
+    assert_eq!(read("dp5", &odd).len(), 3);
     for (set, language) in [("svp", "en"), ("pop7", "en"), ("dp5", "de")] {
         let printed = read_in(set, language, &card(marks.clone(), &[snow("normal")]));
         assert_eq!(printed.len(), 2, "{set} {language}");

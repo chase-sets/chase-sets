@@ -685,13 +685,16 @@ function withReverseFoilLook<Card extends CorrectableCard>(card: Card, setId: st
  * then its foil, as in `pre-release+staff` and `gamestop+foil:cosmos`. Which of these names are a variant is up to
  * the profile.
  *
- * Only a card with an ordinary print has special ones. In a promo or POP series each card is the print it is.
+ * Only a card with an ordinary print has special ones, and a foil alone is one only beside a normal print or a
+ * plain holo: a card with no other finish than a holo and its reverse foil came in packs as that holo. In a promo
+ * or POP series each card is the print it is.
  * Two finishes under one name are not told apart by it, so neither gets it.
  */
 function withSpecialPrints<Card extends CorrectableCard>(card: Card, setId: string): Card {
   const details = card.variants_detailed ?? [];
   if (blackStarPromoSetIds.has(setId) || /^pop\d+$/.test(setId) || !details.some(isOrdinaryPrint)) return card;
-  const names = details.map(specialPrintName);
+  const isInPacks = details.some((detail) => isOrdinaryPrint(detail) && detail.type !== "reverse");
+  const names = details.map(specialPrintName).map((name) => (name?.startsWith("foil:") && !isInPacks ? null : name));
   return {
     ...card,
     variants_detailed: details.map((detail, index) => {
@@ -703,11 +706,11 @@ function withSpecialPrints<Card extends CorrectableCard>(card: Card, setId: stri
 
 /** The name is ours, so one that TCGdex states says nothing. */
 function withoutSpecialPrints<Card extends CorrectableCard>(card: Card): Card {
-  if (!card.variants_detailed?.some((detail) => "specialPrint" in detail)) return card;
-  return {
-    ...card,
-    variants_detailed: card.variants_detailed.map(({ specialPrint: _stated, ...detail }) => detail),
-  };
+  const details = card.variants_detailed;
+  const isStated = (detail: unknown) => typeof detail === "object" && detail !== null && "specialPrint" in detail;
+  if (!details?.some(isStated)) return card;
+  const withoutName = ({ specialPrint: _stated, ...detail }: (typeof details)[number]) => detail;
+  return { ...card, variants_detailed: details.map((detail) => (isStated(detail) ? withoutName(detail) : detail)) };
 }
 
 /** TCGdex's stamps and foils are small words with dashes. Anything else is no name we know. */

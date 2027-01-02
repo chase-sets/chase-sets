@@ -726,8 +726,9 @@ fn special_print(detail: &Value) -> Option<String> {
     Some(names.join("+"))
 }
 
-/// `withSpecialPrints`: a name for each print that did not come in a booster pack. Two finishes under
-/// one name are not told apart by it, so neither gets it.
+/// `withSpecialPrints`: a name for each print that did not come in a booster pack. A foil alone is one only
+/// beside a normal print or a plain holo: otherwise packs had that holo. Two finishes under one name are
+/// not told apart by it, so neither gets it.
 fn with_special_prints(card: &mut Value, set: &str) {
     let details = list(card, "variants_detailed");
     let pop = set.strip_prefix("pop").filter(|of| !of.is_empty());
@@ -735,7 +736,11 @@ fn with_special_prints(card: &mut Value, set: &str) {
     if PROMOS.contains(&set) || is_pop || !details.iter().any(is_ordinary_print) {
         return;
     }
-    let names: Vec<_> = details.iter().map(special_print).collect();
+    let is_in_packs =
+        { details.iter() }.any(|of| is_ordinary_print(of) && of["type"] != "reverse");
+    let names: Vec<_> = { details.iter().map(special_print) }
+        .map(|name| name.filter(|name| is_in_packs || !name.starts_with("foil:")))
+        .collect();
     for (detail, name) in details_of(card).zip(&names) {
         let Some(name) = name.as_deref().filter(|name| !name.is_empty()) else {
             continue;

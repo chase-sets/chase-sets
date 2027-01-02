@@ -165,9 +165,10 @@ English cards were also printed for events, shops, decks and blister packs, with
 - Left out on purpose are World Championship decks, oversized cards, misprints and prizes for a single place.
 - The card must have an ordinary print. In a Black Star Promos set or a POP series each card is the print it is.
 - Two finishes of one card under the same name are not told apart by it, so neither becomes a variant.
-- A foil without a stamp, such as Cosmos Foil, can be the card's only holo. Then it is the card's holo: it keeps the variant key `holofoil` and with it the observation and Item it had as `Standard Set Foil`, and only its name changes. Beside a plain holo it is a variant with a key of its own.
+- A foil without a stamp is one only beside a normal print or a plain holo. Without either, packs had that holo.
+- Such a foil, for example Cosmos Foil, can be the card's only holo. Then it is the card's holo: it keeps the variant key `holofoil` and with it the observation and Item it had as `Standard Set Foil`, and only its name changes. Beside a plain holo it is a variant with a key of its own.
 - A stamp names the event, shop or product a print is from. A foil alone does not, so its origin is not confirmed.
-- Each has a TCGplayer product of its own. The product tells the print, and its SKU can have any finish. A product that TCGdex records for the whole card is never a special print's.
+- Each has a TCGplayer product of its own. The product tells the print, and its SKU can have any finish. A product that TCGdex records for the whole card is never a special print's. An Item that only gets the better name keeps the products it has.
 
 Discovery counts them as `Special Prints` beside a release's editions and not as part of its checklist.
 
