@@ -67,39 +67,37 @@ are for Product to decide on, not for this port to change:
 - `marketplace.listing.created` stores `product_measure_snapshot` and
   `graded_card` as `jsonb` objects, or SQL NULL, as `listing-json-columns.ts`
   does ([#12748 Keep a new listing in public market rows when its measures arrive as text](https://github.com/chase-sets/chase-sets/issues/12748)).
-  A payload value that is JSON text is parsed; an array, a scalar, text
-  that is not an object or a missing snapshot is stored as SQL NULL. Buyers
-  don't see such a listing until the item's next publication from Catalog
-  fills it. Rows written before the fix may still hold a
-  `jsonb` string until Discovery's schema backfill converts them; the
-  realtime listing patch reads both shapes, as `createDiscoveryListingPatch`
-  does.
+  A payload value that is JSON text is parsed; an array, a scalar, text that
+  is not an object or a missing snapshot is stored as SQL NULL. Buyers don't
+  see such a listing until the item's next publication from Catalog fills it.
+  Rows written before the fix may still hold a `jsonb` string until
+  Discovery's schema backfill converts them; the realtime listing patch reads
+  both shapes, as `createDiscoveryListingPatch` does.
 
 ## Evidence boundary
 
-Unit tests pin the settings, review scoring normalization and
-array binds against the incumbent's output. They do not establish database
-parity. The opt-in
+Unit tests pin the settings, review scoring normalization and array binds
+against the incumbent's output. They do not establish database parity. The
+opt-in
 [`market-native-runner-parity.db.test.ts`](../market-native-runner-parity.db.test.ts)
 runs the native runner against the real TypeScript group. It compares every
 written table (except the feed row columns stamped with the server clock),
 outbox rows, heads, checkpoints, the ledger, quarantine and the distinct wake
 hints. It covers every member in one pass, a listing created without a measure
-that the item's next publication, in two parts, fills, re-resolved measures with
-indexing off, handback in both
-directions, a digest mismatch that quarantines Catalog and halts the later
-orders, and a stall the incumbent applies on handback. It also compares
-recovery: one member's lost marker replaying all six against the incumbent's
-`syncProjectionGroup` (rows, outbox, wake hints, checkpoints, ledger,
-quarantine and generation), an operator rebuild against
-`rebuildProjectionGroup`, the Catalog member's retry (still blocked, nothing
-blocked, a checkpoint outside the group) against the incumbent's retry, and a
-reset with a blocked stream that leaves both rebuilds unfinished. Every handled event
-type is appended at least once, including published, paused and unlisted
-listings, so active listings, their search signals, summaries and feed rows
-are compared, along with a listing whose measure snapshot arrives in its
-payload. Each type is exercised with one representative payload, not every
-branch of its handler.
+that the item's next publication, in two parts, fills, re-resolved measures
+with indexing off, handback in both directions, a digest mismatch that
+quarantines Catalog and halts the later orders, and a stall the incumbent
+applies on handback. It also compares recovery: one member's lost marker
+replaying all six against the incumbent's `syncProjectionGroup` (rows, outbox,
+wake hints, checkpoints, ledger, quarantine and generation), an operator
+rebuild against `rebuildProjectionGroup`, the Catalog member's retry (still
+blocked, nothing blocked, a checkpoint outside the group) against the
+incumbent's retry, and a reset with a blocked stream that leaves both rebuilds
+unfinished. Every handled event type is appended at least once, including
+published, paused and unlisted listings, so active listings, their search
+signals, summaries and feed rows are compared, along with a listing whose
+measure snapshot arrives in its payload. Each type is exercised with one
+representative payload, not every branch of its handler.
 
 Use only a fresh disposable PG18 cluster. Set `DISCOVERY_MARKET_RUNNER_URL` to
 a literal 127.0.0.1 nondefault port, with database and disposable superuser
