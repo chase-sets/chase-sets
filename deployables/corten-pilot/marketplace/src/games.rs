@@ -191,11 +191,8 @@ pub(crate) async fn page(
     let filter = Filter { kind: Kind::Reference, id: GAME_FILTER.to_owned(), value: game.id.clone() };
     let whole = Terms { filters: vec![filter.clone()], ..Terms::default() }.api_query("", 1);
     let offered = for_sale(vec![filter.clone()]).api_query("", SHELF);
-    let (whole, offered, categories) = tokio::join!(
-        reads.search_within(&config, whole, COUNT_WAIT),
-        reads.search(&offered),
-        search::category_names(&config)
-    );
+    let (whole, offered, categories) =
+        tokio::join!(reads.search_within(&config, whole, COUNT_WAIT), reads.search(&offered), search::category_names(&config));
     let offered = offered.inspect_err(|error| tracing::warn!("the game's listings failed: {error}")).unwrap_or_default();
     let mut kinds: Vec<ProductKind> = whole
         .iter()
