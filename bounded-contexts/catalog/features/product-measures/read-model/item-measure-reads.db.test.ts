@@ -352,6 +352,27 @@ describeDb("the reads of a Catalog Item's Product Measures, from its one row", (
     expect(unmeasured).toEqual(["ci_emptied", "ci_none"]);
   });
 
+  it("names the original wrapper and the printing on a pick, but not the Form of a loose card", async () => {
+    const wrapped = catalogSeedIds.dimensions.form.optionIds.wrapped;
+    const label = "Sealed in original wrapper";
+    await pool.query(
+      "INSERT INTO catalog_dimension_options (option_id, dimension_id, code, label) VALUES ($1, $2, 'original-wrapper', $3)",
+      [wrapped, dimensions.form, label],
+    );
+    const promo = product("ci_none", { [dimensions.form]: wrapped, [dimensions.condition]: "-" });
+    await publish("ci_none", [promo]);
+    const picks = await readChannelPickProducts(pool, [
+      { providerKey: "chase-sets", sku: "", catalogItemId: "ci_none", productId: idOf(promo) },
+      { providerKey: "chase-sets", sku: "", catalogItemId: "ci_card", productId: idOf(card[0]!) },
+    ]);
+    expect(picks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ condition: label, printing: "Holofoil 7" }),
+        expect.objectContaining({ condition: "Near Mint Foil" }),
+      ]),
+    );
+  });
+
   it("picks a Product of an item, and a channel's SKU of it", async () => {
     const { db, statements } = listing(pool);
     const asked = everyProduct.flatMap((one, place) => [

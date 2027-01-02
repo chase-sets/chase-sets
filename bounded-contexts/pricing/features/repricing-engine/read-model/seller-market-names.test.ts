@@ -74,6 +74,17 @@ describe("seller market names", () => {
     expect(names(listing("acc_a", "prod_own", "graded"))).toBeUndefined();
   });
 
+  it("does not give a wrapped promo the same card's raw TCGplayer evidence", async () => {
+    const { db } = database();
+    const raw = listing("acc_a", "prod_shared");
+    const wrapped = listing("acc_a", "cat_1::dim_seed_form:chc_seed_form_wrapped|dim_seed_condition:-", null);
+    const ownNames = vi.fn(async () => [own(raw.product_id, "Near Mint")]);
+    const names = await readSellerMarketNames(db, [raw, wrapped], { ...window, ownNames });
+    expect(names(raw)?.condition).toBe("Near Mint");
+    expect(names(wrapped)).toBeUndefined();
+    expect(ownNames).not.toHaveBeenCalled();
+  });
+
   it("names nothing when a seller's SKUs disagree or none is matched, and never hides a failed read", async () => {
     const { db } = database();
     const candidates = [listing("acc_a", "prod_own"), listing("acc_a", "prod_none")];

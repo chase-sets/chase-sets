@@ -1381,6 +1381,28 @@ it.skipIf(!config)(
         await gone();
         console.info("d: edits");
 
+        // Re-read both Blueprint streams, not just the item row, before applying a move.
+        for (const [id, options] of [
+          ["bp_loose", ["raw", "graded"]],
+          ["bp_promo", ["raw", "graded", "wrapped"]],
+        ] as const) {
+          await ordered(id, ["form"], ["form"], undefined, { ...allowed, allowedOptionIds: [...options] });
+          await move("blueprints", id, "draft");
+        }
+        await item("itm_promo", { status: "active", blueprint: "bp_loose" });
+        await project();
+        const promo = chosen(["itm_promo"]);
+        const forward = await edit({ action: "assignBlueprint", blueprintId: "bp_promo" }, promo);
+        await copy();
+        await both("d-promo", false);
+        expect(await outcomes(native, forward)).toBe("itm_promo succeeded");
+        await project();
+        const back = await edit({ action: "assignBlueprint", blueprintId: "bp_loose" }, promo);
+        await copy();
+        await both("d-back", false);
+        expect(await outcomes(native, back)).toContain("itm_promo skipped A published item can only move");
+        await gone();
+
         // What a card's blueprint asks and its template shows.
         const shop = async () => {
           for (const [id, key] of [
@@ -2149,6 +2171,8 @@ const RECEIPTS: readonly string[] = [
   'd-merged-since-says=itm_retagged_since succeeded | ["Beta", "zeta"]',
   "d-refused=ran 31 31 31 0 | processed 31 | ",
   "d-refused-says=Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Bulk blueprint assignment requires a blueprint ID.; Bulk category edits require a category ID.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Bulk tag edits require at least one tag.; Bulk tag edits require at least one tag.; Catalog authoring bulk job requires a selection.; Catalog authoring bulk job requires a selection.; Catalog Item bulk edit operation is invalid.; Bulk tag edits require at least one tag.; Choose at least one Catalog Item to edit.; Choose at least one record.; Unknown bulk action: paint.; Choose at least one Catalog Item to edit.; Choose at least one record.; Unknown bulk action: paint.; Choose at least one Catalog Item to edit.; Choose at least one record.; Unknown bulk action: paint.; Catalog authoring bulk job requires a selection.; Catalog authoring bulk job requires a selection.; Unknown bulk action: publish.",
+  "d-promo=catalog-item.blueprint-assigned 1",
+  "d-back=",
   "e-published=catalog-item.display-identity-resolved 2, catalog-item.published 12",
   "e-published-says=itm_active skipped Only draft Catalog Items can be bulk published.; itm_archived skipped Only draft Catalog Items can be bulk published.; itm_archived_since failed Only draft items can be published.; itm_bad_locale failed Locale codes must be valid BCP 47 language tags.; itm_bare skipped Catalog Item requires a blueprint before publish.; itm_blank failed Localized text maps require an English value.; itm_british failed Display identity is unavailable. Retry after Catalog projections recover.; itm_categorized failed Display identity is outdated. Recheck and retry publication.; itm_cleared failed Missing required field values: Name fld_name.; itm_current published; itm_degraded failed Display identity is degraded. Missing: field.card-number.; itm_english_less failed Localized text maps require an English value.; itm_foreign failed Localized text maps currently require English as the default locale.; itm_japanese published; itm_linked published; itm_misassigned failed Catalog Item blueprint must be active before publish.; itm_noted published; itm_object_tokens failed Display identity is unavailable. Retry after Catalog projections recover.; itm_odd_language skipped Catalog Item was not found.; itm_odd_tokens failed Display identity is unavailable. Retry after Catalog projections recover.; itm_old_version failed Display identity is unavailable. Retry after Catalog projections recover.; itm_orphaned published; itm_orphaned_unnamed skipped Missing required field values: unnamed field (fld_gone).; itm_published failed Only draft items can be published.; itm_reassigned failed Display identity is outdated. Recheck and retry publication.; itm_refreshed published; itm_refreshed_degraded failed Display identity is degraded. Missing: field.card-number.; itm_refreshed_status published; itm_refreshed_subtitle published; itm_refreshed_template published; itm_refreshed_untitled published; itm_removed failed Only draft items can be published.; itm_retagged published; itm_retitled failed Display identity is outdated. Recheck and retry publication.; itm_revalued failed Display identity is outdated. Recheck and retry publication.; itm_streamless failed Catalog item must be created first.; itm_subtitled failed Display identity is outdated. Recheck and retry publication.; itm_translated failed Display identity is outdated. Recheck and retry publication.; itm_unapproved skipped Catalog Item blueprint must be active before publish.; itm_unidentified failed Display identity is unavailable. Retry after Catalog projections recover.; itm_unknown skipped Catalog Item was not found.; itm_unknown_blueprint skipped Catalog Item blueprint must be active before publish.; itm_unnamed skipped Missing required field values: Name fld_name.; itm_unsorted_tokens failed Display identity is unavailable. Retry after Catalog projections recover.; itm_untemplated failed Display identity is degraded. Missing: template.; itm_untitled published; itm_untitled_british failed Display identity is unavailable. Retry after Catalog projections recover.; itm_untitled_short failed Display identity is degraded. Missing: field.card-number.; itm_valued failed Display identity is outdated. Recheck and retry publication.",
   "e-published-again=",

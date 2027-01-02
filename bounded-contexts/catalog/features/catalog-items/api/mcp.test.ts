@@ -7,6 +7,8 @@ import { createActorEventStoreContext } from "@chase-sets/platform-runtime/auth"
 import { buildMcpHandlersFromModules, createMcpRoutes } from "@chase-sets/platform-runtime/mcp";
 import { flattenMcpTools } from "@chase-sets/platform-runtime/mcp-contracts";
 import { createId } from "@chase-sets/primitives/typed-ids";
+import { catalogSeedIds } from "@chase-sets/catalog-seed";
+import { acceptsImportBlueprint } from "../../blueprints/api/extensions";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { contextManifest, module as catalogModule } from "../../../index";
@@ -531,6 +533,94 @@ describe("Catalog Item MCP", () => {
     expect(h.items.commandHandler).toHaveBeenCalledWith(
       expect.objectContaining({ command: { type: "PublishCatalogItem" }, expectedVersion: "any" }),
     );
+  });
+
+  it("uses both Blueprint streams for the preview, agent command and later imports, without trusting a stale preview", async () => {
+    const h = harness();
+    const context = createActorEventStoreContext(actor);
+    const { pokemonCardSingle: ordinary, pokemonWrappedPromo: promo } = catalogSeedIds.blueprints;
+    const {
+      dimensionId,
+      optionIds: { raw, graded, wrapped },
+    } = catalogSeedIds.dimensions.form;
+    for (const [id, options] of [
+      [ordinary, [graded, raw]],
+      [promo, [graded, raw, wrapped]],
+    ] as const) {
+      await h.eventStore.appendToStream({
+        streamId: `catalog.blueprint-${id}`,
+        expectedVersion: "no_stream",
+        context,
+        events: [
+          { eventType: "catalog.blueprint.created", payload: { blueprintId: id, key: id, name: title, description } },
+          {
+            eventType: "catalog.blueprint.dimensions-set",
+            payload: { dimensionRules: [{ dimensionId, required: true, allowedOptionIds: [...options] }] },
+          },
+          {
+            eventType: "catalog.blueprint.product-resolution-rules-set",
+            payload: { canonicalDimensionOrder: [dimensionId] },
+          },
+          { eventType: "catalog.blueprint.published", payload: {} },
+        ],
+      });
+    }
+    await h.eventStore.appendToStream({
+      streamId,
+      expectedVersion: "no_stream",
+      context,
+      events: [
+        {
+          eventType: "catalog.catalog-item.created",
+          payload: { itemId: catalogItemId, languageCode: "en", title, subtitle: null, description },
+        },
+        { eventType: "catalog.catalog-item.blueprint-assigned", payload: { blueprintId: ordinary } },
+        { eventType: "catalog.catalog-item.published", payload: { blueprintId: ordinary } },
+      ],
+    });
+    const runtime = createCatalogItemRuntime({
+      eventStore: h.eventStore,
+      db: {
+        async query<Row>() {
+          return {
+            rows: [
+              {
+                catalog_item_id: catalogItemId,
+                title: "Promo",
+                blueprint_id: ordinary,
+                status: "active",
+                category_ids: [],
+                tags: [],
+              },
+            ] as Row[],
+          };
+        },
+      },
+      checkpointStore: { loadCheckpoint: async () => ZERO_GLOBAL_POSITION, saveCheckpoint: async () => undefined },
+    });
+    const selection = { mode: "ids" as const, ids: [catalogItemId] };
+    const operation = { action: "assignBlueprint" as const, blueprintId: promo };
+    expect(await runtime.previewBulkEdit(selection, operation)).toMatchObject({ ready_count: 1 });
+    h.items.commandHandler.mockImplementation(runtime.commandHandler);
+    const move = await h.call("assign-blueprint", {
+      catalogItemId,
+      blueprintId: promo,
+      ...controls("Assign Blueprint"),
+    });
+    expect(move.isError, JSON.stringify(move)).not.toBe(true);
+    expect(await acceptsImportBlueprint(h.eventStore, ordinary, promo)).toBe(true);
+    expect(await acceptsImportBlueprint(h.eventStore, promo, ordinary)).toBe(false);
+    expect(await runtime.editBulk(selection, operation, context)).toMatchObject({ failed_count: 1 });
+    await expect(
+      runtime.commandHandler({
+        streamId,
+        context,
+        command: { type: "AssignBlueprintToCatalogItem", blueprintId: ordinary, extendsBlueprintId: promo },
+      }),
+    ).rejects.toThrow(/adds options/);
+    const events = await h.eventStore.readStream({ streamId });
+    expect(events).toHaveLength(4);
+    expect(events.at(-1)?.payload).toEqual({ blueprintId: promo });
   });
 
   it("checks the owning Blueprint before clearing an active item's Field value", async () => {
