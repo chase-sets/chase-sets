@@ -14,6 +14,7 @@ const listings = "/api/marketplace/account/listings";
 const away = "/api/marketplace/account/listing-availability";
 const unlisted = "/api/marketplace/account/unlisted-stock";
 const stock = "/api/inventory/items";
+const pictures = "https://assets.staging.chasesets.com";
 const unanswered = "unanswered";
 
 /** What a card's page tells of a listing. */
@@ -49,8 +50,11 @@ async function run({
   receipt = receiptOf("marketplace"),
   hasAccount = true,
   isBehind = false,
+  picturesAt = pictures,
+  picture = () => new Response("webp", { headers: { "Content-Type": "image/webp" } }),
 } = {}) {
   const asked = [];
+  const loaded = [];
   const made = new Map();
   const shown = new Map();
   const shop = { status: "available", away_window_starts_at: null };
@@ -105,6 +109,7 @@ async function run({
         status: "draft",
         price_amount: body.priceAmount,
         quantity_cap: body.quantityCap,
+        evidence: [],
       });
       return [{ id: listing.id, status: "draft" }, 201];
     }
@@ -118,8 +123,15 @@ async function run({
       if (body.family === "listing.pause") listing.status = "paused";
       return [{ items: body.listingIds.map((targetId) => ({ targetId, outcome: "succeeded" })) }];
     }
-    const [id, what] = pathname.slice(listings.length + 1).split("/");
+    const [id, what, photoId] = pathname.slice(listings.length + 1).split("/");
     if (id !== listing.id) return [{ error: { code: "listing_not_found" } }, 404];
+    if (what === "photos" && method === "POST") {
+      const variants = ["thumbnail", "source"].map((role) => ({ role, publicUrl: `${picturesAt}/${role}.webp` }));
+      listing.evidence = [{ photoId: "pho_1", status: "active", assetSet: { variants } }];
+    }
+    if (what === "photos" && method === "DELETE") {
+      listing.evidence = listing.evidence.map((one) => (one.photoId === photoId ? { ...one, status: "removed" } : one));
+    }
     if (what === "publish") {
       listing.status = "active";
       wasOnSale.push({ shop: shop.status, price: listing.price_amount });
@@ -137,9 +149,14 @@ async function run({
     return [{ id, status: what }];
   };
   const fetchImpl = async (url, init) => {
-    const { pathname } = new URL(url);
+    const { pathname, origin } = new URL(url);
     const headers = new Headers(init.headers);
-    const body = init.body ? JSON.parse(init.body) : undefined;
+    if (origin !== host) {
+      loaded.push({ url, headers });
+      return picture();
+    }
+    const isForm = init.body instanceof FormData;
+    const body = init.body && !isForm ? JSON.parse(init.body) : init.body;
     const times = asked.filter((one) => one.pathname === pathname && one.method === init.method).length;
     asked.push({ method: init.method, pathname, headers, body, signal: init.signal });
     const refused = refuse(pathname, init.method, times);
@@ -147,8 +164,9 @@ async function run({
     if (refused) return answer({ error: { code: refused[1], message: "words nobody should print" } }, refused[0]);
     if (init.method !== "GET") {
       const named = headers.get(pathname.startsWith(stock) ? "Inventory-Mutation-Attempt" : "Idempotency-Key");
-      // The preview only asks, and a review has no attempts.
-      const isUnnamed = pathname === `${listings}/preview` || pathname.startsWith(unlisted);
+      // The preview only asks, and a review and a photo have no attempts.
+      const isUnnamed =
+        pathname === `${listings}/preview` || pathname.startsWith(unlisted) || pathname.includes("/photos");
       if (isUnnamed) return answer(...change(pathname, body, init.method));
       const name = named ?? body?.batchId;
       if (!name) return answer({ error: { code: "invalid_attempt" } }, 400);
@@ -200,7 +218,7 @@ async function run({
   const warnings = warn.mock.calls.map(([line]) => line);
   warn.mockRestore();
   const changes = asked.filter(({ method }) => method !== "GET");
-  return { result, asked, changes, warnings, shop, item, listing, review, wasOnSale };
+  return { result, asked, loaded, changes, warnings, shop, item, listing, review, wasOnSale };
 }
 const steps = ({ changes, listing }) =>
   changes.map(({ pathname }) => pathname.replace(`${listings}/${listing.id}/`, "").replace(/^\/api\//, ""));
@@ -230,6 +248,8 @@ describe("listing change probe", () => {
       "marketplace/account/unlisted-stock/prices",
       "marketplace/account/listings",
       "marketplace/account/listings",
+      "photos",
+      "photos/pho_1",
       "publish",
       "price",
       "marketplace/account/listings/preview",
@@ -326,6 +346,37 @@ describe("listing change probe", () => {
       expect(ran.shop.status).toBe("unavailable");
     },
   );
+
+  it("adds a photo, loads its pictures without signing in and takes it away before the listing is on sale", async () => {
+    const { changes, loaded, listing } = await run();
+    const added = changes.find(({ pathname }) => pathname.endsWith("/photos"));
+    expect(added.headers.has("Content-Type")).toBe(false);
+    const file = added.body.get("evidence");
+    expect(file.type).toBe("image/png");
+    const bytes = Buffer.from(await file.arrayBuffer());
+    expect(bytes.subarray(1, 4).toString()).toBe("PNG");
+    expect(bytes.subarray(-8, -4).toString()).toBe("IEND");
+    expect(loaded.map(({ url }) => url)).toEqual([`${pictures}/thumbnail.webp`, `${pictures}/source.webp`]);
+    expect(loaded.every(({ headers }) => !headers.has("Authorization"))).toBe(true);
+    expect(listing.evidence.map(({ status }) => status)).toEqual(["removed"]);
+  });
+
+  it.each([
+    [
+      { refuse: endsWith("/photos", [500, "internal_error"]) },
+      "Expected adding a photo to return 200, got 500 internal",
+    ],
+    [{ picture: () => new Response("", { status: 403 }) }, "Expected a picture of the photo to return 200, got 403"],
+    [{ picture: () => new Response("{}") }, "Expected a picture of the photo to be a picture."],
+    [{ picturesAt: "https://elsewhere.example" }, "to be where staging's pictures are."],
+  ])("tells what failed of the photo and lists the card all the same", async (options, reason) => {
+    const ran = await run(options);
+    expect(ran.result.error).toContain(reason);
+    expect(ran.loaded.every(({ url }) => url.startsWith(pictures))).toBe(true);
+    expect(ran.wasOnSale).toHaveLength(2);
+    expect(ran.listing.status).toBe("withdrawn");
+    expect(ran.item.units).toBe(0);
+  });
 
   it("knows the conditions that need a photo by the ids the catalog gives them", () => {
     const ids = readFileSync("contracts/catalog-seed/ids.ts", "utf8");

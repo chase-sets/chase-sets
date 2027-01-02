@@ -1,5 +1,6 @@
 // What somebody does who sells a card: plan to be away, be away and come back, stock the card, have a price proposed for
-// it, list it, change the price, the quantity and the limit for one Order, pause it, put it back on sale and withdraw it.
+// it, list it, add a photo and take it away, change the price, the quantity and the limit for one Order, pause it, put it
+// back on sale and withdraw it.
 // The staging money smoke does so as the seller it registered itself.
 import { randomUUID } from "node:crypto";
 import { ulid } from "ulid";
@@ -26,6 +27,12 @@ const LOWER_PRICE = "248.00";
 const OTHERS_ASK_LESS_THAN = 200;
 const UNITS_PER_ORDER = 1;
 const DAY_MS = 86_400_000;
+/** Where staging's pictures are, and a PNG of one colour. */
+const PICTURES = "https://assets.staging.chasesets.com";
+const PHOTO =
+  "iVBORw0KGgoAAAANSUhEUgAAAD8AAABYCAIAAADNzLhqAAAAYElEQVR42u3OAQkAAAgDsDcympGsagATCIMFWKrnr9jb29vb29vb" +
+  "29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29sfC0ds0o8BSPg6AAAAAElFTkSu" +
+  "QmCC";
 const PLACE = {
   name: "Staging Smoke",
   line1: "1 Market Street",
@@ -205,6 +212,7 @@ async function sell(asked, accountId, listing, pause, step) {
   const shows = async (name, label, expected) => {
     reads[name] = await until(label, page, isNow(expected));
   };
+  await step(() => pictured(asked, listing.id, until));
   const change = (label, path, body = {}) => ask(label, `${page}/${path}`, { body, named: attempt() });
 
   await putOnSale("putting the listing on sale", { send, page, pause });
@@ -240,6 +248,36 @@ async function sell(asked, accountId, listing, pause, step) {
     status: "paused",
   });
   return { readsUntilStocked, ...reads };
+}
+
+/** Adds a photo to the draft, loads what was stored of it as a buyer's browser does, and takes the photo away again. */
+async function pictured({ send, ask }, listingId, until) {
+  const page = `${LISTINGS}/${listingId}`;
+  const form = new FormData();
+  form.set("evidence", new Blob([Buffer.from(PHOTO, "base64")], { type: "image/png" }), "smoke.png");
+  form.set("listingPhotoAltText", "Staging smoke");
+  // A photo has no attempts: one that is sent again would be a second photo.
+  await ask("adding a photo", `${page}/photos`, { body: form });
+  const photos = (told) => (told?.evidence ?? []).filter(({ status }) => status === "active");
+  let photo;
+  await until("the photo of the listing", page, (told) => {
+    [photo] = photos(told);
+    return Boolean(photo);
+  });
+  const addresses = (photo.assetSet?.variants ?? []).map(({ publicUrl }) => URL.parse(publicUrl));
+  assert(addresses.length > 0, "Expected the photo to have pictures.");
+  for (const address of addresses) {
+    assert(address?.origin === PICTURES, "Expected the photo's pictures to be where staging's pictures are.");
+    const picture = await send("a picture of the photo", `${address.pathname}${address.search}`, {
+      from: PICTURES,
+      isSignedIn: false,
+    });
+    assertStatus("a picture of the photo", picture, 200);
+    const isPicture = picture.headers.get("Content-Type")?.startsWith("image/");
+    assert(isPicture, "Expected a picture of the photo to be a picture.");
+  }
+  await ask("taking the photo away", `${page}/photos/${encodeURIComponent(photo.photoId)}`, { method: "DELETE" });
+  await until("the listing without the photo", page, (told) => photos(told).length === 0);
 }
 
 /** Nothing is stored while the card's details are still on their way to Marketplace, so it is asked again. */

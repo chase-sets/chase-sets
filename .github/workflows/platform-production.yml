@@ -2110,7 +2110,7 @@ jobs:
           tell "saved lists" 6 /api/collections/
           tell "whether the shop is away" 5 /api/marketplace/account/listing-availability/
           tell "prices proposed for stock" 2 /api/marketplace/account/unlisted-stock
-          tell "the listing" "12, or more where one was asked for again," /api/marketplace/account/listings
+          tell "the listing" "14, or more where one was asked for again," /api/marketplace/account/listings
           tell "its stock" "2, or more where one was asked for again," /api/inventory/items/
 
           native="$(answered platform-api-native '"/mcp"')"
