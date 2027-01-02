@@ -42,6 +42,7 @@ mod ebay_photos;
 mod ebay_stock;
 mod email_verification;
 mod form;
+mod games;
 mod guest_claim;
 mod imports;
 mod inventory_item;

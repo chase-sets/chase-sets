@@ -1,4 +1,5 @@
 import pokemonTcgDataCards from "./pokemon-tcg-data-pictures.json" with { type: "json" };
+import { isPrintPicture } from "./print-pictures";
 
 // Facts TCGdex records wrongly for whole sets, corrected before a card becomes an Observation.
 // The Observation's source payload keeps what TCGdex sent.
@@ -586,9 +587,10 @@ export function isPokemonTcgDataPicture(imageBaseUrl: string | null | undefined)
   return imageBaseUrl?.startsWith(pokemonTcgDataPictures) === true;
 }
 
-/** The address of the file: TCGdex has each picture in several sizes, pokemon-tcg-data's address is the file's own. */
+/** The address of the file: TCGdex has each picture in several sizes, and elsewhere the address is the file's own. */
 export function tcgdexPictureFile(imageBaseUrl: string, sizeAtTcgdex: string): string {
-  return isPokemonTcgDataPicture(imageBaseUrl) ? imageBaseUrl : `${imageBaseUrl}/${sizeAtTcgdex}`;
+  const isFile = isPokemonTcgDataPicture(imageBaseUrl) || isPrintPicture(imageBaseUrl);
+  return isFile ? imageBaseUrl : `${imageBaseUrl}/${sizeAtTcgdex}`;
 }
 
 /** Where the card's picture is, but for its size at TCGdex. The one TCGdex names itself always comes first. */
@@ -604,15 +606,16 @@ export function tcgdexCardPicture(
   return folder ? `https://assets.tcgdex.net/${languageCode}/${folder}/${card.localId}` : null;
 }
 
-/** Whether `tcgdexCardPicture` may have worked this address out. Only the record tells: see `isUnnamedTcgdexPicture`. */
+/** Whether Catalog may have worked this address out. Only the record tells: see `isUnnamedTcgdexPicture`. */
 export function mayBeUnnamedTcgdexPicture(imageBaseUrl: string | null | undefined): boolean {
   return (
     isPokemonTcgDataPicture(imageBaseUrl) ||
+    isPrintPicture(imageBaseUrl) ||
     [...unnamedPictureFolders.values()].some((folder) => imageBaseUrl?.includes(`/${folder}/`))
   );
 }
 
-/** Whether Catalog worked this address out because the record names no picture. Then there may be none. */
+/** Whether Catalog worked this address out, because the record names no picture or not this print's. Then there may be none. */
 export function isUnnamedTcgdexPicture(imageBaseUrl: string | null | undefined, sourcePayload: unknown): boolean {
   return (
     mayBeUnnamedTcgdexPicture(imageBaseUrl) &&
@@ -620,7 +623,7 @@ export function isUnnamedTcgdexPicture(imageBaseUrl: string | null | undefined, 
     sourcePayload !== null &&
     // What is not a card as TCGdex sends one says nothing.
     "localId" in sourcePayload &&
-    !(sourcePayload as { image?: unknown }).image
+    (isPrintPicture(imageBaseUrl) || !(sourcePayload as { image?: unknown }).image)
   );
 }
 

@@ -1486,6 +1486,49 @@ describe("settlement payout runtime", () => {
     vi.useRealTimers();
   });
 
+  it("keeps to one time for a request, so that a wait ending meanwhile lets none through unasked", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-06-03T08:59:59.999Z"));
+      const refreshProviderReadiness = vi.fn();
+      const readiness = createPayoutReadiness("ready", { refreshProviderReadiness });
+      const recorded = await readiness.getPayoutReadiness("acc_seller" as never);
+      // Each look at when the destination changed takes a second here, so the wait is over after the first.
+      Object.defineProperty(recorded, "payout_destination_changed_at", {
+        get: () => {
+          vi.setSystemTime(Date.now() + 1_000);
+          return "2026-06-02T09:00:00.000Z";
+        },
+      });
+      const { eventStore, readAllEvents } = createInMemoryEventStore();
+      const payouts = createPayoutRuntime({
+        eventStore,
+        checkpointStore: createCheckpointStore(),
+        db: withProviderAttempts({ query: vi.fn(async () => ({ rows: [], rowCount: 0 })) }) as never,
+        wallets: {
+          getWallet: vi.fn(async () => ({
+            account_id: "acc_seller",
+            currency_code: "usd",
+            pending_balance_amount: "0.00",
+            available_balance_amount: "20.00",
+            negative_balance_status: "in-good-standing",
+          })),
+          postEntry: vi.fn(async () => ({ ledgerEntryId: "led_test", version: 1 })),
+          planPayoutDebits: unwrittenPayoutDebits,
+        } as never,
+        payoutReadiness: { ...readiness, getPayoutReadiness: async () => recorded } as never,
+        moneyMovementGateway: createFakeMoneyMovementGateway(),
+      });
+      await expect(
+        payouts.requestPayout({ accountId: "acc_seller" as never, amount: "12.50" }, context),
+      ).rejects.toThrow("You can request a payout once the waiting period ends.");
+      expect(refreshProviderReadiness).not.toHaveBeenCalled();
+      expect(readAllEvents()).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("honors the payout destination cooling window kill switch", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-06-02T10:00:00.000Z"));
@@ -1960,14 +2003,14 @@ describe("settlement payout runtime", () => {
         },
         context,
       ),
-    ).rejects.toThrow("Payout setup status must be refreshed before requesting a payout.");
+    ).rejects.toMatchObject({ code: "payout_destination_unavailable" });
     expect(readAllEvents()).toHaveLength(0);
     expect(refreshProviderReadiness).toHaveBeenCalledTimes(2);
     expect(operationEvents).toContainEqual(
       expect.objectContaining({
         kind: "payout-request-blocked-by-setup",
         accountId: "acc_seller",
-        safeCategory: "setup_stale",
+        safeCategory: "destination_unavailable",
         staleReadiness: true,
         missingRequirementCount: 0,
       }),

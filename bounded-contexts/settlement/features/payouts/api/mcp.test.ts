@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
 import type { McpRequestProtocolContext } from "@chase-sets/platform-runtime/mcp";
 import { createSettlementPayoutMcpHandlers } from "./mcp";
+import { PayoutDestinationUnavailableError } from "./payout-request-lifecycle";
 import type { PayoutServices } from "./runtime";
 
 const actor = {
@@ -211,6 +212,17 @@ describe("settlement payout MCP handlers", () => {
         protocol,
       }),
     ).resolves.toMatchObject(shown);
+  });
+
+  it("asks an agent for a new key when the payout destination can't be read, because the refusal is kept", async () => {
+    const requestPayout = vi.fn(async () => {
+      throw new PayoutDestinationUnavailableError();
+    });
+    await expect(
+      createSettlementPayoutMcpHandlers({ ...services(), requestPayout }).toolHandlers["settlement.request-payout"]?.(
+        mcpRequest({ accountId: "acc_1", amount: "25.00", idempotencyKey: "idem_1" }),
+      ),
+    ).rejects.toThrow("Use a new idempotencyKey: this one repeats this answer.");
   });
 
   it("rejects account mismatches before requesting payouts", async () => {

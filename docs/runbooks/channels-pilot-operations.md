@@ -462,7 +462,8 @@ OAuth callbacks for that subject until expiry; it is not an Account deletion or
 an eBay erasure claim. Remote revocation remains `unconfirmed`.
 
 When a notice is refused with 412, read the API's
-`provider.webhook.ingestion` line for `channels-ebay-account-deletion`.
+`provider.webhook.ingestion` line for `channels-ebay-account-deletion`. In staging the
+pod's container `platform-api-native` takes the notices and writes it.
 `signature_refusal` says why: `header-missing`, `header-invalid`,
 `digest-unsupported`, `digest-mismatch` or `signature-mismatch`.
 `authority_grant` and `authority_lookup` say how far the call for eBay's public
@@ -918,12 +919,12 @@ production. The API and the worker each have their own:
 Turn it on only once the release that brings it runs everywhere, on every API and worker. One release can turn on
 both: until the worker restarts, a request waits.
 
-The worker keeps these photos in its environment's Catalog bucket, under `marketplace/listings/`. Production's worker
-does so without a setting. Staging's is told to by `stagingWorkerListingPhotoEnv` in the same `runtime-values.json`:
-staging's own bucket, with the Catalog keys the worker has anyway. Staging's API has no such setting, keeps uploaded
-photos as files in its pod and shows no listing photos. Give it the same one before photos are tried in staging; the
-sample listings then need their photos in the bucket, or they show broken images. That also moves the evidence files of
-returns and support cases to the bucket, and files left in a pod are no longer found.
+The worker and the API keep listing photos in their environment's Catalog bucket, under `marketplace/listings/`.
+Production's do so without a setting. Staging's are told to by `stagingListingPhotoEnv` in the same
+`runtime-values.json`: staging's own bucket, with the Catalog keys both have anyway. The evidence files of returns and
+support cases are in the same bucket as private objects, which only the API hands out. Nothing deletes the files of
+support cases in staging, because its worker has no `SUPPORT_EVIDENCE_CLEANUP_BINDING_JSON`. The sample listings in
+staging show broken images, because their photos were never stored in the bucket.
 
 To turn it off, set the value to `"false"` in `infrastructure/helm/platform/runtime-values.json`, under
 `productionEbayEnv` for production and `stagingEbayEnv` for staging. Then run

@@ -177,6 +177,7 @@ impl Books<'_> {
         let mut open = Vec::new();
         for reference in &owned.references {
             let answer = self.stripe.account(reference).await?;
+            let answer = answer.ok_or(Trouble::Unsaid)?;
             if answer["closed"] != true && answer["deleted"] != true {
                 open.push(answer);
             }

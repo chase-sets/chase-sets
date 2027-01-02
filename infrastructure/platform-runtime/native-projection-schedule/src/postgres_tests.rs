@@ -14,7 +14,7 @@ fn the_statements_are_the_typescript_ones() {
         .replace("sum(fencing_token)::bigint", "1")
         .replace("IN ($1, $2)", "= $1")
         .replace("$3", "$2");
-    for statement in [PUBLISH, LEASE_HELD, DUE, &held_by_other] {
+    for statement in [PUBLISH, LEASE_HELD, DUE, LATE, &held_by_other] {
         assert!(control.contains(&words(statement)), "{statement}");
     }
     let signals = words(include_str!("../../work-signal-store.ts"));

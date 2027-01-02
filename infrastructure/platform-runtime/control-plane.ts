@@ -604,6 +604,14 @@ $function$`,
   FOR EACH STATEMENT EXECUTE FUNCTION evidence_window_refuse_journal_principal_write()`,
     ],
   },
+  {
+    // No runtime query of this release or the one before uses the table. The release before still creates it
+    // at its own start, as every earlier one does, so a process of theirs that starts afterwards makes it
+    // again, empty, and it is not dropped a second time.
+    migrationId: "20270102_drop_projection_checkpoint_waiters",
+    description: "Drop the projection checkpoint waiters table that nothing reads or writes.",
+    statements: ["SET LOCAL lock_timeout = '5s'", "DROP TABLE IF EXISTS platform_projection_checkpoint_waiters"],
+  },
 ];
 
 const PLATFORM_CONTROL_SCHEMA_MIGRATION_LOCK = "platform-control-schema-migrations";
@@ -999,6 +1007,24 @@ export function createDueScheduledRunnersRead(
       limit.unref?.();
     });
     return Promise.race([reading, late]).finally(() => clearTimeout(limit));
+  };
+}
+
+/**
+ * Which of these runners should have begun a run already, and since how many seconds by the database clock, the
+ * latest first. Only those with an interval of a minute or more: the others may begin no run while they have no work.
+ * One that was never enrolled has no row and is not among them.
+ */
+export function createLateScheduledRunnersRead(db: PgQueryable, runnerNames: readonly string[]) {
+  return async (): Promise<readonly Readonly<{ name: string; seconds: number }>[]> => {
+    const result = await db.query<{ name: string; seconds: number }>(
+      `SELECT runner_name AS name, EXTRACT(EPOCH FROM now() - next_run_at)::double precision AS seconds
+       FROM platform_scheduled_runners
+       WHERE runner_name = ANY($1::text[]) AND interval_ms >= 60000 AND next_run_at <= now()
+       ORDER BY next_run_at, runner_name`,
+      [runnerNames],
+    );
+    return result.rows;
   };
 }
 

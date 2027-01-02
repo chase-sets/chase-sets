@@ -58,6 +58,8 @@ pub const LANGUAGES: &[Synonym] = &[("english", &["English", "EN"])];
 pub const VARIANTS: &[Synonym] = &[
     ("Standard Set", &["normal", "unlimited"]),
     ("Standard Set Foil", &["holofoil", "unlimited-holofoil"]),
+    ("Unlimited", &["normal", "unlimited"]),
+    ("Unlimited Foil", &["holofoil", "unlimited-holofoil"]),
     ("Shadowless", &["unlimited", "unlimited-holofoil"]),
     (
         "Shadowless - Red Cheeks",

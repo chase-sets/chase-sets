@@ -666,8 +666,9 @@ describe("the gate in a release", () => {
     expect([...imports].map(([, from]) => from).filter((from) => !from.startsWith("node:"))).toEqual([]);
   });
 
-  it("only reports for now, beside the wait before the Buy Now probes, which stays as it was", () => {
-    expect(gateStep.env.STAGING_READERS_GATE_MODE).toBe("report");
+  it("stops the release, ahead of the wait before the Buy Now probes, which stays as it was", () => {
+    expect(gateStep.env.STAGING_READERS_GATE_MODE).toBe("stop");
+    expect(gateStep["continue-on-error"]).toBeUndefined();
     const wait = steps[gateAt + 2];
     expect(wait).toMatchObject({ id: "projection_convergence_gate", name: "Await staging projection convergence" });
     expect(wait.run).toContain("pnpm run guest-buy-now:freshness-probe -- \\\n  --convergence-gate");
@@ -676,13 +677,15 @@ describe("the gate in a release", () => {
     expect(steps.findIndex((step) => step.id === "buy_now_probes")).toBeGreaterThan(gateAt);
   });
 
-  it("cannot fail or hold the job as a report: the runner ends it, well after the script ends itself", () => {
-    expect(gateStep["continue-on-error"]).toBe(true);
-    expect(gateStep["timeout-minutes"]).toBe(3);
-    // The git read, the wait, the last sign-in and status read, and half a minute to spare.
-    const longestMs = 15_000 + 5_000 + hardLimitMs({ STAGING_READERS_GATE_MODE: "report" });
-    expect(longestMs).toBe(155_000);
-    expect(longestMs).toBeLessThanOrEqual(gateStep["timeout-minutes"] * 60_000 - 25_000);
+  it("is ended by the runner only well after the script ends itself, also with the longest wait the runbook names", () => {
+    expect(gateStep["timeout-minutes"]).toBe(20);
+    // The git read, the wait, and the last sign-in and status read.
+    const longestMs = (budget) =>
+      15_000 + 5_000 + hardLimitMs({ STAGING_READERS_GATE_MODE: "stop", PROJECTION_CONVERGENCE_BUDGET_MS: budget });
+    expect(longestMs(undefined)).toBe(355_000);
+    const runbook = readFileSync("docs/runbooks/projection-operations.md", "utf8");
+    const [, longestBudget] = runbook.match(/Keep it at (\d+) \(18 minutes\) or below/);
+    expect(longestMs(longestBudget)).toBeLessThanOrEqual(gateStep["timeout-minutes"] * 60_000 - 25_000);
   });
 
   it("is given the admin's sign-in and no other secret", () => {

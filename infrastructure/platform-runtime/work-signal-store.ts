@@ -75,31 +75,6 @@ CREATE INDEX IF NOT EXISTS idx_platform_projection_checkpoint_readiness_target
 
 CREATE INDEX IF NOT EXISTS idx_platform_projection_checkpoint_readiness_expiry
   ON platform_projection_checkpoint_readiness (expires_at);
-
--- Nothing reads or writes this table any more. It stays until no release that
--- does can still run.
-CREATE TABLE IF NOT EXISTS platform_projection_checkpoint_waiters (
-  waiter_id text PRIMARY KEY,
-  checkpoint_key text NOT NULL,
-  source_context_name text NOT NULL,
-  target_context_name text NOT NULL,
-  projection_name text NOT NULL,
-  required_position bigint NOT NULL CHECK (required_position >= 0),
-  required_cursor text,
-  origin text NOT NULL CHECK (origin IN ('relay', 'api-wait', 'reconciliation', 'operator')),
-  correlation_id text,
-  metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  expires_at timestamptz NOT NULL,
-  satisfied_at timestamptz
-);
-
-CREATE INDEX IF NOT EXISTS idx_platform_projection_checkpoint_waiters_ready
-  ON platform_projection_checkpoint_waiters (checkpoint_key, source_context_name, required_position)
-  WHERE satisfied_at IS NULL;
-
-CREATE INDEX IF NOT EXISTS idx_platform_projection_checkpoint_waiters_expiry
-  ON platform_projection_checkpoint_waiters (expires_at);
 `;
 
 export type WorkSignalPriorityLane = "hot" | "standard" | "bulk";

@@ -61,6 +61,7 @@ a change the other made.
 | `POST /channel-skus/tcgplayer/confirm-printings` | `printings.rs`, `channel_sku_changes.rs` |
 | `POST /channel-skus/tcgplayer/{skuId}/answer` | `channel_sku_changes.rs`, `printings.rs` |
 | `POST /channel-skus/tcgplayer/{skuId}/ignore` | `channel_sku_changes.rs` |
+| `POST /channel-skus/tcgplayer/{skuId}/start-over` | `channel_sku_changes.rs` |
 | `GET /turnaround` | `turnaround.rs` |
 
 Every route is here but the three of a graded card's correction, `GET` and `POST /items/{id}/slab-correction`
@@ -384,12 +385,17 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
 2. `POST /channel-skus/tcgplayer/form` says of all listings at once that they are raw, or takes that back.
    Where some were marked as graded, the seller must have seen every listing that waits, in one look at
    this statement: otherwise it is 409 `channel_sku_unseen`. A listing that changed after it was shown
-   is asked about instead.
+   is asked about instead. Said of all of them without exception, it also answers the questions whether a
+   listing is raw or a slab, a graded copy in stock notwithstanding: those are matched again, but for the
+   listings that the seller marked as a slab or set aside.
 3. `POST /channel-skus/tcgplayer/{skuId}/answer` chooses one of the options its question names. Which
    product that makes it is worked out by the rules of the
    [native rematch](../../../channel-sku-links/api/channel-sku-rematch-runner/README.md), from the facts
    the connector read. `POST /channel-skus/tcgplayer/{skuId}/ignore` sets a listing aside, or takes it
-   back.
+   back. `POST /channel-skus/tcgplayer/{skuId}/start-over` takes back all that the seller answered about a
+   listing, a mark as a slab included, and decides it anew. Stock that was added to its product stays.
+   `GET /channel-skus/items?group=answered` lists the matched ones among those, and `answers` has what was
+   answered of each listing that can be started over, in the words of the catalog.
 4. A card stands for one printing. An answer that confirms one is 409 `channel_sku_another_printing` where
    another of the seller's listings of that card is of a different printing for sure, also where the
    listing was confirmed before and is of another card by now. It is so for sure once it is matched, is
@@ -403,7 +409,7 @@ asks, at what they agreed to and at the key, and answers a tool only while its r
    where the card may have another printing: another listing of it has one (`another-printing`), one that may be
    the card is not read yet (`still-matching`), or there is stock of it that no matched listing accounts for
    (`other-stock`).
-6. None of the four has a receipt. Each names the revision it answers, so the same one again is 409
+6. None of the five has a receipt. Each names the revision it answers, so the same one again is 409
    `channel_sku_refused`, or `changed` on a page, and changes nothing. Where another change takes more than 5
    seconds it is 500.
 7. An answer holds the seller's statement, then the printing of the card where one is confirmed or the card may

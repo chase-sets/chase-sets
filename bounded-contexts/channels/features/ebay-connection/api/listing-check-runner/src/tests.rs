@@ -36,7 +36,7 @@ const RULES: [(&str, &str, &str); 11] = [
     (
         "listing-matches.ts",
         include_str!("../../../domain/listing-matches.ts"),
-        "acd3532ae438436014d8bf9838287af95cb1780db5675bb0ff5701927aa5a9b6",
+        "b48e1f1fff388ae4c99ada766d923cd9fbd27d717ead481184ea19c12eca54f9",
     ),
     (
         "offer-details.ts",
@@ -46,7 +46,7 @@ const RULES: [(&str, &str, &str); 11] = [
     (
         "legacy-listings.ts",
         include_str!("../../../domain/legacy-listings.ts"),
-        "03acaa42c63b0624b1c61c50ef21755d3a0a00a913529886b306f0cfe11d4b3c",
+        "15bc43b46d6f553184fd76710c041eea0022956af907ce1d7dc2b8bc46a49567",
     ),
     (
         "listing-move.ts",

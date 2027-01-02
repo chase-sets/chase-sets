@@ -37,11 +37,19 @@ pub struct Statement {
     pub asserted_at: String,
 }
 
+impl Statement {
+    /// Whether it says so of every listing, so that a graded unit in stock suggests nothing against it.
+    pub fn is_of_all(&self) -> bool {
+        self.assertion == "all-raw"
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Form {
     /// None while the seller has not said so.
     pub raw: Option<Statement>,
-    /// The seller marked this SKU as a slab, or stocks a graded unit of its item.
+    /// The seller marked this SKU as a slab, or stocks a graded unit of its item and did not say that
+    /// all their listings are raw.
     pub may_be_slab: bool,
 }
 

@@ -43,6 +43,7 @@ import { buildChannelListingStateProjectionHandlers } from "../../listing-compos
 import { buildChannelOutboundOperationReactionHandlers } from "../../outbound-sync/integrations/listing-composition";
 import { readExpectedReconciliationListings } from "../../reconciliation/read-model/source";
 import { parseTcgplayerFullExport } from "../../tcgplayer-csv/domain/csv";
+import type { TcgplayerCustomListing } from "../../tcgplayer-csv/domain/contracts";
 import type { DerivedTcgplayerSnapshot } from "../../tcgplayer-csv/domain/derived-snapshot";
 import { tcgplayerLiveExportHeader } from "../../tcgplayer-csv/domain/profile";
 
@@ -180,6 +181,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
           TO live_exports_inventory_writer;
         GRANT SELECT,INSERT,UPDATE ON inventory_channel_sku_links,inventory_channel_sku_fences,inventory_channel_sku_listing_marks
           TO live_exports_inventory_writer;
+        GRANT SELECT,UPDATE ON inventory_channel_sku_form_assertions TO live_exports_inventory_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON inventory_import_connector_shadows,inventory_import_batch_job_inputs,
           inventory_import_batch_jobs TO live_exports_inventory_writer;
         GRANT SELECT,INSERT,DELETE ON inventory_import_batches TO live_exports_inventory_writer;
@@ -508,6 +510,31 @@ it.skipIf(!config)(
           capturedAt,
         };
       };
+      /** The same with the listings the seller has photos of, which are kept beside its rows. */
+      const beside = (
+        { parsed, ...sent }: DerivedTcgplayerSnapshot,
+        ...listed: Partial<TcgplayerCustomListing>[]
+      ): DerivedTcgplayerSnapshot => ({
+        ...sent,
+        parsed: {
+          ...parsed,
+          customListings: listed.map((told, n) => ({
+            externalId: "C-" + n,
+            productLine: "Pokemon",
+            setName: "Scarlet and Violet 151",
+            productName: "Mew",
+            title: 'Graded "9"',
+            number: "232",
+            conditionText: "Near Mint",
+            quantity: 1,
+            priceAmountText: "120.00",
+            priceAmountMinor: 12_000,
+            photoUrl: "https://pictures.example.test/1.jpg",
+            rowNumber: 1_000 + n,
+            ...told,
+          })),
+        },
+      });
       type Envelope = Parameters<typeof admitConnectorInbound>[2];
       /** An export the connector already sent to Chase Sets, by the event it is admitted as. */
       const sent = async (connection: string, reference: string, payload: unknown) => {
@@ -717,13 +744,21 @@ it.skipIf(!config)(
         note("b-checks", await checks("b"), await checks("b-none"));
         note("b-keeps", await keeps("b"), await keeps("b-unread"), await keeps("b-code"));
         await again("b-same");
-        await sent("b", "second", live(ago(2), { sku: "101" }, { sku: "102", name: "Renamed" }, { sku: "104" }));
+        // The listings with photos are kept with it, and are none of its rows.
+        const unknown = { conditionText: null, quantity: null, priceAmountMinor: null, photoUrl: null };
+        const withTwo = live(ago(2), { sku: "101" }, { sku: "102", name: "Renamed" }, { sku: "104" });
+        await sent("b", "second", beside(withTwo, {}, { ...unknown, title: "", priceAmountText: "" }));
         await again("b-second");
         note("b-later", await skus("b"), await checks("b"), await keeps("b"));
         // The same inventory once more is an export of its own.
         await sent("b", "third", live(ago(1.5), { sku: "101" }, { sku: "102", name: "Renamed" }, { sku: "104" }));
-        await sent("b", "older", live(ago(4), { sku: "105" }));
+        await sent("b", "older", beside(live(ago(4), { sku: "105" })));
         await again("b-two");
+        const customs =
+          "SELECT custom_listings AS is FROM channel_inventory_snapshots WHERE connection_id='b' ORDER BY snapshot_generation";
+        expect((await all(native.channels, customs)).map(({ is }) => (is as unknown[] | null)?.length ?? null)).toEqual(
+          [null, 2, null, 0],
+        );
         note("b-latest", await skus("b"), await checks("b"), await keeps("b"));
         await retired("b", "b-unread", "b-paused", "b-code", "b-none");
         console.info("b: exports");
@@ -958,7 +993,7 @@ it.skipIf(!config)(
           maxIngestRecords: 2,
         };
         await allowing(policy);
-        await sent("h", "large", live(ago(5), { sku: "801" }, { sku: "802" }, { sku: "803" }));
+        await sent("h", "large", beside(live(ago(5), { sku: "801" }, { sku: "802" }), {}));
         await again("h-large");
         await sent("h", "small", live(ago(4), { sku: "804" }, { sku: "805" }));
         await again("h-small");
@@ -2436,6 +2471,82 @@ it.skipIf(!config)(
         note("once-settled-reads", ...(await reads("once")));
         await retired("once");
         console.info("once: cards printed in one edition");
+
+        // A question whether a card is raw is taken back by the next export of a seller who said that all
+        // their cards are. It was asked before they did, or for a graded copy they also have.
+        const sellers = [
+          ["raw", "all-raw"],
+          ["raw-rest", "raw-except-marked"],
+          ["raw-some", "some-graded"],
+          ["raw-unsaid", null],
+        ] as const;
+        const asks = async (
+          store: string,
+          sku: string,
+          over: Readonly<{ reason?: string; marked?: boolean; ignored?: boolean; selection?: readonly unknown[] }> = {},
+        ) => {
+          const { reason = "choose-form", marked = false, ignored = false, selection = [] } = over;
+          await inStock(
+            `INSERT INTO inventory_channel_sku_links
+              (account_id,provider_key,sku_id,connection_id,evidence_digest,listing,state,reason,facts,catalog_item_id,dimension_id,
+                question_options,selected_options,seller_selection,seller_marked_slab,ignored,attempts,claim_generation,next_attempt_at,updated_at)
+              VALUES ($1,'tcgplayer',$2,$3,$4,'{}','needs-you',$5,$6::jsonb,'card-raw','form','["raw","graded"]',
+                '[{"dimensionId":"edition","optionId":"first"}]',$7::jsonb,$8,$9,3,2,$10,$10)`,
+            [
+              accountOf(store),
+              sku,
+              store,
+              "1".repeat(64),
+              reason,
+              JSON.stringify({ printing: "Normal", productId: sku }),
+              JSON.stringify(selection),
+              marked,
+              ignored,
+              ago(50),
+            ],
+          );
+        };
+        for (const [store, assertion] of sellers) {
+          await connected(store);
+          await inStock(
+            `INSERT INTO inventory_channel_sku_form_assertions (account_id,provider_key,assertion,asserted_at,asserted_by,updated_at)
+              VALUES ($1,'tcgplayer',$2,$3,$4,now())`,
+            [accountOf(store), assertion, assertion && ago(20), assertion && "usr_seller"],
+          );
+          await asks(store, "752");
+          await sent(store, "any", live(ago(5), { sku: "751" }));
+        }
+        await asks("raw", "7530");
+        await asks("raw", "753", { selection: confirmed });
+        await asks("raw", "754", { marked: true });
+        await asks("raw", "755", { ignored: true });
+        await asks("raw", "756", { reason: "choose-details" });
+        await asks("raw", "757", { reason: "confirm-raw-listings" });
+        await again("raw-said");
+        for (const [store] of sellers) note(`${store}-skus`, await skus(store));
+        await sent("raw", "more", live(ago(4), { sku: "751" }));
+        await again("raw-once-more");
+        note("raw-once-more-skus", await skus("raw"));
+
+        // They say something else while the export waits for them: what is asked then is no longer answered.
+        await asks("raw", "758");
+        await sent("raw", "changed", live(ago(3), { sku: "751" }));
+        const saying = (assertion: string) => (rival: PgQueryable) =>
+          rival.query(
+            "UPDATE inventory_channel_sku_form_assertions SET assertion=$2,revision=revision+1 WHERE account_id=$1",
+            [accountOf("raw"), assertion],
+          );
+        const nothingElse = async () => {};
+        await comeDue();
+        note(
+          "raw-changed",
+          await against(native.stock, saying("raw-except-marked"), () => probe(), nothingElse),
+          await against(inc.stock, saying("raw-except-marked"), () => ts(), nothingElse),
+          await skus("raw"),
+        );
+        await parity();
+        await retired(...sellers.map(([store]) => store));
+        console.info("raw: questions that the seller answered for all");
       });
       expect(receipts).toEqual(RECEIPTS);
     } finally {
@@ -2695,4 +2806,12 @@ const RECEIPTS: readonly string[] = [
   "once-reads=720 matching claim 0, 721 matching claim 1, 722 matching claim 1, 723 needs-you choose-printing claim 0, 724 needs-you choose-printing claim 0, 725 needs-you choose-printing claim 0, 726 needs-you choose-printing claim 0, 727 needs-you choose-printing claim 0, 728 needs-you choose-printing claim 0, 729 needs-you choose-printing claim 0, 730 matched claim 0, 731 needs-you choose-printing claim 0, 732 needs-you choose-printing claim 0, 733 needs-you choose-printing claim 0, 734 matched claim 0, 735 matching claim 1, 736 matched claim 0, 737 needs-you choose-printing claim 0, 738 needs-you confirm-raw-listings claim 0, 739 matching claim 1, 740 needs-you choose-printing claim 0, 741 needs-you choose-printing claim 0, 742 needs-you choose-printing claim 0, 743 matching claim 1, 744 needs-you choose-printing claim 0 | 244 queued 1 rows | 1:1 noted 244 read 244",
   "once-settled=ran 2 2 1 | processed 1 | ",
   "once-settled-reads=720 matching claim 0, 721 matching claim 1, 722 matching claim 1, 723 needs-you choose-printing claim 0, 724 needs-you choose-printing claim 0, 725 needs-you choose-printing claim 0, 726 needs-you choose-printing claim 0, 727 needs-you choose-printing claim 0, 728 needs-you choose-printing claim 0, 729 needs-you choose-printing claim 0, 730 matched claim 0, 731 needs-you choose-printing claim 0, 732 needs-you choose-printing claim 0, 733 needs-you choose-printing claim 0, 734 matched claim 0, 735 matching claim 1, 736 matched claim 0, 737 needs-you choose-printing claim 0, 738 needs-you confirm-raw-listings claim 0, 739 matching claim 1, 740 needs-you choose-printing claim 0, 741 needs-you choose-printing claim 0, 742 needs-you choose-printing claim 0, 743 matching claim 1, 744 needs-you choose-printing claim 0 | 244 replaced failed 1 rows, 245 queued 1 rows | 1:1+2:1 noted 245 read 245",
+  "raw-said=ran 12 12 4 | processed 4 | ",
+  "raw-skus=751 matching claim 0, 752 matching claim 3, 753 matching claim 3, 754 needs-you choose-form claim 2, 755 needs-you choose-form claim 2, 756 needs-you choose-details claim 2, 757 needs-you confirm-raw-listings claim 2, 7530 matching claim 3",
+  "raw-rest-skus=751 matching claim 0, 752 needs-you choose-form claim 2",
+  "raw-some-skus=751 matching claim 0, 752 needs-you choose-form claim 2",
+  "raw-unsaid-skus=751 matching claim 0, 752 needs-you choose-form claim 2",
+  "raw-once-more=ran 2 2 1 | processed 1 | ",
+  "raw-once-more-skus=751 matching claim 0, 752 matching claim 3, 753 matching claim 3, 754 needs-you choose-form claim 2, 755 needs-you choose-form claim 2, 756 needs-you choose-details claim 2, 757 needs-you confirm-raw-listings claim 2, 7530 matching claim 3",
+  "raw-changed=ran 2 2 1 | processed 1 | 751 matching claim 0, 752 matching claim 3, 753 matching claim 3, 754 needs-you choose-form claim 2, 755 needs-you choose-form claim 2, 756 needs-you choose-details claim 2, 757 needs-you confirm-raw-listings claim 2, 758 needs-you choose-form claim 2, 7530 matching claim 3",
 ];

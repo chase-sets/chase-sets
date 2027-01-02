@@ -351,8 +351,30 @@ impl<'a> Card<'a> {
             return Ok(Some(Vec::new()));
         };
         fields.push(json!({ "fieldId": field, "value": { "referenceId": record } }));
-        let found = reads.having(&self.language, &fields.into()).await?;
+        let former = self.formerly(rule, &fields);
+        let mut found = reads.having(&self.language, &fields.into()).await?;
+        if let Some(former) = former {
+            found.extend(reads.having(&self.language, &former.into()).await?);
+        }
         Ok(Some(texts(found)))
+    }
+
+    /// The fields of an Item made before its print was called Unlimited, which is still that print.
+    /// `formerPokemonCardVariantLabel`
+    fn formerly(&self, rule: &Value, fields: &[Value]) -> Option<Vec<Value>> {
+        if rule["matchKind"] != "deterministic-pokemon-card-field-match" {
+            return None;
+        }
+        let former = match text(&self.facts, "cardVariantLabel")? {
+            "Unlimited" => "Standard Set",
+            "Unlimited Foil" => "Standard Set Foil",
+            _ => return None,
+        };
+        let mut matches = list(rule, "fieldMatches").iter();
+        let index = matches.position(|of| of["valuePath"] == "cardVariantLabel")?;
+        let mut fields = fields.to_vec();
+        fields.get_mut(index)?["value"] = former.into();
+        Some(fields)
     }
 
     /// `fieldValuesForRule`. None if one of them is not there: the others would match more.

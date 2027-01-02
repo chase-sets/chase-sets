@@ -3017,6 +3017,56 @@ pub struct Item {
     /// Listings of the item's products that `market_listings` leaves out.
     #[serde(default)]
     pub market_product_listings: Vec<Listing>,
+    /// What comes in the product, as far as the catalog has it.
+    #[serde(default, deserialize_with = "content_lines")]
+    pub contents: Vec<ContentLine>,
+    /// The products it comes in.
+    #[serde(default, deserialize_with = "content_lines")]
+    pub included_in: Vec<ContentLine>,
+}
+
+/// One thing in a product (`DiscoveryProductContentLine`). The list may be incomplete: the catalog does not
+/// record whether it is.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ContentLine {
+    /// The options the line is about, or none when it is true of every version of the product.
+    #[serde(default)]
+    pub container_selected_options: Option<Vec<serde_json::Value>>,
+    /// Null while nothing in the catalog is known to be it.
+    pub container_item: Option<LinkedItem>,
+    pub contained_item: Option<LinkedItem>,
+    /// Unknown or not the same in every copy when absent.
+    pub quantity: Option<u32>,
+    pub inclusion_policy_id: Option<String>,
+    /// How sure it is to be in there, in the catalog's words.
+    pub inclusion_policy_label: Option<String>,
+}
+
+/// The lines that can be read. What is wrong with another item must not hide this one, so a line goes without its
+/// pictures before it goes altogether.
+fn content_lines<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<ContentLine>, D::Error> {
+    let lines = Option::<Vec<serde_json::Value>>::deserialize(d)?.unwrap_or_default();
+    let read = lines.into_iter().filter_map(|mut line| {
+        ContentLine::deserialize(&line).ok().or_else(|| {
+            for end in ["container_item", "contained_item"] {
+                if let Some(item) = line.get_mut(end).and_then(serde_json::Value::as_object_mut) {
+                    item.remove("image_fallback");
+                    item.remove("product_asset_sets");
+                }
+            }
+            ContentLine::deserialize(line).ok()
+        })
+    });
+    Ok(read.collect())
+}
+
+/// The item at one end of a [`ContentLine`].
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct LinkedItem {
+    /// `active` or not, as an item's own.
+    pub status: String,
+    #[serde(flatten)]
+    pub item: SimilarItem,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -3754,6 +3804,16 @@ pub struct FacetValue {
     pub selected: bool,
 }
 
+impl SearchResults {
+    /// The record of `reference` (a type's key) that some of them have and none has another of: the only
+    /// value of its facet, with how many have it. Its id is in lower case, as the facets spell them.
+    pub fn only_reference(&self, reference: &str) -> Option<&FacetValue> {
+        let facet = self.facets.iter().find(|facet| facet.kind == "reference" && facet.id == reference)?;
+        let mut values = facet.values.iter().filter(|value| value.count > 0);
+        values.next().filter(|_| values.next().is_none())
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct CategoryCount {
     pub slug: String,
@@ -3870,6 +3930,36 @@ struct CardVariant {
     card_variant: String,
 }
 
+/// A set that has something to look at (`DiscoverySetSummary`, from `GET /api/marketplace/sets`).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SetSummary {
+    pub reference_record_id: String,
+    pub type_key: String,
+    pub slug: String,
+    pub name: String,
+    pub code: Option<String>,
+    pub game: Option<SetGame>,
+    pub series: Option<String>,
+    pub release_date: Option<String>,
+    pub item_count: u64,
+    pub for_sale_count: u64,
+    /// The set it is a part of, as a gallery is of its release.
+    pub release_id: Option<String>,
+}
+
+/// The game a set is of. Its key is its page's address.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SetGame {
+    pub id: String,
+    pub key: String,
+    pub name: String,
+}
+
+#[derive(Deserialize)]
+struct Sets {
+    sets: Vec<SetSummary>,
+}
+
 /// Marketplace search's calls.
 pub trait Search {
     /// A page of results; `query` is the API's query string, without the `?`.
@@ -3878,6 +3968,8 @@ pub trait Search {
     async fn categories(&self) -> Result<Vec<SearchCategory>, ApiError>;
     /// The category with the slug; `None` when there is none.
     async fn category(&self, slug: &str) -> Result<Option<SearchCategory>, ApiError>;
+    /// Every set of every game that has an item, the newest first.
+    async fn sets(&self) -> Result<Vec<SetSummary>, ApiError>;
     /// The set with the slug (or an old one) and its first items; `None` when there is none.
     async fn set(&self, slug: &str, edition: Option<&str>) -> Result<Option<SetPage>, ApiError>;
     /// What adding every result of `query` (a search's query string) to the buy cart would add
@@ -3913,6 +4005,10 @@ impl Search for Caller<'_> {
             Err(error) if error.status() == Some(StatusCode::NOT_FOUND) => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    async fn sets(&self) -> Result<Vec<SetSummary>, ApiError> {
+        Ok(self.read::<Sets>("/api/marketplace/sets", DISCOVERY).await?.sets)
     }
 
     async fn set(&self, slug: &str, edition: Option<&str>) -> Result<Option<SetPage>, ApiError> {
@@ -11763,6 +11859,9 @@ pub struct ChannelSkuItem {
     /// A code the page words itself (see `views::sku_review_page::reason`); the API sends no text.
     pub reason: String,
     pub action: ChannelSkuAction,
+    /// What the seller answered about the listing, when they can take it back and start over.
+    #[serde(default)]
+    pub answers: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -11790,6 +11889,9 @@ pub struct ChannelSkuCounts {
     pub awaiting_form: u64,
     pub excluded: u64,
     pub matching: u64,
+    /// Of the matched ones, those the seller answered anything about.
+    #[serde(default)]
+    pub answered: u64,
 }
 
 /// The seller's account-level answer about the form of their TCGplayer listings.
@@ -11818,13 +11920,15 @@ struct ChannelSkuReviewBody {
 }
 
 /// A list of listings the review reads on demand: the ones that need the seller (after the first
-/// page the summary carries), the ones waiting on the form answer, or the ones Chase Sets cannot stock.
+/// page the summary carries), the ones waiting on the form answer, the ones Chase Sets cannot stock, or
+/// the matched ones the seller answered anything about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ChannelSkuGroup {
     NeedsYou,
     AwaitingForm,
     Excluded,
+    Answered,
 }
 
 impl ChannelSkuGroup {
@@ -11833,6 +11937,7 @@ impl ChannelSkuGroup {
             ChannelSkuGroup::NeedsYou => "needs-you",
             ChannelSkuGroup::AwaitingForm => "awaiting-form",
             ChannelSkuGroup::Excluded => "excluded",
+            ChannelSkuGroup::Answered => "answered",
         }
     }
 }
@@ -11849,6 +11954,8 @@ pub enum ChannelSkuAnswer {
     Choose { sku: String, option_id: String, revision: u64 },
     /// Stop stocking a listing, or stock it again.
     Ignore { sku: String, ignored: bool, revision: u64 },
+    /// Take back everything answered about a listing and have it decided afresh.
+    StartOver { sku: String, revision: u64 },
 }
 
 /// How long a page of printings may take to confirm: each is checked and written by itself.
@@ -11926,6 +12033,9 @@ impl ChannelSkuReviews for Caller<'_> {
                 format!("{CHANNEL_SKUS}/tcgplayer/{}/ignore", segment(sku)),
                 serde_json::json!({ "ignored": ignored, "revision": revision }),
             ),
+            ChannelSkuAnswer::StartOver { sku, revision } => {
+                (format!("{CHANNEL_SKUS}/tcgplayer/{}/start-over", segment(sku)), serde_json::json!({ "revision": revision }))
+            }
         };
         let _: (serde_json::Value, _) = self.write(self.request(Method::POST, &path, INVENTORY).json(&body)).await?;
         Ok(())

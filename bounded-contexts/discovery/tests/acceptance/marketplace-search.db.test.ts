@@ -427,6 +427,84 @@ describe("marketplace search", () => {
     expect(await count({ dimensionFilters, marketActivity: "any", inStock: true })).toBe(2);
   });
 
+  it("any market activity finds an item with listings, with offers or with both, once each", async () => {
+    const nonfoil = [{ dimensionId: "finish", optionId: "nonfoil" }];
+    for (const id of ["only-listings", "only-offers", "both", "neither", "none-visible"]) await variantItem(id);
+    await variantListing("only-listings-1", "5", foil, "USD", "only-listings");
+    await variantListing("only-listings-2", "6", nonfoil, "USD", "only-listings");
+    await variantOffer("only-offers-1", foil, "only-offers");
+    await variantOffer("only-offers-2", foil, "only-offers");
+    await variantListing("both-1", "7", foil, "USD", "both");
+    await variantOffer("both-2", nonfoil, "both");
+    await variantListing("none-visible-1", "8", foil, "USD", "none-visible");
+    await variantOffer("none-visible-2", foil, "none-visible");
+    await pools.discovery.query(
+      `UPDATE discovery_market_listings SET status = 'paused' WHERE listing_id = 'none-visible-1'`,
+    );
+    await pools.discovery.query(
+      `UPDATE discovery_offer_demand_matches SET status = 'withdrawn' WHERE offer_id = 'none-visible-2'`,
+    );
+    const found = async (params: DiscoverySearchParams) => {
+      const result = await variantSearch(params);
+      const ids = result.items.map((item) => item.catalog_item_id);
+      expect(result.total).toBe(ids.length);
+      return ids;
+    };
+
+    expect((await found({ marketActivity: "any" })).sort()).toEqual(["both", "only-listings", "only-offers"]);
+    expect((await found({ marketActivity: "listings" })).sort()).toEqual(["both", "only-listings"]);
+    expect((await found({ marketActivity: "offers" })).sort()).toEqual(["both", "only-offers"]);
+    expect((await found({})).sort()).toEqual(["both", "neither", "none-visible", "only-listings", "only-offers"]);
+
+    // A selected option narrows both sides: the listing or the offer itself must carry it.
+    expect((await found({ marketActivity: "any", dimensionFilters: foil })).sort()).toEqual([
+      "both",
+      "only-listings",
+      "only-offers",
+    ]);
+    expect((await found({ marketActivity: "any", dimensionFilters: nonfoil })).sort()).toEqual([
+      "both",
+      "only-listings",
+    ]);
+    // With a price order or a stock filter the listing side reads the selected option's own summary.
+    expect(await found({ marketActivity: "any", dimensionFilters: foil, sort: "price_asc" })).toEqual([
+      "only-listings",
+      "both",
+      "only-offers",
+    ]);
+    expect(await found({ marketActivity: "any", dimensionFilters: nonfoil, sort: "price_desc" })).toEqual([
+      "only-listings",
+      "both",
+    ]);
+    expect((await found({ marketActivity: "any", dimensionFilters: foil, inStock: true })).sort()).toEqual([
+      "both",
+      "only-listings",
+    ]);
+    // Without a selected option the order reads each item's stored lowest price, which these rows do not project.
+    expect((await found({ marketActivity: "any", sort: "price_asc" })).sort()).toEqual([
+      "both",
+      "only-listings",
+      "only-offers",
+    ]);
+
+    // Page by page, every item comes once and in the order of the whole list.
+    for (const params of [
+      { marketActivity: "any" },
+      { marketActivity: "any", sort: "price_asc" },
+      { marketActivity: "any", dimensionFilters: foil, sort: "price_desc" },
+    ] satisfies DiscoverySearchParams[]) {
+      const whole = await found(params);
+      const paged: string[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await variantSearch({ ...params, limit: 1, cursor });
+        paged.push(...page.items.map((item) => item.catalog_item_id));
+        cursor = page.nextCursor ?? undefined;
+      } while (cursor && paged.length <= whole.length);
+      expect(paged).toEqual(whole);
+    }
+  });
+
   it("selected variant retrieval summaries agree across lexical structured and semantic rescue", async () => {
     await variantItem();
     await variantListing("nonfoil", "2", [{ dimensionId: "finish", optionId: "nonfoil" }]);

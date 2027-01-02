@@ -2,12 +2,28 @@ import { describe, expect, it, vi } from "vitest";
 import { discoveryBrowseRoutes } from "./route";
 import type { DiscoveryBrowseServices } from "./runtime";
 import type { DiscoveryBrowseSetPageRow } from "../read-model/queries";
+import type { DiscoverySetSummary } from "../read-model/set-directory";
 
 function services(result: DiscoveryBrowseSetPageRow | null) {
   return {
     getSetBySlug: vi.fn(async () => result),
+    listSets: vi.fn(async () => [SET_SUMMARY]),
   } satisfies DiscoveryBrowseServices;
 }
+
+const SET_SUMMARY: DiscoverySetSummary = {
+  reference_record_id: "ref_1",
+  type_key: "expansion",
+  slug: "surging-sparks",
+  name: "Surging Sparks",
+  code: "sv08",
+  game: { id: "ref_game", key: "pokemon-tcg", name: "Pokémon TCG" },
+  series: "Scarlet & Violet",
+  release_date: "2024-11-08",
+  item_count: 3,
+  for_sale_count: 1,
+  release_id: null,
+};
 
 const SET_PAGE: DiscoveryBrowseSetPageRow = {
   reference_record_id: "ref_1",
@@ -30,6 +46,14 @@ const SET_PAGE: DiscoveryBrowseSetPageRow = {
 };
 
 describe("discovery browse set route", () => {
+  it("lists every set for anybody to keep for a minute", async () => {
+    const response = await discoveryBrowseRoutes(services(null)).request("/");
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ sets: [SET_SUMMARY] });
+    expect(response.headers.get("Cache-Control")).toBe("public, max-age=60, stale-while-revalidate=300");
+  });
+
   it("returns the set page for a known slug", async () => {
     const runtime = services(SET_PAGE);
     const response = await discoveryBrowseRoutes(runtime).request("/surging-sparks");

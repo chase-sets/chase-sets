@@ -22,6 +22,55 @@ fn the_waits_are_the_typescript_workers_and_go_on_rising() {
     assert!(unread.0 == "unread" && (60.0..65.0).contains(&unread.1));
 }
 
+#[tokio::test(start_paused = true)]
+async fn the_jobs_lateness_is_read_each_minute_and_told_of_from_ten_minutes_on() {
+    let worker = include_str!("../../../src/main.ts");
+    assert!(worker.contains("const LATE_JOB_SECONDS = 600;"));
+    assert!(worker.contains("type: \"platform-worker.jobs.late\","));
+    let rules = include_str!(
+        "../../../../../infrastructure/observability/stack/grafana/provisioning/alerting/platform-api-alerts.yml"
+    );
+    let rule = rules
+        .split("uid: worker-job-late")
+        .nth(1)
+        .expect("the rule");
+    let rule = rule.split("- uid:").next().expect("the rule's own text");
+    assert!(rule.contains("params: [600]") && rule.contains("chase_sets_worker_job_late_seconds"));
+
+    let (began, reads, told) = (Now::now(), RefCell::new(0), RefCell::new(Vec::new()));
+    let stop = watch::Sender::new(false);
+    let read = async || {
+        let job = |name: &str, seconds: f64| (name.to_owned(), seconds);
+        *reads.borrow_mut() += 1;
+        match *reads.borrow() {
+            1 => Ok(Vec::new()),
+            2 => Ok(vec![job("first", 600.0)]),
+            3 => Ok(vec![
+                job("first", 660.0),
+                job("second", 601.0),
+                job("third", 40.0),
+            ]),
+            _ => Err(Cause::Connect.into()),
+        }
+    };
+    let heard = |late: Result<&[(String, f64)], Cause>| {
+        let late = late.map(|late| late.iter().map(|(job, _)| job.clone()).collect::<Vec<_>>());
+        let late = late.map_err(Cause::word);
+        told.borrow_mut().push((began.elapsed().as_secs(), late));
+    };
+    let stops = async {
+        sleep(Duration::from_secs(200)).await;
+        stop.send_replace(true);
+    };
+    tokio::join!(lateness(read, "test", stop.subscribe(), heard), stops);
+    assert_eq!(*reads.borrow(), 4);
+    let late = Ok(vec!["first".to_owned(), "second".to_owned()]);
+    assert_eq!(
+        *told.borrow(),
+        [(120, late), (180, Err(Cause::Connect.word()))]
+    );
+}
+
 #[test]
 fn the_tables_are_looked_after_as_often_as_in_the_typescript_worker() {
     let worker = include_str!("../../../../../infrastructure/platform-runtime/worker.ts");

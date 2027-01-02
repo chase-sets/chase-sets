@@ -116,8 +116,7 @@ there. TypeScript reads 100 events whatever they weigh; the two leave the same r
 ## Statements a page repeats
 
 `Handler::prepare` prepares a text once in each transaction and keeps the statement for the
-rest of the page, as the runner does with its own ledger statements. So a handler prepares
-what it needs for each fact and holds nothing itself.
+rest of the page. So a handler prepares what it needs for each fact and holds nothing itself.
 
 - Nothing kept outlives its transaction. It is closed before the commit or the rollback, and
   a pass that ends in any other way gives up its connection.
@@ -138,6 +137,32 @@ does not reach any more gives its claim back in the same transaction (`UNCLAIM`)
 stored for a fact that nobody has applied. Where each fact that publishes ends the transaction
 (`ToOutput`), and where facts run alone, each is claimed and marked at its turn.
 
+## Round trips of a fact that runs alone
+
+Preparing a text takes a round trip, which pays only when the transaction sends it again. So
+the runner's own statements go out unnamed with the types of their parameters, and nothing of
+them stays on the session. Only a shared page prepares the ledger's, when it has more than
+eight facts to claim or mark. Apart from its handler, the transaction of a fact that runs alone
+then takes
+
+1. one trip for `BEGIN`, the group's generation and the checkpoint,
+2. one for its claim, after both were checked,
+3. one that clears its cascade cursor and marks it applied, and
+4. one for the commit.
+
+One more asks whether the fact's stream is blocked, before that transaction or, when the page holds
+only this fact, in it ahead of the claim.
+
+The transaction that saves the checkpoint takes three: the first of these with the
+checkpoint's lock behind it, the save and the commit. The lock has a trip of its own when the
+last read of the checkpoint left open whether a crash had emptied it, since that is asked first.
+
+PostgreSQL runs what is sent together one after the other, as if each had waited for the answer
+before it. After the first that fails it refuses the rest of the transaction, and the first
+failure is the one reported. The lease and the time that is left are checked before each
+trip and not between its statements; no statement that writes shares one with the reads that
+decide whether it may.
+
 A handler's own writes need not take one either. `Handler::write` is `execute` for a write
 whose answer the handler does not read. In a page whose facts share a transaction it waits and
 is sent together with the next query, of this fact or a later one, or with the marks at the end
@@ -153,7 +178,8 @@ each query finds what was written before it.
   its writes are slow. It then rolls back at half of the pass, and its facts run alone.
 - Reactions, handlers that signal, jobs and facts that run alone send every write at once.
 
-A job that calls `Handler::prepare` prepares each time. `Handler::rows` and `Handler::run` prepare a
+A job that calls `Handler::prepare` prepares each time. `Handler::rows` and `Handler::run`, there and
+in a reaction or a fact that runs alone, prepare a
 text of the program once in the process, to learn what its parameters are, and then send it with them
 in one round trip. It goes unnamed, so nothing of it stays on a session behind a pooler. If a migration
 changed what the statement needs, the work ends as `Error::Database` once in each process, which
@@ -273,3 +299,47 @@ lanes use.
   leaves nothing, that the streams are locked in the order given with no append held up
   meanwhile, and that both can write the same streams at once.
 - Each job and lane has a parity test of its own beside its crate.
+
+## Recording TypeScript's half
+
+A parity test needs TypeScript's side for as long as there is one. Before a group's TypeScript is removed, its parity
+test can keep what that side did in a file beside it, `<the test>.recorded.txt`, through
+`openRecordedIncumbent` in `../../event-core-postgres/recorded-incumbent.test-support.ts`. The file holds the result of
+each thing TypeScript did and the rows the test read from its database afterwards, each row once, with the source events
+counted and hashed so that a changed fixture is told as one.
+
+`RUNNER_PARITY_RECORD` chooses what a run does:
+
+- Not set: both sides run and are compared as before. Where there is a file, TypeScript has to do what it says.
+- `write`: the same, and the file is written once the test has passed. Run it on PostgreSQL 16 and on 18: the second run
+  has to do what the first wrote, or it fails.
+- `alone`: TypeScript does not run, and the native side is compared with the file. A file that only one of the two
+  servers wrote is refused.
+
+What the test has to do for it:
+
+- Give its source store `fixedEventIdentity()`, so that ids and times are the same on every run.
+- Use `recorded.pool` as TypeScript's database, and put each thing TypeScript does there into `recorded.ran(label, ..)`.
+  What that returns is kept, so return what the test looks at and nothing that differs between runs. The same goes for
+  the rows it reads there, for example the lease's owner after two workers ran at once.
+- Skip, when `recorded.alone`, what hands the native side's database to TypeScript, and start that database with a native
+  recovery.
+- End with `recorded.finish(eventTypes)`, which refuses a test without an event of each type.
+
+Before the TypeScript goes, run the test `alone` on both servers and say so in that change. A test can pass with both
+sides and still need something of TypeScript's. The workflow `Native Parity` does it with `recorded` set.
+
+Once the TypeScript is gone, leave `incumbent` out, and with it whatever the test writes there through a connection of its
+own. The test then always runs alone. For a new case, a changed schema or an intended change of the native side, run it
+with `write` on both servers: the rows then come from the native side and the results of `ran` from the last file. Nothing
+but the file's diff then says whether those rows are right, so check each changed one against the rule.
+
+- A new `ran` has no result in the last file and returns `null`. Where the test looks at it, put it into the file before
+  the run, as two lines ahead of `## end`: `## ` and its label, then two spaces and the result as JSON.
+- The file's second line says who wrote it. If you change a result by hand, make it `from the native side`.
+- The first line names the test. Change it with the test's name.
+
+The file cannot show the handover between the two, two workers that meet on one lease, or a value the native side leaves
+to TypeScript. The first ends with TypeScript, the second needs no second side, and for the third the test has to mend
+the source event (`recorded.mended`), whose payload then no longer counts in the hash. An error is kept as its message
+alone. Whether TypeScript still does what the file says shows only in a run of both sides.
