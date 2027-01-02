@@ -557,6 +557,7 @@
     "refused_disconnected": "We can’t check this card’s eBay listing because eBay is disconnected. Connect eBay again, then correct the card.",
     "refused_ended": "This card’s eBay listing has ended. Under Channels, open Cards to check from eBay and confirm that you still have the card. Then correct it.",
     "refused_unread": "We haven’t checked this card’s eBay listing in the last hour. Check your eBay listings in Chase Sets again, then correct the card.",
+    "refused_unclear": "Our last check of this card’s eBay listing didn’t give a clear answer. Check your eBay listings in Chase Sets again, then correct the card.",
     "refused_live": "This card may still be for sale on eBay. End that listing on eBay, check your eBay listings in Chase Sets again, then correct the card.",
     "check_ebay": "Check your eBay listings",
     "check_card": "Confirm that you have it",

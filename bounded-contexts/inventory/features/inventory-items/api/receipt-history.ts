@@ -23,8 +23,11 @@ export async function readReceiptHistory(store: EventStore, itemId: string, acco
   );
   const entries: ReceiptEntry[] = [];
   const current = new Map<string, ReceiptEntry>();
+  let correctedReceiptId: string | null = null;
   for (const event of stock) {
     if (event.eventType !== "inventory.item.created" && event.eventType !== "inventory.item.adjusted") continue;
+    // The card that became another item is the one that came in last.
+    if (event.payload.correctedToItemId !== undefined) correctedReceiptId = entries.at(-1)?.receiptId ?? null;
     const receipt = event.payload.receipt as InventoryReceiptFact | undefined;
     if (receipt === undefined) continue;
     const quantity =
@@ -67,6 +70,7 @@ export async function readReceiptHistory(store: EventStore, itemId: string, acco
   return {
     entries,
     current,
+    correctedReceiptId,
     tenantId: created.tenantId,
     stockVersion: stock.length,
     correctionVersion: corrections.length,
@@ -93,6 +97,10 @@ export async function correctReceiptCost(
   assert(
     history.tenantId === context.tenantId && context.audit.forAccountId === accountId && prior,
     "Correction requires the current cost entry for this receipt.",
+  );
+  assert(
+    prior.receiptId !== history.correctedReceiptId || prior.receipt.quantity > 1,
+    "This card's details were corrected. Change its cost on the item it is now.",
   );
   const events = await store.appendToStream({
     streamId: correctionStream(itemId),

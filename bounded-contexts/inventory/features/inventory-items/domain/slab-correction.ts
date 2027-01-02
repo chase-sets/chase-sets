@@ -25,6 +25,7 @@ export const slabCorrectionRefusals = [
   "ebay-disconnected",
   "ebay-ended",
   "ebay-unread",
+  "ebay-unclear",
   "ebay-live",
 ] as const;
 export type SlabCorrectionRefusal = (typeof slabCorrectionRefusals)[number];

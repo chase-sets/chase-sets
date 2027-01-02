@@ -41,15 +41,16 @@ pub fn CorrectCardPage<'a>(p: Pilot, id: &'a str, card: &'a Correction, answer: 
         "ebay-disconnected" => p.correct_card_refused_disconnected(),
         "ebay-ended" => p.correct_card_refused_ended(),
         "ebay-unread" => p.correct_card_refused_unread(),
+        "ebay-unclear" => p.correct_card_refused_unclear(),
         "ebay-live" => p.correct_card_refused_live(),
         _ => p.correct_card_refused_unable(),
     });
     // Where the seller does what the refusal asks for.
     let step = match (reason, card.channels.ebay_connection_id.as_deref()) {
-        (Some("ebay-managed" | "ebay-unread" | "ebay-live"), Some(id)) => {
+        (Some("ebay-managed" | "ebay-unread" | "ebay-unclear" | "ebay-live"), Some(id)) => {
             Some((url::EbayMatches { id, place: Default::default() }.href(), p.correct_card_check_ebay()))
         }
-        (Some("ebay-managed" | "ebay-unread" | "ebay-live"), None) => {
+        (Some("ebay-managed" | "ebay-unread" | "ebay-unclear" | "ebay-live"), None) => {
             Some((url::EbayConnect { place: Default::default() }.href(), p.correct_card_check_ebay()))
         }
         (Some("ebay-disconnected"), _) => {

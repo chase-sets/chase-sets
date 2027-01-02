@@ -23476,6 +23476,7 @@ async fn a_graded_card_s_correction_says_first_what_it_does() {
         ("ebay-disconnected", "Connect eBay again"),
         ("ebay-ended", "confirm that you still have the card"),
         ("ebay-unread", "in the last hour"),
+        ("ebay-unclear", "didn’t give a clear answer"),
         ("ebay-live", "may still be for sale on eBay"),
         ("something-new", "This card can’t be corrected."),
     ] {
@@ -23486,6 +23487,7 @@ async fn a_graded_card_s_correction_says_first_what_it_does() {
     for (case, to) in [
         ("ebay-managed", "/account/channels/ebay/chn_ebay/listings"),
         ("ebay-unread", "/account/channels/ebay/chn_ebay/listings"),
+        ("ebay-unclear", "/account/channels/ebay/chn_ebay/listings"),
         ("ebay-live", "/account/channels/ebay/chn_ebay/listings"),
         ("ebay-ended", "/account/channels/ebay/cards"),
         ("ebay-disconnected", "/account/channels/ebay"),

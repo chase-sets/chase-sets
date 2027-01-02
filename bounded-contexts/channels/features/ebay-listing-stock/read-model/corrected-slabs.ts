@@ -41,6 +41,8 @@ const refusals = [
   "ebay-ended",
   /** eBay was not read lately enough to say. */
   "ebay-unread",
+  /** It was, but that reading settles nothing: it failed, left something out, or is older than the listing's end. */
+  "ebay-unclear",
   /** eBay still has a listing that can be this card. */
   "ebay-live",
 ] as const;
@@ -100,6 +102,7 @@ async function readCard(
        UNION ALL SELECT binding_id,NULL,true,seen_at FROM origin WHERE own),
      reading AS (
        SELECT needed.own,binding.current_connection_id,listing_check.state,
+         begun.at>now()-make_interval(secs => $4) AS recent,
          listing_check.state='complete' AND listing_check.result ? 'rows' AND NOT listing_check.result ? 'state'
            AND listing_check.result#>>'{legacy,census}'='complete'
            AND begun.at>coalesce(needed.since,'-infinity') AND begun.at>now()-make_interval(secs => $4)
@@ -155,8 +158,9 @@ async function readCard(
        EXISTS (SELECT 1 FROM origin WHERE origin.current_connection_id IS NULL)
          OR EXISTS (SELECT 1 FROM reading WHERE reading.current_connection_id IS NULL) AS "ebay-disconnected",
        EXISTS (SELECT 1 FROM origin WHERE origin.missing_at IS NOT NULL AND origin.confirmed_at IS NULL AND NOT ${managedSql}) AS "ebay-ended",
-       EXISTS (SELECT 1 FROM reading WHERE reading.read IS NOT TRUE)
+       EXISTS (SELECT 1 FROM reading WHERE reading.recent IS NOT TRUE)
          OR EXISTS (SELECT 1 FROM stock WHERE NOT EXISTS (SELECT 1 FROM origin)) AS "ebay-unread",
+       EXISTS (SELECT 1 FROM reading WHERE reading.recent AND reading.read IS NOT TRUE) AS "ebay-unclear",
        EXISTS (SELECT 1 FROM reading WHERE reading.live) AS "ebay-live",
        EXISTS (SELECT 1 FROM stock) AS "ownListing",
        /* Where the seller checks their eBay listings: the account that was not read well enough comes first. */

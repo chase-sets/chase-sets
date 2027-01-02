@@ -523,10 +523,32 @@ describeDb("correcting a graded card", () => {
       correctedFromReceipt: { receiptId, entryId: await firstEvent("inventory.receipt-cost-" + old) },
     });
     await project();
-    const next = itemOf(await correct(corrected, choice("9.5")));
+    // From now on the card's cost is changed on the item it is now.
+    const changeCost = (itemId: string, correctsEntryId: string) =>
+      services.items.adjustItem(
+        {
+          itemId,
+          accountId,
+          quantityDelta: 0,
+          reason: "Typo",
+          reasonCode: "correction",
+          correctsEntryId,
+          receiptCost: { kind: "actual", currencyCode: "USD", unitAmount: "60.00" },
+        } as never,
+        attempt(),
+      );
+    await expect(changeCost(old, await firstEvent("inventory.receipt-cost-" + old))).rejects.toThrow(
+      "Change its cost on the item it is now.",
+    );
     const itsReceipt = await firstEvent("inventory.item-" + corrected);
+    await changeCost(corrected, itsReceipt);
+    const next = itemOf(await correct(corrected, choice("9.5")));
     expect((await history(next))[0]!.payload).toMatchObject({
-      correctedFromReceipt: { receiptId: itsReceipt, entryId: itsReceipt },
+      acquisitionCostAmount: "60.00",
+      correctedFromReceipt: {
+        receiptId: itsReceipt,
+        entryId: await firstEvent("inventory.receipt-cost-" + corrected),
+      },
     });
   });
 

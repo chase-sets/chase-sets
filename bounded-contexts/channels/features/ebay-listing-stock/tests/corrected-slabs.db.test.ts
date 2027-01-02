@@ -242,16 +242,17 @@ describe("where else a graded card is for sale", () => {
     expect(await refusal()).toBe("ebay-managed");
     await link("blocked", null);
     expect(await refusal()).toBeNull();
-    for (const [minutes, change] of [
-      [30, {}],
-      [61, {}],
-      [1, { state: "failed" }],
-      [1, { legacy: "deferred" }],
+    for (const [minutes, change, why] of [
+      [30, {}, "ebay-unclear"],
+      [61, {}, "ebay-unread"],
+      [61, { state: "failed" }, "ebay-unread"],
+      [1, { state: "failed" }, "ebay-unclear"],
+      [1, { legacy: "deferred" }, "ebay-unclear"],
       // A confirmation that failed keeps the earlier list beside it.
-      [1, { failed: true }],
+      [1, { failed: true }, "ebay-unclear"],
     ] as const) {
       await check(minutes, [], change);
-      expect(await refusal()).toBe("ebay-unread");
+      expect(await refusal()).toBe(why);
     }
     await check(1, [], { state: "checking" });
     expect(await refusal()).toBe("unconfirmed");
@@ -324,7 +325,7 @@ describe("where else a graded card is for sale", () => {
     await saleLink("sku");
     await link("delisted");
     await check(40);
-    expect(await refusal()).toBe("ebay-unread");
+    expect(await refusal()).toBe("ebay-unclear");
     await check(20);
     expect(await refusal()).toBeNull();
     // The seller put its quantity up again there. Taking it off sale here says nothing about that.
@@ -351,10 +352,10 @@ describe("where else a graded card is for sale", () => {
     // The last reading was not clear about it.
     await origin({ seen: 30 });
     await check(5, ["inv_old"]);
-    expect(await refusal()).toBe("ebay-unread");
+    expect(await refusal()).toBe("ebay-unclear");
     await origin({ seen: 4 });
     await check(5, ["inv_old"], { failed: true });
-    expect(await refusal()).toBe("ebay-unread");
+    expect(await refusal()).toBe("ebay-unclear");
     // Its number is on two listings.
     const same = { certificate: "12345678", status: "duplicate" };
     await check(5, ["inv_old"], { rows: [same, same] });
@@ -387,7 +388,7 @@ describe("where else a graded card is for sale", () => {
     await check(5, ["inv_old"]);
     expect(await refusal()).toBe("ebay-live");
     await check(40);
-    expect(await refusal()).toBe("ebay-unread");
+    expect(await refusal()).toBe("ebay-unclear");
   });
 
   it("refuses when the eBay account is disconnected, also after another one was connected", async () => {
