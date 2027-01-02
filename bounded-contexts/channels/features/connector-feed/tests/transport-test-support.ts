@@ -40,6 +40,7 @@ import { buildChannelOutboundOperationReactionHandlers } from "../../outbound-sy
 import { createConnectorTransportRoutes, type ConnectorTransportRouteServices } from "../api/transport-routes";
 import { connectorTransportPolicy, type ConnectorPolicy } from "../domain/policy";
 import { channelOutboundKillSwitchPolicy } from "../../reconciliation/domain/policy";
+import type { ChannelSkuReadPort } from "../domain/sku-reads";
 
 const baseUrl = process.env.TEST_DATABASE_URL;
 if (!baseUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is required for connector transport DB tests.");
@@ -59,6 +60,7 @@ export function transportDatabase(
   hostPorts: Readonly<{
     resolveTcgplayerOrderPullAuthority?: () => Promise<unknown>;
     readChannelHealthHold?: (connectionId: string) => Promise<boolean>;
+    channelSkuReads?: ChannelSkuReadPort;
   }> = {},
 ) {
   let snapshots: MultiContextTestSnapshots<"channels" | "auth"> | undefined;

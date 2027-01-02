@@ -188,6 +188,7 @@ dependencies = [
  "chase-sets-channels-sync-run-runner",
  "chase-sets-channels-tcgplayer-order-runner",
  "chase-sets-event-store",
+ "chase-sets-inventory-channel-sku-read-port",
  "chase-sets-inventory-channel-sku-rematch-runner",
  "chase-sets-marketplace-inbound-clamp-releaser",
  "chase-sets-owner-writes",
@@ -372,8 +373,10 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-inventory-channel-sku-rematch-runner",
  "chase-sets-projection-runner",
+ "chrono",
  "serde_json",
  "sha2 0.11.3",
+ "tokio-postgres",
 ]
 
 [[package]]

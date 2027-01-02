@@ -426,7 +426,7 @@ type Sales = Readonly<{
   toCheck: Readonly<{ count: number; orders: readonly Readonly<{ reasons: readonly string[]; moreItems: number }>[] }>;
 }>;
 type History = Readonly<{ count: number; items: readonly unknown[]; next: number | null; previous: number | null }>;
-type Coverage = Readonly<{ total: number; fresh: number; notChecked: number; unmatched: number }>;
+type Coverage = Readonly<{ total: number; fresh: number; notChecked: number; unmatched: number; fiveSales: number }>;
 
 export async function sold(bench: Bench) {
   const { native } = await same(bench, 200, sales(selling));
@@ -459,10 +459,10 @@ export async function sold(bench: Bench) {
 
   const { native: looked } = await same(bench, 200, coverage(selling));
   const counts = () => {
-    const { total, fresh, notChecked, unmatched } = looked.json<Coverage>();
-    return [total, fresh, notChecked, unmatched];
+    const { total, fresh, notChecked, unmatched, fiveSales } = looked.json<Coverage>();
+    return [total, fresh, notChecked, unmatched, fiveSales];
   };
-  expected(bench, "what was looked at", looked, counts, [Object.keys(cards).length, 1, 3, 3]);
+  expected(bench, "what was looked at", looked, counts, [Object.keys(cards).length, 1, 4, 3, 1]);
   for (const n of [resting, quiet]) await same(bench, 200, coverage(n));
   for (const n of [ebay, setup, gone]) await same(bench, 404, coverage(n));
   await same(bench, 200, coverage(ofRecovery), "recovery");

@@ -21,7 +21,6 @@ import {
 import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
 import { demandCurvePolicy } from "../../market-estimates/domain/demand-curve-policy";
 import { marketEstimatePolicy } from "../../market-estimates/domain/estimate-policy";
-import { marketStatHygienePolicy } from "../../market-trades/domain/stat-hygiene-policy";
 import { providerObservationPolicy } from "../../price-signals/domain/provider-observation-policy";
 import { moneyToCents, tryMoneyToCents } from "@chase-sets/primitives/money";
 import type { EconomicsServices } from "../../economics/api/services";
@@ -248,16 +247,14 @@ export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): 
   const resolvePolicy = async (): Promise<RepricingEnginePolicyValue> =>
     (await policyResolver.resolvePolicy(repricingEnginePolicy)).value;
   const resolveSellerMarketPolicies = async (): Promise<SellerMarketCurvePolicies> => {
-    const [demandCurve, marketEstimate, statHygiene, providerObservation] = await Promise.all([
+    const [demandCurve, marketEstimate, providerObservation] = await Promise.all([
       policyResolver.resolvePolicy(demandCurvePolicy),
       policyResolver.resolvePolicy(marketEstimatePolicy),
-      policyResolver.resolvePolicy(marketStatHygienePolicy),
       policyResolver.resolvePolicy(providerObservationPolicy),
     ]);
     return {
       demandCurve: demandCurve.value,
       marketEstimate: marketEstimate.value,
-      statHygiene: statHygiene.value,
       providerObservation: providerObservation.value,
     };
   };
@@ -632,7 +629,6 @@ async function executeAdmittedProductRound(
   const sellerMarketPolicies: SellerMarketCurvePolicies = {
     demandCurve: (await sellerPolicyResolver.resolvePolicy(demandCurvePolicy)).value,
     marketEstimate: (await sellerPolicyResolver.resolvePolicy(marketEstimatePolicy)).value,
-    statHygiene: (await sellerPolicyResolver.resolvePolicy(marketStatHygienePolicy)).value,
     providerObservation: (await sellerPolicyResolver.resolvePolicy(providerObservationPolicy)).value,
   };
   const round = await loadRepricingRoundInputs(deps.db, {

@@ -109,8 +109,10 @@ pub const IS_ERASED: &str =
 /// One product's capture. A capture that is there already keeps its rows.
 pub const CAPTURE: &str = "INSERT INTO pricing_seller_market_captures \
     (request_id, provider_product_id, seller_account_id, connection_id, subject, catalog_item_id, currency_code, \
-    captured_at, sales_status, sales_coverage, listings_status, listings_coverage, recorded_at) \
-    VALUES ($1, $2::text::integer, $3, $4, $5, $6, $7, $8::text::timestamptz, $9, $10, $11, $12, $13::text::timestamptz) \
+    captured_at, sales_status, sales_coverage, listings_status, listings_coverage, recorded_at, \
+    listings_printing, listings_language) \
+    VALUES ($1, $2::text::integer, $3, $4, $5, $6, $7, $8::text::timestamptz, $9, $10, $11, $12, \
+    $13::text::timestamptz, $14, $15) \
     ON CONFLICT (request_id, provider_product_id) DO NOTHING";
 pub const SALES: &str = "INSERT INTO pricing_seller_market_sales \
     (request_id, provider_product_id, sale_index, seller_account_id, catalog_item_id, provider_condition, \
@@ -246,9 +248,12 @@ fn answer<'a>(product: &'a Value, name: &'static str) -> Result<&'a Value, Stop>
 }
 
 /// `CAPTURE`'s values for one product.
-pub fn capture(row: &Fact, seller: &Seller, product: &Value) -> Result<[Option<String>; 13], Stop> {
+pub fn capture(row: &Fact, seller: &Seller, product: &Value) -> Result<[Option<String>; 15], Stop> {
     let data = data(row)?;
     let (sales, listings) = (answer(product, "sales")?, answer(product, "listings")?);
+    // Empty where the asks are of every one. An older worker leaves none, and such asks set no price.
+    let only =
+        |name, member| Ok(bound(listings.get(name), member)?.or_else(|| Some(String::new())));
     Ok([
         bound(data.get("requestId"), "requestId")?,
         bound(product.get("providerProductId"), "providerProductId")?,
@@ -263,6 +268,8 @@ pub fn capture(row: &Fact, seller: &Seller, product: &Value) -> Result<[Option<S
         bound(listings.get("status"), "listings.status")?,
         bound(listings.get("coverage"), "listings.coverage")?,
         Some(row.recorded_at.clone()),
+        only("printing", "listings.printing")?,
+        only("language", "listings.language")?,
     ])
 }
 

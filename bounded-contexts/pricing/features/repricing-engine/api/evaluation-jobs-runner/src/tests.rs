@@ -489,8 +489,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
         (
             "round",
             from(RUNTIME_TS, "// The admitted round renews its product lease"),
-            34406,
-            0x34ef_2a60_3838_60fa,
+            34314,
+            0x7fdc_850f_20d5_2e2e,
         ),
         (
             "parts",

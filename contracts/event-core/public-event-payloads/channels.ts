@@ -118,6 +118,12 @@ export type ChannelSellerMarketEvidenceAdmittedPayload = Readonly<{
     listings: Readonly<{
       status: ChannelMarketEvidenceEndpointStatus;
       coverage: string;
+      /**
+       * The only printing and language the asks were asked for, when it was one. The rows then say nothing
+       * of any other, and `coverage` is that of this one. Without them the asks are of every one.
+       */
+      printing?: string;
+      language?: string;
       rows: readonly Readonly<{
         sellerOrdinal: number;
         condition: string;

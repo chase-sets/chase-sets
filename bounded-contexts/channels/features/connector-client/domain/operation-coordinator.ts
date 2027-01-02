@@ -13,7 +13,10 @@ import { historyReadAnswered } from "../../tcgplayer-orders/domain/history";
 import { TcgplayerCoolingDown, type createTcgplayerScheduler } from "./tcgplayer-scheduler";
 import { readSellerMarketEvidence } from "./market-evidence-read";
 import { createServerAuthorityFence, ServerAuthorityRefused } from "./server-authority-fence";
-import { parseSellerMarketEvidenceWork } from "../../connector-feed/domain/seller-market-evidence-work";
+import {
+  parseMarketListingsOnly,
+  parseSellerMarketEvidenceWork,
+} from "../../connector-feed/domain/seller-market-evidence-work";
 import { createSellerSignIn, type SellerSignInPass } from "./seller-sign-in";
 import {
   stagedHoldReasons,
@@ -1724,8 +1727,12 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           skuAccess === "granted" && !(await budget.ready(input.connectionId, ["product"])) ? undefined : skuAccess;
         // Likewise, don't claim a market request while its endpoints are cooling down.
         const marketAccess = idle ? await ports.marketEvidenceAccess?.() : undefined;
+        // After TCGplayer turned one read away, no price is asked for until a day has passed.
+        const marketStopped = marketAccess === "granted" && (await budget.marketStopped());
+        if (marketAccess === "granted") input.observe?.(marketStopped ? "market-refused" : "market-open");
         const marketEvidence =
-          marketAccess === "granted" && !(await budget.ready(input.connectionId, ["session", "sales", "listings"]))
+          marketStopped ||
+          (marketAccess === "granted" && !(await budget.ready(input.connectionId, ["session", "sales", "listings"])))
             ? undefined
             : marketAccess;
         const buyerMessages = idle ? await ports.buyerMessagesAccess?.() : undefined;
@@ -1963,7 +1970,10 @@ export function createConnectorOperationCoordinator(transport: Ports) {
           if (marketEvidence === "granted" && marketHeader && time) {
             try {
               const result = await readSellerMarketEvidence(
-                parseSellerMarketEvidenceWork(JSON.parse(marketHeader)),
+                {
+                  ...parseSellerMarketEvidenceWork(JSON.parse(marketHeader)),
+                  listingsOnly: parseMarketListingsOnly(response.headers.get("X-Channel-Market-Evidence-Listings")),
+                },
                 input.connectionId,
                 {
                   // The shared per-connection budget paces every read. The reader's fence (pairing,
@@ -1993,7 +2003,11 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                 const admitted = await request(input, "ingest", result.submission, AbortSignal.timeout(10_000));
                 if (admitted.status === 401) return { outcome: "invalid-credential" };
                 readEnded(admitted.ok, "read", null);
-              } else if (result.kind !== "submission" && (await answerable())) readEnded(false, "read", result.kind);
+                if (await budget.marketStopped()) input.observe?.("market-refused");
+              } else if (result.kind !== "submission" && (await answerable())) {
+                if (await budget.marketStopped()) input.observe?.("market-refused");
+                else readEnded(false, "read", result.kind);
+              }
             } catch (error) {
               /* Like history: never suppress an inventory hold. An unanswered request expires on the server. */
               readThrew(error);

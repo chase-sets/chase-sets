@@ -357,7 +357,7 @@ impl Routes {
             DRIFT => Ok(drift::detail(db, account, named("connectionId"), query).await),
             DIFFERENCES => Ok(differences::waiting(db, account, named("connectionId")).await),
             OPERATIONS => operations::told_of(db, account, named("connectionId"), query).await,
-            COVERAGE => coverage::today(db, caller, named("id")).await,
+            COVERAGE => coverage::today(db, &self.books.inventory, caller, named("id")).await,
             SALES => sales::status(db, caller, named("connectionId")).await,
             HISTORY => history::orders(db, caller, query).await,
             PUBLICATIONS => publication::list(db, account).await,

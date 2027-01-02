@@ -11,10 +11,6 @@ export function connectorTransport(
   const allowed = new Set(manifest.host_permissions.map((host) => host.slice(0, -2)));
   return async (request, options) => {
     const url = new URL(request.url);
-    // Only a registered provider GET matching the Channels live-export authority may observe a redirect unfollowed.
-    const redirect =
-      request.redirect === "error" ||
-      (request.redirect === "manual" && url.origin !== input.platformOrigin && isLiveExportAuthorityRequest(request));
     const json = request.headers.get("content-type") === "application/json";
     // One origin can serve several purposes; the request must match one of its registered endpoints.
     const endpoint = input.hostRegistry
@@ -56,13 +52,18 @@ export function connectorTransport(
                     !url.search &&
                     json,
       );
-    // Product details, market prices and listings are public, so they are read without the seller's TCGplayer session.
-    const credentials =
-      endpoint === "product-details" || endpoint === "latest-sales" || endpoint === "listings" ? "omit" : "include";
+    // Only a registered provider GET matching the Channels live-export authority, and the reads a market price
+    // takes, may observe a redirect unfollowed.
+    const observed = request.redirect === "manual" && url.origin !== input.platformOrigin;
+    const priceRead = endpoint === "seller" || endpoint === "latest-sales" || endpoint === "listings";
+    const redirect = request.redirect === "error" || (observed && (priceRead || isLiveExportAuthorityRequest(request)));
+    // Product details and listings are public, so they are read without the seller's TCGplayer session. TCGplayer
+    // shows all of a card's latest sales only to someone signed in.
+    const credentials = endpoint === "product-details" || endpoint === "listings" ? "omit" : "include";
     const optional =
       endpoint &&
       !url.hash &&
-      request.redirect === "error" &&
+      (request.redirect === "error" || (observed && priceRead)) &&
       manifest.optional_host_permissions?.includes(url.origin + "/*") &&
       request.credentials === credentials &&
       !request.headers.has("authorization") &&

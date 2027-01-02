@@ -367,7 +367,7 @@ fn the_typescript_is_the_one_this_follows() {
             CLAIM_ROUTES,
             "function claimResponse(",
             "  // Serialize each",
-            0x23d2_e945_4501_3d7a,
+            0xf871_2f2e_2e3f_b407,
         ),
         (
             CLAIMS,
@@ -379,7 +379,7 @@ fn the_typescript_is_the_one_this_follows() {
             CLAIMS,
             "    async claim(",
             "\n    },\n",
-            0x67f6_5688_59fa_9c65,
+            0x2934_5afb_251e_fc53,
         ),
         (
             CLAIMED,
@@ -684,21 +684,45 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             EVIDENCE,
+            "export function salesMayBeSignedOutView(",
+            whole,
+            0x09e9_9e10_8ea1_1adf,
+        ),
+        (
+            EVIDENCE,
+            "export function marketProductsWithFiveSales(",
+            whole,
+            0xa55f_f4c6_0b03_6603,
+        ),
+        (
+            EVIDENCE,
+            "function publishedCoverage(",
+            whole,
+            0x31d3_ec6a_be76_133c,
+        ),
+        (
+            RECONCILES,
+            "const MARKET_LABEL = ",
+            "\n\n",
+            0xfce2_8cea_c3a7_1d96,
+        ),
+        (
+            EVIDENCE,
             "export function settleMarketRead(",
             whole,
-            0xeac5_86bf_8047_0747,
+            0x37b3_d3df_8aa5_a225,
         ),
         (
             EVIDENCE,
             "export function marketProductChecks(",
             whole,
-            0xa819_a640_7901_2a38,
+            0x17f3_1564_877b_ccce,
         ),
         (
             EVIDENCE,
             "export function sellerMarketEvidencePayload(",
             whole,
-            0xaf6a_adc3_d859_d418,
+            0x9ae4_1ce4_c5ab_c939,
         ),
         (
             EVIDENCE,
@@ -722,13 +746,13 @@ fn the_typescript_is_the_one_this_follows() {
             PRICE_PACES,
             "export function nextMarketRequestAt(",
             whole,
-            0x5fcb_eb88_db15_32a5,
+            0x7b76_3188_10bf_e253,
         ),
         (
             PRICES,
             "export async function admitSellerMarketEvidence(",
             whole,
-            0x5940_1dc4_a70d_447b,
+            0x86e5_f555_d741_aeff,
         ),
         (
             PRICES,
@@ -1026,6 +1050,7 @@ fn a_statement_is_the_typescript_ones() {
         (history::KEEP, ABSORPTIONS),
         (history::SOLD, HANDOVER),
         (evidence::ASKED, PRICES),
+        (evidence::BEGAN, PRICES),
         (evidence::ANSWERED, PRICES),
         (evidence::SUBJECT, PRICES),
         (evidence::KNOWN, PRICES),
@@ -1167,6 +1192,16 @@ fn a_bound_is_the_typescript_ones() {
         ),
         (
             PRICE_PACES,
+            "marketFirstDayWaitMs",
+            evidence::FIRST_DAY_WAIT_MS.to_string(),
+        ),
+        (
+            PRICE_PACES,
+            "marketFirstDayMs",
+            evidence::FIRST_DAY_MS.to_string(),
+        ),
+        (
+            PRICE_PACES,
             "marketFullReadAfterMs",
             format!("{} * 86400000", evidence::FULL_MS / 86_400_000),
         ),
@@ -1213,6 +1248,10 @@ fn a_bound_is_the_typescript_ones() {
             format!("providerProductId: {},", evidence::LARGEST_PRODUCT),
         ),
         (EVIDENCE, format!("saleQuantity: {},", evidence::MOST_SOLD)),
+        (
+            EVIDENCE,
+            format!("salesShownSignedOut = {};", evidence::SHOWN_SIGNED_OUT),
+        ),
         (OBSERVATIONS, format!("ps.length > {})", evidence::PRODUCTS)),
         (OBSERVATIONS, format!("ids.length > {})", evidence::SKUS)),
     ] {

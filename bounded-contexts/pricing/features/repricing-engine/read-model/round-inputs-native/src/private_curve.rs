@@ -1,83 +1,58 @@
 //! The Demand Curve of a product from what one seller's own connection read of
-//! the provider's market. From `seller-market-curve.ts` and `matchOwnSales`, with
-//! what `calculateDemandCurve` and its condition ladder make of sales that are all
-//! of one condition.
+//! the provider's market. From `seller-market-curve.ts` and `matchOwnSales`.
 
-use std::{
-    cmp::Reverse,
-    collections::HashSet,
-    f64::consts::LN_2,
-    iter::{once, repeat_n},
+use std::{cmp::Reverse, collections::HashMap, iter::repeat_n};
+
+use chase_sets_pricing_market_estimate_runner::postgres::curve::{
+    self, Dials, OBSERVED, Source, Supply as Read, TRUNCATED, Window, calculate,
 };
-
-use chase_sets_pricing_js_math::{exp, pow};
 use chase_sets_pricing_repricing_round_planner::{CurvePoint, SupplyStatus};
-use chase_sets_projection_runner::{
-    js,
-    time::{self, Parsed},
-};
-use serde::{Deserialize, Deserializer, de::Error};
+use chase_sets_projection_runner::time::{self, Parsed};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::Product;
 
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
+/// The listing type of a sale without photos. A photo listing is often another
+/// card under this one's name.
+const STANDARD_SALE: &str = "ListingWithoutPhotos";
 
 /// What a private curve is built by, of `SellerMarketCurvePolicies`.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Policies {
-    pub demand_curve: DemandCurvePolicy,
-    pub market_estimate: MarketEstimatePolicy,
-    pub stat_hygiene: StatHygienePolicy,
-    pub provider_observation: ProviderObservationPolicy,
+#[serde(try_from = "Value")]
+pub struct Policies(Dials);
+
+impl From<Dials> for Policies {
+    /// `privateCurveSample`: what one seller's evidence needs for a curve. These
+    /// are the provider's own sales of one card, already weighted by age, so two
+    /// of them in any condition do, and none is dropped for its price.
+    fn from(mut dials: Dials) -> Self {
+        dials.minimum_sample = 2;
+        dials.estimate.minimum_effective = 0.0;
+        dials.trim_percentile = 0.0;
+        Self(dials)
+    }
 }
 
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DemandCurvePolicy {
-    /// From the best to the worst.
-    pub condition_order: Vec<String>,
-    pub decay_half_life_days: f64,
-    pub history_days: i64,
-    pub sales_limit: usize,
-    pub hopeless_horizon_days: f64,
-    pub fresh_for_hours: i64,
-    pub percentiles: Vec<f64>,
-    pub sibling_ratio_reach_limit: f64,
+impl TryFrom<Value> for Policies {
+    type Error = &'static str;
+
+    /// Of the values by the names `SellerMarketCurvePolicies` has for them.
+    fn try_from(values: Value) -> Result<Self, Self::Error> {
+        let [curve, estimate, observation] =
+            ["demandCurve", "marketEstimate", "providerObservation"].map(|name| values.get(name));
+        let dials = Dials::decode(curve, estimate, observation);
+        dials.map(Self::from).ok_or("a policy that cannot be read")
+    }
 }
 
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MarketEstimatePolicy {
-    pub source_weights: SourceWeights,
-    pub minimum_effective_sample_size: f64,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SourceWeights {
-    pub external_comp: f64,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StatHygienePolicy {
-    pub minimum_trade_sample: usize,
-    pub outlier_trim_percentile: f64,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProviderObservationPolicy {
-    #[serde(deserialize_with = "decimal")]
-    pub free_shipping_threshold: f64,
-}
-
-fn decimal<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
-    let text = String::deserialize(deserializer)?;
-    text.parse().map_err(D::Error::custom)
+impl Policies {
+    /// How far back a curve looks.
+    pub fn history_days(&self) -> i64 {
+        self.0.curve.history_days
+    }
 }
 
 /// What the provider calls a product.
@@ -95,6 +70,7 @@ pub struct Name {
 pub struct Evidence {
     sales: Vec<Sale>,
     pub own_sales_excluded: usize,
+    windows: Vec<Window>,
     supply: Option<Supply>,
 }
 
@@ -105,6 +81,8 @@ pub struct Evidence {
 struct Rows {
     sales: Vec<Sale>,
     own_sales: Vec<OwnSale>,
+    /// The span of time whose sales each read saw all of.
+    sales_windows: Vec<(i64, i64)>,
     supply: Option<Supply>,
 }
 
@@ -113,6 +91,7 @@ struct Rows {
 struct Sale {
     #[serde(flatten)]
     name: Name,
+    listing_type: String,
     quantity: i64,
     unit_cents: i64,
     shipping_cents: i64,
@@ -136,6 +115,10 @@ struct Supply {
     captured_at: i64,
     /// Whether the read saw every ask.
     complete: bool,
+    /// The only printing and language the read asked for, when it was not every
+    /// one.
+    variant: Option<String>,
+    language: Option<String>,
     asks: Vec<Ask>,
 }
 
@@ -145,7 +128,7 @@ struct Ask {
     #[serde(flatten)]
     name: Name,
     delivered_cents: i64,
-    seller: i64,
+    seller: i32,
 }
 
 impl From<Rows> for Evidence {
@@ -170,6 +153,11 @@ impl From<Rows> for Evidence {
         Self {
             sales,
             own_sales_excluded,
+            windows: rows
+                .sales_windows
+                .into_iter()
+                .map(|(from, to)| Window { from, to })
+                .collect(),
             supply: rows.supply,
         }
     }
@@ -180,6 +168,15 @@ impl Evidence {
     fn sales_like<'a>(&'a self, name: &'a Name) -> impl Iterator<Item = &'a Sale> {
         let alike = self.sales.iter().filter(|sale| sale.name.is_like(name));
         alike.flat_map(|sale| repeat_n(sale, sale.occurrences))
+    }
+}
+
+impl Supply {
+    /// Whether the read asked for a name's variant and language. Asks of others
+    /// alone don't say that this one has none.
+    fn is_of(&self, name: &Name) -> bool {
+        let asked = |only: &Option<String>, own| only.as_ref().is_none_or(|only| only == own);
+        asked(&self.variant, &name.variant) && asked(&self.language, &name.language)
     }
 }
 
@@ -228,119 +225,90 @@ pub fn build(
     let Parsed::Ms(now) = time::parse(at) else {
         return None;
     };
-    let policy = &policies.demand_curve;
-    let conditions = &policy.condition_order;
-    let target = conditions.iter().position(|own| *own == name.condition)?;
+    let dials = &policies.0;
+    let policy = &dials.curve;
+    let target = policy.rank(&name.condition)?;
     let supply = evidence.supply.as_ref()?;
     let fresh_for = policy.fresh_for_hours * HOUR;
-    if supply.captured_at < now - fresh_for {
+    if supply.captured_at < now - fresh_for || !supply.is_of(name) {
         return None;
     }
 
-    let threshold = policies.provider_observation.free_shipping_threshold;
-    let mut newest: Vec<_> = evidence
+    // Every condition of the printing and language: the curve scales each to this
+    // one.
+    let mut matching: Vec<_> = evidence
         .sales_like(name)
-        .filter(|sale| sale.name.condition == name.condition)
-        .collect();
-    newest.sort_by_key(|sale| Reverse(sale.sold_at));
-    newest.truncate(policy.sales_limit);
-    // The price and time of each, the newest first.
-    let mut sales: Vec<(f64, i64)> = newest
-        .iter()
-        .map(|sale| (sale.price(threshold), sale.sold_at))
-        .filter(|(price, _)| *price > 0.0)
-        .collect();
-    // As many as the limit say nothing of the time before the oldest of them.
-    let capped = sales.len() == policy.sales_limit;
-    let start = match sales.last() {
-        Some((_, oldest)) if capped => *oldest,
-        _ => now - policy.history_days * DAY,
-    };
-    trim_tails(&mut sales, policies.stat_hygiene.outlier_trim_percentile);
-    if sales.len() < policies.stat_hygiene.minimum_trade_sample {
-        return None;
-    }
-
-    let days = |ms: i64| ms as f64 / DAY as f64;
-    let half_life = policy.decay_half_life_days;
-    let estimate = &policies.market_estimate;
-    let weight = |sold_at: i64| {
-        pow(0.5, days(now - sold_at) / half_life) * estimate.source_weights.external_comp
-    };
-    let mut weighted: Vec<_> = sales
-        .iter()
-        .map(|(price, sold_at)| (*price, weight(*sold_at)))
-        .collect();
-    weighted.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let squares: f64 = weighted.iter().map(|(_, weight)| weight * weight).sum();
-    // Each price with the weight of the sales up to it.
-    let mut total = 0.0;
-    for (_, weight) in &mut weighted {
-        total += *weight;
-        *weight = total;
-    }
-    if squares <= 0.0 || total * total / squares < estimate.minimum_effective_sample_size {
-        return None;
-    }
-
-    let medians = medians(evidence, name, conditions, threshold);
-    let ladder = Ladder::new(&medians, target, policy.sibling_ratio_reach_limit);
-    let rivals: Vec<_> = supply
-        .asks
-        .iter()
-        .filter(|ask| ask.name.is_like(name))
-        .filter_map(|ask| {
-            let rank = conditions
-                .iter()
-                .position(|own| *own == ask.name.condition)?;
-            Some((
-                amount(ask.delivered_cents) * ladder.multipliers[rank],
-                ask.seller,
-            ))
+        .filter(|sale| {
+            sale.listing_type == STANDARD_SALE && policy.rank(&sale.name.condition).is_some()
         })
         .collect();
-    let supply_status = if supply.complete {
-        SupplyStatus::Observed
-    } else {
-        SupplyStatus::Truncated
-    };
-    let decay = LN_2 / half_life;
-    let hour = 1.0 / 24.0;
-    let observed = days(now - start).max(hour);
-    let exposure = ((1.0 - exp(-decay * observed)) / decay).max(hour);
-    let points = policy.percentiles.iter().map(|&percentile| {
-        let price = price_at(&weighted, percentile / 100.0 * total);
-        let qualifying = sales.iter().filter(|(own, _)| *own >= price);
-        let arrivals: f64 = qualifying
-            .clone()
-            .map(|(_, sold_at)| exp(-decay * (now - sold_at) as f64 / DAY as f64))
-            .sum();
-        let interval = (arrivals > 0.0).then(|| exposure / arrivals);
-        let sellers = supply.complete.then(|| {
-            let cheaper = rivals.iter().filter(|(own, _)| *own <= price);
-            cheaper
-                .map(|(_, seller)| seller)
-                .collect::<HashSet<_>>()
-                .len() as f64
-        });
-        let share = sellers.map(|sellers| 1.0 / (sellers + 1.0));
-        let sell_days = interval
-            .zip(share)
-            .map(|(interval, share)| LN_2 * interval / share);
-        CurvePoint {
-            percentile,
-            price_amount: money(price),
-            buyer_arrival_interval_days: interval,
-            competing_seller_count: sellers,
-            store_win_share: share,
-            median_sell_days: sell_days,
-            qualifying_sale_count: qualifying.count() as f64,
-            history_capped: capped,
-            hopeless: sell_days.is_some_and(|days| days > policy.hopeless_horizon_days),
-            supply_status,
-            sales_coverage: Some("complete".to_owned()),
-        }
+    let siblings = medians(&matching, dials.free_shipping);
+    matching.sort_by_key(|sale| Reverse(sale.sold_at));
+    matching.truncate(policy.sales_limit);
+    let sales = matching.iter().map(|sale| {
+        Some(curve::Sale {
+            price: sale.price(dials.free_shipping),
+            currency: currency.to_owned(),
+            sold_at: time::iso(sale.sold_at)?,
+            at: sale.sold_at,
+            condition: sale.name.condition.clone(),
+            source: Source::External,
+            complete: true,
+        })
     });
+    let sales: Vec<_> = sales.collect::<Option<_>>()?;
+
+    let asks = supply.asks.iter().filter(|ask| ask.name.is_like(name));
+    let read = Read {
+        status: if supply.complete { OBSERVED } else { TRUNCATED },
+        asks: asks
+            .map(|ask| curve::Ask {
+                condition: ask.name.condition.clone(),
+                amount: amount(ask.delivered_cents),
+                seller: ask.seller,
+            })
+            .collect(),
+        own_seller_excluded: Some(true),
+        // Asks were read cheapest first, over every printing and language the read
+        // asked for together.
+        read_through: Some(amount(
+            supply
+                .asks
+                .iter()
+                .map(|ask| ask.delivered_cents)
+                .fold(0, i64::max),
+        )),
+    };
+    let windows = Some(evidence.windows.as_slice());
+    let built = calculate(dials, &sales, windows, &siblings, target, &read, now)?;
+    let coverage = if built.complete {
+        "complete"
+    } else {
+        "truncated"
+    };
+    let points: Vec<_> = built
+        .points
+        .into_iter()
+        .map(|point| CurvePoint {
+            percentile: point.percentile,
+            price_amount: point.price,
+            exact_price: Some(point.exact_price),
+            store_win_share_at_most: point.win_share_at_most,
+            buyer_arrival_interval_days: point.interval_days,
+            competing_seller_count: point.sellers.map(|sellers| sellers as f64),
+            store_win_share: point.win_share,
+            median_sell_days: point.sell_days,
+            qualifying_sale_count: point.qualifying as f64,
+            history_capped: point.capped,
+            hopeless: point.hopeless,
+            supply_status: if point.supply == OBSERVED {
+                SupplyStatus::Observed
+            } else {
+                SupplyStatus::Truncated
+            },
+            sales_coverage: Some(coverage.to_owned()),
+        })
+        .collect();
 
     let captured_at = time::iso(supply.captured_at)?;
     let curve = json!({
@@ -350,136 +318,47 @@ pub fn build(
         "providerCondition": name.condition,
         "providerVariant": name.variant,
         "providerLanguage": name.language,
-        "fingerprint": format!("seller-market:{captured_at}:{}", newest.len()),
-        "modelVersion": "seller-market-evidence-v1",
+        "fingerprint": format!("seller-market:{captured_at}:{}", sales.len()),
+        "modelVersion": "seller-market-evidence-v2",
         "policyRevisionId": "seller-market-evidence-launch-policy",
-        "ladderMethod": ladder.method,
-        "anchorCondition": ladder.anchor.map(|rank| &conditions[rank]),
-        "exposureStartReason": if capped { "sales-cap" } else { "history-window" },
-        "salesCoverage": "complete",
-        "supplyStatus": supply_status,
+        "ladderMethod": built.method,
+        "anchorCondition": built.anchor,
+        "exposureStartReason": built.exposure_start,
+        "salesCoverage": coverage,
+        "supplyStatus": points.first()?.supply_status,
         "ownSellerExclusionApplied": true,
         "builtAt": at,
         "currencyCode": currency,
         "freshUntil": time::iso(supply.captured_at + fresh_for)?,
-        "points": points.collect::<Vec<_>>(),
+        "points": points,
     });
     let source = json!({
         "kind": "seller-tcgplayer",
         "capturedAt": captured_at,
-        "saleCount": newest.len(),
+        "saleCount": sales.len(),
         "ownSalesExcluded": evidence.own_sales_excluded,
     });
     Some(PrivateCurve { curve, source })
 }
 
-/// Leaves out the prices beyond the percentile of either tail, once there are
-/// enough of them for it to name one.
-fn trim_tails(sales: &mut Vec<(f64, i64)>, percentile: f64) {
-    if sales.len() as f64 * percentile / 100.0 < 1.0 {
-        return;
+/// The median price of each condition that sold.
+fn medians(sales: &[&Sale], free_shipping_threshold: f64) -> HashMap<String, f64> {
+    let mut prices: HashMap<&String, Vec<f64>> = HashMap::new();
+    for sale in sales {
+        let own = prices.entry(&sale.name.condition).or_default();
+        own.push(sale.price(free_shipping_threshold));
     }
-    let mut prices: Vec<_> = sales.iter().map(|(price, _)| *price).collect();
-    prices.sort_by(f64::total_cmp);
-    let at = |fraction: f64| {
-        let position = (prices.len() - 1) as f64 * fraction;
-        let below = position.floor();
-        let (from, to) = (prices[below as usize], prices[position.ceil() as usize]);
-        from + (to - from) * (position - below)
-    };
-    let trim = percentile / 100.0;
-    let kept = at(trim)..=at(1.0 - trim);
-    sales.retain(|(price, _)| kept.contains(price));
-}
-
-/// The price at which the weight of the sales up to it reaches `target`.
-fn price_at(sales: &[(f64, f64)], target: f64) -> f64 {
-    let reached = sales.iter().position(|(_, sum)| *sum >= target);
-    let upper = reached.unwrap_or(sales.len() - 1);
-    let lower = upper.saturating_sub(1);
-    let ((below, before), (above, after)) = (sales[lower], sales[upper]);
-    let offset = if upper == lower {
-        0.0
-    } else {
-        (target - before) / (after - before)
-    };
-    below + (above - below) * offset
-}
-
-fn money(value: f64) -> String {
-    js::to_fixed_2(((value + f64::EPSILON) * 100.0).round() / 100.0)
-}
-
-/// The median price of each condition, or None for one that has none or whose
-/// median is nothing.
-fn medians(
-    evidence: &Evidence,
-    name: &Name,
-    conditions: &[String],
-    free_shipping_threshold: f64,
-) -> Vec<Option<f64>> {
-    let median = |condition: &String| {
-        let own = evidence
-            .sales_like(name)
-            .filter(|sale| sale.name.condition == *condition);
-        let mut prices: Vec<_> = own
-            .map(|sale| sale.price(free_shipping_threshold))
-            .collect();
+    let median = |mut prices: Vec<f64>| {
         prices.sort_by(f64::total_cmp);
         let middle = prices.len() / 2;
-        let upper = *prices.get(middle)?;
-        let median = if prices.len() % 2 == 1 {
-            upper
+        if prices.len() % 2 == 1 {
+            prices[middle]
         } else {
-            (prices[middle - 1] + upper) / 2.0
-        };
-        (median > 0.0).then_some(median)
-    };
-    conditions.iter().map(median).collect()
-}
-
-/// `ConditionLadder`: what a price in each condition is worth in the target's.
-struct Ladder {
-    method: &'static str,
-    /// The condition whose price stands in for the target's.
-    anchor: Option<usize>,
-    multipliers: Vec<f64>,
-}
-
-impl Ladder {
-    fn new(medians: &[Option<f64>], target: usize, reach: f64) -> Self {
-        Self::of_siblings(medians, target, reach).unwrap_or_else(|| Self {
-            method: "neutral-condition-fallback",
-            anchor: None,
-            multipliers: vec![1.0; medians.len()],
-        })
-    }
-
-    /// A condition without a price takes that of the nearest better one, or else
-    /// of the nearest worse one, and none is worth more than a better one. None
-    /// when no condition has a price.
-    fn of_siblings(medians: &[Option<f64>], target: usize, reach: f64) -> Option<Self> {
-        let priced = |rank: usize| {
-            let mut nearest = once(rank)
-                .chain((0..rank).rev())
-                .chain(rank + 1..medians.len());
-            nearest.find_map(|near| Some((near, medians[near]?)))
-        };
-        let mut ceiling = f64::INFINITY;
-        let mut values = Vec::with_capacity(medians.len());
-        for rank in 0..medians.len() {
-            ceiling = ceiling.min(priced(rank)?.1);
-            values.push(ceiling);
+            (prices[middle - 1] + prices[middle]) / 2.0
         }
-        let least = values[0] / reach;
-        let worth = |rank: usize| values[rank].max(least);
-        let (anchor, _) = priced(target)?;
-        Some(Self {
-            method: "sibling-market-ratio",
-            anchor: (anchor != target).then_some(anchor),
-            multipliers: (0..values.len())
-                .map(|rank| worth(target) / worth(rank))
-                .collect(),
-        })
-    }
+    };
+    prices
+        .into_iter()
+        .map(|(condition, prices)| (condition.clone(), median(prices)))
+        .collect()
 }

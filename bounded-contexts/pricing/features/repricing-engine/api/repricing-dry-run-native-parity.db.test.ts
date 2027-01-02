@@ -132,7 +132,6 @@ async function store(
     "repricing-engine": policy,
     "demand-curve": policies.demandCurve,
     "market-estimate": policies.marketEstimate,
-    "market-stat-hygiene": policies.statHygiene,
     "provider-observation": policies.providerObservation,
   }).map(([key, value]) => ({
     document_id: `pol_${key}`,

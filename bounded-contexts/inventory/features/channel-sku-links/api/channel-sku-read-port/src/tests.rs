@@ -295,7 +295,7 @@ fn the_decisions_are_the_incumbents() {
                 "export async function readDecidedChannelSkuProducts(",
                 "\n}\n",
             ),
-            "463964e30b887c3c07a7c42f7e9346412f8ef3cf8127894438b887f0c76fb951",
+            "0aca2735a17ca5b05dabf502dcb96cc61d7f17e936522e9e57ad502af15d86cc",
         ),
     ] {
         assert_eq!(sha256(text), pin, "{name}");

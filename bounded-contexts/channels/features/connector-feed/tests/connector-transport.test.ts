@@ -112,6 +112,7 @@ function http() {
     report: vi.fn<ConnectorTransportServices["report"]>().mockResolvedValue(undefined),
     ingest: vi.fn<ConnectorTransportServices["ingest"]>().mockResolvedValue(undefined),
     readAdmittedConnectorInboundEvents: vi.fn<ConnectorTransportServices["readAdmittedConnectorInboundEvents"]>(),
+    readMarketCoverage: vi.fn<ConnectorTransportServices["readMarketCoverage"]>(),
   };
   const app = createConnectorTransportRoutes(services, { query });
   return {
@@ -158,16 +159,22 @@ it("signals market evidence access or hands over the issued request in a header,
   const asked = await route.request("claim", { marketEvidence: "required" });
   expect(asked.headers.get("X-Channel-Market-Evidence-Access")).toBe("required");
   expect(asked.headers.has("X-Channel-Market-Evidence")).toBe(false);
-  const work = { request: { requestId: "synthetic" }, seller: null } as never;
-  route.services.claim.mockResolvedValueOnce({
-    reservation: null,
-    pollWindowSeconds: 60,
-    marketEvidence: work,
-    connectionState: "active",
-  });
-  const issued = await route.request("claim", { marketEvidence: "granted" });
-  expect(JSON.parse(issued.headers.get("X-Channel-Market-Evidence")!)).toEqual(work);
-  expect(await issued.json()).toEqual({ reservation: null, pollWindowSeconds: 60 });
+  // What the asks are limited to has its own header: an installed extension refuses a member it doesn't know.
+  const only = { 101: { printing: "Holofoil", language: "English" } };
+  for (const listingsOnly of [undefined, {}, only]) {
+    const work = { request: { requestId: "synthetic" }, seller: null };
+    route.services.claim.mockResolvedValueOnce({
+      reservation: null,
+      pollWindowSeconds: 60,
+      marketEvidence: { ...work, listingsOnly } as never,
+      connectionState: "active",
+    });
+    const issued = await route.request("claim", { marketEvidence: "granted" });
+    expect(JSON.parse(issued.headers.get("X-Channel-Market-Evidence")!)).toEqual(work);
+    const limits = issued.headers.get("X-Channel-Market-Evidence-Listings");
+    expect(limits === null ? null : JSON.parse(limits)).toEqual(listingsOnly === only ? only : null);
+    expect(await issued.json()).toEqual({ reservation: null, pollWindowSeconds: 60 });
+  }
 });
 
 it("signals buyer messaging access in a header without returning a claim-body value", async () => {

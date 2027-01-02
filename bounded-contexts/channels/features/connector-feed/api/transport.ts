@@ -35,7 +35,13 @@ import {
   isSellerMarketEvidenceSubmission,
   sellerMarketEvidenceEventContext,
 } from "../domain/seller-market-evidence";
-import { admitSellerMarketEvidence, claimSellerMarketEvidence } from "../read-model/seller-market-evidence";
+import {
+  admitSellerMarketEvidence,
+  claimSellerMarketEvidence,
+  readMarketPace,
+} from "../read-model/seller-market-evidence";
+import { readMarketCoverage } from "../read-model/market-coverage";
+import { readMatchedSkus, type MatchedSku } from "../read-model/matched-skus";
 import { assertHistoryResult } from "../../tcgplayer-orders/domain/history";
 import { marketTurnDue } from "../read-model/market-turn";
 import { claimHistory, settleHistory } from "../../tcgplayer-orders/read-model/history";
@@ -62,7 +68,7 @@ export function createConnectorTransport(
     registry: ChannelProviderRegistry;
     stagedRuns?: Pick<TcgplayerCsvServices, "bindConnectorReadbackRun" | "admitConnectorReadbackMove">;
     resolvePolicy: () => Promise<ResolvedPolicy<ConnectorPolicy>>;
-    /** Inventory's channel SKU links; absent, the connector is never asked to read SKUs. */
+    /** Inventory's channel SKU links; absent, the connector is never asked to read SKUs or prices for them. */
     skuReads?: ChannelSkuReadPort;
     /** Publishes admitted seller market evidence. Without it that admission is unavailable. */
     eventStore?: PostgresEventStore;
@@ -193,6 +199,26 @@ export function createConnectorTransport(
       return null;
     }
   }
+  /**
+   * The seller's in-stock SKUs that Inventory matched, for the next price request. Like `claimSkuReads`,
+   * Inventory is called outside the authority transactions, and only when a request may go out. When it
+   * can't answer, prices are read only for the SKUs Channels knows itself, and the claim goes on.
+   */
+  async function matchedSkus(
+    scope: Readonly<{ accountId: string; connectionId: string }>,
+    access: "required" | "granted",
+  ): Promise<readonly MatchedSku[]> {
+    if (access === "granted" && !(await readMarketPace(deps.db, scope.connectionId, now())).open) return [];
+    try {
+      return await readMatchedSkus(deps.db, deps.skuReads?.products, scope);
+    } catch (error) {
+      console.warn("[channels] a connector claim went without the SKUs Inventory matched", {
+        connectionId: scope.connectionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return [];
+    }
+  }
   async function snapshot(): Promise<ResolvedPolicy<ConnectorPolicy>> {
     try {
       return decodeServedConnectorPolicy(await deps.resolvePolicy());
@@ -204,6 +230,11 @@ export function createConnectorTransport(
     return (await snapshot()).value;
   }
   return {
+    /** How much of the seller's stock has fresh prices. It counts the cards a request can name, so it reads the same SKUs. */
+    async readMarketCoverage(accountId: string, connectionId: string, at: Date) {
+      const matched = await readMatchedSkus(deps.db, deps.skuReads?.products, { accountId, connectionId });
+      return readMarketCoverage(deps.db, accountId, connectionId, at, matched);
+    },
     resolveTransportPolicy: policy,
     readAdmittedConnectorInboundEvents: createConnectorInboundReader(deps.db),
     async claim(
@@ -389,45 +420,53 @@ export function createConnectorTransport(
           : null;
       const permission = value.history;
       const marketAccess = value.marketEvidence;
-      const readPrices = async () =>
-        deps.eventStore &&
-        !reservation &&
-        dispatchWindows &&
-        !admission.paused &&
-        marketAccess &&
-        value.maxOperations !== 0 &&
-        value.capabilities?.length
-          ? await deps.authority.withAuthority(
-              { ...input, operation: "claim" },
-              async (authority, db) => {
-                if (
-                  !authority.pairingId ||
-                  !authority.grant ||
-                  !authority.claimReportAllowed ||
-                  authority.connectionState !== "active" ||
-                  authority.pairingId !== admission.pairingId
-                )
-                  throw new ConnectorPairingError("authorization-refused");
-                const connection = await db.query(
-                  "SELECT 1 FROM channel_connections WHERE connection_id=$1 AND account_id=$2 AND provider_key='tcgplayer' AND status='active'",
-                  [authority.connectionId, authority.accountId],
-                );
-                if (!connection.rows.length) return null;
-                return claimSellerMarketEvidence(
-                  db,
-                  {
-                    connectionId: authority.connectionId,
-                    accountId: authority.accountId,
-                    pairingId: authority.pairingId,
-                    grantId: authority.grant.grantId,
-                  },
-                  marketAccess,
-                  now(),
-                );
-              },
-              identify,
+      const readPrices = async () => {
+        if (
+          !deps.eventStore ||
+          reservation ||
+          !dispatchWindows ||
+          admission.paused ||
+          !marketAccess ||
+          value.maxOperations === 0 ||
+          !value.capabilities?.length
+        )
+          return null;
+        const matched = await matchedSkus(
+          { accountId: admission.accountId, connectionId: input.connectionId },
+          marketAccess,
+        );
+        return deps.authority.withAuthority(
+          { ...input, operation: "claim" },
+          async (authority, db) => {
+            if (
+              !authority.pairingId ||
+              !authority.grant ||
+              !authority.claimReportAllowed ||
+              authority.connectionState !== "active" ||
+              authority.pairingId !== admission.pairingId
             )
-          : null;
+              throw new ConnectorPairingError("authorization-refused");
+            const connection = await db.query(
+              "SELECT 1 FROM channel_connections WHERE connection_id=$1 AND account_id=$2 AND provider_key='tcgplayer' AND status='active'",
+              [authority.connectionId, authority.accountId],
+            );
+            if (!connection.rows.length) return null;
+            return claimSellerMarketEvidence(
+              db,
+              {
+                connectionId: authority.connectionId,
+                accountId: authority.accountId,
+                pairingId: authority.pairingId,
+                grantId: authority.grant.grantId,
+              },
+              marketAccess,
+              now(),
+              matched,
+            );
+          },
+          identify,
+        );
+      };
       // Prices get a turn now and then during a long import. New orders, and the changes that wait for them, come first.
       const pricesFirst =
         reads &&

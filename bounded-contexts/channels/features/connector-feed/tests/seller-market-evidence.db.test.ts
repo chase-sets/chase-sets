@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import {
   createPostgresEventStore,
   EVENT_STORE_MAX_PAYLOAD_BYTES,
@@ -21,6 +21,7 @@ import {
   sellerMarketEvidencePosture,
 } from "../domain/seller-market-evidence-pace";
 import { parseSellerMarketEvidenceWork } from "../domain/seller-market-evidence-work";
+import type { ChannelSkuReadPort } from "../domain/sku-reads";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import { tcgplayerSellerBindingBackfill } from "../../tcgplayer-orders/read-model/seller-binding";
 import { sellerMarketEvidenceRetentionSweeps } from "../read-model/retention-policy";
@@ -42,7 +43,33 @@ import {
 
 // Issue: https://github.com/chase-sets/chase-sets/issues/12496
 describeDb("seller market evidence admission", () => {
-  const h = transportDatabase("seller_market_evidence_12496");
+  /** The card Inventory matched each of the seller's SKUs to, or null for one they ignored. */
+  const matches = new Map<number, string | null>();
+  const names = new Map<number, Readonly<{ printing: string | null; language: string | null }>>();
+  const readProducts = vi.fn<ChannelSkuReadPort["products"]>();
+  beforeEach(() => {
+    matches.clear();
+    names.clear();
+    readProducts.mockReset().mockImplementation(async ({ accountId, skuIds }) =>
+      skuIds.flatMap((skuId) => {
+        const catalogItemId = accountId === target.accountId ? matches.get(Number(skuId)) : undefined;
+        if (catalogItemId === undefined) return [];
+        const product = catalogItemId === null ? null : { catalogItemId, selectedOptions: [] };
+        return [{ skuId, product, ...names.get(Number(skuId)) }];
+      }),
+    );
+  });
+  const h = transportDatabase("seller_market_evidence_12496", {
+    channelSkuReads: {
+      noteListed: async () => ({ opened: 0 }),
+      pending: async () => false,
+      linked: async () => true,
+      claim: async () => [],
+      record: async () => ({}),
+      products: readProducts,
+      stockCount: async () => null,
+    },
+  });
   async function issue(
     connectionId = target.connectionId,
     input: Parameters<typeof issueSellerMarketEvidenceRequest>[2] = {
@@ -608,6 +635,9 @@ describeDb("seller market evidence admission", () => {
     const header = response.headers.get("X-Channel-Market-Evidence");
     return {
       work: header ? parseSellerMarketEvidenceWork(JSON.parse(header)) : null,
+      ...(response.headers.has("X-Channel-Market-Evidence-Listings") && {
+        only: JSON.parse(response.headers.get("X-Channel-Market-Evidence-Listings")!),
+      }),
       access: response.headers.get("X-Channel-Market-Evidence-Access"),
     };
   }
@@ -619,6 +649,9 @@ describeDb("seller market evidence admission", () => {
     later(marketRefreshAfterMs);
     await h.refresh();
   }
+  /** The connection was first asked for prices more than a day ago, so its slower first day is over. */
+  const pastFirstDay = () =>
+    h.db.query("UPDATE channel_seller_market_evidence_requests SET issued_at=issued_at - interval '1 day'");
   type Override = NonNullable<Parameters<typeof evidenceBatch>[1]>["override"];
   /** Claims the next request, answers it and waits as long as its answer asks for. */
   async function read(override?: Override) {
@@ -652,6 +685,7 @@ describeDb("seller market evidence admission", () => {
       fresh: 0,
       notChecked: 0,
       unmatched: 0,
+      fiveSales: 0,
       latestMinutes: null,
       windowHours: 24,
     });
@@ -665,7 +699,15 @@ describeDb("seller market evidence admission", () => {
       [target.accountId],
     );
     const request = await issue();
-    const none = { total: 3, fresh: 0, notChecked: 1, unmatched: 2, latestMinutes: null, windowHours: 24 };
+    const none = {
+      total: 3,
+      fresh: 0,
+      notChecked: 1,
+      unmatched: 2,
+      fiveSales: 0,
+      latestMinutes: null,
+      windowHours: 24,
+    };
     expect(await coverage()).toEqual(none);
     expect((await ingest(evidenceSubmission(request))).status).toBe(202);
     expect(await coverage(minutes(17))).toEqual({ ...none, fresh: 1, notChecked: 0, latestMinutes: 17 });
@@ -686,6 +728,28 @@ describeDb("seller market evidence admission", () => {
     expect(await coverage()).toEqual({ ...none, notChecked: 0, unmatched: 3 });
   });
 
+  it("uses no sales of a card that shows exactly five, says so, and reads it again in full", async () => {
+    const coverage = () => readMarketCoverage(h.db, target.accountId, target.connectionId, new Date());
+    await stock("cat_claim_a", 101, [1011]);
+    const ago = (days: number) => Date.now() - days * 86_400_000;
+    const sold = (count: number) => () => ({
+      sales: evidenceSales(Array.from({ length: count }, (_, index) => ago(index + 1))),
+    });
+    const first = await read(sold(5));
+    const sales = async (request: TcgplayerMarketObservationRequest) =>
+      (await facts(request)).flatMap((event) =>
+        (event.payload as ChannelSellerMarketEvidenceAdmittedPayload).products.map((product) => product.sales.coverage),
+      );
+    expect(await sales(first)).toEqual(["unknown"]);
+    expect(await coverage()).toMatchObject({ total: 1, fresh: 0, notChecked: 1, fiveSales: 1 });
+    // It did not count as read, so it is due again, with its full history.
+    const second = await read(sold(6));
+    expect(second.products).toEqual(first.products);
+    expect(second.posture).toEqual(first.posture);
+    expect(await sales(second)).toEqual(["complete"]);
+    expect(await coverage()).toMatchObject({ total: 1, fresh: 1, notChecked: 0, fiveSales: 0 });
+  });
+
   it("issues the next request once the last one is answered, at the pace of the pages it read", async () => {
     await stock("cat_claim_a", 101, [1012, 1011]);
     await stock("cat_claim_b", 202, [2021]);
@@ -701,6 +765,7 @@ describeDb("seller market evidence admission", () => {
     // A first read names one card, so no request holds the browser longer than four pages of sales.
     expect(first.request.products).toEqual([{ productId: 101, skuIds: [1011, 1012], skuTargetCount: 2 }]);
     expect(first.request.products).toHaveLength(fullMarketRead.products);
+    await pastFirstDay();
     // An answerable request is outstanding: nothing new.
     later(60_000);
     expect((await claim("granted")).work).toBeNull();
@@ -753,7 +818,8 @@ describeDb("seller market evidence admission", () => {
       later(1);
     }
     // The browser may have read the page just before it answered, so the time since the request is no wait.
-    await answerLate(13 * minute, 20_000);
+    // On the first day the wait is longer than the pages it read ask for.
+    await answerLate(13 * minute, 90_000);
     // An answer with gaps is followed by the whole interval, also when it comes just before the request expires.
     await answerLate(14 * minute, 15 * minute, () => ({ listings: unavailableAsks }));
     // The previous release records no next time.
@@ -1001,6 +1067,191 @@ describeDb("seller market evidence admission", () => {
     expect(await coverage()).toMatchObject({ fresh: 2, notChecked: 0 });
   });
 
+  /** The seller's Live export: each row's SKU, quantity and price in cents. */
+  async function exported(
+    generation: number,
+    rows: readonly (readonly [skuId: number, quantity: number, priceMinor: number | null, condition?: string])[],
+    connectionId = target.connectionId,
+  ) {
+    const snapshot = [`snapshot_${connectionId}_${generation}`, generation, connectionId];
+    await h.db.query(
+      `INSERT INTO channel_inventory_snapshots
+         (snapshot_id,snapshot_generation,connection_id,provider_key,surface,parsed_row_count,completeness,
+          ingested_at,captured_at,captured_at_source)
+       VALUES ($1,$2,$3,'tcgplayer','live',1,'unverified',now(),now(),'connector-captured')`,
+      snapshot,
+    );
+    for (const [index, [skuId, quantity, priceMinor, condition = "Near Mint"]] of rows.entries())
+      await h.db.query(
+        `INSERT INTO channel_inventory_snapshot_rows
+           (snapshot_id,snapshot_generation,connection_id,provider_key,surface,external_key,condition_text,total_quantity,
+            pending_quantity_delta,price_amount_text,price_amount_minor,currency,reference_columns,row_number,ingested_at,
+            captured_at,captured_at_source)
+         VALUES ($1,$2,$3,'tcgplayer','live',$4,$5,$6,0,'',$7,'USD','{}',$8,now(),now(),'connector-captured')`,
+        [...snapshot, "product:" + skuId, condition, quantity, priceMinor, index + 2],
+      );
+  }
+  const coverageNow = () =>
+    h.services.connectorFeed.readMarketCoverage(target.accountId, target.connectionId, new Date());
+
+  // Issue: https://github.com/chase-sets/chase-sets/issues/12497
+  it("reads cards that are not on sale from the SKUs Inventory matched, the highest price first", async () => {
+    for (const [card, productId] of [
+      ["cat_cheap", 101],
+      ["cat_dear", 202],
+      ["cat_many", 303],
+      ["cat_unpriced", 404],
+      ["cat_sold_out", 505],
+      ["cat_ignored", 606],
+      ["cat_open", 707],
+    ] as const)
+      await stock(card, productId, [], card === "cat_sold_out" ? 0 : 1);
+    for (const [skuId, card] of [
+      [1011, "cat_cheap"],
+      [2021, "cat_dear"],
+      [3031, "cat_many"],
+      [3032, "cat_many"],
+      [4041, "cat_unpriced"],
+      [5051, "cat_sold_out"],
+      [6061, null],
+    ] as const)
+      matches.set(skuId, card);
+    // Nothing is exported yet, so there is nothing to ask Inventory about and no access to ask for.
+    expect(await claim("required")).toEqual({ work: null, access: null });
+    expect(readProducts).not.toHaveBeenCalled();
+    await exported(1, [[1011, 90, 9_000]]);
+    await exported(2, [
+      [1011, 20, 100],
+      [2021, 1, 900],
+      [3031, 2, 300],
+      [3032, 1, 200, "Near Mint"],
+      [3032, 1, 200, "Lightly Played"],
+      [4041, 1, null],
+      [5051, 1, 99_000],
+      [6061, 1, 99_000],
+      [7071, 1, 99_000],
+      [9091, 0, 99_000],
+    ]);
+    expect(await coverageNow()).toMatchObject({ total: 6, fresh: 0, notChecked: 4, unmatched: 2 });
+    expect(await claim("required")).toEqual({ work: null, access: "required" });
+    const requests = [await read(), await read(), await read(), await read()];
+    expect(requests.flatMap((request) => request.products)).toEqual([
+      { productId: 202, skuIds: [2021], skuTargetCount: 1 },
+      { productId: 303, skuIds: [3031, 3032], skuTargetCount: 2 },
+      { productId: 101, skuIds: [1011], skuTargetCount: 1 },
+      { productId: 404, skuIds: [4041], skuTargetCount: 1 },
+    ]);
+    expect((await claim("granted")).work).toBeNull();
+    expect(await coverageNow()).toMatchObject({ fresh: 4, notChecked: 0, unmatched: 2 });
+    expect(new Set(readProducts.mock.calls.flatMap(([input]) => input.skuIds)).has("9091")).toBe(false);
+  });
+
+  it("stops asking for a card that sells out, is ignored or is no longer matched", async () => {
+    await stock("cat_sells", 101, []);
+    await stock("cat_dropped", 202, []);
+    await stock("cat_open_again", 303, []);
+    for (const [skuId, card] of [
+      [1011, "cat_sells"],
+      [2021, "cat_dropped"],
+      [3031, "cat_open_again"],
+    ] as const)
+      matches.set(skuId, card);
+    await exported(1, [
+      [1011, 1, 300],
+      [2021, 1, 200],
+      [3031, 1, 100],
+    ]);
+    expect(await coverageNow()).toMatchObject({ notChecked: 3, unmatched: 0 });
+    await h.db.query("UPDATE channels_inventory_item_facts SET total_quantity=0 WHERE item_id='item_cat_sells'");
+    matches.set(2021, null);
+    matches.delete(3031);
+    expect((await claim("granted")).work).toBeNull();
+    expect(await claim("required")).toEqual({ work: null, access: null });
+  });
+
+  it("asks Inventory only when a request may go out, and only about this connection's newest export", async () => {
+    await stock("cat_own", 101, []);
+    matches.set(1011, "cat_own");
+    matches.set(1012, "cat_own");
+    await exported(1, [[1012, 1, 100]], "connection_other");
+    expect((await claim("granted")).work).toBeNull();
+    await exported(1, [[1011, 1, 100]]);
+    const { request } = (await claim("granted")).work!;
+    expect(request.products).toEqual([{ productId: 101, skuIds: [1011], skuTargetCount: 1 }]);
+    readProducts.mockClear();
+    expect((await claim("granted")).work).toBeNull();
+    expect(readProducts).not.toHaveBeenCalled();
+    expect(
+      await h.services.connectorFeed.readMarketCoverage("another-seller", target.connectionId, new Date()),
+    ).toBeNull();
+    expect(readProducts).not.toHaveBeenCalled();
+  });
+
+  it("asks for the asks of the seller's own printing and language, and says so with the answer", async () => {
+    const english = (printing: string) => ({ printing, language: "English" });
+    for (const [card, productId, skus] of [
+      [
+        "cat_foil",
+        101,
+        [
+          [1011, english("Holofoil")],
+          [1012, english("Holofoil")],
+        ],
+      ],
+      [
+        "cat_mixed",
+        202,
+        [
+          [2021, english("Normal")],
+          [2022, english("Holofoil")],
+        ],
+      ],
+      ["cat_unnamed", 303, [[3031, { printing: null, language: null }]]],
+    ] as const) {
+      await stock(card, productId, []);
+      for (const [skuId, name] of skus) {
+        matches.set(skuId, card);
+        names.set(skuId, name);
+      }
+    }
+    await exported(1, [
+      [1011, 1, 900],
+      [1012, 1, 900],
+      [2021, 1, 400],
+      [2022, 1, 400],
+      [3031, 1, 100],
+    ]);
+    const seen: unknown[] = [];
+    for (let turn = 0; turn < 3; turn++) {
+      const { work, only } = await claim("granted");
+      const { request } = work!;
+      expect((await ingest(evidenceSubmission(request))).status).toBe(202);
+      const [event] = await facts(request);
+      const [{ listings }] = (event!.payload as ChannelSellerMarketEvidenceAdmittedPayload).products as [
+        ChannelSellerMarketEvidenceAdmittedPayload["products"][number],
+      ];
+      seen.push([productIds(request), only, { printing: listings.printing, language: listings.language }]);
+      later(90_000);
+    }
+    expect(seen).toEqual([
+      [[101], { 101: english("Holofoil") }, english("Holofoil")],
+      [[202], { 202: { language: "English" } }, { printing: undefined, language: "English" }],
+      [[303], undefined, { printing: undefined, language: undefined }],
+    ]);
+  });
+
+  it("still reads the cards Channels knows a SKU for while Inventory can't answer", async () => {
+    await stock("cat_known", 101, [1011]);
+    await stock("cat_matched", 202, []);
+    matches.set(2021, "cat_matched");
+    await exported(1, [[2021, 1, 100]]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    readProducts.mockRejectedValue(new Error("inventory-unavailable"));
+    expect(productIds((await claim("granted")).work!.request)).toEqual([101]);
+    expect(warn).toHaveBeenCalledOnce();
+    warn.mockRestore();
+  });
+
   it("reads a card and its foil listed under one TCGplayer product in turn, and counts both", async () => {
     const coverage = (at = new Date()) => readMarketCoverage(h.db, target.accountId, target.connectionId, at);
     await stock("cat_nonfoil", 101, [1011]);
@@ -1013,7 +1264,7 @@ describeDb("seller market evidence admission", () => {
     expect(first.request.products).toEqual([{ productId: 101, skuIds: [1012], skuTargetCount: 1 }]);
     expect((await ingest(evidenceSubmission(first.request))).status).toBe(202);
     expect(await coverage()).toMatchObject({ total: 2, fresh: 1, notChecked: 1 });
-    later(60_000);
+    later(90_000);
     const second = (await claim("granted")).work!;
     expect(second.request.products).toEqual([{ productId: 101, skuIds: [1011], skuTargetCount: 1 }]);
     expect((await ingest(evidenceSubmission(second.request))).status).toBe(202);

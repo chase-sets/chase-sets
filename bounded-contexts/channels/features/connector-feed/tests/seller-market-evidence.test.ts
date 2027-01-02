@@ -12,6 +12,7 @@ import {
   buildSellerMarketEvidenceRequest,
   isSellerMarketEvidenceSubmission,
   marketProductChecks,
+  marketProductsWithFiveSales,
   parseSellerMarketEvidenceBatch,
   sellerMarketEvidenceLimits,
   sellerMarketEvidencePayload,
@@ -20,6 +21,7 @@ import {
 } from "../domain/seller-market-evidence";
 import {
   fullMarketRead,
+  marketFirstDayWaitMs,
   marketFullReadAfterMs,
   marketPaceShare,
   marketRequestIntervalMs,
@@ -94,10 +96,18 @@ describe("seller market evidence pace", () => {
   });
 
   it("waits after an answer twice as long as its pages take, or the whole interval when it has gaps", () => {
-    const after = (salesPages: number, allRead: boolean) =>
-      nextMarketRequestAt(new Date(issuedAt), { salesPages, allRead }).getTime() - Date.parse(issuedAt);
+    const after = (salesPages: number, allRead: boolean, firstDay = false) =>
+      nextMarketRequestAt(new Date(issuedAt), { salesPages, allRead, firstDay }).getTime() - Date.parse(issuedAt);
     expect([0, 1, 3, 4].map((pages) => after(pages, true))).toEqual([20_000, 20_000, 60_000, 80_000]);
     expect(after(4, false)).toBe(marketRequestIntervalMs);
+    // The first day is slower for small reads too, and never shortens the wait after gaps.
+    expect([0, 1, 3, 4].map((pages) => after(pages, true, true))).toEqual(Array(4).fill(marketFirstDayWaitMs));
+    expect(after(4, false, true)).toBe(marketRequestIntervalMs);
+  });
+
+  it("asks for the asks of verified sellers only", () => {
+    expect(sellerMarketEvidencePosture.listingsVerifiedOnly).toBe(true);
+    expect(newestSalesMarketEvidencePosture.listingsVerifiedOnly).toBe(true);
   });
 });
 
@@ -108,21 +118,25 @@ describe("what a card's read adds", () => {
   const known = { latestSaleAt: new Date(ago(20)), fullReadAfter: new Date(ago(-1_000)) };
   function settle(
     hours: readonly number[],
-    read: Partial<Parameters<typeof settleMarketRead>[1]> & { coverage?: string; listings?: object } = {},
+    read: Partial<Parameters<typeof settleMarketRead>[1]> & {
+      coverage?: string;
+      listings?: object;
+      rejectedRows?: number;
+    } = {},
   ) {
-    const { coverage, listings, ...rest } = read;
+    const { coverage, listings, rejectedRows = 0, ...rest } = read;
     const batch = JSON.parse(
       evidenceBatch(request, {
         posture: sellerMarketEvidencePosture,
-        override: () => ({ sales: evidenceSales(hours.map(ago), coverage), listings }),
+        override: () => ({ sales: { ...evidenceSales(hours.map(ago), coverage), rejectedRows }, listings }),
       }),
     );
     const { product, state } = settleMarketRead(batch.products[0], { full: false, known, capturedAt, now, ...rest });
-    return { sales: product.sales.rows.map((row) => row.orderDate), state };
+    return { sales: product.sales.rows.map((row) => row.orderDate), coverage: product.sales.coverage, state };
   }
 
   it("keeps every sale of a full read and plans the next full one", () => {
-    expect(settle([30, 60, 900], { full: true, known: null })).toEqual({
+    expect(settle([30, 60, 900], { full: true, known: null })).toMatchObject({
       sales: dates([30, 60, 900]),
       state: { latestSaleAt: new Date(ago(30)), fullReadAfter: new Date(now.getTime() + marketFullReadAfterMs) },
     });
@@ -131,7 +145,7 @@ describe("what a card's read adds", () => {
   });
 
   it("drops from a later read the sales already recorded, except a day of overlap", () => {
-    expect(settle([1, 20, 44, 45, 90])).toEqual({
+    expect(settle([1, 20, 44, 45, 90, 91])).toMatchObject({
       sales: dates([1, 20, 44]),
       state: { latestSaleAt: new Date(ago(1)), fullReadAfter: known.fullReadAfter },
     });
@@ -151,8 +165,23 @@ describe("what a card's read adds", () => {
     expect(settle(hours(40, 2), { full: true }).state!.fullReadAfter).not.toEqual(now);
   });
 
+  it("reads every sale again after a read with a refused one, whose sales don't count", () => {
+    expect(settle([1, 20], { rejectedRows: 1 }).state!.fullReadAfter).toEqual(now);
+    expect(settle([1, 20], { rejectedRows: 1, full: true }).state!.fullReadAfter).toEqual(now);
+  });
+
   it("does not let a sale dated after the read hide later sales", () => {
     expect(settle([-48, 1, 30]).state!.latestSaleAt).toEqual(new Date(ago(1)));
+  });
+
+  it("never takes exactly five sales for all of them, because a signed-out browser may see no more", () => {
+    const five = [1, 20, 44, 45, 90];
+    for (const read of [{ full: true, known: null }, {}])
+      expect(settle(five, read)).toEqual({ sales: dates(five), coverage: "unknown", state: null });
+    expect(settle(five.slice(1)).coverage).toBe("complete");
+    expect(settle([...five, 91]).coverage).toBe("complete");
+    // Five of more is a page that says so, not a whole answer.
+    expect(settle(five, { coverage: "page-budget-truncated" }).coverage).toBe("page-budget-truncated");
   });
 
   it("remembers nothing of a read TCGplayer did not answer in full", () => {
@@ -206,6 +235,38 @@ describe("seller market evidence admission rules", () => {
       ).toEqual({ 101: issuedAt });
     }
     expect(marketProductChecks([first], new Date(issuedAt))).toEqual({ 101: issuedAt });
+  });
+  it("publishes an endpoint with a refused row as one that sets no price, and leaves the other alone", () => {
+    const parsed = parseSellerMarketEvidenceBatch(evidenceSubmission(request), request, now);
+    const [first, second] = parsed.products as [SecondaryProduct, SecondaryProduct];
+    const items = { "101": "cat_evidence_a", "202": "cat_evidence_b" };
+    const coverage = (sales: number, listings: number) =>
+      sellerMarketEvidencePayload("5d1c3a2b-0e4f-4a6b-8c7d-9e0f1a2b3c4d", request, items, {
+        ...parsed,
+        products: [
+          {
+            ...first,
+            sales: { ...first.sales, rejectedRows: sales },
+            listings: { ...first.listings, rejectedRows: listings },
+          },
+          second,
+        ] as never,
+      }).products.map((product) => [product.sales.coverage, product.listings.coverage]);
+    const whole = [first.sales.coverage, first.listings.coverage];
+    expect(whole).not.toContain("unknown");
+    expect(coverage(0, 0)[0]).toEqual(whole);
+    expect(coverage(1, 0)[0]).toEqual(["unknown", whole[1]]);
+    expect(coverage(0, 1)[0]).toEqual([whole[0], "unknown"]);
+  });
+  it("counts no check for a product with exactly five sales, and names it", () => {
+    const [first, second] = JSON.parse(evidenceBatch(request)).products as [SecondaryProduct, SecondaryProduct];
+    const sales = { ...first.sales, ...evidenceSales([1, 2, 3, 4, 5].map((day) => now.getTime() - day * 86_400_000)) };
+    const five = { ...first, sales } as SecondaryProduct;
+    expect(Object.keys(marketProductChecks([five, second], now))).toEqual(["202"]);
+    expect(marketProductsWithFiveSales([five, second])).toEqual(["101"]);
+    expect(
+      marketProductsWithFiveSales([{ ...five, sales: { ...five.sales, status: "unavailable" } } as SecondaryProduct]),
+    ).toEqual([]);
   });
   it("issues a secondary request in product order with the endpoint policy it will hold the answer to", () => {
     expect(request.phase).toBe("secondary");

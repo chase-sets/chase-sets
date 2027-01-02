@@ -67,6 +67,12 @@ const tables = [
   withdrawn_through timestamptz NOT NULL
 )`,
 ] as const;
+/**
+ * The only printing and language the asks were asked for; empty when they are of every one. Null is a capture
+ * of a worker that did not know the two, so its asks may be of one printing only and set no price.
+ */
+const listingsScope = `ALTER TABLE pricing_seller_market_captures
+  ADD COLUMN IF NOT EXISTS listings_printing text, ADD COLUMN IF NOT EXISTS listings_language text`;
 const indexes = [
   `pricing_seller_market_captures_seller_idx
   ON pricing_seller_market_captures (seller_account_id, catalog_item_id, captured_at DESC, request_id)`,
@@ -83,12 +89,17 @@ const indexes = [
 ] as const;
 
 export const pricingSellerMarketEvidenceSchemaSql =
-  [...tables, ...indexes.map((index) => `CREATE INDEX IF NOT EXISTS ${index}`)].join(";\n") + ";";
+  [...tables, listingsScope, ...indexes.map((index) => `CREATE INDEX IF NOT EXISTS ${index}`)].join(";\n") + ";";
 
 export const pricingSellerMarketEvidenceSchemaMigrations: readonly BcSchemaMigration[] = [
   {
     migrationId: "20261215_pricing_seller_market_evidence",
     description: "Keep seller-private TCGplayer market evidence scoped to the seller whose extension read it.",
     statements: [...tables, ...indexes.map((index) => `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${index}`)],
+  },
+  {
+    migrationId: "20270102_pricing_seller_market_listings_scope",
+    description: "Keep which printing and language a seller's asks were read in.",
+    statements: ["SET LOCAL lock_timeout = '5s'", listingsScope],
   },
 ];

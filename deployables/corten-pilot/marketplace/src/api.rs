@@ -12785,6 +12785,9 @@ pub struct MarketCoverage {
     pub fresh: u32,
     pub not_checked: u32,
     pub unmatched: u32,
+    /// Of those not checked: TCGplayer showed exactly five sales, so none were used.
+    #[serde(default)]
+    pub five_sales: u32,
     pub latest_minutes: Option<u32>,
 }
 

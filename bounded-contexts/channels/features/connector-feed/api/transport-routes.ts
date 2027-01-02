@@ -210,10 +210,14 @@ function claimResponse(result: Awaited<ReturnType<ConnectorTransportServices["cl
       response.headers.set("X-Channel-Sku-Reads-Access", "required");
     else if ("skuReads" in result && result.skuReads)
       response.headers.set("X-Channel-Sku-Reads", JSON.stringify(result.skuReads));
-    if ("marketEvidence" in result && result.marketEvidence === "permission")
-      response.headers.set("X-Channel-Market-Evidence-Access", "required");
-    else if ("marketEvidence" in result && result.marketEvidence)
-      response.headers.set("X-Channel-Market-Evidence", JSON.stringify(result.marketEvidence));
+    const market = "marketEvidence" in result ? result.marketEvidence : null;
+    if (market === "permission") response.headers.set("X-Channel-Market-Evidence-Access", "required");
+    else if (market) {
+      const { listingsOnly = {}, ...work } = market;
+      response.headers.set("X-Channel-Market-Evidence", JSON.stringify(work));
+      if (Object.keys(listingsOnly).length > 0)
+        response.headers.set("X-Channel-Market-Evidence-Listings", JSON.stringify(listingsOnly));
+    }
     if ("buyerMessages" in result && result.buyerMessages === "permission")
       response.headers.set("X-Channel-Buyer-Messages-Access", "required");
     if ("inventoryHold" in result && result.inventoryHold)

@@ -294,7 +294,12 @@ const carried = (value: string) =>
     .replaceAll(issued, (secret, kind) => `${kind} ${createHash("sha256").update(secret).digest("hex")}`)
     .replaceAll(/(?<=Max-Age=)\d+/gu, (seconds) => String(Math.ceil(Number(seconds) / 10) * 10));
 /** What an extension is to read, which says when that is over as a number. */
-const works = new Set(["x-channel-history", "x-channel-sku-reads", "x-channel-market-evidence"]);
+const works = new Set([
+  "x-channel-history",
+  "x-channel-sku-reads",
+  "x-channel-market-evidence",
+  "x-channel-market-evidence-listings",
+]);
 const headerText = (header: string, value: string) => {
   if (works.has(header))
     return readable(value).replace(

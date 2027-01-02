@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     Refusal, Result,
     curve::{Curve, Views, at_sell_time},
-    goals::{Decision, Feature, Goal, GoalUnavailable, Parameters, Rationale},
+    goals::{Decision, Feature, Goal, GoalUnavailable, Parameters, Rationale, UNREAD_SUPPLY},
     js,
     money::{self, Rounding, divide, times},
     number,
@@ -246,6 +246,10 @@ impl<'a> Portfolio<'a> {
                 .curve
                 .ok_or(GoalUnavailable::CurveEmpty)
                 .and_then(|curve| goal.views(curve))
+                .and_then(|views| match views.reaches_unread_supply(f64::INFINITY) {
+                    true => Err(UNREAD_SUPPLY),
+                    false => Ok(views),
+                })
                 .and_then(
                     |views| match (views.by_sell_time.first(), views.by_sell_time.last()) {
                         (Some(first), Some(last)) => {

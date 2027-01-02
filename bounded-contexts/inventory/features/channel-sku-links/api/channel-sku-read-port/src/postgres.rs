@@ -113,7 +113,9 @@ pub(crate) const FORMS: &str = "SELECT sku_id FROM inventory_channel_sku_links
 pub(crate) const SAID: &str = "SELECT assertion FROM inventory_channel_sku_form_assertions
      WHERE account_id = $1 AND provider_key = 'tcgplayer' FOR SHARE";
 pub(crate) const DECIDED: &str =
-    "SELECT sku_id, ignored, catalog_item_id, selected_options FROM inventory_channel_sku_links
+    "SELECT sku_id, ignored, catalog_item_id, selected_options, facts->>'printing' AS printing,
+       facts->>'language' AS language
+     FROM inventory_channel_sku_links
      WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[])
        AND (ignored OR state = 'matched')";
 
@@ -123,6 +125,9 @@ pub struct Decided {
     pub sku: String,
     /// None for one the seller ignored.
     pub product: Option<Product>,
+    /// What TCGplayer calls its printing and its language, where that is known.
+    pub printing: Option<String>,
+    pub language: Option<String>,
 }
 
 /// One product of the catalog.
@@ -359,6 +364,8 @@ pub async fn decided(
         Ok(Decided {
             sku: get(row, 0)?,
             product: (!ignored).then(product).transpose()?,
+            printing: get(row, 4)?,
+            language: get(row, 5)?,
         })
     };
     found.iter().map(read).collect()

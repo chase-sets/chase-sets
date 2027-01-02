@@ -22,9 +22,9 @@ whose own connection read the market, the Economics of the listing
 their own orders cost them. `round-planner-native` plans what this loads.
 
 The caller gives the policies in force, which `postgres::in_force` reads:
-`repricingEnginePolicy` (`policy.rs`), and the four that a private curve is built by
-(`demandCurvePolicy`, `marketEstimatePolicy`, `marketStatHygienePolicy` and
-`providerObservationPolicy`). Where no shared sale names
+`repricingEnginePolicy` (`policy.rs`), and the three that a private curve is built by
+(`demandCurvePolicy`, `marketEstimatePolicy` and `providerObservationPolicy`). Its
+arithmetic is `market-estimate-runner`'s, which builds the shared curves with it. Where no shared sale names
 a product, the SKUs its seller matched in Inventory do, so the host keeps that context
 (`contexts::keep`) beside Commercial Terms.
 

@@ -33,8 +33,8 @@ fn asked(pages: i64) -> Value {
             "salesConditions": [],
             "salesLanguages": [],
             "salesVariants": [],
-            "salesListingType": "All",
-            "listingsVerifiedOnly": false,
+            "salesListingType": "ListingWithoutPhotos",
+            "listingsVerifiedOnly": true,
             "listingsPageSize": 50,
             "listingsPageBudget": 2,
             "listingsDeliveredCeiling": "10000.00",
@@ -339,7 +339,8 @@ fn a_card_may_not_have_been_answered() {
     let half = with(batch(), "/products/0", sales.clone());
     let (products, _) = read(&half).unwrap();
     assert!(!products[0].is_read() && products[1].is_read());
-    assert_eq!(rests(&products), INTERVAL_MS);
+    assert_eq!(rests(&products, false), INTERVAL_MS);
+    assert_eq!(rests(&products, true), INTERVAL_MS);
     let named = checks(&products, at(SEEN)).unwrap();
     assert_eq!(named, json!({ "202": SEEN }));
     let more = with(half, "/products/0/sales/pagesFetched", json!(1));
@@ -414,11 +415,88 @@ fn a_sale_of_an_early_year_is_for_the_typescript() {
 
 #[test]
 fn a_card_is_told_without_whose_it_was() {
-    let card = told(product(&batch()), "cat_1");
+    let card = told(product(&batch()), "cat_1", None);
     assert_eq!(
         js::stringify(&card),
         r#"{"catalogItemId":"cat_1","providerProductId":101,"sales":{"status":"observed","coverage":"complete","rows":[{"condition":"Near Mint","variant":"Normal","language":"English","listingType":"ListingWithoutPhotos","quantity":1,"unitPriceAmount":"4.25","shippingAmount":"0.99","soldAt":"2026-12-19T10:00:00.000Z"}]},"listings":{"status":"observed","coverage":"complete","rows":[{"sellerOrdinal":1,"condition":"Near Mint","printing":"Normal","language":"English","deliveredAmount":"5.75"},{"sellerOrdinal":2,"condition":"Near Mint","printing":"Normal","language":"English","deliveredAmount":"10000001.24"},{"sellerOrdinal":1,"condition":"Near Mint","printing":"Normal","language":"English","deliveredAmount":"1.25"}]}}"#
     );
+}
+
+#[test]
+fn listings_say_which_ones_were_asked_for() {
+    let only = json!({ "language": "English", "printing": "Normal" });
+    let card = told(product(&batch()), "cat_1", only.as_object());
+    let listings = card["listings"].as_object().unwrap();
+    let names: Vec<_> = listings.keys().map(String::as_str).collect();
+    assert_eq!(
+        names,
+        ["status", "coverage", "language", "printing", "rows"]
+    );
+    assert_eq!(
+        (&listings["printing"], &card["sales"]["printing"]),
+        (&json!("Normal"), &Value::Null)
+    );
+}
+
+/// With a row that could not be read nobody knows how much there is.
+#[test]
+fn a_row_that_could_not_be_read_leaves_the_others_unknown() {
+    let of = |refused, coverage: &str| {
+        let mut product = product(&batch());
+        product.listings.refused = refused;
+        product.listings.coverage = coverage.into();
+        let card = told(product, "cat_1", None);
+        assert_eq!(card["sales"]["coverage"], "complete");
+        card["listings"]["coverage"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(of(0, "page-budget-truncated"), "page-budget-truncated");
+    assert_eq!(of(1, "page-budget-truncated"), "unknown");
+    assert_eq!(of(1, "complete"), "unknown");
+    assert_eq!(of(1, "inconsistent"), "inconsistent");
+}
+
+/// Who is not signed in is shown five sales as if these were all, so a read of five is none of the sales.
+#[test]
+fn five_sales_may_not_be_all() {
+    let rows: Vec<_> = (10..15)
+        .map(|day| sale(&format!("2026-12-{day}T10:00:00.000Z")))
+        .collect();
+    let mut batch = with(batch(), "/products/0/sales/rows", rows.into());
+    for count in [
+        "returnedCount",
+        "firstReportedTotal",
+        "lastReportedTotal",
+        "firstResultCount",
+        "lastResultCount",
+    ] {
+        batch = with(batch, &format!("/products/0/sales/{count}"), json!(5));
+    }
+    let (products, _) = read(&batch).unwrap();
+    assert!(products[0].may_be_signed_out() && !products[1].may_be_signed_out());
+    assert_eq!(with_five_sales(&products), "{101}");
+    assert_eq!(checks(&products, at(SEEN)).unwrap(), json!({ "202": SEEN }));
+    // It was an answer all the same, so the next request need not wait longer.
+    assert_eq!(rests(&products, false), 2 * SPACING_MS * SHARE);
+    let reading = Reading {
+        is_full: false,
+        seen: at(SEEN),
+        now: at(SEEN),
+    };
+    let known = Known {
+        latest: Some(at(SEEN)),
+        full_after: 7,
+    };
+    let mut five = products[0].clone();
+    assert_eq!(reading.settle(&mut five, Some(known)), None);
+    let card = told(five, "cat_1", None);
+    assert_eq!(card["sales"]["coverage"], "unknown");
+    assert_eq!(card["sales"]["rows"].as_array().unwrap().len(), 5);
+    assert_eq!(card["listings"]["coverage"], "complete");
+    // Six are six, and five of more are five of more.
+    let mut more = products[0].clone();
+    more.sales.coverage = "page-budget-truncated".into();
+    assert!(!more.may_be_signed_out());
+    assert_eq!(with_five_sales(&[more]), "{}");
 }
 
 /// A card whose sales were these, in days before it was seen.
@@ -574,6 +652,11 @@ fn a_read_goes_on_from_the_last_one() {
         };
         assert_eq!(next, is, "{name}");
     }
+    // A row that could not be read may have been a sale, so all are read again.
+    let mut product = sold(&[1.0, 3.5][..], "complete");
+    product.sales.refused = 1;
+    let next = reading(false).settle(&mut product, known).unwrap();
+    assert_eq!(next.full_after, now);
     // Of one that was not read nothing is remembered, and what was told before is still not told again.
     let mut product = sold(&[1.0, 9.0][..], "unknown");
     assert_eq!(reading(false).settle(&mut product, known), None);
@@ -583,7 +666,7 @@ fn a_read_goes_on_from_the_last_one() {
 #[test]
 fn a_check_is_of_what_was_seen_whole() {
     let (mut products, _) = read(&batch()).unwrap();
-    assert_eq!(rests(&products), 2 * SPACING_MS * SHARE);
+    assert_eq!(rests(&products, false), 2 * SPACING_MS * SHARE);
     // A browser's clock that is ahead keeps nothing fresh for longer.
     let named = checks(&products, at(ISSUED)).unwrap();
     assert_eq!(named, json!({ "101": ISSUED, "202": ISSUED }));
@@ -594,7 +677,8 @@ fn a_check_is_of_what_was_seen_whole() {
     for product in &mut products {
         product.sales.pages = 0;
     }
-    assert_eq!(rests(&products), SPACING_MS * SHARE);
+    assert_eq!(rests(&products, false), SPACING_MS * SHARE);
+    assert_eq!(rests(&products, true), FIRST_DAY_WAIT_MS);
 }
 
 #[test]

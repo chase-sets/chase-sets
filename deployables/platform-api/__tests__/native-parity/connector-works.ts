@@ -82,7 +82,10 @@ function gives({ status, headers, text, json }: Answer): string {
   const prices = said<Prices>("market-evidence")?.request;
   if (prices) {
     const cards = prices.products.map(({ productId, skuIds }) => `${productId} (${skuIds.join(" ")})`);
-    given.push(`prices of ${cards.join(", ")} in ${prices.posture.salesPageBudget}`);
+    const only = Object.values(said<Readonly<Record<string, Said>>>("market-evidence-listings") ?? {});
+    const names = only.flatMap((of) => Object.values(of));
+    const whose = names.length > 0 ? ` for ${names.join(" ")}` : "";
+    given.push(`prices of ${cards.join(", ")} in ${prices.posture.salesPageBudget}${whose}`);
   }
   for (const what of ["history", "sku-reads", "market-evidence", "buyer-messages"])
     if (headers[`x-channel-${what}-access`]) given.push(`may it have ${what}`);
@@ -777,7 +780,7 @@ const facts = "channels_inventory_item_facts";
 const soldOut = (bench: Bench) =>
   everywhere(bench, `UPDATE ${facts} SET total_quantity = 0 WHERE account_id = $1`, [accounts.owner]);
 /** Cards in stock, the last of them changed most recently. */
-async function stocked(bench: Bench, cards: readonly number[]) {
+async function stocked(bench: Bench, cards: readonly number[], hasSkus = true) {
   await soldOut(bench);
   for (const [at, product] of cards.entries()) {
     const since = { updated_at: toMillisecond(day - at * minute) };
@@ -798,7 +801,7 @@ async function stocked(bench: Bench, cards: readonly number[]) {
     };
     const named_ = { ...linked, external_key: `product:${product}` };
     await store(bench, "channels_external_catalog_item_reference_facts", named_);
-    for (const n of [1, 2])
+    for (const n of hasSkus ? [1, 2] : [])
       await store(bench, "channels_external_product_reference_facts", {
         ...linked,
         external_key: `sku:${product * 10 + n}`,
@@ -806,6 +809,81 @@ async function stocked(bench: Bench, cards: readonly number[]) {
         selected_option_key: `none-${n}`,
       });
   }
+}
+
+/** Inventory says which card the SKUs of an export are, and what TCGplayer calls them. */
+async function matches(bench: Bench, { connection }: Of, n: number, of: number, facts: Row | null, more: Row = {}) {
+  const row = {
+    account_id: accounts.owner,
+    provider_key: "tcgplayer",
+    sku_id: `${n}`,
+    connection_id: named(connection),
+    evidence_digest: print(`sku ${n}`),
+    listing: { productLine: "Pokemon" },
+    state: "matched",
+    catalog_item_id: card(of),
+    product_id: `product-${n}`,
+    facts,
+    next_attempt_at: ago(-day),
+    updated_at: ago(day),
+    ...more,
+  };
+  await store(bench, links, row, inventory);
+}
+/** Nobody answered the last request, and the next may be made: each is a quarter of an hour behind the one after it. */
+const over = (bench: Bench, { connection }: Of) =>
+  everywhere(
+    bench,
+    `UPDATE ${requests} SET expires_at = ${past},
+        issued_at = CASE expires_at WHEN ${past} THEN issued_at - interval '16 minutes' ELSE $2 END
+      WHERE connection_id = $1`,
+    [named(connection), toMillisecond(16 * minute)],
+  );
+
+/** A card whose SKUs only the seller's export and Inventory know has its prices read too, the dearest one first. */
+async function matchedRead(bench: Bench, may: Row, mayNot: Row) {
+  const [dear, mixed, cheap] = [8_104, 8_105, 8_106];
+  await stocked(bench, [dear, mixed, cheap], false);
+  const holofoil = { printing: "Holofoil", language: "English" };
+  for (const door of doors) {
+    await clears(bench);
+    const of = await ready(bench, door);
+    await comes(bench, "cards without a SKU", of, mayNot, "nothing");
+    await shows(bench, of, [
+      [81_041, [1, 300]],
+      [81_042, [1, 100]],
+      [81_051, [9, 200]],
+      [81_052, [9, 200]],
+      [81_053, [0, 900]],
+      [81_061, [1, 50]],
+      [81_062, [1, 999]],
+      [81_063, [1, 999]],
+    ]);
+    await comes(bench, "SKUs that are not matched", of, mayNot, "nothing");
+    await matches(bench, of, 81_041, dear, holofoil);
+    await matches(bench, of, 81_042, dear, { ...holofoil, more: 1 });
+    await matches(bench, of, 81_051, mixed, holofoil);
+    await matches(bench, of, 81_052, mixed, { ...holofoil, printing: "Normal" });
+    await matches(bench, of, 81_053, mixed, null);
+    await matches(bench, of, 81_061, cheap, null);
+    // One the seller ignored, and one that is not settled.
+    await matches(bench, of, 81_062, cheap, holofoil, { ignored: true });
+    await matches(bench, of, 81_063, cheap, holofoil, { state: "matching", product_id: null });
+    await comes(bench, "matched SKUs before the seller is asked", of, mayNot, "may it have market-evidence");
+    const prices = (product: number, skus: string, whose: string) => `prices of ${product} (${skus}) in 4${whose}`;
+    await comes(bench, "the dearest card", of, may, prices(dear, "81041 81042", " for Holofoil English"));
+    await over(bench, of);
+    await comes(bench, "a card of two printings", of, may, prices(mixed, "81051 81052", " for English"));
+    await over(bench, of);
+    await comes(bench, "a card of no known printing", of, may, prices(cheap, "81061", ""));
+
+    // Without an answer of Inventory's the claim goes on, and such a card waits.
+    const other = await ready(bench, door);
+    await shows(bench, other, [[81_041, [1, 300]]]);
+    await held.away(bench, inventory, links, () => comes(bench, "SKUs nobody can match", other, may, "nothing"));
+    await comes(bench, "SKUs somebody can match", other, may, prices(dear, "81041", " for Holofoil English"));
+  }
+  await clears(bench);
 }
 
 /** The prices of cards in stock are read, a few cards at a time. */
@@ -822,16 +900,7 @@ export async function pricesRead(bench: Bench) {
     await comes(bench, "prices before the seller is asked", of, mayNot, "may it have market-evidence");
     await comes(bench, "the prices of a card", of, may, prices(8_101));
     await comes(bench, "prices that are asked for already", of, may, "nothing");
-    /** Nobody answered the last request, and the next may be made: each is a quarter of an hour behind the one after it. */
-    const over = () =>
-      everywhere(
-        bench,
-        `UPDATE ${requests} SET expires_at = ${past},
-            issued_at = CASE expires_at WHEN ${past} THEN issued_at - interval '16 minutes' ELSE $2 END
-          WHERE connection_id = $1`,
-        [named(of.connection), toMillisecond(16 * minute)],
-      );
-    await over();
+    await over(bench, of);
     await comes(bench, "the prices of the next card", of, may, prices(8_102));
 
     // They have a turn before orders once in five minutes.
@@ -848,10 +917,12 @@ export async function pricesRead(bench: Bench) {
     await comes(bench, "orders after prices", of, both, "orders from 0");
     await rested(bench, of);
     await scanned(bench, of, `lease = NULL, due_at = ${past}`);
-    await over();
+    await over(bench, of);
     await comes(bench, "prices before orders", of, both, prices(8_103));
   }
+  await matchedRead(bench, may, mayNot);
   // An account that closes is asked for none.
+  await stocked(bench, [8_107]);
   const last = await ready(bench);
   const closing = "channel_tcgplayer_seller_binding_accounts";
   await everywhere(

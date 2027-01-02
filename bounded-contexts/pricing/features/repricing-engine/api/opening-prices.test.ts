@@ -5,7 +5,6 @@ import { TermsNotRecordedError } from "../../economics/domain/recorded-terms";
 import type { RepricingRule, RepricingRuleDirective } from "../../repricing-policies/domain/domain";
 import { DEMAND_CURVE_LAUNCH_POLICY_VALUE } from "../../market-estimates/domain/demand-curve-policy";
 import { MARKET_ESTIMATE_LAUNCH_POLICY_VALUE } from "../../market-estimates/domain/estimate-policy";
-import { MARKET_STAT_HYGIENE_LAUNCH_POLICY_VALUE } from "../../market-trades/domain/stat-hygiene-policy";
 import { PROVIDER_OBSERVATION_LAUNCH_POLICY_VALUE } from "../../price-signals/domain/provider-observation-policy";
 import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE } from "../domain/policy";
 import { economicsNeverResolved } from "../tests/round-capture-fixture";
@@ -17,7 +16,6 @@ const directive = dryRunBody.rules[0]!.directive;
 const sellerMarketPolicies = {
   demandCurve: DEMAND_CURVE_LAUNCH_POLICY_VALUE,
   marketEstimate: MARKET_ESTIMATE_LAUNCH_POLICY_VALUE,
-  statHygiene: MARKET_STAT_HYGIENE_LAUNCH_POLICY_VALUE,
   providerObservation: PROVIDER_OBSERVATION_LAUNCH_POLICY_VALUE,
 };
 

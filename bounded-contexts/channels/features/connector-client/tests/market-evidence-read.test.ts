@@ -12,7 +12,10 @@ import {
   newestSalesMarketEvidencePosture,
   sellerMarketEvidencePosture,
 } from "../../connector-feed/domain/seller-market-evidence-pace";
-import { parseSellerMarketEvidenceWork } from "../../connector-feed/domain/seller-market-evidence-work";
+import {
+  parseMarketListingsOnly,
+  parseSellerMarketEvidenceWork,
+} from "../../connector-feed/domain/seller-market-evidence-work";
 import { connectorPolicyDefaults } from "../../connector-feed/domain/policy";
 import { assertConnectorClaim } from "../../connector-feed/domain/transport";
 import { coordinatorFixture } from "./coordinator-test-support";
@@ -66,7 +69,12 @@ function harness(
   permitted = async () => true,
   cooling: readonly string[] = [],
 ) {
-  const reads: { url: string; credentials: RequestCredentials; body: Record<string, unknown> | null }[] = [];
+  const reads: {
+    url: string;
+    credentials: RequestCredentials;
+    redirect: RequestRedirect;
+    body: Record<string, unknown> | null;
+  }[] = [];
   const slots: string[] = [];
   let clock = Date.parse(issuedAt) + 5_000;
   const ports = {
@@ -83,7 +91,7 @@ function harness(
     async request(input: Request) {
       const text = input.method === "POST" ? await input.text() : "";
       const body = text ? (JSON.parse(text) as Record<string, unknown>) : null;
-      reads.push({ url: input.url, credentials: input.credentials, body });
+      reads.push({ url: input.url, credentials: input.credentials, redirect: input.redirect, body });
       const route = input.url.includes("auth-detail")
         ? (routes.session ?? (() => json({ seller: { sellerKey: "own-key" } })))
         : input.url.includes("latestsales")
@@ -102,7 +110,7 @@ function harness(
 }
 
 describe("seller market evidence reader", () => {
-  it("answers the issued request with public prices, other sellers only, and no price history", async () => {
+  it("answers the issued request with sales read signed in, other sellers' asks, and no price history", async () => {
     const h = harness({});
     const result = await readSellerMarketEvidence({ request, seller: null }, connectionId, h.ports);
     expect(result.kind).toBe("submission");
@@ -117,7 +125,8 @@ describe("seller market evidence reader", () => {
     // The server's own admission parser accepts it, inside the request window.
     const batch = parseSellerMarketEvidenceBatch(submission, request, h.at());
     const [first] = batch.products as Extract<(typeof batch.products)[number], { sales: unknown }>[];
-    expect(first.sales).toMatchObject({ status: "observed", coverage: "complete", credentialsMode: "omit" });
+    expect(first.sales).toMatchObject({ status: "observed", coverage: "complete", credentialsMode: "include" });
+    expect(first.listings.credentialsMode).toBe("omit");
     expect(first.sales.rows).toEqual([
       {
         condition: "Near Mint",
@@ -137,18 +146,39 @@ describe("seller market evidence reader", () => {
     ]);
     expect(JSON.stringify(first.listings.rows)).not.toContain("own-key");
     expect(first.history).toMatchObject({ status: "not-requested", rows: [] });
-    // Only the seller lookup carries the TCGplayer session; prices are read without it.
+    // The seller lookup and the sales carry the TCGplayer session; listings are read without it.
     expect(h.reads.map((read) => [new URL(read.url).host, read.credentials])).toEqual([
       ["sp-api.tcgplayer.com", "include"],
-      ["mpapi.tcgplayer.com", "omit"],
+      ["mpapi.tcgplayer.com", "include"],
       ["mp-search-api.tcgplayer.com", "omit"],
-      ["mpapi.tcgplayer.com", "omit"],
+      ["mpapi.tcgplayer.com", "include"],
       ["mp-search-api.tcgplayer.com", "omit"],
     ]);
     // Each read names its endpoint, so the request budget can pace and back off each one.
     expect(h.slots).toEqual(["session", "sales", "listings", "sales", "listings"]);
-    expect(h.reads[1]!.body).toMatchObject({ listingType: "All", offset: 0, limit: 25 });
-    expect(h.reads[2]!.body).toMatchObject({ from: 0, size: 50, sort: { field: "price+shipping", order: "asc" } });
+    // Neither read asks for listings with their own photo, which are often another card.
+    expect(h.reads[1]!.body).toMatchObject({ listingType: "ListingWithoutPhotos", offset: 0, limit: 25 });
+    expect(h.reads[2]!.body).toMatchObject({
+      from: 0,
+      size: 50,
+      sort: { field: "price+shipping", order: "asc" },
+      filters: { term: { listingType: ["standard"] } },
+    });
+  });
+
+  it("reads the asks of one printing and language where the request says so, and the sales of every one", async () => {
+    const h = harness({});
+    const listingsOnly = { 101: { printing: "Holofoil", language: "English" }, 202: { language: "Japanese" } };
+    await readSellerMarketEvidence({ request, seller: null, listingsOnly }, connectionId, h.ports);
+    const terms = h.reads
+      .filter((read) => read.url.endsWith("/listings"))
+      .map((read) => (read.body as { filters: { term: Record<string, unknown> } }).filters.term);
+    expect(terms.map(({ printing, language }) => ({ printing, language }))).toEqual([
+      { printing: ["Holofoil"], language: ["English"] },
+      { printing: undefined, language: ["Japanese"] },
+    ]);
+    for (const read of h.reads.filter((entry) => entry.url.endsWith("/latestsales")))
+      expect(JSON.stringify(read.body)).not.toMatch(/Holofoil|Japanese/);
   });
 
   it("reads nothing past the session when another TCGplayer seller is signed in", async () => {
@@ -170,6 +200,36 @@ describe("seller market evidence reader", () => {
       kind: "sign-in",
     });
     expect([...h.reads, ...signedOut.reads]).toHaveLength(2);
+  });
+
+  it("takes a redirect as a page to sign in on, without following it", async () => {
+    const redirect = () => new Response(null, { status: 302, headers: { location: "https://login.example/" } });
+    const signedIn = vi.fn(async () => {});
+    const session = harness({ session: redirect });
+    expect(
+      await readSellerMarketEvidence({ request, seller: null }, connectionId, { ...session.ports, signedIn }),
+    ).toEqual({ kind: "sign-in" });
+    expect(signedIn.mock.calls).toEqual([[false]]);
+    signedIn.mockClear();
+    const sales = harness({ sales: redirect });
+    expect(
+      await readSellerMarketEvidence({ request, seller: null }, connectionId, { ...sales.ports, signedIn }),
+    ).toEqual({ kind: "sign-in" });
+    // The seller check had just answered, and nothing more is read.
+    expect(signedIn.mock.calls).toEqual([[true]]);
+    expect(sales.slots).toEqual(["session", "sales"]);
+    expect([...session.reads, ...sales.reads].map(({ redirect: mode }) => mode)).toEqual([
+      "manual",
+      "manual",
+      "manual",
+    ]);
+
+    // Asks are read without a sign-in, so a redirected first page is only a missing answer.
+    const listings = harness({ listings: redirect });
+    const result = await readSellerMarketEvidence({ request, seller: null }, connectionId, listings.ports);
+    if (result.kind !== "submission") throw new Error(result.kind);
+    const batch = parseSellerMarketEvidenceBatch(result.submission, request, listings.at());
+    expect(batch.products[0]).toMatchObject({ sales: { status: "observed" }, listings: { status: "unavailable" } });
   });
 
   it("reports an endpoint that failed as unavailable and still answers with what was observed", async () => {
@@ -416,6 +476,17 @@ describe("seller market evidence work", () => {
   });
 });
 
+describe("the limits of a request's asks", () => {
+  it("reads only names TCGplayer writes, and no limit from anything else", () => {
+    const limits = { 101: { printing: "1st Edition Holofoil", language: "English" }, 202: { language: "Japanese" } };
+    expect(parseMarketListingsOnly(JSON.stringify(limits))).toEqual(limits);
+    for (const header of [null, "", "null", "7", '"text"', "{"]) expect(parseMarketListingsOnly(header)).toEqual({});
+    expect(
+      parseMarketListingsOnly(JSON.stringify({ 101: { printing: "<b>", language: 7 }, 202: null, 303: [] })),
+    ).toEqual({ 101: {}, 202: {}, 303: {} });
+  });
+});
+
 describe("paired market evidence reads", () => {
   it("asks for access, then answers the issued request on an idle work poll without the seller's key", async () => {
     const f = await coordinatorFixture();
@@ -530,6 +601,7 @@ describe("paired market evidence reads", () => {
               headers: {
                 "X-Channel-Server-Time": claimTimes.at(-1)!,
                 "X-Channel-Market-Evidence": JSON.stringify({ request: issued, seller: options.seller ?? null }),
+                "X-Channel-Market-Evidence-Listings": JSON.stringify({ 101: { printing: "Holofoil" } }),
               },
             },
           );
@@ -544,20 +616,22 @@ describe("paired market evidence reads", () => {
     return { f, issued, coordinator, platform, reads, sentAt, claimTimes, ready };
   }
 
-  it("backs off a rate-limited market origin and claims no market request while it cools down", async () => {
+  it("claims no market request for a day after TCGplayer limits one read, and says so", async () => {
+    let limited = true;
     const m = await grantedMarketFixture((input) =>
-      input.url.includes("auth-detail")
-        ? json({ seller: { sellerKey: "private-seller-key" } })
-        : input.url.includes("latestsales")
-          ? json({ previousPage: "", nextPage: "", resultCount: 1, totalResults: 1, data: [sale()] })
-          : new Response(null, { status: 429 }),
+      input.url.includes("auth-detail") || input.url.includes("latestsales") || !limited
+        ? healthy(input)
+        : new Response(null, { status: 429 }),
     );
-    await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
+    const events: string[] = [];
+    const observe = (event: string) => events.push(event);
+    await m.coordinator.coordinate({ ...m.f.input, reason: "work", observe });
     expect(m.reads.map((input) => new URL(input.url).pathname)).toEqual([
       "/account/auth-detail",
       "/v2/product/101/latestsales",
       "/v1/product/101/listings",
     ]);
+    expect(await m.reads.at(-1)!.json()).toMatchObject({ filters: { term: { printing: ["Holofoil"] } } });
     // What was observed is still answered; the limited listings read is reported unavailable.
     const ingest = m.platform.at(-1)!;
     expect(ingest.url).toMatch(/\/ingest$/);
@@ -569,10 +643,42 @@ describe("paired market evidence reads", () => {
     expect(await m.ready(["listings"])).toBe(false);
     expect(await m.ready(["product"])).toBe(false);
     expect(await m.ready(["sales"])).toBe(true);
+    expect(events.at(-1)).toBe("market-refused");
+    limited = false;
+    // Everything else goes on: the connector still asks for work on every visit.
+    for (const wait of [0, 86_400_000 - 60_000]) {
+      m.f.setNow(m.f.now() + wait);
+      const before = m.platform.length;
+      events.length = 0;
+      await m.coordinator.coordinate({ ...m.f.input, reason: "work", observe });
+      expect(await m.platform[before]!.json()).not.toHaveProperty("marketEvidence");
+      expect(m.reads).toHaveLength(3);
+      expect(events.filter((event) => event !== "answered")).toEqual(["market-refused"]);
+    }
+    m.f.setNow(m.f.now() + 60_000);
     const before = m.platform.length;
+    events.length = 0;
+    await m.coordinator.coordinate({ ...m.f.input, reason: "work", observe });
+    expect(await m.platform[before]!.json()).toMatchObject({ marketEvidence: "granted" });
+    expect(events).toContain("market-open");
+  });
+
+  it.each([
+    ["the sales read", "latestsales", 403, {}, ["signed-in", "market-refused"]],
+    ["the seller check", "auth-detail", 429, {}, ["market-refused"]],
+    ["the seller check with a challenge", "auth-detail", 403, { "cf-mitigated": "challenge" }, ["market-refused"]],
+  ] as const)("reads nothing more and says so at once when %s is turned away", async (_, at, status, headers, said) => {
+    const m = await grantedMarketFixture((input) =>
+      input.url.includes(at) ? new Response(null, { status, headers }) : healthy(input),
+    );
+    const events: string[] = [];
+    await m.coordinator.coordinate({ ...m.f.input, reason: "work", observe: (event) => events.push(event) });
+    expect(m.reads.at(-1)!.url).toContain(at);
+    // Nothing was observed, so there is no answer. A refusal is not reported as a seller who signed out.
+    expect(paths(m.platform)).toEqual([expect.stringMatching(/\/claim$/)]);
+    expect(events.filter((event) => event !== "answered" && event !== "market-open")).toEqual(said);
     await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
-    expect(await m.platform[before]!.json()).not.toHaveProperty("marketEvidence");
-    expect(m.reads).toHaveLength(3);
+    expect(reported(m.platform).at(-1) ?? "").not.toContain("signed-out");
   });
 
   // A listing change or an order that arrives meanwhile waits for this read, then for the next visit.
@@ -705,7 +811,7 @@ describe("paired market evidence reads", () => {
       );
       const events: string[] = [];
       await m.coordinator.coordinate({ ...m.f.input, reason: "work", observe: (event) => events.push(event) });
-      return events.filter((event) => event !== "answered");
+      return events.filter((event) => event !== "answered" && event !== "market-open");
     };
     expect(await observed(200)).toEqual(["signed-in", "read-failed"]);
     expect(await observed(401)).toEqual(["sign-in"]);

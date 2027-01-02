@@ -29,7 +29,8 @@ export const connectorHostRegistry: Parameters<typeof buildConnectorManifest>[0]
     capture:
       "https://github.com/chase-sets/chase-sets/blob/f6fcb09c7afbad1abe53dcd37587f1486f151b2b/bounded-contexts/catalog/docs/tcgplayer-automation-client-contract.md#catalog-provider-endpoints",
   },
-  // Seller market evidence reads public prices; the seller endpoint above names the signed-in seller.
+  // Seller market evidence reads sales with the seller's sign-in and listings without it; the seller
+  // endpoint above names the signed-in seller.
   ...(
     [
       { origin: "https://mpapi.tcgplayer.com", endpoint: "latest-sales" },

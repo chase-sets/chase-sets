@@ -23,7 +23,8 @@ SKUs. It is a library: the job calls it in a pass of its own, on the shared runn
   it stays. The caller says how far into its pass another part may begin, and notes an
   export again that has more.
 - `postgres::decided` is `readDecidedChannelSkuProducts`: which product each settled
-  SKU is, or that the seller ignored it.
+  SKU is, or that the seller ignored it, and what TCGplayer calls its printing and its
+  language where that is known. Channels' API also asks it which cards a seller has in stock.
 
 ## Grants
 

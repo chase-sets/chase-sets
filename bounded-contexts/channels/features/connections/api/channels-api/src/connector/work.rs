@@ -14,8 +14,8 @@ use super::{
     unavailable,
 };
 use crate::{
-    Row, configuration::Which, count, holds, iso, manual::bind::Said, manual::compose, read_on,
-    safe,
+    Row, configuration::Which, count, holds, iso, manual::bind::Said, manual::compose,
+    matched::Stock, read_on, safe,
 };
 use chase_sets_api_mounts::{Answer, Failed, rows};
 use chase_sets_channels_outbound_operations_runner::live_export::KIND as EXPORT;
@@ -216,9 +216,10 @@ pub struct Beside {
 
 /// Something that is read with the connection held.
 #[derive(Clone, Copy)]
-enum Look {
+enum Look<'a> {
     Orders(May, Can),
-    Prices(May),
+    /// For the cards of what the seller has in stock.
+    Prices(May, &'a Stock),
     Messages,
 }
 
@@ -370,11 +371,26 @@ impl Connector {
         finish(held.db, done).await
     }
 
+    /// `matchedSkus`: what the seller has in stock, for the next prices. It is looked for before the connection is held,
+    /// and only where prices may be asked for. Where Inventory cannot be asked, the claim goes on with the SKUs that
+    /// Channels knows itself.
+    async fn stock(&self, by: By<'_>, may: May) -> Result<Stock, Refusal> {
+        if may == May::Read {
+            let mut db = self.db.session().await?;
+            let pace = evidence::due::pace(&mut db, by.of.connection, &now()).await?;
+            if pace.is_none() {
+                return Ok(Stock::default());
+            }
+        }
+        let look = Stock::of(&self.db, &self.inventory, by.which());
+        Ok(Stock::or_none(look, by.of.connection).await)
+    }
+
     /// Something to read, looked for with the connection held. None for what is no connection of TCGplayer's.
     async fn finds(
         &self,
         by: By<'_>,
-        look: Look,
+        look: Look<'_>,
         identity: &mut Identity,
     ) -> Result<Option<Ask>, Refusal> {
         let mut held = self.hold(by.which()).await?;
@@ -396,11 +412,14 @@ impl Connector {
                 Look::Orders(May::Read, can) => {
                     history::due::next(db, of, can, &at).await?.map(Ask::Work)
                 }
-                Look::Prices(May::Ask) => {
-                    let waits = evidence::due::waits(db, of, &at).await?;
+                Look::Prices(May::Ask, stock) => {
+                    let waits = evidence::due::waits(db, of, &at, stock).await?;
                     waits.then_some(Ask::Permission)
                 }
-                Look::Prices(May::Read) => evidence::due::next(db, of, &at).await?.map(Ask::Work),
+                Look::Prices(May::Read, stock) => {
+                    let next = evidence::due::next(db, of, &at, stock).await?;
+                    next.map(Ask::Work)
+                }
                 Look::Messages => {
                     let of = [of.connection.into()];
                     let set = read_on(db, MESSAGES, &Said::all(&of)).await?;
@@ -465,9 +484,9 @@ impl Turn<'_> {
     async fn prices(&self, given: &Given, identity: &mut Identity) -> Result<Option<Ask>, Refusal> {
         match self.claim.prices {
             Some(may) if self.may_read(given) => {
-                self.connector
-                    .finds(self.by, Look::Prices(may), identity)
-                    .await
+                let stock = self.connector.stock(self.by, may).await?;
+                let look = Look::Prices(may, &stock);
+                self.connector.finds(self.by, look, identity).await
             }
             _ => Ok(None),
         }
@@ -636,7 +655,7 @@ impl Turn<'_> {
         for (ask, work, access) in asks {
             match ask {
                 Some(Ask::Permission) => told.push((access, "required".to_owned())),
-                Some(Ask::Work(given)) => told.push((work, given.to_string())),
+                Some(Ask::Work(given)) => told.extend(parts(work, given)),
                 None => {}
             }
         }
@@ -650,9 +669,37 @@ impl Turn<'_> {
     }
 }
 
+/// What an extension is to read, as its headers tell it. An installed one refuses a member that it does not know, so the
+/// printing and the language of listings have a header of their own.
+fn parts(work: &'static str, mut given: Value) -> Vec<(&'static str, String)> {
+    let only = given
+        .as_object_mut()
+        .and_then(|given| given.shift_remove(evidence::due::ONLY));
+    let mut told = vec![(work, given.to_string())];
+    if let Some(Value::Object(only)) = only.filter(|only| *only != json!({})) {
+        let only = Value::Object(only).to_string();
+        told.push(("x-channel-market-evidence-listings", only));
+    }
+    told
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_printing_of_listings_is_told_beside_the_request() {
+        let given = |only: Value| json!({ "request": 1, "seller": null, "listingsOnly": only });
+        let work = "x-channel-market-evidence";
+        let plain = (work, r#"{"request":1,"seller":null}"#.to_owned());
+        assert_eq!(parts(work, given(json!({}))), std::slice::from_ref(&plain));
+        let only = (
+            "x-channel-market-evidence-listings",
+            r#"{"7":{"printing":"Foil"}}"#.to_owned(),
+        );
+        let given = given(json!({ "7": { "printing": "Foil" } }));
+        assert_eq!(parts(work, given), [plain, only]);
+    }
 
     fn claim(body: Value) -> Option<Claim> {
         Claim::of(body.as_object().unwrap())

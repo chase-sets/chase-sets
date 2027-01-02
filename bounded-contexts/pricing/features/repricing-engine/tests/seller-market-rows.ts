@@ -1,7 +1,6 @@
 import { drawFrom } from "../../../tests/seeded-draw";
 import { DEMAND_CURVE_LAUNCH_POLICY_VALUE } from "../../market-estimates/domain/demand-curve-policy";
 import { MARKET_ESTIMATE_LAUNCH_POLICY_VALUE } from "../../market-estimates/domain/estimate-policy";
-import { MARKET_STAT_HYGIENE_LAUNCH_POLICY_VALUE } from "../../market-trades/domain/stat-hygiene-policy";
 import { PROVIDER_OBSERVATION_LAUNCH_POLICY_VALUE } from "../../price-signals/domain/provider-observation-policy";
 import type { SellerMarketCurvePolicies } from "../read-model/seller-market-curve";
 import type { MarketNames } from "../read-model/seller-market-names";
@@ -100,11 +99,6 @@ export function marketPage(seed: number): MarketPage {
       ...MARKET_ESTIMATE_LAUNCH_POLICY_VALUE,
       sourceWeights: { platformVerifiedTrade: 1, platformTrade: 1, externalComp: pick([0.4, between(0.001, 1)]) },
       minimumEffectiveSampleSize: pick([2, between(1, 8)]),
-    },
-    statHygiene: {
-      ...MARKET_STAT_HYGIENE_LAUNCH_POLICY_VALUE,
-      minimumTradeSample: int(1, 6),
-      outlierTrimPercentile: pick([5, int(0, 25)]),
     },
     providerObservation: {
       ...PROVIDER_OBSERVATION_LAUNCH_POLICY_VALUE,
@@ -270,6 +264,8 @@ export function marketPage(seed: number): MarketPage {
           sales_coverage: "complete",
           listings_status: chance(0.9) ? "observed" : pick(["unavailable", "not-requested"]),
           listings_coverage: chance(0.75) ? "complete" : pick(["ceiling-truncated", "inconsistent", "unknown"]),
+          listings_printing: "",
+          listings_language: "",
           recorded_at: capturedAt,
           ...row,
         };
@@ -326,6 +322,23 @@ export function marketPage(seed: number): MarketPage {
   // Drawn after all the rest, which stays what the seed made of it.
   for (const capture of captures)
     if (chance(0.25)) capture.sales_coverage = pick(["request-cap-truncated", "inconsistent", "unknown"]);
+  // A read of as many sales as the provider ever returns says nothing of the time before them.
+  for (const { request_id, provider_product_id } of captures.filter(() => chance(0.1))) {
+    const shown = sales.filter(
+      (row) => row.request_id === request_id && row.provider_product_id === provider_product_id,
+    );
+    if (shown.length > 0)
+      sales.push(
+        ...many(pick([99, 100]) - shown.length, (index) => ({ ...pick(shown), sale_index: shown.length + index })),
+      );
+  }
+  for (const capture of captures) if (chance(0.1)) capture.sales_status = pick(["unavailable", "not-requested"]);
+  // Some reads asked for the asks of one printing or one language, and an older worker didn't say.
+  for (const capture of captures) {
+    if (chance(0.3)) capture.listings_printing = pick([...sharedVariants, ...ownVariants]);
+    if (chance(0.3)) capture.listings_language = pick(["English", "English", "Japanese"]);
+    if (chance(0.1)) capture[pick(["listings_printing", "listings_language"])] = null;
+  }
 
   return {
     ...page,

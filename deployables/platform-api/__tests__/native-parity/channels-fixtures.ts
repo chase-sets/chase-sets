@@ -8,7 +8,7 @@ import * as earnings from "./channels-earnings";
 import * as ebay from "./channels-ebay";
 import * as listings from "./channels-listings";
 import * as orders from "./channels-orders";
-import { connections, credential, named, words, type Row } from "./channels-words";
+import { connections, credential, named, print, words, type Row } from "./channels-words";
 import type { ContextUrls } from "./databases";
 import { noteEvents } from "./freshness";
 import { composeTypeScriptApi } from "./hosts";
@@ -172,6 +172,20 @@ export async function seedChannels(urls: ContextUrls): Promise<Fixture> {
     for (const [table, all] of Object.entries<readonly Row[]>(earnings.rows))
       for (const row of all) await insert(db, table, row);
     await earnings.seedElsewhere(api.pools);
+    // The newest export has a SKU of a card that Channels itself knows none of.
+    await insert(api.pools.inventory, "inventory_channel_sku_links", {
+      account_id: accounts.owner,
+      provider_key: "tcgplayer",
+      sku_id: orders.skus.exported,
+      connection_id: named(connections.selling),
+      evidence_digest: print("matched"),
+      listing: {},
+      state: "matched",
+      catalog_item_id: id("cat", listings.cards.matched),
+      product_id: "product",
+      next_attempt_at: ago(day),
+      updated_at: ago(day),
+    });
     return { callers, secrets: [...tokens, credential, words, "Rúnir"] };
   } finally {
     await api.close();

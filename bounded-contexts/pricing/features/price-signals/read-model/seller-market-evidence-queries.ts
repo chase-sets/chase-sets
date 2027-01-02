@@ -26,12 +26,24 @@ export type SellerMarketEvidence = Readonly<{
   sales: readonly SellerMarketSale[];
   /** Market sales left out because they are the seller's own recorded TCGplayer sales. */
   ownSalesExcluded: number;
+  /** The spans of time whose sales were all read, one for each read that can set a price. */
+  salesWindows: readonly Readonly<{ from: string; to: string }>[];
   /** Competing asks from the seller's latest read of good listings, never including the seller's own. */
-  supply: Readonly<{ capturedAt: string; coverage: string; asks: readonly SellerMarketAsk[] }> | null;
+  supply: Readonly<{
+    capturedAt: string;
+    coverage: string;
+    /** The only printing and language that read asked for; null when it asked for every one. */
+    variant?: string | null;
+    language?: string | null;
+    asks: readonly SellerMarketAsk[];
+  }> | null;
 }>;
 
 /** A TCGplayer sale and the seller's recorded order line for it are within this of each other. */
 export const ownSaleMatchWindowMs = 86_400_000;
+
+/** The most of a product's latest sales that TCGplayer returns. */
+const marketSalesReturnedAtMost = 100;
 
 type MatchSale = Readonly<{ quantity: number; unitPriceCents: number; soldAtMs: number }>;
 
@@ -124,6 +136,23 @@ export async function readSellerMarketEvidence(
               counted.provider_variant, counted.provider_language, counted.listing_type, counted.shipping_amount`,
     [...scope, input.since, input.asOf],
   );
+  // A complete read saw every sale TCGplayer shows, which go back further than any curve. Every other
+  // read, and one that got as many sales as TCGplayer ever returns, saw all of them back to its oldest.
+  const windows = await db.query<{ captured_at: Date; oldest: Date | null }>(
+    `SELECT capture.captured_at,
+            CASE WHEN capture.sales_coverage='complete' AND sale.count < $5::integer THEN $6::timestamptz ELSE sale.oldest END
+              AS oldest
+     FROM pricing_seller_market_captures AS capture
+     CROSS JOIN LATERAL (
+       SELECT count(*) AS count, min(sale.sold_at) AS oldest FROM pricing_seller_market_sales AS sale
+       WHERE sale.request_id=capture.request_id AND sale.provider_product_id=capture.provider_product_id
+     ) AS sale
+     WHERE capture.seller_account_id=$1 AND capture.catalog_item_id=$2 AND capture.currency_code=$3
+       AND capture.captured_at <= $4 AND capture.captured_at >= $6 AND capture.sales_status='observed'
+       AND capture.sales_coverage ${setsPriceSql}
+     ORDER BY capture.captured_at, capture.request_id`,
+    [...scope, input.asOf, marketSalesReturnedAtMost, input.since],
+  );
   const own = await db.query<{ requested_quantity: number; unit_price_amount: string; sold_at: Date }>(
     `SELECT own.requested_quantity, own.unit_price_amount::text AS unit_price_amount, own.sold_at
      FROM pricing_own_sale_observations AS own
@@ -160,11 +189,20 @@ export async function readSellerMarketEvidence(
     })),
   );
   const [capture] = (
-    await db.query<{ request_id: string; provider_product_id: number; captured_at: Date; listings_coverage: string }>(
-      `SELECT capture.request_id, capture.provider_product_id, capture.captured_at, capture.listings_coverage
+    await db.query<{
+      request_id: string;
+      provider_product_id: number;
+      captured_at: Date;
+      listings_coverage: string;
+      listings_printing: string | null;
+      listings_language: string | null;
+    }>(
+      `SELECT capture.request_id, capture.provider_product_id, capture.captured_at, capture.listings_coverage,
+              NULLIF(capture.listings_printing,'') AS listings_printing, NULLIF(capture.listings_language,'') AS listings_language
        FROM pricing_seller_market_captures AS capture
        WHERE capture.seller_account_id=$1 AND capture.catalog_item_id=$2 AND capture.currency_code=$3
          AND capture.listings_status='observed' AND capture.listings_coverage ${setsPriceSql} AND capture.captured_at <= $4
+         AND capture.listings_printing IS NOT NULL AND capture.listings_language IS NOT NULL
        ORDER BY capture.captured_at DESC, capture.request_id DESC, capture.provider_product_id DESC LIMIT 1`,
       [...scope, input.asOf],
     )
@@ -188,11 +226,16 @@ export async function readSellerMarketEvidence(
   return {
     sales: market.filter((_, index) => !excluded.has(index)),
     ownSalesExcluded: excluded.size,
+    salesWindows: windows.rows.flatMap(({ captured_at: to, oldest: from }) =>
+      from === null ? [] : [{ from: new Date(from).toISOString(), to: new Date(to).toISOString() }],
+    ),
     supply:
       capture && asks
         ? {
             capturedAt: new Date(capture.captured_at).toISOString(),
             coverage: capture.listings_coverage,
+            variant: capture.listings_printing,
+            language: capture.listings_language,
             asks: asks.rows.map((row) => ({
               sellerOrdinal: row.anonymous_capture_seller_ordinal,
               condition: row.provider_condition,

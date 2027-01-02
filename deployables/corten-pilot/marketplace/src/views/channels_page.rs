@@ -810,6 +810,7 @@ fn MarketChecks<'a>(p: Pilot, checks: &'a crate::api::MarketCoverage) -> impl Re
                             })}
                         </p>
                     }
+                    if checks.five_sales > 0 { <p>{p.channels_market_five_sales(p.number(checks.five_sales))}</p> }
                     if checks.unmatched > 0 { <p>{p.channels_market_unmatched(p.number(checks.unmatched))}</p> }
                     <p class={Muted}>{p.channels_market_explain()}</p>
                 </div>

@@ -8,8 +8,9 @@ pub mod due;
 #[cfg(test)]
 mod tests;
 
+pub use batch::is_label;
 #[cfg(test)]
-pub use batch::{BUCKETS, HISTORIES, LARGEST_PRODUCT, MOST_SOLD, PRODUCTS, SKUS};
+pub use batch::{BUCKETS, HISTORIES, LARGEST_PRODUCT, MOST_SOLD, PRODUCTS, SHOWN_SIGNED_OUT, SKUS};
 
 use super::{
     Connector, Identity, Refusal, finish,
@@ -39,17 +40,22 @@ pub const NEWEST_PAGES: i64 = 1;
 pub const SPACING_MS: i64 = 10_000;
 pub const SHARE: i64 = 2;
 pub const INTERVAL_MS: i64 = 900_000;
+/// How long any answer does so at least on a connection's first day, and how long that day is.
+pub const FIRST_DAY_WAIT_MS: i64 = 90_000;
+pub const FIRST_DAY_MS: i64 = 86_400_000;
 /// How long a card is read by its newest sales alone, and how much older than the last known one a sale may be.
 pub const FULL_MS: i64 = 90 * 86_400_000;
 pub const OVERLAP_MS: i64 = 86_400_000;
 
 /// What was asked, which nobody else answers meanwhile.
 pub const ASKED: &str =
-    "SELECT pairing_id,grant_id,request,catalog_items,currency_code,expires_at,admitted_digest
+    "SELECT pairing_id,grant_id,request,catalog_items,currency_code,listings_only,expires_at,admitted_digest
        FROM channel_seller_market_evidence_requests
        WHERE request_id=$1::uuid AND connection_id=$2 AND account_id=$3 FOR UPDATE";
+/// Whether a connection was first asked for prices less than a day ago. Requests are kept longer than that.
+pub const BEGAN: &str = "SELECT min(issued_at) > $2 AS first_day FROM channel_seller_market_evidence_requests WHERE connection_id=$1";
 pub const ANSWERED: &str = "UPDATE channel_seller_market_evidence_requests
-     SET admitted_digest=$2,admitted_at=$3,product_checks=$4::jsonb,next_request_at=$5
+     SET admitted_digest=$2,admitted_at=$3,product_checks=$4::jsonb,next_request_at=$5,five_sales_products=$6::text[]
      WHERE request_id=$1::uuid";
 /// The name that a connection goes by in what Pricing is told.
 pub const SUBJECT: &str = "INSERT INTO channel_seller_market_evidence_subjects AS s (connection_id,account_id,subject,created_at)
@@ -142,6 +148,11 @@ impl Reading {
     /// `settleMarketRead`. Takes the sales out that were told before, and says what is to be remembered of the card: nothing
     /// of one that was not read.
     fn settle(self, product: &mut Product, known: Option<Known>) -> Option<Known> {
+        // Its listings are good. Its sales are told as ones that may not be all, which set no price.
+        if product.may_be_signed_out() {
+            product.sales.coverage = "unknown".into();
+            return None;
+        }
         let latest = known.and_then(|known| known.latest);
         // One that is dated after it was read would hide every later one.
         let past = |sale: &Sale| (sale.at <= self.seen).then_some(sale.at);
@@ -151,15 +162,17 @@ impl Reading {
             product.sold.retain(|sale| sale.at >= latest - OVERLAP_MS);
         }
         product.is_read().then_some(())?;
-        // The sales between what was known and what was read are missing then, or may be.
-        let has_gap = if self.is_full {
-            times
-                .get(PAGE - 1)
-                .is_some_and(|end| *end > self.seen - OVERLAP_MS)
-        } else {
-            let meets = |latest: i64| times.iter().any(|at| *at <= latest);
-            product.sales.coverage != "complete" && !latest.is_some_and(meets)
-        };
+        // The sales between what was known and what was read are missing then, or may be. Of a read with a row that could not
+        // be read none count, so the next one takes them all again.
+        let has_gap = product.sales.refused > 0
+            || if self.is_full {
+                times
+                    .get(PAGE - 1)
+                    .is_some_and(|end| *end > self.seen - OVERLAP_MS)
+            } else {
+                let meets = |latest: i64| times.iter().any(|at| *at <= latest);
+                product.sales.coverage != "complete" && !latest.is_some_and(meets)
+            };
         let full_after = match known {
             _ if has_gap => self.now,
             Some(known) if !self.is_full => known.full_after,
@@ -177,7 +190,7 @@ fn checks(products: &[Product], now: i64) -> Result<Value, Failed> {
     let mut checks = Map::new();
     for product in products {
         let (sales, listings) = (&product.sales, &product.listings);
-        let is_whole = sales.is_sound() && listings.is_sound();
+        let is_whole = sales.is_sound() && listings.is_sound() && !product.may_be_signed_out();
         if let (true, Some(sales), Some(listings)) = (is_whole, sales.seen, listings.seen) {
             let at = iso(now.min(sales).min(listings))?;
             checks.insert(product.id.to_string(), at.into());
@@ -187,30 +200,43 @@ fn checks(products: &[Product], now: i64) -> Result<Value, Failed> {
 }
 
 /// `nextMarketRequestAt`, counted from the answer.
-fn rests(products: &[Product]) -> i64 {
+fn rests(products: &[Product], is_first_day: bool) -> i64 {
     let pages: i64 = products.iter().map(|product| product.sales.pages).sum();
+    let least = if is_first_day { FIRST_DAY_WAIT_MS } else { 0 };
     match products.iter().all(Product::is_read) {
-        true => pages.max(1) * SPACING_MS * SHARE,
+        true => least.max(pages.max(1) * SPACING_MS * SHARE),
         false => INTERVAL_MS,
     }
 }
 
-/// What Pricing is told of a card.
-fn told(product: Product, item: &str) -> Value {
+/// `marketProductsWithFiveSales`, as the server writes an array.
+fn with_five_sales(products: &[Product]) -> String {
+    let five = products
+        .iter()
+        .filter(|product| product.may_be_signed_out());
+    let five: Vec<_> = five.map(|product| product.id.to_string()).collect();
+    format!("{{{}}}", five.join(","))
+}
+
+/// What Pricing is told of a card, whose listings may have been asked for in one printing or language only.
+fn told(product: Product, item: &str, only: Option<&Map<String, Value>>) -> Value {
+    let mut listings = Map::new();
+    listings.insert("status".into(), product.listings.status.as_str().into());
+    listings.insert("coverage".into(), product.listings.told().into());
+    let only = only.into_iter().flatten();
+    listings.extend(only.map(|(name, is)| (name.clone(), is.clone())));
+    listings.insert("rows".into(), product.listed.into());
+    let coverage = product.sales.told().to_owned();
     let sales: Vec<_> = product.sold.into_iter().map(|sale| sale.told).collect();
     json!({
         "catalogItemId": item,
         "providerProductId": product.id,
         "sales": {
             "status": product.sales.status,
-            "coverage": product.sales.coverage,
+            "coverage": coverage,
             "rows": sales,
         },
-        "listings": {
-            "status": product.listings.status,
-            "coverage": product.listings.coverage,
-            "rows": product.listed,
-        },
+        "listings": listings,
     })
 }
 
@@ -266,14 +292,25 @@ async fn admit(db: &mut Session, of: Scope<'_>, sent: &Evidence) -> Result<bool,
     if !binds(db, of, &sent.seller, &at).await? {
         return Ok(false);
     }
+    let day = iso(time - FIRST_DAY_MS)?;
+    let began = read_on(
+        db,
+        BEGAN,
+        &Said::all(&[of.connection, &day].map(Said::from)),
+    )
+    .await?;
+    let began = began.first().ok_or_else(rows::unread)?;
+    let is_first_day = crate::column(began, "first_day")?.as_bool() == Some(true);
     let (seen_whole, next) = (
         js::stringify(&checks(&products, time)?),
-        iso(time + rests(&products))?,
+        iso(time + rests(&products, is_first_day))?,
     );
-    let set = [&*sent.request, &digest, &at, &seen_whole, &next].map(Said::from);
+    let five = with_five_sales(&products);
+    let set = [&*sent.request, &digest, &at, &seen_whole, &next, &five].map(Said::from);
     db.execute(ANSWERED, &Said::all(&set)).await?;
     let subject = subject(db, of, &at).await?;
     let items = crate::column(asked, "catalog_items")?;
+    let only = crate::column(asked, "listings_only")?;
     let reading = Reading {
         is_full: request.sales_pages > NEWEST_PAGES,
         seen,
@@ -288,7 +325,8 @@ async fn admit(db: &mut Session, of: Scope<'_>, sent: &Evidence) -> Result<bool,
         if let Some(now) = reading.settle(&mut product, before) {
             remember(db, of, (product.id, item), now, &at).await?;
         }
-        cards.push(told(product, item));
+        let only = only.get(product.id.to_string()).and_then(Value::as_object);
+        cards.push(told(product, item, only));
     }
     let whole = json!({
         "requestId": sent.request,

@@ -13,6 +13,8 @@ import { ConnectorPairingError } from "./contracts";
 import {
   sellerMarketEvidenceClockToleranceMs,
   sellerMarketEvidenceCoverageReconciles,
+  type MarketListingsOnly,
+  type MarketListingsOnlyByProduct,
 } from "./seller-market-evidence-work";
 import {
   marketFullReadAfterMs,
@@ -58,6 +60,7 @@ export type SellerMarketEvidenceProduct = Readonly<{
   catalogItemId: string;
   providerProductId: number;
   skuIds: readonly number[];
+  listingsOnly?: MarketListingsOnly;
 }>;
 export type SellerMarketEvidenceRequestInput = Readonly<{
   products: readonly SellerMarketEvidenceProduct[];
@@ -197,6 +200,17 @@ export type MarketReadState = Readonly<{
 }>;
 
 /**
+ * Someone who is not signed in to TCGplayer sees only a card's five newest sales and is told that five
+ * is all there are. This comes from the notes of a seller's own pricing tool; Chase Sets has not
+ * checked it. A card with exactly five sales looks the same, and no price is better than one from a
+ * part of the sales, so such a read counts as no read of the sales.
+ */
+const salesShownSignedOut = 5;
+export function salesMayBeSignedOutView({ sales }: SecondaryProduct): boolean {
+  return sales.status === "observed" && sales.coverage === "complete" && sales.returnedCount === salesShownSignedOut;
+}
+
+/**
  * Whether both reads of a card were answered. A page that failed part way leaves coverage unknown. A
  * reported total that contradicts the rows, or changed between two pages, leaves it inconsistent.
  */
@@ -205,6 +219,11 @@ export function marketProductRead({ sales, listings }: SecondaryProduct): boolea
     (endpoint) =>
       endpoint.status === "observed" && endpoint.coverage !== "unknown" && endpoint.coverage !== "inconsistent",
   );
+}
+
+/** The products whose sales were left out for `salesMayBeSignedOutView`, as their ids. */
+export function marketProductsWithFiveSales(products: readonly SecondaryProduct[]): readonly string[] {
+  return products.filter(salesMayBeSignedOutView).map(({ productId }) => String(productId));
 }
 
 /**
@@ -218,6 +237,9 @@ export function settleMarketRead(
   read: Readonly<{ full: boolean; known: MarketReadState | null; capturedAt: Date; now: Date }>,
 ): Readonly<{ product: SecondaryProduct; state: MarketReadState | null }> {
   const { full, known, capturedAt, now } = read;
+  // Its asks are still good. Its sales are published as a read that is not known to be whole, which sets no price.
+  if (salesMayBeSignedOutView(product))
+    return { product: { ...product, sales: { ...product.sales, coverage: "unknown" } }, state: null };
   const soldAt = (sale: SecondaryProduct["sales"]["rows"][number]) => Date.parse(sale.orderDate);
   const { rows, coverage } = product.sales;
   const latestKnown = known?.latestSaleAt?.getTime() ?? null;
@@ -232,10 +254,14 @@ export function settleMarketRead(
     .sort((left, right) => right - left);
   const latest = Math.max(latestKnown ?? -Infinity, times[0] ?? -Infinity);
   const pageEnd = times[sellerMarketEvidencePosture.salesPageSize - 1];
-  const gap = full
-    ? pageEnd !== undefined && pageEnd > capturedAt.getTime() - marketSalesOverlapMs
-    : // Only a read that ended before its page budget has seen every sale there is.
-      coverage !== "complete" && (latestKnown === null || !times.some((at) => at <= latestKnown));
+  // With a refused row none of this read's sales count (`publishedCoverage`), yet the newest is remembered below, so
+  // the next read takes them all again. A read that remembers nothing, as above, needs no such thing.
+  const gap =
+    product.sales.rejectedRows > 0 ||
+    (full
+      ? pageEnd !== undefined && pageEnd > capturedAt.getTime() - marketSalesOverlapMs
+      : // Only a read that ended before its page budget has seen every sale there is.
+        coverage !== "complete" && (latestKnown === null || !times.some((at) => at <= latestKnown)));
   return {
     product: trimmed,
     state: {
@@ -249,8 +275,10 @@ export function settleMarketRead(
 // bounded samples are valid checks; a broken page or a refused row is not.
 export function marketProductChecks(products: readonly SecondaryProduct[], admittedAt: Date) {
   const checks: Record<string, string> = {};
-  for (const { productId, sales, listings } of products) {
+  for (const product of products) {
+    const { productId, sales, listings } = product;
     if (
+      salesMayBeSignedOutView(product) ||
       [sales, listings].some(
         (endpoint) =>
           endpoint.status !== "observed" ||
@@ -269,11 +297,20 @@ export function marketProductChecks(products: readonly SecondaryProduct[], admit
   return checks;
 }
 
+/**
+ * What Pricing may take from an endpoint's rows. With a refused row, neither the number of sales nor the sellers up to a
+ * price are known, and the rows that are left don't show it, so such a read sets no price.
+ */
+function publishedCoverage({ coverage, rejectedRows }: SecondaryProduct["sales"] | SecondaryProduct["listings"]) {
+  return rejectedRows > 0 && coverage !== "inconsistent" ? "unknown" : coverage;
+}
+
 export function sellerMarketEvidencePayload(
   subject: string,
   request: TcgplayerMarketObservationRequest,
   catalogItems: Readonly<Record<string, string>>,
   batch: ParsedSellerMarketEvidenceBatch,
+  listingsOnly: MarketListingsOnlyByProduct = {},
 ): ChannelSellerMarketEvidenceAdmittedPayload {
   return {
     requestId: request.requestId,
@@ -290,7 +327,7 @@ export function sellerMarketEvidencePayload(
         providerProductId: product.productId,
         sales: {
           status: product.sales.status,
-          coverage: product.sales.coverage,
+          coverage: publishedCoverage(product.sales),
           rows: product.sales.rows.map((sale) => ({
             condition: sale.condition,
             variant: sale.variant,
@@ -304,7 +341,8 @@ export function sellerMarketEvidencePayload(
         },
         listings: {
           status: product.listings.status,
-          coverage: product.listings.coverage,
+          coverage: publishedCoverage(product.listings),
+          ...listingsOnly[String(product.productId)],
           rows: product.listings.rows.map((listing) => ({
             sellerOrdinal: listing.sellerOrdinal,
             condition: listing.condition,

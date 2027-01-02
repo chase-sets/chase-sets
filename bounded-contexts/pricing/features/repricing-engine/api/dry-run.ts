@@ -23,7 +23,6 @@ import {
 import { decodeDemandCurvePolicyValue } from "../../market-estimates/domain/demand-curve-policy";
 import { demandCurvePolicy } from "../../market-estimates/domain/demand-curve-policy";
 import { marketEstimatePolicy } from "../../market-estimates/domain/estimate-policy";
-import { marketStatHygienePolicy } from "../../market-trades/domain/stat-hygiene-policy";
 import { providerObservationPolicy } from "../../price-signals/domain/provider-observation-policy";
 import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
 import type { SellerMarketCurvePolicies } from "../read-model/seller-market-curve";
@@ -296,16 +295,14 @@ export function createRepricingDryRunServices(
         >();
         const attemptedPolicyRevisions = new Set<string>();
         // Resolved once per dry run, like capturedAt, so every page prices against the same market policies.
-        const [demandCurve, marketEstimate, statHygiene, providerObservation] = await Promise.all([
+        const [demandCurve, marketEstimate, providerObservation] = await Promise.all([
           sellerPolicyResolver.resolvePolicy(demandCurvePolicy),
           sellerPolicyResolver.resolvePolicy(marketEstimatePolicy),
-          sellerPolicyResolver.resolvePolicy(marketStatHygienePolicy),
           sellerPolicyResolver.resolvePolicy(providerObservationPolicy),
         ]);
         const sellerMarketPolicies: SellerMarketCurvePolicies = {
           demandCurve: demandCurve.value,
           marketEstimate: marketEstimate.value,
-          statHygiene: statHygiene.value,
           providerObservation: providerObservation.value,
         };
         while (true) {
