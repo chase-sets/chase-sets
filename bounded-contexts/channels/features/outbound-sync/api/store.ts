@@ -587,7 +587,7 @@ async function reserveClaimedOutboundOperations(
                WHERE link.connection_id=operation.connection_id AND link.listing_id=operation.listing_id
                  AND link.channel_listing_id=operation.channel_listing_id AND link.publish_state='blocked'
              ))
-             -- Only the first waiting change of each listing. They are read once for the connection: asked for each
+             -- Only the first waiting change of each listing. They are read once per query: asked for each
              -- change, the whole queue was read again every time while the server's statistics were older than a burst.
              -- As an array the server always expects few of them and looks them up by hash, whatever its statistics say.
              AND (operation.operation_id IN (SELECT unnest(ARRAY(

@@ -182,7 +182,7 @@ describeDb(
         if (index % 5 === 0)
           await db.query(
             `INSERT INTO channel_outbound_operations
-             SELECT (jsonb_populate_record(own, jsonb_build_object('operation_id','repair-' || own.listing_id,
+             SELECT (jsonb_populate_record(own, jsonb_build_object('operation_id','a-repair-' || own.listing_id,
                'operation_origin','reconciliation-repair','source_event_id','repair-' || own.source_event_id,
                'enqueued_at',own.enqueued_at + $2::integer * interval '100 milliseconds'))).*
              FROM channel_outbound_operations AS own WHERE own.listing_id=$1`,
@@ -225,14 +225,18 @@ describeDb(
         });
       const ids = (reservation: Awaited<ReturnType<typeof claim>>) =>
         reservation?.operations.map((operation) => operation.operationId) ?? [];
-      // Two claims at once, one after the other on the connection, then what is left.
+      // Two claims at once share the first sixteen in any way, each in order. A third takes what is left.
       const pair = (await Promise.all([claim(), claim()])).map(ids);
-      pair.sort((a, b) => expected.indexOf(a[0]!) - expected.indexOf(b[0]!));
-      expect([...pair.flat(), ...ids(await claim())]).toEqual(expected);
+      for (const taken of pair) {
+        expect(taken).toHaveLength(8);
+        expect(taken).toEqual(expected.filter((id) => taken.includes(id)));
+      }
+      expect(pair.flat().sort()).toEqual(expected.slice(0, 16).sort());
+      expect(ids(await claim())).toEqual(expected.slice(16));
       expect(await claim()).toBeNull();
     });
 
-    it("looks the first changes up by hash, however old the statistics are", async () => {
+    it("plans the lookup of the first changes by hash", async () => {
       const db = pools.channels;
       const statements: Array<readonly [string, unknown[]]> = [];
       const watched: PgTransactionalPool = {
@@ -269,7 +273,7 @@ describeDb(
       expect(statements).toHaveLength(1);
       const [text, values] = statements[0]!;
       const plan = (await db.query<{ "QUERY PLAN": string }>(`EXPLAIN ${text}`, values)).rows;
-      expect(plan.map((row) => row["QUERY PLAN"]).join("\n")).toContain("hashed SubPlan");
+      expect(plan.map((row) => row["QUERY PLAN"]).join("\n")).toMatch(/hashed SubPlan \d+\)[^\n]*IS TRUE/);
     });
     it("serializes concurrent same-lane desires and leaves the highest producer sequence", async () => {
       const runtime = createOutboundSyncRuntime(
