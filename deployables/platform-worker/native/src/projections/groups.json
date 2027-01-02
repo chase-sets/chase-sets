@@ -601,7 +601,9 @@
     "settlement"
   ],
   "jobs": {
-    "alarms": ["settlement.liability-reconciliation"],
+    "alarms": [
+      "settlement.liability-reconciliation"
+    ],
     "warnings": {
       "settlement.payout-reconciliation": {
         "type": "settlement.payout-review-attention",
@@ -613,18 +615,24 @@
       }
     }
   },
-  "independentSources": ["desired-state"],
+  "independentSources": [
+    "desired-state"
+  ],
   "groups": [
     {
       "group": "category",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "discovery-category-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "discovery",
-        "sourceContextNames": ["catalog"],
+        "sourceContextNames": [
+          "catalog"
+        ],
         "ownedTables": [
           "discovery_category_catalog_categories",
           "discovery_category_catalog_items",
@@ -648,13 +656,17 @@
     {
       "group": "search",
       "resetStrategy": "generation-cutover",
-      "cascadeBudgets": [500],
+      "cascadeBudgets": [
+        500
+      ],
       "status": {
         "projectionName": "discovery-search-item-projection",
         "handlerKind": "projection",
         "projectionRevision": 2,
         "targetContextName": "discovery",
-        "sourceContextNames": ["catalog"],
+        "sourceContextNames": [
+          "catalog"
+        ],
         "ownedTables": [
           "discovery_search_catalog_items",
           "discovery_search_catalog_blueprints",
@@ -682,14 +694,20 @@
     {
       "group": "picker",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "discovery-saved-list-picker-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "discovery",
-        "sourceContextNames": ["collections"],
-        "ownedTables": ["discovery_saved_list_picker"],
+        "sourceContextNames": [
+          "collections"
+        ],
+        "ownedTables": [
+          "discovery_saved_list_picker"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -708,14 +726,21 @@
     {
       "group": "cart",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "checkout.cart-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "checkout",
-        "sourceContextNames": ["checkout"],
-        "ownedTables": ["checkout_cart_line_pages", "checkout_cart_claims"],
+        "sourceContextNames": [
+          "checkout"
+        ],
+        "ownedTables": [
+          "checkout_cart_line_pages",
+          "checkout_cart_claims"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -734,14 +759,22 @@
     {
       "group": "checkout-supply",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "checkout-inventory-supply-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "checkout",
-        "sourceContextNames": ["inventory"],
-        "ownedTables": ["checkout_supply_items", "checkout_supply_locations", "checkout_supply_holds"],
+        "sourceContextNames": [
+          "inventory"
+        ],
+        "ownedTables": [
+          "checkout_supply_items",
+          "checkout_supply_locations",
+          "checkout_supply_holds"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -760,14 +793,24 @@
     {
       "group": "seller-accounts",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0],
+      "cascadeBudgets": [
+        0,
+        0
+      ],
       "status": {
         "projectionName": "checkout-seller-accounts-projection",
         "handlerKind": "projection",
         "projectionRevision": 2,
         "targetContextName": "checkout",
-        "sourceContextNames": ["identity", "marketplace"],
-        "ownedTables": ["checkout_seller_accounts", "checkout_ship_from_addresses", "checkout_seller_account_reviews"],
+        "sourceContextNames": [
+          "identity",
+          "marketplace"
+        ],
+        "ownedTables": [
+          "checkout_seller_accounts",
+          "checkout_ship_from_addresses",
+          "checkout_seller_account_reviews"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -796,14 +839,25 @@
     {
       "group": "listing-options",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0, 0, 0],
+      "cascadeBudgets": [
+        0,
+        0,
+        0
+      ],
       "status": {
         "projectionName": "checkout-marketplace-listing-options-projection",
         "handlerKind": "projection",
         "projectionRevision": 3,
         "targetContextName": "checkout",
-        "sourceContextNames": ["marketplace", "catalog", "ordering"],
-        "ownedTables": ["checkout_marketplace_seller_options", "checkout_marketplace_seller_availability"],
+        "sourceContextNames": [
+          "marketplace",
+          "catalog",
+          "ordering"
+        ],
+        "ownedTables": [
+          "checkout_marketplace_seller_options",
+          "checkout_marketplace_seller_availability"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -842,13 +896,21 @@
     {
       "group": "sell-list",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0, 0, 0],
+      "cascadeBudgets": [
+        0,
+        0,
+        0
+      ],
       "status": {
         "projectionName": "checkout.sell-list-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "checkout",
-        "sourceContextNames": ["checkout", "marketplace", "settlement"],
+        "sourceContextNames": [
+          "checkout",
+          "marketplace",
+          "settlement"
+        ],
         "ownedTables": [
           "checkout_sell_list_line_pages",
           "checkout_sell_list_confirmation_pages",
@@ -893,14 +955,20 @@
     {
       "group": "checkout-session",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "checkout.session-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "checkout",
-        "sourceContextNames": ["checkout"],
-        "ownedTables": ["checkout_session_pages"],
+        "sourceContextNames": [
+          "checkout"
+        ],
+        "ownedTables": [
+          "checkout_session_pages"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -919,14 +987,20 @@
     {
       "group": "payouts",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "settlement-payout-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "settlement",
-        "sourceContextNames": ["settlement"],
-        "ownedTables": ["settlement_payout_pages"],
+        "sourceContextNames": [
+          "settlement"
+        ],
+        "ownedTables": [
+          "settlement_payout_pages"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -945,14 +1019,20 @@
     {
       "group": "payout-readiness",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "settlement-payout-readiness-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "settlement",
-        "sourceContextNames": ["settlement"],
-        "ownedTables": ["settlement_payout_readiness_pages"],
+        "sourceContextNames": [
+          "settlement"
+        ],
+        "ownedTables": [
+          "settlement_payout_readiness_pages"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -971,14 +1051,21 @@
     {
       "group": "payment-page",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "payments-payment-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "payments",
-        "sourceContextNames": ["payments"],
-        "ownedTables": ["payments_payment_orders", "payments_payment_pages"],
+        "sourceContextNames": [
+          "payments"
+        ],
+        "ownedTables": [
+          "payments_payment_orders",
+          "payments_payment_pages"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -997,13 +1084,19 @@
     {
       "group": "listing-page",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0, 0],
+      "cascadeBudgets": [
+        0,
+        0
+      ],
       "status": {
         "projectionName": "marketplace-listing-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["catalog", "marketplace"],
+        "sourceContextNames": [
+          "catalog",
+          "marketplace"
+        ],
         "ownedTables": [
           "marketplace_listing_pages",
           "marketplace_seller_listing_availability_pages",
@@ -1037,14 +1130,20 @@
     {
       "group": "waitlist",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "public-presence-waitlist-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "public-presence",
-        "sourceContextNames": ["public-presence"],
-        "ownedTables": ["public_presence_waitlist_signups"],
+        "sourceContextNames": [
+          "public-presence"
+        ],
+        "ownedTables": [
+          "public_presence_waitlist_signups"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -1063,14 +1162,20 @@
     {
       "group": "hold",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "inventory-hold-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "inventory",
-        "sourceContextNames": ["inventory"],
-        "ownedTables": ["inventory_holds"],
+        "sourceContextNames": [
+          "inventory"
+        ],
+        "ownedTables": [
+          "inventory_holds"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -1089,14 +1194,20 @@
     {
       "group": "item",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "inventory-item-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "inventory",
-        "sourceContextNames": ["inventory"],
-        "ownedTables": ["inventory_items"],
+        "sourceContextNames": [
+          "inventory"
+        ],
+        "ownedTables": [
+          "inventory_items"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -1115,14 +1226,20 @@
     {
       "group": "item-ledger",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "inventory-item-ledger-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "inventory",
-        "sourceContextNames": ["inventory"],
-        "ownedTables": ["inventory_item_ledger"],
+        "sourceContextNames": [
+          "inventory"
+        ],
+        "ownedTables": [
+          "inventory_item_ledger"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -1141,14 +1258,20 @@
     {
       "group": "restock-decision",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "inventory-restock-decision-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "inventory",
-        "sourceContextNames": ["inventory"],
-        "ownedTables": ["inventory_restock_decisions"],
+        "sourceContextNames": [
+          "inventory"
+        ],
+        "ownedTables": [
+          "inventory_restock_decisions"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -1167,14 +1290,20 @@
     {
       "group": "storage-location",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "inventory-storage-location-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "inventory",
-        "sourceContextNames": ["inventory"],
-        "ownedTables": ["inventory_storage_locations"],
+        "sourceContextNames": [
+          "inventory"
+        ],
+        "ownedTables": [
+          "inventory_storage_locations"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -1193,14 +1322,20 @@
     {
       "group": "catalog-field",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "catalog-field-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "catalog",
-        "sourceContextNames": ["catalog"],
-        "ownedTables": ["catalog_fields"],
+        "sourceContextNames": [
+          "catalog"
+        ],
+        "ownedTables": [
+          "catalog_fields"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -1219,14 +1354,20 @@
     {
       "group": "catalog-template",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "catalog-display-template-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "catalog",
-        "sourceContextNames": ["catalog"],
-        "ownedTables": ["catalog_display_templates"],
+        "sourceContextNames": [
+          "catalog"
+        ],
+        "ownedTables": [
+          "catalog_display_templates"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -1245,14 +1386,20 @@
     {
       "group": "blueprint",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "catalog-blueprint-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "catalog",
-        "sourceContextNames": ["catalog"],
-        "ownedTables": ["catalog_blueprints"],
+        "sourceContextNames": [
+          "catalog"
+        ],
+        "ownedTables": [
+          "catalog_blueprints"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -1271,14 +1418,21 @@
     {
       "group": "admin-item",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "catalog-admin-catalog-item-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "catalog",
-        "sourceContextNames": ["catalog"],
-        "ownedTables": ["catalog_admin_catalog_item_list_pages", "catalog_admin_catalog_item_detail_pages"],
+        "sourceContextNames": [
+          "catalog"
+        ],
+        "ownedTables": [
+          "catalog_admin_catalog_item_list_pages",
+          "catalog_admin_catalog_item_detail_pages"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -1297,14 +1451,21 @@
     {
       "group": "alias",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "catalog-alias-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "catalog",
-        "sourceContextNames": ["catalog"],
-        "ownedTables": ["catalog_item_aliases", "catalog_reference_record_aliases"],
+        "sourceContextNames": [
+          "catalog"
+        ],
+        "ownedTables": [
+          "catalog_item_aliases",
+          "catalog_reference_record_aliases"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -1323,13 +1484,17 @@
     {
       "group": "catalog-item",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "catalog-item-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "catalog",
-        "sourceContextNames": ["catalog"],
+        "sourceContextNames": [
+          "catalog"
+        ],
         "ownedTables": [
           "catalog_items",
           "catalog_external_catalog_item_references",
@@ -1354,14 +1519,20 @@
     {
       "group": "product-contents",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "catalog-product-contents-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "catalog",
-        "sourceContextNames": ["catalog"],
-        "ownedTables": ["catalog_resolved_product_contents"],
+        "sourceContextNames": [
+          "catalog"
+        ],
+        "ownedTables": [
+          "catalog_resolved_product_contents"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -1380,14 +1551,21 @@
     {
       "group": "api-key",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "identity-api-key-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "identity",
-        "sourceContextNames": ["identity"],
-        "ownedTables": ["identity_api_keys", "identity_api_key_lookup"],
+        "sourceContextNames": [
+          "identity"
+        ],
+        "ownedTables": [
+          "identity_api_keys",
+          "identity_api_key_lookup"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -1406,14 +1584,20 @@
     {
       "group": "invitation",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "identity-invitation-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "identity",
-        "sourceContextNames": ["identity"],
-        "ownedTables": ["identity_invitations"],
+        "sourceContextNames": [
+          "identity"
+        ],
+        "ownedTables": [
+          "identity_invitations"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -1432,14 +1616,20 @@
     {
       "group": "shipping-address",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "identity-shipping-address-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "identity",
-        "sourceContextNames": ["identity"],
-        "ownedTables": ["identity_shipping_addresses"],
+        "sourceContextNames": [
+          "identity"
+        ],
+        "ownedTables": [
+          "identity_shipping_addresses"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -1458,14 +1648,21 @@
     {
       "group": "postage-policy",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "ordering-postage-policy-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "ordering",
-        "sourceContextNames": ["ordering"],
-        "ownedTables": ["ordering_postage_policy_pages", "ordering_postage_policy_history"],
+        "sourceContextNames": [
+          "ordering"
+        ],
+        "ownedTables": [
+          "ordering_postage_policy_pages",
+          "ordering_postage_policy_history"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -1484,14 +1681,20 @@
     {
       "group": "offer-accept",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "ordering-marketplace-offer-acceptance",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "ordering",
-        "sourceContextNames": ["marketplace"],
-        "ownedTables": ["ordering_offer_acceptance_inputs"],
+        "sourceContextNames": [
+          "marketplace"
+        ],
+        "ownedTables": [
+          "ordering_offer_acceptance_inputs"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -1510,14 +1713,21 @@
     {
       "group": "payment-capture",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "ordering-payment-capture",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "ordering",
-        "sourceContextNames": ["payments"],
-        "ownedTables": ["ordering_payment_capture_inputs", "ordering_payment_deadline_inputs"],
+        "sourceContextNames": [
+          "payments"
+        ],
+        "ownedTables": [
+          "ordering_payment_capture_inputs",
+          "ordering_payment_deadline_inputs"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -1536,14 +1746,22 @@
     {
       "group": "order-page",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "ordering-order-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "ordering",
-        "sourceContextNames": ["ordering"],
-        "ownedTables": ["ordering_order_pages", "ordering_order_line_pages", "ordering_order_hold_pages"],
+        "sourceContextNames": [
+          "ordering"
+        ],
+        "ownedTables": [
+          "ordering_order_pages",
+          "ordering_order_line_pages",
+          "ordering_order_hold_pages"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -1562,14 +1780,22 @@
     {
       "group": "inventory-supply",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace-inventory-supply-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["inventory"],
-        "ownedTables": ["marketplace_supply_locations", "marketplace_supply_items", "marketplace_supply_holds"],
+        "sourceContextNames": [
+          "inventory"
+        ],
+        "ownedTables": [
+          "marketplace_supply_locations",
+          "marketplace_supply_items",
+          "marketplace_supply_holds"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -1588,14 +1814,20 @@
     {
       "group": "repricing-policy",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "pricing-repricing-policy-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "pricing",
-        "sourceContextNames": ["pricing"],
-        "ownedTables": ["pricing_repricing_policies"],
+        "sourceContextNames": [
+          "pricing"
+        ],
+        "ownedTables": [
+          "pricing_repricing_policies"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -1614,14 +1846,21 @@
     {
       "group": "auth-membership",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "auth-identity-membership-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "auth",
-        "sourceContextNames": ["identity"],
-        "ownedTables": ["auth_identity_memberships", "auth_identity_user_memberships"],
+        "sourceContextNames": [
+          "identity"
+        ],
+        "ownedTables": [
+          "auth_identity_memberships",
+          "auth_identity_user_memberships"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -1640,14 +1879,22 @@
     {
       "group": "auth-user",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "auth-identity-user-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "auth",
-        "sourceContextNames": ["identity"],
-        "ownedTables": ["auth_identity_users", "auth_identity_user_emails", "auth_identity_user_phones"],
+        "sourceContextNames": [
+          "identity"
+        ],
+        "ownedTables": [
+          "auth_identity_users",
+          "auth_identity_user_emails",
+          "auth_identity_user_phones"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -1666,13 +1913,17 @@
     {
       "group": "channel-state",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "channel-owned-publication-state",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "channels",
-        "sourceContextNames": ["channels"],
+        "sourceContextNames": [
+          "channels"
+        ],
         "ownedTables": [
           "channels_connection_facts",
           "channels_connection_publication_settings",
@@ -1700,14 +1951,20 @@
     {
       "group": "channel-connect",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "channel-connection-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "channels",
-        "sourceContextNames": ["channels"],
-        "ownedTables": ["channel_connections"],
+        "sourceContextNames": [
+          "channels"
+        ],
+        "ownedTables": [
+          "channel_connections"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -1726,14 +1983,21 @@
     {
       "group": "sync-run",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "tcgplayer-csv-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "channels",
-        "sourceContextNames": ["channels"],
-        "ownedTables": ["channel_sync_runs", "channel_sync_run_rows"],
+        "sourceContextNames": [
+          "channels"
+        ],
+        "ownedTables": [
+          "channel_sync_runs",
+          "channel_sync_run_rows"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -1752,14 +2016,20 @@
     {
       "group": "checkout-offer",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "checkout.offer-standing-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "checkout",
-        "sourceContextNames": ["marketplace"],
-        "ownedTables": ["checkout_buyer_offer_standing"],
+        "sourceContextNames": [
+          "marketplace"
+        ],
+        "ownedTables": [
+          "checkout_buyer_offer_standing"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -1778,14 +2048,21 @@
     {
       "group": "saved-list",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "collections-saved-list-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "collections",
-        "sourceContextNames": ["collections"],
-        "ownedTables": ["collections_saved_list_summaries", "collections_saved_list_lines"],
+        "sourceContextNames": [
+          "collections"
+        ],
+        "ownedTables": [
+          "collections_saved_list_summaries",
+          "collections_saved_list_lines"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -1804,14 +2081,20 @@
     {
       "group": "terms-account",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "commercial-terms-account-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "commercial-terms",
-        "sourceContextNames": ["identity"],
-        "ownedTables": ["commercial_terms_account_pages"],
+        "sourceContextNames": [
+          "identity"
+        ],
+        "ownedTables": [
+          "commercial_terms_account_pages"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -1830,13 +2113,17 @@
     {
       "group": "shipment-page",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "fulfillment-shipment-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "fulfillment",
-        "sourceContextNames": ["fulfillment"],
+        "sourceContextNames": [
+          "fulfillment"
+        ],
         "ownedTables": [
           "fulfillment_shipment_pages",
           "fulfillment_shipment_line_pages",
@@ -1865,13 +2152,17 @@
     {
       "group": "cart-catalog",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "checkout-catalog-item-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "checkout",
-        "sourceContextNames": ["catalog"],
+        "sourceContextNames": [
+          "catalog"
+        ],
         "ownedTables": [
           "checkout_catalog_items",
           "checkout_catalog_blueprints",
@@ -1896,13 +2187,17 @@
     {
       "group": "list-catalog",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "collections-catalog-product-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "collections",
-        "sourceContextNames": ["catalog"],
+        "sourceContextNames": [
+          "catalog"
+        ],
         "ownedTables": [
           "collections_catalog_items",
           "collections_catalog_blueprints",
@@ -1927,13 +2222,17 @@
     {
       "group": "listing-catalog",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace-catalog-item-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["catalog"],
+        "sourceContextNames": [
+          "catalog"
+        ],
         "ownedTables": [
           "marketplace_catalog_items",
           "marketplace_catalog_categories",
@@ -1959,14 +2258,21 @@
     {
       "group": "policy-market",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "platform-policy-document-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["marketplace"],
-        "ownedTables": ["platform_policy_documents", "platform_policy_document_history"],
+        "sourceContextNames": [
+          "marketplace"
+        ],
+        "ownedTables": [
+          "platform_policy_documents",
+          "platform_policy_document_history"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -1985,14 +2291,21 @@
     {
       "group": "policy-terms",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "platform-policy-document-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "commercial-terms",
-        "sourceContextNames": ["commercial-terms"],
-        "ownedTables": ["platform_policy_documents", "platform_policy_document_history"],
+        "sourceContextNames": [
+          "commercial-terms"
+        ],
+        "ownedTables": [
+          "platform_policy_documents",
+          "platform_policy_document_history"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -2011,14 +2324,21 @@
     {
       "group": "offer-policy",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace-offer-policy-projection",
         "handlerKind": "projection",
         "projectionRevision": 2,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["marketplace"],
-        "ownedTables": ["marketplace_buyer_offer_policy_pages", "marketplace_buyer_offer_policy_memberships"],
+        "sourceContextNames": [
+          "marketplace"
+        ],
+        "ownedTables": [
+          "marketplace_buyer_offer_policy_pages",
+          "marketplace_buyer_offer_policy_memberships"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -2037,14 +2357,21 @@
     {
       "group": "managed-offer",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace-managed-offer-projection",
         "handlerKind": "projection",
         "projectionRevision": 2,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["marketplace"],
-        "ownedTables": ["marketplace_managed_offer_work", "marketplace_managed_offer_audit"],
+        "sourceContextNames": [
+          "marketplace"
+        ],
+        "ownedTables": [
+          "marketplace_managed_offer_work",
+          "marketplace_managed_offer_audit"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -2063,13 +2390,17 @@
     {
       "group": "offer",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace-offer-projection",
         "handlerKind": "projection",
         "projectionRevision": 4,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["marketplace"],
+        "sourceContextNames": [
+          "marketplace"
+        ],
         "ownedTables": [
           "marketplace_offer_pages",
           "marketplace_offer_seller_controls",
@@ -2093,13 +2424,17 @@
     {
       "group": "review",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace-review-projection",
         "handlerKind": "projection",
         "projectionRevision": 2,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["marketplace"],
+        "sourceContextNames": [
+          "marketplace"
+        ],
         "ownedTables": [
           "marketplace_review_pages",
           "marketplace_review_scoring_pages",
@@ -2123,13 +2458,17 @@
     {
       "group": "ordering-supply",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "ordering-inventory-supply-input-projection",
         "handlerKind": "projection",
         "projectionRevision": 2,
         "targetContextName": "ordering",
-        "sourceContextNames": ["inventory"],
+        "sourceContextNames": [
+          "inventory"
+        ],
         "ownedTables": [
           "ordering_inventory_item_inputs",
           "ordering_inventory_hold_inputs",
@@ -2153,13 +2492,17 @@
     {
       "group": "order-reserve",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "inventory-order-reservation-workflow",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "inventory",
-        "sourceContextNames": ["ordering"],
+        "sourceContextNames": [
+          "ordering"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -2179,13 +2522,17 @@
     {
       "group": "reserve-outcome",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "ordering-inventory-reservation-outcomes",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "ordering",
-        "sourceContextNames": ["inventory"],
+        "sourceContextNames": [
+          "inventory"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -2205,14 +2552,20 @@
     {
       "group": "payment-orders",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "payments-order-input-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "payments",
-        "sourceContextNames": ["ordering"],
-        "ownedTables": ["payments_order_inputs"],
+        "sourceContextNames": [
+          "ordering"
+        ],
+        "ownedTables": [
+          "payments_order_inputs"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -2231,14 +2584,20 @@
     {
       "group": "wallet-funding",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "payments-wallet-funding-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "payments",
-        "sourceContextNames": ["payments"],
-        "ownedTables": ["payments_wallet_funding_pages"],
+        "sourceContextNames": [
+          "payments"
+        ],
+        "ownedTables": [
+          "payments_wallet_funding_pages"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -2257,13 +2616,17 @@
     {
       "group": "item-detail",
       "resetStrategy": "none",
-      "cascadeBudgets": [500],
+      "cascadeBudgets": [
+        500
+      ],
       "status": {
         "projectionName": "discovery-item-detail-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "discovery",
-        "sourceContextNames": ["catalog"],
+        "sourceContextNames": [
+          "catalog"
+        ],
         "ownedTables": [
           "discovery_item_detail_catalog_items",
           "discovery_item_detail_catalog_blueprints",
@@ -2293,14 +2656,20 @@
     {
       "group": "identity-account",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "identity-account-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "identity",
-        "sourceContextNames": ["identity"],
-        "ownedTables": ["identity_accounts"],
+        "sourceContextNames": [
+          "identity"
+        ],
+        "ownedTables": [
+          "identity_accounts"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -2319,14 +2688,20 @@
     {
       "group": "consent",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "identity-consent-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "identity",
-        "sourceContextNames": ["identity"],
-        "ownedTables": ["identity_consents"],
+        "sourceContextNames": [
+          "identity"
+        ],
+        "ownedTables": [
+          "identity_consents"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -2345,14 +2720,20 @@
     {
       "group": "consent-state",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "identity-consent-current-state-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "identity",
-        "sourceContextNames": ["identity"],
-        "ownedTables": ["identity_consent_current_states"],
+        "sourceContextNames": [
+          "identity"
+        ],
+        "ownedTables": [
+          "identity_consent_current_states"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -2371,14 +2752,21 @@
     {
       "group": "membership",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "identity-membership-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "identity",
-        "sourceContextNames": ["identity"],
-        "ownedTables": ["identity_memberships", "identity_user_memberships"],
+        "sourceContextNames": [
+          "identity"
+        ],
+        "ownedTables": [
+          "identity_memberships",
+          "identity_user_memberships"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -2397,13 +2785,17 @@
     {
       "group": "identity-user",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "identity-user-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "identity",
-        "sourceContextNames": ["identity"],
+        "sourceContextNames": [
+          "identity"
+        ],
         "ownedTables": [
           "identity_users",
           "identity_user_emails",
@@ -2428,14 +2820,21 @@
     {
       "group": "auth-session",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "auth-session-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "auth",
-        "sourceContextNames": ["auth"],
-        "ownedTables": ["identity_sessions", "identity_session_lookup"],
+        "sourceContextNames": [
+          "auth"
+        ],
+        "ownedTables": [
+          "identity_sessions",
+          "identity_session_lookup"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -2454,14 +2853,21 @@
     {
       "group": "ops-feedback",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "experience-platform-feedback-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "platform-operations",
-        "sourceContextNames": ["platform-operations"],
-        "ownedTables": ["experience_platform_feedback_pages", "experience_platform_feedback_prompt_pages"],
+        "sourceContextNames": [
+          "platform-operations"
+        ],
+        "ownedTables": [
+          "experience_platform_feedback_pages",
+          "experience_platform_feedback_prompt_pages"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -2480,14 +2886,20 @@
     {
       "group": "support-page",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "support-request-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "platform-operations",
-        "sourceContextNames": ["platform-operations"],
-        "ownedTables": ["support_request_pages"],
+        "sourceContextNames": [
+          "platform-operations"
+        ],
+        "ownedTables": [
+          "support_request_pages"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -2506,19 +2918,32 @@
     {
       "group": "market",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0, 0, 0, 0, 0],
+      "cascadeBudgets": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
       "status": {
         "projectionName": "discovery-market-projection",
         "handlerKind": "projection",
         "projectionRevision": 2,
         "targetContextName": "discovery",
-        "sourceContextNames": ["catalog", "checkout", "identity", "inventory", "marketplace", "ordering"],
+        "sourceContextNames": [
+          "catalog",
+          "checkout",
+          "identity",
+          "inventory",
+          "marketplace",
+          "ordering"
+        ],
         "ownedTables": [
           "discovery_item_detail_sell_list_lines",
           "discovery_market_accounts",
           "discovery_market_account_reviews",
           "discovery_market_listings",
-          "discovery_market_product_measures",
           "discovery_market_supply_holds",
           "discovery_market_supply_items",
           "discovery_market_supply_locations",
@@ -2592,13 +3017,23 @@
     {
       "group": "review-opp",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0, 0, 0],
+      "cascadeBudgets": [
+        0,
+        0,
+        0,
+        0
+      ],
       "status": {
         "projectionName": "ordering-order-review-opportunity-projection",
         "handlerKind": "projection",
         "projectionRevision": 2,
         "targetContextName": "ordering",
-        "sourceContextNames": ["ordering", "fulfillment", "platform-operations", "marketplace"],
+        "sourceContextNames": [
+          "ordering",
+          "fulfillment",
+          "platform-operations",
+          "marketplace"
+        ],
         "ownedTables": [
           "ordering_order_review_shipment_sources",
           "ordering_order_review_support_request_sources",
@@ -2655,13 +3090,23 @@
     {
       "group": "risk-alert",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0, 0, 0],
+      "cascadeBudgets": [
+        0,
+        0,
+        0,
+        0
+      ],
       "status": {
         "projectionName": "risk-alert-queue-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "platform-operations",
-        "sourceContextNames": ["identity", "marketplace", "payments", "platform-operations"],
+        "sourceContextNames": [
+          "identity",
+          "marketplace",
+          "payments",
+          "platform-operations"
+        ],
         "ownedTables": [
           "platform_operations_risk_alert_account_sources",
           "platform_operations_risk_alert_velocity_sources",
@@ -2715,14 +3160,24 @@
     {
       "group": "reported-content",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0, 0],
+      "cascadeBudgets": [
+        0,
+        0,
+        0
+      ],
       "status": {
         "projectionName": "reported-content-queue-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "platform-operations",
-        "sourceContextNames": ["identity", "marketplace", "platform-operations"],
-        "ownedTables": ["platform_operations_reported_content_queue_pages"],
+        "sourceContextNames": [
+          "identity",
+          "marketplace",
+          "platform-operations"
+        ],
+        "ownedTables": [
+          "platform_operations_reported_content_queue_pages"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -2761,14 +3216,22 @@
     {
       "group": "listing-supply",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0],
+      "cascadeBudgets": [
+        0,
+        0
+      ],
       "status": {
         "projectionName": "ordering-marketplace-supply-input-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "ordering",
-        "sourceContextNames": ["marketplace", "catalog"],
-        "ownedTables": ["ordering_market_listing_inputs"],
+        "sourceContextNames": [
+          "marketplace",
+          "catalog"
+        ],
+        "ownedTables": [
+          "ordering_market_listing_inputs"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -2797,13 +3260,17 @@
     {
       "group": "channel-stock",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "channel-inventory-publication-facts",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "channels",
-        "sourceContextNames": ["inventory"],
+        "sourceContextNames": [
+          "inventory"
+        ],
         "ownedTables": [
           "channels_inventory_item_facts",
           "channels_inventory_hold_facts",
@@ -2827,14 +3294,21 @@
     {
       "group": "channel-listing",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "channel-marketplace-publication-facts",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "channels",
-        "sourceContextNames": ["marketplace"],
-        "ownedTables": ["channels_listing_publication_facts", "channels_seller_availability_facts"],
+        "sourceContextNames": [
+          "marketplace"
+        ],
+        "ownedTables": [
+          "channels_listing_publication_facts",
+          "channels_seller_availability_facts"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -2853,13 +3327,23 @@
     {
       "group": "desired-state",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0, 0, 0],
+      "cascadeBudgets": [
+        0,
+        0,
+        0,
+        0
+      ],
       "status": {
         "projectionName": "channel-listing-desired-state-reaction",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "channels",
-        "sourceContextNames": ["marketplace", "catalog", "inventory", "channels"],
+        "sourceContextNames": [
+          "marketplace",
+          "catalog",
+          "inventory",
+          "channels"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -2909,14 +3393,20 @@
     {
       "group": "allocation",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "inventory-channel-stock-allocation-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "inventory",
-        "sourceContextNames": ["inventory"],
-        "ownedTables": ["inventory_channel_stock_allocations"],
+        "sourceContextNames": [
+          "inventory"
+        ],
+        "ownedTables": [
+          "inventory_channel_stock_allocations"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -2935,14 +3425,20 @@
     {
       "group": "hold-collision",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "inventory-hold-collision-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "inventory",
-        "sourceContextNames": ["inventory"],
-        "ownedTables": ["inventory_hold_collisions"],
+        "sourceContextNames": [
+          "inventory"
+        ],
+        "ownedTables": [
+          "inventory_hold_collisions"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -2961,13 +3457,17 @@
     {
       "group": "recovered-item",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "inventory-recovered-item-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "inventory",
-        "sourceContextNames": ["inventory"],
+        "sourceContextNames": [
+          "inventory"
+        ],
         "ownedTables": [
           "inventory_recovered_items",
           "inventory_recovered_item_audit",
@@ -2991,14 +3491,20 @@
     {
       "group": "reservation",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "inventory-reservation-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "inventory",
-        "sourceContextNames": ["inventory"],
-        "ownedTables": ["inventory_reservation_pages"],
+        "sourceContextNames": [
+          "inventory"
+        ],
+        "ownedTables": [
+          "inventory_reservation_pages"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -3017,13 +3523,17 @@
     {
       "group": "turnaround",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "inventory-turnaround-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "inventory",
-        "sourceContextNames": ["inventory"],
+        "sourceContextNames": [
+          "inventory"
+        ],
         "ownedTables": [
           "inventory_turnaround_items",
           "inventory_turnaround_sales",
@@ -3047,14 +3557,20 @@
     {
       "group": "authenticity",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "authenticity-case-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "authenticity",
-        "sourceContextNames": ["authenticity"],
-        "ownedTables": ["authenticity_cases"],
+        "sourceContextNames": [
+          "authenticity"
+        ],
+        "ownedTables": [
+          "authenticity_cases"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -3073,14 +3589,20 @@
     {
       "group": "dismissal",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "catalog-attention-dismissal-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "catalog",
-        "sourceContextNames": ["catalog"],
-        "ownedTables": ["catalog_attention_dismissals"],
+        "sourceContextNames": [
+          "catalog"
+        ],
+        "ownedTables": [
+          "catalog_attention_dismissals"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -3099,14 +3621,20 @@
     {
       "group": "scope-mapping",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "catalog-provider-scope-mapping-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "catalog",
-        "sourceContextNames": ["catalog"],
-        "ownedTables": ["catalog_provider_scope_mappings"],
+        "sourceContextNames": [
+          "catalog"
+        ],
+        "ownedTables": [
+          "catalog_provider_scope_mappings"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -3125,13 +3653,17 @@
     {
       "group": "catalog-category",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "catalog-category-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "catalog",
-        "sourceContextNames": ["catalog"],
+        "sourceContextNames": [
+          "catalog"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3151,13 +3683,17 @@
     {
       "group": "component",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "catalog-component-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "catalog",
-        "sourceContextNames": ["catalog"],
+        "sourceContextNames": [
+          "catalog"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3177,13 +3713,17 @@
     {
       "group": "dimension",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "catalog-dimension-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "catalog",
-        "sourceContextNames": ["catalog"],
+        "sourceContextNames": [
+          "catalog"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3203,13 +3743,17 @@
     {
       "group": "reference-data",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "catalog-reference-data-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "catalog",
-        "sourceContextNames": ["catalog"],
+        "sourceContextNames": [
+          "catalog"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3229,14 +3773,20 @@
     {
       "group": "scope-registry",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "catalog-scope-registry-projection",
         "handlerKind": "projection",
         "projectionRevision": 2,
         "targetContextName": "catalog",
-        "sourceContextNames": ["catalog"],
-        "ownedTables": ["catalog_scope_records"],
+        "sourceContextNames": [
+          "catalog"
+        ],
+        "ownedTables": [
+          "catalog_scope_records"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -3255,13 +3805,17 @@
     {
       "group": "admin-blueprint",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "catalog-admin-blueprint-detail-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "catalog",
-        "sourceContextNames": ["catalog"],
+        "sourceContextNames": [
+          "catalog"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3281,13 +3835,17 @@
     {
       "group": "admin-category",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "catalog-admin-category-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "catalog",
-        "sourceContextNames": ["catalog"],
+        "sourceContextNames": [
+          "catalog"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3307,13 +3865,17 @@
     {
       "group": "admin-component",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "catalog-admin-component-detail-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "catalog",
-        "sourceContextNames": ["catalog"],
+        "sourceContextNames": [
+          "catalog"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3333,13 +3895,17 @@
     {
       "group": "source-observe",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "catalog-source-observation-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "catalog",
-        "sourceContextNames": ["catalog"],
+        "sourceContextNames": [
+          "catalog"
+        ],
         "ownedTables": [
           "catalog_source_observations",
           "catalog_source_observation_integration_scope_summaries",
@@ -3364,13 +3930,17 @@
     {
       "group": "measures",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "catalog-product-measures-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "catalog",
-        "sourceContextNames": ["catalog"],
+        "sourceContextNames": [
+          "catalog"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3390,13 +3960,17 @@
     {
       "group": "shared-page",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "collections.saved-list-shared-page-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "collections",
-        "sourceContextNames": ["collections"],
+        "sourceContextNames": [
+          "collections"
+        ],
         "ownedTables": [
           "collections_saved_list_shared_pages",
           "collections_saved_list_shared_lines",
@@ -3420,14 +3994,20 @@
     {
       "group": "user-preferences",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "identity-user-preferences-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "identity",
-        "sourceContextNames": ["identity"],
-        "ownedTables": ["identity_user_preferences"],
+        "sourceContextNames": [
+          "identity"
+        ],
+        "ownedTables": [
+          "identity_user_preferences"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -3446,14 +4026,20 @@
     {
       "group": "founder-claim",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "identity-founders-cohort-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "identity",
-        "sourceContextNames": ["identity"],
-        "ownedTables": ["identity_founder_claims"],
+        "sourceContextNames": [
+          "identity"
+        ],
+        "ownedTables": [
+          "identity_founder_claims"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -3472,13 +4058,17 @@
     {
       "group": "order-email",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "ordering-order-transactional-email-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "ordering",
-        "sourceContextNames": ["ordering"],
+        "sourceContextNames": [
+          "ordering"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3498,13 +4088,17 @@
     {
       "group": "support-cancel",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "ordering-support-cancellation",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "ordering",
-        "sourceContextNames": ["platform-operations"],
+        "sourceContextNames": [
+          "platform-operations"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3524,13 +4118,17 @@
     {
       "group": "hold-reaction",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace-review-hold-reaction",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["platform-operations"],
+        "sourceContextNames": [
+          "platform-operations"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3550,13 +4148,17 @@
     {
       "group": "scoring-reaction",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace-review-scoring-reaction",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["platform-operations"],
+        "sourceContextNames": [
+          "platform-operations"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3576,13 +4178,17 @@
     {
       "group": "moderate-review",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace-review-moderation-reaction",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["platform-operations"],
+        "sourceContextNames": [
+          "platform-operations"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3602,13 +4208,17 @@
     {
       "group": "moderate-listing",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace-listing-moderation-reaction",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["platform-operations"],
+        "sourceContextNames": [
+          "platform-operations"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3628,13 +4238,17 @@
     {
       "group": "moderate-profile",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "identity-profile-redaction-reaction",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "identity",
-        "sourceContextNames": ["platform-operations"],
+        "sourceContextNames": [
+          "platform-operations"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3654,13 +4268,17 @@
     {
       "group": "evidence-erasure",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "channel-seller-market-evidence-erasure",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "channels",
-        "sourceContextNames": ["identity"],
+        "sourceContextNames": [
+          "identity"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3680,13 +4298,17 @@
     {
       "group": "founders-window",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "commercial-terms-founders-window-reaction",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "commercial-terms",
-        "sourceContextNames": ["identity"],
+        "sourceContextNames": [
+          "identity"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3706,13 +4328,17 @@
     {
       "group": "founder-number",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "identity-founder-claim-reaction",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "identity",
-        "sourceContextNames": ["marketplace"],
+        "sourceContextNames": [
+          "marketplace"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3732,13 +4358,17 @@
     {
       "group": "case-opening",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "customer-feedback-feedback-case-opening",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "customer-feedback",
-        "sourceContextNames": ["customer-feedback"],
+        "sourceContextNames": [
+          "customer-feedback"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3758,13 +4388,17 @@
     {
       "group": "case-delivery",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "customer-feedback-notification-delivery-recording",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "customer-feedback",
-        "sourceContextNames": ["notifications"],
+        "sourceContextNames": [
+          "notifications"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3784,14 +4418,20 @@
     {
       "group": "offer-batch-end",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "ordering-unfinished-offer-batch",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "ordering",
-        "sourceContextNames": ["checkout"],
-        "ownedTables": ["ordering_ended_offer_batches"],
+        "sourceContextNames": [
+          "checkout"
+        ],
+        "ownedTables": [
+          "ordering_ended_offer_batches"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -3810,13 +4450,17 @@
     {
       "group": "offer-work",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace-managed-offer-reaction",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["pricing"],
+        "sourceContextNames": [
+          "pricing"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3836,13 +4480,17 @@
     {
       "group": "channel-sold",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace-channel-sale-quantity-reaction",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["inventory"],
+        "sourceContextNames": [
+          "inventory"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3862,13 +4510,17 @@
     {
       "group": "collision-case",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "support-inventory-hold-collision",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "platform-operations",
-        "sourceContextNames": ["inventory"],
+        "sourceContextNames": [
+          "inventory"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3888,13 +4540,17 @@
     {
       "group": "measure-publish",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "catalog-product-measure-resolution",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "catalog",
-        "sourceContextNames": ["catalog"],
+        "sourceContextNames": [
+          "catalog"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3914,14 +4570,20 @@
     {
       "group": "ship-cancel",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "ordering-fulfillment-cancellation-inputs",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "ordering",
-        "sourceContextNames": ["fulfillment"],
-        "ownedTables": ["ordering_fulfillment_cancellation_inputs"],
+        "sourceContextNames": [
+          "fulfillment"
+        ],
+        "ownedTables": [
+          "ordering_fulfillment_cancellation_inputs"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -3940,13 +4602,17 @@
     {
       "group": "hold-facts",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "settlement-support-hold-lifecycle-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "settlement",
-        "sourceContextNames": ["platform-operations"],
+        "sourceContextNames": [
+          "platform-operations"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3966,13 +4632,17 @@
     {
       "group": "balance-pause",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace-settlement-negative-balance-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["settlement"],
+        "sourceContextNames": [
+          "settlement"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -3992,13 +4662,17 @@
     {
       "group": "payout-hold",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "settlement-payout-review-hold-migration",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "settlement",
-        "sourceContextNames": ["identity"],
+        "sourceContextNames": [
+          "identity"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -4018,13 +4692,17 @@
     {
       "group": "shipped-outcome",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "fulfillment-channel-tracking-writeback-subscription",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "fulfillment",
-        "sourceContextNames": ["channels"],
+        "sourceContextNames": [
+          "channels"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -4044,13 +4722,17 @@
     {
       "group": "coverage-reserve",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "settlement-liability-allocation-reserve-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "settlement",
-        "sourceContextNames": ["platform-operations"],
+        "sourceContextNames": [
+          "platform-operations"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -4070,13 +4752,17 @@
     {
       "group": "coverage-recover",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "settlement-inventory-recovery-workflow",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "settlement",
-        "sourceContextNames": ["inventory"],
+        "sourceContextNames": [
+          "inventory"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -4096,14 +4782,20 @@
     {
       "group": "returned-stock",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "inventory-fulfillment-restock-workflow",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "inventory",
-        "sourceContextNames": ["fulfillment"],
-        "ownedTables": ["inventory_fulfillment_shipment_sources"],
+        "sourceContextNames": [
+          "fulfillment"
+        ],
+        "ownedTables": [
+          "inventory_fulfillment_shipment_sources"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -4122,13 +4814,17 @@
     {
       "group": "recovered-intake",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "inventory-fulfillment-recovered-item-workflow",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "inventory",
-        "sourceContextNames": ["fulfillment"],
+        "sourceContextNames": [
+          "fulfillment"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -4148,14 +4844,20 @@
     {
       "group": "shipment-source",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "support-shipment-source-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "platform-operations",
-        "sourceContextNames": ["fulfillment"],
-        "ownedTables": ["support_shipment_sources"],
+        "sourceContextNames": [
+          "fulfillment"
+        ],
+        "ownedTables": [
+          "support_shipment_sources"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -4174,13 +4876,17 @@
     {
       "group": "order-dispatch",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "inventory-order-dispatch-workflow",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "inventory",
-        "sourceContextNames": ["fulfillment"],
+        "sourceContextNames": [
+          "fulfillment"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -4200,13 +4906,17 @@
     {
       "group": "group-admission",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "fulfillment-order-group-admission-subscription",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "fulfillment",
-        "sourceContextNames": ["ordering"],
+        "sourceContextNames": [
+          "ordering"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": true,
         "subscriptions": [
@@ -4226,14 +4936,21 @@
     {
       "group": "order-source",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "fulfillment-order-source-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "fulfillment",
-        "sourceContextNames": ["ordering"],
-        "ownedTables": ["fulfillment_order_sources", "fulfillment_order_source_lines"],
+        "sourceContextNames": [
+          "ordering"
+        ],
+        "ownedTables": [
+          "fulfillment_order_sources",
+          "fulfillment_order_source_lines"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -4252,14 +4969,20 @@
     {
       "group": "fraud-hold",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "fulfillment-payment-fraud-source-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "fulfillment",
-        "sourceContextNames": ["payments"],
-        "ownedTables": ["fulfillment_payment_fraud_review_holds"],
+        "sourceContextNames": [
+          "payments"
+        ],
+        "ownedTables": [
+          "fulfillment_payment_fraud_review_holds"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -4278,13 +5001,17 @@
     {
       "group": "channel-order",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "fulfillment-channel-observation-subscription",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "fulfillment",
-        "sourceContextNames": ["channels"],
+        "sourceContextNames": [
+          "channels"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -4304,14 +5031,21 @@
     {
       "group": "label-postage",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "settlement-fulfillment-source-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "settlement",
-        "sourceContextNames": ["fulfillment"],
-        "ownedTables": ["settlement_order_fulfillment_sources", "settlement_marketplace_label_postage"],
+        "sourceContextNames": [
+          "fulfillment"
+        ],
+        "ownedTables": [
+          "settlement_order_fulfillment_sources",
+          "settlement_marketplace_label_postage"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -4330,13 +5064,17 @@
     {
       "group": "payment-source",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "settlement-payment-input-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "settlement",
-        "sourceContextNames": ["payments"],
+        "sourceContextNames": [
+          "payments"
+        ],
         "ownedTables": [
           "settlement_payment_sources",
           "settlement_refund_sources",
@@ -4361,13 +5099,17 @@
     {
       "group": "funding-source",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "settlement-wallet-funding-source-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "settlement",
-        "sourceContextNames": ["payments"],
+        "sourceContextNames": [
+          "payments"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -4387,14 +5129,21 @@
     {
       "group": "buyer-instrument",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace.buyer-payment-instrument-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["payments"],
-        "ownedTables": ["marketplace_buyer_payment_instrument_snapshots", "marketplace_buyer_payment_instruments"],
+        "sourceContextNames": [
+          "payments"
+        ],
+        "ownedTables": [
+          "marketplace_buyer_payment_instrument_snapshots",
+          "marketplace_buyer_payment_instruments"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -4413,13 +5162,17 @@
     {
       "group": "instrument-check",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace.offer-payment-authorization-reconcile",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["marketplace"],
+        "sourceContextNames": [
+          "marketplace"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -4439,13 +5192,17 @@
     {
       "group": "account-closure",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "channel-account-closure",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "channels",
-        "sourceContextNames": ["identity"],
+        "sourceContextNames": [
+          "identity"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -4465,13 +5222,17 @@
     {
       "group": "dispute-submit",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "payments-dispute-evidence-submission",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "payments",
-        "sourceContextNames": ["payments"],
+        "sourceContextNames": [
+          "payments"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -4491,14 +5252,20 @@
     {
       "group": "economics",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "pricing-economics-overrides-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "pricing",
-        "sourceContextNames": ["pricing"],
-        "ownedTables": ["pricing_economics_overrides"],
+        "sourceContextNames": [
+          "pricing"
+        ],
+        "ownedTables": [
+          "pricing_economics_overrides"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -4517,14 +5284,20 @@
     {
       "group": "forecast-ledger",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "pricing-forecast-ledger-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "pricing",
-        "sourceContextNames": ["pricing"],
-        "ownedTables": ["pricing_forecast_ledger_entries"],
+        "sourceContextNames": [
+          "pricing"
+        ],
+        "ownedTables": [
+          "pricing_forecast_ledger_entries"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -4543,13 +5316,17 @@
     {
       "group": "market-estimate",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "pricing-market-price-estimate-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "pricing",
-        "sourceContextNames": ["pricing"],
+        "sourceContextNames": [
+          "pricing"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -4569,14 +5346,20 @@
     {
       "group": "repricing-halt",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "pricing-repricing-halt-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "pricing",
-        "sourceContextNames": ["pricing"],
-        "ownedTables": ["pricing_repricing_halts"],
+        "sourceContextNames": [
+          "pricing"
+        ],
+        "ownedTables": [
+          "pricing_repricing_halts"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -4595,13 +5378,17 @@
     {
       "group": "repricing-eval",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "pricing-repricing-evaluation-projection",
         "handlerKind": "projection",
         "projectionRevision": 2,
         "targetContextName": "pricing",
-        "sourceContextNames": ["pricing"],
+        "sourceContextNames": [
+          "pricing"
+        ],
         "ownedTables": [
           "pricing_repricing_policy_evaluations",
           "pricing_repricing_listing_outcome_facts",
@@ -4625,13 +5412,17 @@
     {
       "group": "recommendation",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "pricing-recommendation-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "pricing",
-        "sourceContextNames": ["pricing"],
+        "sourceContextNames": [
+          "pricing"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -4651,13 +5442,17 @@
     {
       "group": "coverage",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "settlement-protection-coverage-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "settlement",
-        "sourceContextNames": ["settlement"],
+        "sourceContextNames": [
+          "settlement"
+        ],
         "ownedTables": [
           "settlement_protection_coverage",
           "settlement_protection_coverage_rejections",
@@ -4681,13 +5476,17 @@
     {
       "group": "payout-email",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "settlement-payout-transactional-email-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "settlement",
-        "sourceContextNames": ["settlement"],
+        "sourceContextNames": [
+          "settlement"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -4707,13 +5506,17 @@
     {
       "group": "wallets",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "settlement-wallet-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "settlement",
-        "sourceContextNames": ["settlement"],
+        "sourceContextNames": [
+          "settlement"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -4733,14 +5536,20 @@
     {
       "group": "auth-account",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "auth-identity-account-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "auth",
-        "sourceContextNames": ["identity"],
-        "ownedTables": ["auth_identity_accounts"],
+        "sourceContextNames": [
+          "identity"
+        ],
+        "ownedTables": [
+          "auth_identity_accounts"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -4759,14 +5568,20 @@
     {
       "group": "auth-capability",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "auth-identity-account-capability-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "auth",
-        "sourceContextNames": ["identity"],
-        "ownedTables": ["auth_identity_account_capabilities"],
+        "sourceContextNames": [
+          "identity"
+        ],
+        "ownedTables": [
+          "auth_identity_account_capabilities"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -4785,14 +5600,20 @@
     {
       "group": "auth-invitation",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "auth-identity-invitation-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "auth",
-        "sourceContextNames": ["identity"],
-        "ownedTables": ["auth_identity_invitations"],
+        "sourceContextNames": [
+          "identity"
+        ],
+        "ownedTables": [
+          "auth_identity_invitations"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -4811,14 +5632,20 @@
     {
       "group": "item-facts",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "channel-fulfillment-item-facts",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "channels",
-        "sourceContextNames": ["inventory"],
-        "ownedTables": ["channel_fulfillment_item_facts"],
+        "sourceContextNames": [
+          "inventory"
+        ],
+        "ownedTables": [
+          "channel_fulfillment_item_facts"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -4837,14 +5664,21 @@
     {
       "group": "channel-shipped",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "channel-tracking-writeback",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "channels",
-        "sourceContextNames": ["fulfillment"],
-        "ownedTables": ["channel_tracking_writeback_operations", "channels_ebay_shipments"],
+        "sourceContextNames": [
+          "fulfillment"
+        ],
+        "ownedTables": [
+          "channel_tracking_writeback_operations",
+          "channels_ebay_shipments"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -4863,13 +5697,17 @@
     {
       "group": "channel-catalog",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "channel-catalog-publication-facts",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "channels",
-        "sourceContextNames": ["catalog"],
+        "sourceContextNames": [
+          "catalog"
+        ],
         "ownedTables": [
           "channels_catalog_item_category_facts",
           "channels_catalog_category_facts",
@@ -4894,14 +5732,21 @@
     {
       "group": "pay-affordance",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "checkout.payment-affordance-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "checkout",
-        "sourceContextNames": ["payments"],
-        "ownedTables": ["checkout_payment_affordance_account_snapshots", "checkout_payment_affordance_pages"],
+        "sourceContextNames": [
+          "payments"
+        ],
+        "ownedTables": [
+          "checkout_payment_affordance_account_snapshots",
+          "checkout_payment_affordance_pages"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -4920,14 +5765,20 @@
     {
       "group": "payment-summary",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "checkout.payment-summary-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "checkout",
-        "sourceContextNames": ["payments"],
-        "ownedTables": ["checkout_payment_summary_pages"],
+        "sourceContextNames": [
+          "payments"
+        ],
+        "ownedTables": [
+          "checkout_payment_summary_pages"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -4946,14 +5797,20 @@
     {
       "group": "list-picker",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "collections-saved-list-picker-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "collections",
-        "sourceContextNames": ["collections"],
-        "ownedTables": ["collections_saved_list_picker"],
+        "sourceContextNames": [
+          "collections"
+        ],
+        "ownedTables": [
+          "collections_saved_list_picker"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -4972,13 +5829,17 @@
     {
       "group": "alert-notify",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "discovery-product-alert-notification-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "discovery",
-        "sourceContextNames": ["marketplace"],
+        "sourceContextNames": [
+          "marketplace"
+        ],
         "ownedTables": [
           "discovery_product_alert_market_activity",
           "discovery_product_alert_match_notifications",
@@ -5002,14 +5863,20 @@
     {
       "group": "alert-page",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "discovery-product-alert-page-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "discovery",
-        "sourceContextNames": ["discovery"],
-        "ownedTables": ["discovery_product_alert_pages"],
+        "sourceContextNames": [
+          "discovery"
+        ],
+        "ownedTables": [
+          "discovery_product_alert_pages"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -5028,14 +5895,20 @@
     {
       "group": "listing-photo",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "discovery-listing-photo-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "discovery",
-        "sourceContextNames": ["marketplace"],
-        "ownedTables": ["discovery_listing_photo_notification_decisions"],
+        "sourceContextNames": [
+          "marketplace"
+        ],
+        "ownedTables": [
+          "discovery_listing_photo_notification_decisions"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -5054,14 +5927,20 @@
     {
       "group": "fulfill-account",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "fulfillment-account-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "fulfillment",
-        "sourceContextNames": ["identity"],
-        "ownedTables": ["fulfillment_account_pages"],
+        "sourceContextNames": [
+          "identity"
+        ],
+        "ownedTables": [
+          "fulfillment_account_pages"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -5080,14 +5959,21 @@
     {
       "group": "support-return",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "fulfillment-support-return-source-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "fulfillment",
-        "sourceContextNames": ["platform-operations"],
-        "ownedTables": ["fulfillment_support_return_sources", "fulfillment_support_return_remedy_sources"],
+        "sourceContextNames": [
+          "platform-operations"
+        ],
+        "ownedTables": [
+          "fulfillment_support_return_sources",
+          "fulfillment_support_return_remedy_sources"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -5106,13 +5992,17 @@
     {
       "group": "shipment-email",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "fulfillment-shipment-transactional-email-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "fulfillment",
-        "sourceContextNames": ["fulfillment"],
+        "sourceContextNames": [
+          "fulfillment"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -5132,13 +6022,17 @@
     {
       "group": "channel-record",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "fulfillment-channel-record-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "fulfillment",
-        "sourceContextNames": ["fulfillment"],
+        "sourceContextNames": [
+          "fulfillment"
+        ],
         "ownedTables": [
           "fulfillment_channel_fulfillment_record_tenant_resolutions",
           "fulfillment_channel_package_pages"
@@ -5161,13 +6055,17 @@
     {
       "group": "return-shipment",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "fulfillment-return-shipment-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "fulfillment",
-        "sourceContextNames": ["fulfillment"],
+        "sourceContextNames": [
+          "fulfillment"
+        ],
         "ownedTables": [
           "fulfillment_return_shipment_customer_pages",
           "fulfillment_return_shipment_operator_pages",
@@ -5192,13 +6090,17 @@
     {
       "group": "inv-catalog",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "inventory-catalog-item-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "inventory",
-        "sourceContextNames": ["catalog"],
+        "sourceContextNames": [
+          "catalog"
+        ],
         "ownedTables": [
           "inventory_catalog_items",
           "inventory_catalog_blueprints",
@@ -5225,14 +6127,20 @@
     {
       "group": "cart-picture",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "checkout-catalog-picture-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "checkout",
-        "sourceContextNames": ["catalog"],
-        "ownedTables": ["checkout_catalog_item_pictures"],
+        "sourceContextNames": [
+          "catalog"
+        ],
+        "ownedTables": [
+          "checkout_catalog_item_pictures"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -5251,14 +6159,20 @@
     {
       "group": "listing-picture",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace-catalog-picture-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["catalog"],
-        "ownedTables": ["marketplace_catalog_item_pictures"],
+        "sourceContextNames": [
+          "catalog"
+        ],
+        "ownedTables": [
+          "marketplace_catalog_item_pictures"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -5277,14 +6191,20 @@
     {
       "group": "card-variant",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "ordering-catalog-card-variant-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "ordering",
-        "sourceContextNames": ["catalog"],
-        "ownedTables": ["ordering_catalog_card_variants"],
+        "sourceContextNames": [
+          "catalog"
+        ],
+        "ownedTables": [
+          "ordering_catalog_card_variants"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -5303,14 +6223,21 @@
     {
       "group": "policy-channels",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "platform-policy-document-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "channels",
-        "sourceContextNames": ["channels"],
-        "ownedTables": ["platform_policy_documents", "platform_policy_document_history"],
+        "sourceContextNames": [
+          "channels"
+        ],
+        "ownedTables": [
+          "platform_policy_documents",
+          "platform_policy_document_history"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -5329,14 +6256,21 @@
     {
       "group": "policy-feedback",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "platform-policy-document-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "customer-feedback",
-        "sourceContextNames": ["customer-feedback"],
-        "ownedTables": ["platform_policy_documents", "platform_policy_document_history"],
+        "sourceContextNames": [
+          "customer-feedback"
+        ],
+        "ownedTables": [
+          "platform_policy_documents",
+          "platform_policy_document_history"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -5355,14 +6289,21 @@
     {
       "group": "policy-discovery",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "platform-policy-document-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "discovery",
-        "sourceContextNames": ["discovery"],
-        "ownedTables": ["platform_policy_documents", "platform_policy_document_history"],
+        "sourceContextNames": [
+          "discovery"
+        ],
+        "ownedTables": [
+          "platform_policy_documents",
+          "platform_policy_document_history"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -5381,14 +6322,21 @@
     {
       "group": "policy-identity",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "platform-policy-document-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "identity",
-        "sourceContextNames": ["identity"],
-        "ownedTables": ["platform_policy_documents", "platform_policy_document_history"],
+        "sourceContextNames": [
+          "identity"
+        ],
+        "ownedTables": [
+          "platform_policy_documents",
+          "platform_policy_document_history"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -5407,14 +6355,21 @@
     {
       "group": "policy-ordering",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "platform-policy-document-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "ordering",
-        "sourceContextNames": ["ordering"],
-        "ownedTables": ["platform_policy_documents", "platform_policy_document_history"],
+        "sourceContextNames": [
+          "ordering"
+        ],
+        "ownedTables": [
+          "platform_policy_documents",
+          "platform_policy_document_history"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -5433,14 +6388,21 @@
     {
       "group": "policy-payments",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "platform-policy-document-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "payments",
-        "sourceContextNames": ["payments"],
-        "ownedTables": ["platform_policy_documents", "platform_policy_document_history"],
+        "sourceContextNames": [
+          "payments"
+        ],
+        "ownedTables": [
+          "platform_policy_documents",
+          "platform_policy_document_history"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -5459,14 +6421,21 @@
     {
       "group": "policy-ops",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "platform-policy-document-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "platform-operations",
-        "sourceContextNames": ["platform-operations"],
-        "ownedTables": ["platform_policy_documents", "platform_policy_document_history"],
+        "sourceContextNames": [
+          "platform-operations"
+        ],
+        "ownedTables": [
+          "platform_policy_documents",
+          "platform_policy_document_history"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -5485,14 +6454,21 @@
     {
       "group": "policy-pricing",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "platform-policy-document-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "pricing",
-        "sourceContextNames": ["pricing"],
-        "ownedTables": ["platform_policy_documents", "platform_policy_document_history"],
+        "sourceContextNames": [
+          "pricing"
+        ],
+        "ownedTables": [
+          "platform_policy_documents",
+          "platform_policy_document_history"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -5511,14 +6487,21 @@
     {
       "group": "policy-presence",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "platform-policy-document-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "public-presence",
-        "sourceContextNames": ["public-presence"],
-        "ownedTables": ["platform_policy_documents", "platform_policy_document_history"],
+        "sourceContextNames": [
+          "public-presence"
+        ],
+        "ownedTables": [
+          "platform_policy_documents",
+          "platform_policy_document_history"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -5537,14 +6520,21 @@
     {
       "group": "policy-settle",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "platform-policy-document-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "settlement",
-        "sourceContextNames": ["settlement"],
-        "ownedTables": ["platform_policy_documents", "platform_policy_document_history"],
+        "sourceContextNames": [
+          "settlement"
+        ],
+        "ownedTables": [
+          "platform_policy_documents",
+          "platform_policy_document_history"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -5563,14 +6553,21 @@
     {
       "group": "turnaround-pub",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "inventory-turnaround-publication-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "inventory",
-        "sourceContextNames": ["marketplace"],
-        "ownedTables": ["inventory_turnaround_listings", "inventory_turnaround_listing_states"],
+        "sourceContextNames": [
+          "marketplace"
+        ],
+        "ownedTables": [
+          "inventory_turnaround_listings",
+          "inventory_turnaround_listing_states"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -5589,14 +6586,20 @@
     {
       "group": "review-account",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace-review-account-source-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["identity"],
-        "ownedTables": ["marketplace_review_account_sources"],
+        "sourceContextNames": [
+          "identity"
+        ],
+        "ownedTables": [
+          "marketplace_review_account_sources"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -5615,14 +6618,20 @@
     {
       "group": "review-orders",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace-review-order-source-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["ordering"],
-        "ownedTables": ["marketplace_review_order_sources"],
+        "sourceContextNames": [
+          "ordering"
+        ],
+        "ownedTables": [
+          "marketplace_review_order_sources"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -5641,14 +6650,20 @@
     {
       "group": "review-ships",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace-review-shipment-source-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["fulfillment"],
-        "ownedTables": ["marketplace_review_shipment_sources"],
+        "sourceContextNames": [
+          "fulfillment"
+        ],
+        "ownedTables": [
+          "marketplace_review_shipment_sources"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -5667,14 +6682,20 @@
     {
       "group": "review-support",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace-review-support-source-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["platform-operations"],
-        "ownedTables": ["marketplace_review_eligibility_pages"],
+        "sourceContextNames": [
+          "platform-operations"
+        ],
+        "ownedTables": [
+          "marketplace_review_eligibility_pages"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -5693,14 +6714,21 @@
     {
       "group": "metrics-orders",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace-seller-metrics-order-source-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["ordering"],
-        "ownedTables": ["marketplace_seller_metrics_order_sources", "marketplace_seller_metrics_summary_pages"],
+        "sourceContextNames": [
+          "ordering"
+        ],
+        "ownedTables": [
+          "marketplace_seller_metrics_order_sources",
+          "marketplace_seller_metrics_summary_pages"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -5719,14 +6747,20 @@
     {
       "group": "metrics-ships",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace-seller-metrics-shipment-source-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["fulfillment"],
-        "ownedTables": ["marketplace_seller_metrics_shipment_sources"],
+        "sourceContextNames": [
+          "fulfillment"
+        ],
+        "ownedTables": [
+          "marketplace_seller_metrics_shipment_sources"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -5745,14 +6779,20 @@
     {
       "group": "metrics-support",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace-seller-metrics-support-source-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["platform-operations"],
-        "ownedTables": ["marketplace_seller_metrics_support_request_sources"],
+        "sourceContextNames": [
+          "platform-operations"
+        ],
+        "ownedTables": [
+          "marketplace_seller_metrics_support_request_sources"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -5771,14 +6811,20 @@
     {
       "group": "metrics-disputes",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace-seller-metrics-payment-dispute-source-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["payments"],
-        "ownedTables": ["marketplace_seller_metrics_payment_disputes"],
+        "sourceContextNames": [
+          "payments"
+        ],
+        "ownedTables": [
+          "marketplace_seller_metrics_payment_disputes"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -5797,14 +6843,20 @@
     {
       "group": "dispute-holds",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "fulfillment-payment-dispute-source-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "fulfillment",
-        "sourceContextNames": ["payments"],
-        "ownedTables": ["fulfillment_payment_dispute_holds"],
+        "sourceContextNames": [
+          "payments"
+        ],
+        "ownedTables": [
+          "fulfillment_payment_dispute_holds"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -5823,14 +6875,20 @@
     {
       "group": "dispute-orders",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "ordering-order-payment-dispute-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "ordering",
-        "sourceContextNames": ["payments"],
-        "ownedTables": ["ordering_order_payment_disputes"],
+        "sourceContextNames": [
+          "payments"
+        ],
+        "ownedTables": [
+          "ordering_order_payment_disputes"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -5849,14 +6907,20 @@
     {
       "group": "dispute-support",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "support-payment-dispute-source-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "platform-operations",
-        "sourceContextNames": ["payments"],
-        "ownedTables": ["support_payment_dispute_sources"],
+        "sourceContextNames": [
+          "payments"
+        ],
+        "ownedTables": [
+          "support_payment_dispute_sources"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -5875,13 +6939,17 @@
     {
       "group": "notice-disputes",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "notifications-payment-dispute-outbox-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "notifications",
-        "sourceContextNames": ["payments"],
+        "sourceContextNames": [
+          "payments"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -5901,14 +6969,20 @@
     {
       "group": "offer-payment",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace.offer-payment-authorization-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["marketplace"],
-        "ownedTables": ["marketplace_offer_payment_authorizations"],
+        "sourceContextNames": [
+          "marketplace"
+        ],
+        "ownedTables": [
+          "marketplace_offer_payment_authorizations"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -5927,14 +7001,20 @@
     {
       "group": "review-hold",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace-review-hold-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["marketplace"],
-        "ownedTables": ["marketplace_review_hold_pages"],
+        "sourceContextNames": [
+          "marketplace"
+        ],
+        "ownedTables": [
+          "marketplace_review_hold_pages"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -5953,13 +7033,17 @@
     {
       "group": "review-notice",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "marketplace-review-notification-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["marketplace"],
+        "sourceContextNames": [
+          "marketplace"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -5979,14 +7063,20 @@
     {
       "group": "ordering-account",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "ordering-account-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "ordering",
-        "sourceContextNames": ["identity"],
-        "ownedTables": ["ordering_account_pages"],
+        "sourceContextNames": [
+          "identity"
+        ],
+        "ownedTables": [
+          "ordering_account_pages"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -6005,14 +7095,20 @@
     {
       "group": "dispute-evidence",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "payments-fulfillment-dispute-evidence-source-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "payments",
-        "sourceContextNames": ["fulfillment"],
-        "ownedTables": ["payments_fulfillment_dispute_evidence_sources"],
+        "sourceContextNames": [
+          "fulfillment"
+        ],
+        "ownedTables": [
+          "payments_fulfillment_dispute_evidence_sources"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -6031,13 +7127,17 @@
     {
       "group": "refunds",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "payments-refund-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "payments",
-        "sourceContextNames": ["payments"],
+        "sourceContextNames": [
+          "payments"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -6057,13 +7157,17 @@
     {
       "group": "payment-email",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "payments-payment-transactional-email-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "payments",
-        "sourceContextNames": ["payments"],
+        "sourceContextNames": [
+          "payments"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -6083,13 +7187,17 @@
     {
       "group": "refund-email",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "payments-refund-transactional-email-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "payments",
-        "sourceContextNames": ["payments"],
+        "sourceContextNames": [
+          "payments"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -6109,13 +7217,17 @@
     {
       "group": "account-appeal",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "account-appeal-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "platform-operations",
-        "sourceContextNames": ["platform-operations"],
+        "sourceContextNames": [
+          "platform-operations"
+        ],
         "ownedTables": [
           "platform_operations_account_appeal_seller_history",
           "platform_operations_account_appeal_operator_history"
@@ -6138,14 +7250,20 @@
     {
       "group": "terms-attention",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "commercial-terms-effective-date-attention-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "platform-operations",
-        "sourceContextNames": ["commercial-terms"],
-        "ownedTables": ["platform_operations_commercial_terms_attention_pages"],
+        "sourceContextNames": [
+          "commercial-terms"
+        ],
+        "ownedTables": [
+          "platform_operations_commercial_terms_attention_pages"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -6164,14 +7282,20 @@
     {
       "group": "support-orders",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "support-order-source-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "platform-operations",
-        "sourceContextNames": ["ordering"],
-        "ownedTables": ["support_order_sources"],
+        "sourceContextNames": [
+          "ordering"
+        ],
+        "ownedTables": [
+          "support_order_sources"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -6190,14 +7314,20 @@
     {
       "group": "return-label",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "support-return-label-source-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "platform-operations",
-        "sourceContextNames": ["fulfillment"],
-        "ownedTables": ["support_return_label_sources"],
+        "sourceContextNames": [
+          "fulfillment"
+        ],
+        "ownedTables": [
+          "support_return_label_sources"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -6216,13 +7346,17 @@
     {
       "group": "support-email",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "support-request-transactional-email-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "platform-operations",
-        "sourceContextNames": ["platform-operations"],
+        "sourceContextNames": [
+          "platform-operations"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -6242,14 +7376,20 @@
     {
       "group": "price-fulfill",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "pricing-fulfillment-input-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "pricing",
-        "sourceContextNames": ["fulfillment"],
-        "ownedTables": ["pricing_fulfillment_signal_lines"],
+        "sourceContextNames": [
+          "fulfillment"
+        ],
+        "ownedTables": [
+          "pricing_fulfillment_signal_lines"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -6268,14 +7408,21 @@
     {
       "group": "price-market",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "pricing-market-input-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "pricing",
-        "sourceContextNames": ["marketplace"],
-        "ownedTables": ["pricing_market_listing_inputs", "pricing_buyer_offer_inputs"],
+        "sourceContextNames": [
+          "marketplace"
+        ],
+        "ownedTables": [
+          "pricing_market_listing_inputs",
+          "pricing_buyer_offer_inputs"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -6294,14 +7441,20 @@
     {
       "group": "price-orders",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "pricing-order-input-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "pricing",
-        "sourceContextNames": ["ordering"],
-        "ownedTables": ["pricing_order_signal_lines"],
+        "sourceContextNames": [
+          "ordering"
+        ],
+        "ownedTables": [
+          "pricing_order_signal_lines"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -6320,13 +7473,17 @@
     {
       "group": "price-inventory",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "pricing-inventory-input-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "pricing",
-        "sourceContextNames": ["inventory"],
+        "sourceContextNames": [
+          "inventory"
+        ],
         "ownedTables": [
           "pricing_inventory_item_inputs",
           "pricing_inventory_hold_inputs",
@@ -6351,13 +7508,17 @@
     {
       "group": "price-catalog",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "pricing-catalog-input-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "pricing",
-        "sourceContextNames": ["catalog"],
+        "sourceContextNames": [
+          "catalog"
+        ],
         "ownedTables": [
           "pricing_catalog_item_inputs",
           "pricing_catalog_category_inputs",
@@ -6384,14 +7545,20 @@
     {
       "group": "discovery-offer",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "discovery.offer-standing-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "discovery",
-        "sourceContextNames": ["marketplace"],
-        "ownedTables": ["discovery_buyer_offer_standing"],
+        "sourceContextNames": [
+          "marketplace"
+        ],
+        "ownedTables": [
+          "discovery_buyer_offer_standing"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -6410,14 +7577,21 @@
     {
       "group": "feed-row",
       "resetStrategy": "none",
-      "cascadeBudgets": [500],
+      "cascadeBudgets": [
+        500
+      ],
       "status": {
         "projectionName": "discovery-google-shopping-feed-row-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "discovery",
-        "sourceContextNames": ["catalog"],
-        "ownedTables": ["discovery_google_shopping_feed_rows", "discovery_google_shopping_incremental_sync_requests"],
+        "sourceContextNames": [
+          "catalog"
+        ],
+        "ownedTables": [
+          "discovery_google_shopping_feed_rows",
+          "discovery_google_shopping_incremental_sync_requests"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -6436,13 +7610,17 @@
     {
       "group": "magic-link-email",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "auth-session-transactional-email-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "auth",
-        "sourceContextNames": ["auth"],
+        "sourceContextNames": [
+          "auth"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -6462,14 +7640,21 @@
     {
       "group": "csat-invitation",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "customer-feedback-csat-invitation-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "customer-feedback",
-        "sourceContextNames": ["customer-feedback"],
-        "ownedTables": ["customer_feedback_csat_invitations", "customer_feedback_response_privacy_audit"],
+        "sourceContextNames": [
+          "customer-feedback"
+        ],
+        "ownedTables": [
+          "customer_feedback_csat_invitations",
+          "customer_feedback_response_privacy_audit"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -6488,14 +7673,21 @@
     {
       "group": "feedback-case",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "customer-feedback-feedback-case-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "customer-feedback",
-        "sourceContextNames": ["customer-feedback"],
-        "ownedTables": ["customer_feedback_feedback_cases", "customer_feedback_feedback_case_timeline"],
+        "sourceContextNames": [
+          "customer-feedback"
+        ],
+        "ownedTables": [
+          "customer_feedback_feedback_cases",
+          "customer_feedback_feedback_case_timeline"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -6514,14 +7706,21 @@
     {
       "group": "case-attention",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "customer-feedback-case-attention-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "customer-feedback",
-        "sourceContextNames": ["customer-feedback"],
-        "ownedTables": ["customer_feedback_case_attention", "customer_feedback_attention_digest_runs"],
+        "sourceContextNames": [
+          "customer-feedback"
+        ],
+        "ownedTables": [
+          "customer_feedback_case_attention",
+          "customer_feedback_attention_digest_runs"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -6540,14 +7739,20 @@
     {
       "group": "csat-analytics",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "customer-feedback-csat-analytics-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "customer-feedback",
-        "sourceContextNames": ["customer-feedback"],
-        "ownedTables": ["customer_feedback_csat_analytics_facts"],
+        "sourceContextNames": [
+          "customer-feedback"
+        ],
+        "ownedTables": [
+          "customer_feedback_csat_analytics_facts"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -6566,14 +7771,20 @@
     {
       "group": "evidence-locator",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "support-evidence-cleanup-locator-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "platform-operations",
-        "sourceContextNames": ["platform-operations"],
-        "ownedTables": ["support_evidence_cleanup_locators"],
+        "sourceContextNames": [
+          "platform-operations"
+        ],
+        "ownedTables": [
+          "support_evidence_cleanup_locators"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -6592,14 +7803,21 @@
     {
       "group": "ebay-setup",
       "resetStrategy": "none",
-      "cascadeBudgets": [0],
+      "cascadeBudgets": [
+        0
+      ],
       "status": {
         "projectionName": "ebay-seller-setup-reconciliation",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "channels",
-        "sourceContextNames": ["channels"],
-        "ownedTables": ["channels_ebay_setup_lifecycle", "channels_ebay_setup_cycles"],
+        "sourceContextNames": [
+          "channels"
+        ],
+        "ownedTables": [
+          "channels_ebay_setup_lifecycle",
+          "channels_ebay_setup_cycles"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -6618,14 +7836,23 @@
     {
       "group": "affected-line",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0],
+      "cascadeBudgets": [
+        0,
+        0
+      ],
       "status": {
         "projectionName": "support-affected-line-amount-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "platform-operations",
-        "sourceContextNames": ["ordering", "payments"],
-        "ownedTables": ["support_order_affected_line_amounts", "support_order_payment_currencies"],
+        "sourceContextNames": [
+          "ordering",
+          "payments"
+        ],
+        "ownedTables": [
+          "support_order_affected_line_amounts",
+          "support_order_payment_currencies"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -6654,14 +7881,23 @@
     {
       "group": "refund-basis",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0],
+      "cascadeBudgets": [
+        0,
+        0
+      ],
       "status": {
         "projectionName": "support-order-refund-source-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "platform-operations",
-        "sourceContextNames": ["ordering", "payments"],
-        "ownedTables": ["support_order_refund_sources", "support_order_refund_payments"],
+        "sourceContextNames": [
+          "ordering",
+          "payments"
+        ],
+        "ownedTables": [
+          "support_order_refund_sources",
+          "support_order_refund_payments"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -6690,14 +7926,22 @@
     {
       "group": "payments-risk",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0, 0],
+      "cascadeBudgets": [
+        0,
+        0
+      ],
       "status": {
         "projectionName": "payments-account-risk-source-projection",
         "handlerKind": "projection",
         "projectionRevision": 2,
         "targetContextName": "payments",
-        "sourceContextNames": ["settlement", "payments"],
-        "ownedTables": ["payments_account_risk_sources"],
+        "sourceContextNames": [
+          "settlement",
+          "payments"
+        ],
+        "ownedTables": [
+          "payments_account_risk_sources"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -6726,14 +7970,24 @@
     {
       "group": "support-hold",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0, 0],
+      "cascadeBudgets": [
+        0,
+        0,
+        0
+      ],
       "status": {
         "projectionName": "settlement-support-hold-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "settlement",
-        "sourceContextNames": ["platform-operations", "payments", "settlement"],
-        "ownedTables": ["settlement_support_holds"],
+        "sourceContextNames": [
+          "platform-operations",
+          "payments",
+          "settlement"
+        ],
+        "ownedTables": [
+          "settlement_support_holds"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -6772,13 +8026,21 @@
     {
       "group": "hold-release",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0, 0],
+      "cascadeBudgets": [
+        0,
+        0,
+        0
+      ],
       "status": {
         "projectionName": "settlement-support-hold-release-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "settlement",
-        "sourceContextNames": ["platform-operations", "payments", "settlement"],
+        "sourceContextNames": [
+          "platform-operations",
+          "payments",
+          "settlement"
+        ],
         "ownedTables": [
           "settlement_support_hold_releases",
           "settlement_support_hold_operator_releases",
@@ -6823,14 +8085,24 @@
     {
       "group": "ship-evidence",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0, 0],
+      "cascadeBudgets": [
+        0,
+        0,
+        0
+      ],
       "status": {
         "projectionName": "pricing-shipping-evidence-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "pricing",
-        "sourceContextNames": ["ordering", "payments", "fulfillment"],
-        "ownedTables": ["pricing_shipping_evidence"],
+        "sourceContextNames": [
+          "ordering",
+          "payments",
+          "fulfillment"
+        ],
+        "ownedTables": [
+          "pricing_shipping_evidence"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -6869,14 +8141,22 @@
     {
       "group": "doc-review",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0],
+      "cascadeBudgets": [
+        0,
+        0
+      ],
       "status": {
         "projectionName": "public-doc-review-queue-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "platform-operations",
-        "sourceContextNames": ["commercial-terms", "platform-operations"],
-        "ownedTables": ["platform_operations_public_doc_review_queue_pages"],
+        "sourceContextNames": [
+          "commercial-terms",
+          "platform-operations"
+        ],
+        "ownedTables": [
+          "platform_operations_public_doc_review_queue_pages"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -6905,13 +8185,19 @@
     {
       "group": "list-valuation",
       "resetStrategy": "truncate-owned-tables",
-      "cascadeBudgets": [0, 100],
+      "cascadeBudgets": [
+        0,
+        100
+      ],
       "status": {
         "projectionName": "collections-saved-list-valuation-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "collections",
-        "sourceContextNames": ["collections", "pricing"],
+        "sourceContextNames": [
+          "collections",
+          "pricing"
+        ],
         "ownedTables": [
           "collections_saved_list_valuation_lists",
           "collections_saved_list_valuation_lines",
@@ -6945,13 +8231,21 @@
     {
       "group": "money-timeline",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0, 0],
+      "cascadeBudgets": [
+        0,
+        0,
+        0
+      ],
       "status": {
         "projectionName": "ordering-order-money-timeline-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "ordering",
-        "sourceContextNames": ["payments", "platform-operations", "settlement"],
+        "sourceContextNames": [
+          "payments",
+          "platform-operations",
+          "settlement"
+        ],
         "ownedTables": [
           "ordering_order_refund_timeline_pages",
           "ordering_order_refund_totals",
@@ -6996,14 +8290,22 @@
     {
       "group": "appeal-interest",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0],
+      "cascadeBudgets": [
+        0,
+        0
+      ],
       "status": {
         "projectionName": "account-appeal-interest-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "platform-operations",
-        "sourceContextNames": ["identity", "marketplace"],
-        "ownedTables": ["platform_operations_account_appealable_actions"],
+        "sourceContextNames": [
+          "identity",
+          "marketplace"
+        ],
+        "ownedTables": [
+          "platform_operations_account_appealable_actions"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -7032,13 +8334,19 @@
     {
       "group": "compliance-sales",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0],
+      "cascadeBudgets": [
+        0,
+        0
+      ],
       "status": {
         "projectionName": "seller-compliance-sales-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "platform-operations",
-        "sourceContextNames": ["ordering", "payments"],
+        "sourceContextNames": [
+          "ordering",
+          "payments"
+        ],
         "ownedTables": [
           "platform_operations_seller_compliance_order_facts",
           "platform_operations_seller_compliance_sales"
@@ -7071,14 +8379,22 @@
     {
       "group": "waitlist-email",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0],
+      "cascadeBudgets": [
+        0,
+        0
+      ],
       "status": {
         "projectionName": "public-presence-waitlist-transactional-email-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "public-presence",
-        "sourceContextNames": ["public-presence", "identity"],
-        "ownedTables": ["notification_outbox"],
+        "sourceContextNames": [
+          "public-presence",
+          "identity"
+        ],
+        "ownedTables": [
+          "notification_outbox"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -7107,14 +8423,23 @@
     {
       "group": "account-page",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0],
+      "cascadeBudgets": [
+        0,
+        0
+      ],
       "status": {
         "projectionName": "marketplace-identity-account-projection",
         "handlerKind": "projection",
         "projectionRevision": 2,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["identity", "marketplace"],
-        "ownedTables": ["marketplace_account_pages", "marketplace_account_reviews"],
+        "sourceContextNames": [
+          "identity",
+          "marketplace"
+        ],
+        "ownedTables": [
+          "marketplace_account_pages",
+          "marketplace_account_reviews"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -7143,13 +8468,23 @@
     {
       "group": "settle-risk",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0, 0, 0],
+      "cascadeBudgets": [
+        0,
+        0,
+        0,
+        0
+      ],
       "status": {
         "projectionName": "settlement-account-risk-source-projection",
         "handlerKind": "projection",
         "projectionRevision": 3,
         "targetContextName": "settlement",
-        "sourceContextNames": ["identity", "marketplace", "payments", "settlement"],
+        "sourceContextNames": [
+          "identity",
+          "marketplace",
+          "payments",
+          "settlement"
+        ],
         "ownedTables": [
           "settlement_account_risk_sources",
           "settlement_account_review_sources",
@@ -7204,13 +8539,27 @@
     {
       "group": "market-trades",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0, 0, 0, 0, 0],
+      "cascadeBudgets": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
       "status": {
         "projectionName": "pricing-market-trades-projection",
         "handlerKind": "projection",
         "projectionRevision": 2,
         "targetContextName": "pricing",
-        "sourceContextNames": ["ordering", "fulfillment", "identity", "payments", "authenticity", "settlement"],
+        "sourceContextNames": [
+          "ordering",
+          "fulfillment",
+          "identity",
+          "payments",
+          "authenticity",
+          "settlement"
+        ],
         "ownedTables": [
           "pricing_market_trades",
           "pricing_market_trade_denominations",
@@ -7287,7 +8636,16 @@
     {
       "group": "notice-facts",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0, 0, 0, 0, 0, 0, 0],
+      "cascadeBudgets": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
       "status": {
         "projectionName": "notifications-source-facts-outbox-projection",
         "handlerKind": "projection",
@@ -7303,7 +8661,10 @@
           "customer-feedback",
           "platform-operations"
         ],
-        "ownedTables": ["notification_outbox", "notification_support_cases"],
+        "ownedTables": [
+          "notification_outbox",
+          "notification_support_cases"
+        ],
         "requiredDuringBootstrap": true,
         "subscriptions": [
           {
@@ -7392,13 +8753,19 @@
     {
       "group": "repricing-signal",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0],
+      "cascadeBudgets": [
+        0,
+        0
+      ],
       "status": {
         "projectionName": "pricing-repricing-evaluation-reaction",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "pricing",
-        "sourceContextNames": ["marketplace", "pricing"],
+        "sourceContextNames": [
+          "marketplace",
+          "pricing"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -7428,13 +8795,19 @@
     {
       "group": "observe-retry",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0],
+      "cascadeBudgets": [
+        0,
+        0
+      ],
       "status": {
         "projectionName": "channel-fulfillment-observation-retry",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "channels",
-        "sourceContextNames": ["inventory", "channels"],
+        "sourceContextNames": [
+          "inventory",
+          "channels"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -7464,13 +8837,19 @@
     {
       "group": "listing-stock",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0],
+      "cascadeBudgets": [
+        0,
+        0
+      ],
       "status": {
         "projectionName": "marketplace-listing-stock-reaction",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["inventory", "marketplace"],
+        "sourceContextNames": [
+          "inventory",
+          "marketplace"
+        ],
         "ownedTables": [],
         "requiredDuringBootstrap": false,
         "subscriptions": [
@@ -7500,14 +8879,23 @@
     {
       "group": "sold-quantity",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0],
+      "cascadeBudgets": [
+        0,
+        0
+      ],
       "status": {
         "projectionName": "marketplace-listing-quantity-reaction",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "marketplace",
-        "sourceContextNames": ["ordering", "inventory"],
-        "ownedTables": ["marketplace_order_listing_quantities", "marketplace_listing_quantity_start"],
+        "sourceContextNames": [
+          "ordering",
+          "inventory"
+        ],
+        "ownedTables": [
+          "marketplace_order_listing_quantities",
+          "marketplace_listing_quantity_start"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -7536,13 +8924,19 @@
     {
       "group": "quantity-claims",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0],
+      "cascadeBudgets": [
+        0,
+        0
+      ],
       "status": {
         "projectionName": "ordering-listing-quantity-reaction",
         "handlerKind": "reaction",
         "projectionRevision": 1,
         "targetContextName": "ordering",
-        "sourceContextNames": ["marketplace", "ordering"],
+        "sourceContextNames": [
+          "marketplace",
+          "ordering"
+        ],
         "ownedTables": [
           "ordering_listing_quantities",
           "ordering_listing_quantity_claims",
@@ -7576,14 +8970,24 @@
     {
       "group": "order-webhook",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0, 0],
+      "cascadeBudgets": [
+        0,
+        0,
+        0
+      ],
       "status": {
         "projectionName": "auth-agent-order-webhook-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "auth",
-        "sourceContextNames": ["ordering", "fulfillment", "payments"],
-        "ownedTables": ["identity_agent_webhook_deliveries"],
+        "sourceContextNames": [
+          "ordering",
+          "fulfillment",
+          "payments"
+        ],
+        "ownedTables": [
+          "identity_agent_webhook_deliveries"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -7622,13 +9026,19 @@
     {
       "group": "seller-evidence",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0],
+      "cascadeBudgets": [
+        0,
+        0
+      ],
       "status": {
         "projectionName": "pricing-seller-market-evidence-projection",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "pricing",
-        "sourceContextNames": ["channels", "identity"],
+        "sourceContextNames": [
+          "channels",
+          "identity"
+        ],
         "ownedTables": [
           "pricing_seller_market_captures",
           "pricing_seller_market_sales",
@@ -7663,14 +9073,22 @@
     {
       "group": "cancel-refund",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0],
+      "cascadeBudgets": [
+        0,
+        0
+      ],
       "status": {
         "projectionName": "payments-order-cancellation-refund-effect",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "payments",
-        "sourceContextNames": ["ordering", "payments"],
-        "ownedTables": ["payments_order_cancellation_refund_effects"],
+        "sourceContextNames": [
+          "ordering",
+          "payments"
+        ],
+        "ownedTables": [
+          "payments_order_cancellation_refund_effects"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {
@@ -7699,14 +9117,23 @@
     {
       "group": "support-refund",
       "resetStrategy": "none",
-      "cascadeBudgets": [0, 0],
+      "cascadeBudgets": [
+        0,
+        0
+      ],
       "status": {
         "projectionName": "payments-support-refund-effect",
         "handlerKind": "projection",
         "projectionRevision": 1,
         "targetContextName": "payments",
-        "sourceContextNames": ["platform-operations", "fulfillment"],
-        "ownedTables": ["payments_support_refund_effects", "payments_return_label_sources"],
+        "sourceContextNames": [
+          "platform-operations",
+          "fulfillment"
+        ],
+        "ownedTables": [
+          "payments_support_refund_effects",
+          "payments_return_label_sources"
+        ],
         "requiredDuringBootstrap": false,
         "subscriptions": [
           {

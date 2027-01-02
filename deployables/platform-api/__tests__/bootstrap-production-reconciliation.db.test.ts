@@ -1785,22 +1785,18 @@ describe("platform api bootstrap production reconciliation", () => {
        WHERE item.catalog_item_id = $1 ORDER BY product.key`,
       [catalogItemId],
     );
-    const discovery = await pools.discovery.query<{ measure_snapshot: ProductMeasureSnapshot }>(
-      "SELECT measure_snapshot FROM discovery_market_product_measures WHERE catalog_item_id = $1 ORDER BY product_id",
-      [catalogItemId],
-    );
     const supply = await pools.marketplace.query<{ product_measure_snapshots: ProductMeasureSnapshot[] }>(
       "SELECT product_measure_snapshots FROM marketplace_catalog_items WHERE catalog_item_id = $1",
       [catalogItemId],
     );
     const ordered = [...products].sort((left, right) => left.productId.localeCompare(right.productId));
     expect(catalog.rows.map(({ measure_snapshot }) => measure_snapshot)).toEqual(ordered);
-    expect(discovery.rows.map(({ measure_snapshot }) => measure_snapshot)).toEqual(ordered);
     expect(supply.rows).toHaveLength(1);
     expect(supply.rows[0]!.product_measure_snapshots).toEqual(products);
     const measures = new Map(products.map((product) => [product.productId, product]));
     for (const [pool, table] of [
       [pools.checkout, "checkout_marketplace_seller_options"],
+      [pools.discovery, "discovery_market_listings"],
       [pools.marketplace, "marketplace_listing_pages"],
       [pools.ordering, "ordering_market_listing_inputs"],
     ] as const) {
