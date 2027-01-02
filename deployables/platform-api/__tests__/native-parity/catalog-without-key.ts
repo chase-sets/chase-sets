@@ -55,6 +55,11 @@ export const withoutAKey = withScrydex(async (bench, scrydex) => {
       await same(named(what), path);
 
     for (const game of names) await ask(named(`the set of ${game}`), chosen(`${game}_set`));
+    // Production lets nothing be imported or counted unless its settings say so.
+    if (environment === "production") {
+      asks(environment, never);
+      continue;
+    }
     const magic = await looked(named("sets that cost nothing"), chosen("magic_set", "Upper"));
     await confirm(named("sets that cost nothing"), magic);
     const paid = await looked(named("a set that is paid for"), chosen("paid"), ({ status }) =>
