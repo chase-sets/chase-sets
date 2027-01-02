@@ -210,7 +210,11 @@ describe("the platform API's native host in its pod", () => {
     expect(api.ports).toEqual([{ name: "upstream", containerPort: 8081, protocol: "TCP" }]);
     expect(api.env.filter(({ name }) => name === "PORT")).toEqual([{ name: "PORT", value: "8081" }]);
     expect(api.readinessProbe.httpGet).toEqual({ path: "/health/ready", port: "upstream" });
-    expect(api.startupProbe.httpGet).toEqual({ path: "/health/live", port: "upstream" });
+    expect(api.startupProbe).toEqual({
+      httpGet: { path: "/health/live", port: "upstream" },
+      periodSeconds: 2,
+      failureThreshold: 150,
+    });
     expect(api.livenessProbe.httpGet).toEqual({ path: "/health/live", port: "upstream" });
     expect(native.readinessProbe.httpGet).toEqual({ path: "/native-host/ready", port: "http" });
     expect(native.livenessProbe.httpGet).toEqual({ path: "/native-host/live", port: "http" });

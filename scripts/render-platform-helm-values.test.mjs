@@ -1691,7 +1691,8 @@ spec:
     expect(helperTemplate).toContain("startupProbe:");
     expect(helperTemplate).toContain("livenessProbe:");
     expect(helperTemplate).toContain("if $component.startupPath");
-    expect(helperTemplate).toContain("failureThreshold: 30");
+    // A pod has five minutes to start, and is found ready within two seconds.
+    expect(helperTemplate).toContain("periodSeconds: 2\n      failureThreshold: 150\n");
     expect(helperTemplate).toContain("with $component.livenessProbe");
     expect(helperTemplate).toContain("$componentEnvOverrides");
     expect(helperTemplate).toContain("hasKey $componentEnvOverrides .name");
