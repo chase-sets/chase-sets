@@ -208,8 +208,8 @@ const key = "checkout.cart-projection:checkout:v1";
 const masked = ({ text }: Answer) => readable(text.replaceAll(/\b(cr|cfg)_[0-9a-z]+|CSG-[0-9A-Z]+/gu, "$1"));
 
 /**
- * A write may apply the cart's projection before it answers. A read that names its events has then seen
- * them, wherever the checkpoint is.
+ * The worker records each event of the cart as it applies it. A read that names an event has then seen it,
+ * wherever the checkpoint is.
  */
 export async function appliedEvents(bench: Bench) {
   const { compare, databases, at } = bench;
@@ -328,12 +328,12 @@ export async function appliedEvents(bench: Bench) {
   await compare.same("a login that may look again", 200, after(two));
 
   /** Adds an item to one cart. Only the worker applies it, and none runs here. */
-  const cart = owned("anon_parity-inline-added");
+  const filled = owned("anon_parity-inline-added");
   const add = async (side: Side) => {
     const api = await startTypeScriptApi(databases.urls[side], false, false);
     try {
       const body = { ...toAdd, attemptId: attemptId("inline-added") };
-      const { status, headers } = await send(api.port, at(guestCart, "nobody", { ...cart, method: "POST", body }));
+      const { status, headers } = await send(api.port, at(guestCart, "nobody", { ...filled, method: "POST", body }));
       compare.note(`an item is added at ${side}`, status === 201 ? null : `answered ${status}`);
       return decodeCommitReceipt(headers[CHASE_SETS_COMMIT_RECEIPT_HEADER.toLowerCase()]);
     } finally {
@@ -344,7 +344,7 @@ export async function appliedEvents(bench: Bench) {
   const back = (names: boolean) => (side: Side) =>
     at(guestCart, "nobody", {
       headers: {
-        ...cart.headers,
+        ...filled.headers,
         [CHASE_SETS_READ_AFTER_WRITE_HEADER]: encodeFreshWriteReceipt({
           observedAtMs: Date.now(),
           sources: added[side].map((source) => (names ? source : { ...source, eventIds: [] })),
