@@ -604,6 +604,22 @@ describe("a card that was added from an eBay listing", () => {
     },
   );
 
+  it("is paused again although the release before this one left no sign that its listings went back", async () => {
+    const s = await shop();
+    delete s.ebay.search[onEbay.card];
+    await s.check();
+    await s.onSale();
+    const [[{ runId }]] = s.engage.mock.calls as unknown as [[{ runId: string }]];
+    await s.recover({ runId });
+    await s.db.query("UPDATE channels_ebay_card_origins SET held_at=NULL WHERE item_id=$1", [card]);
+    for (let tries = 1; tries < 4; tries++) {
+      await s.due();
+      expect(await s.onSale()).toEqual([card, managed]);
+    }
+    await s.due();
+    expect(await s.onSale()).toEqual([managed]);
+  });
+
   it("is paused under a further name when an older release put a listing back behind the pause", async () => {
     const s = await shop();
     await s.listTwice();
@@ -622,13 +638,14 @@ describe("a card that was added from an eBay listing", () => {
       );
       return { kind: "recovery" };
     });
-    expect(await s.listed()).toEqual(["listing-second"]);
-    await s.due();
-    expect(await s.listed()).toEqual(["listing-second"]);
-    await s.due();
+    for (let tries = 1; tries < 4; tries++) {
+      expect(await s.listed()).toEqual(["listing-second"]);
+      await s.due();
+    }
     expect(await s.listed()).toEqual([]);
-    const [first, second, repeated, third] = names(s.engage.mock.calls);
-    expect(repeated).toBe(second);
+    const [first, second, ...tries] = names(s.engage.mock.calls);
+    const third = tries.pop();
+    expect(tries).toEqual([second, second]);
     expect(new Set([first, second, third]).size).toBe(3);
 
     s.stuck.clear();
