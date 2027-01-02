@@ -504,7 +504,7 @@ or with one that is not whole and meant for this deployment, nobody may.
 | They signed in longer ago | 403 | `recent_authentication_required` |
 | It is another thing | 403 | `invalid_capability_key` |
 | The account is not there or another tenant's | 403, and 404 for the read | `target_account_outside_tenant`, `account_not_found` |
-| Another change was first | 409 | `assignment_concurrency_conflict` |
+| Another change was first, or the connection to the database ended before the commit was sent | 409 | `assignment_concurrency_conflict` |
 | What is recorded of who may cannot be read, or says something else at the same revision | 503 | `authority_unavailable` |
 | `expectedVersion` is not the version now, or nobody can say | 503 | `assignment_unavailable` |
 

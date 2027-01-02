@@ -160,15 +160,22 @@ export async function given(bench: Bench) {
 
   await damaged(bench);
   // Its attempt is stored all the same, and says that it was refused. Once the commit is sent, nobody can say that.
-  for (const [name, fails, write, events] of [
-    ["from a database that fails", true, inserted(revoked), 1],
-    ["from a database that refuses the commit", true, committing(revoked), 1],
-    ["over a connection that ends", "the connection", inserted(revoked), 1],
-    ["over a connection that ends at the commit", "the connection", committing(revoked), 0],
+  const overtaken = { code: "assignment_concurrency_conflict" };
+  for (const [name, fails, write, status, right] of [
+    ["from a database that fails", true, inserted(revoked), 503, { ...unavailable, events: 1 }],
+    ["from a database that refuses the commit", true, committing(revoked), 503, { ...unavailable, events: 1 }],
+    ["over a connection that ends", "the connection", inserted(revoked), 409, { ...overtaken, events: 1 }],
+    [
+      "over a connection that ends at the commit",
+      "the connection",
+      committing(revoked),
+      503,
+      { ...unavailable, events: 0 },
+    ],
   ] as const) {
     const undo = [];
     for (const side of sides) undo.push(await trap(bench.databases.on(side, "identity"), fails, write));
-    await told(bench, `taking it ${name}`, 503, change(bench, "revoke", asked(3)), { ...unavailable, events });
+    await told(bench, `taking it ${name}`, status, change(bench, "revoke", asked(3)), right);
     for (const drop of undo) await drop();
   }
   await align(bench);

@@ -91,7 +91,8 @@ impl Undone {
 impl From<StoreError> for Undone {
     fn from(error: StoreError) -> Self {
         match error {
-            StoreError::Conflict => Self::Overtaken,
+            // A connection that ends before is told like another change, so that it is asked for again.
+            StoreError::Conflict | StoreError::Db(DbError::Lost) => Self::Overtaken,
             _ => Self::Failed,
         }
     }
@@ -547,7 +548,11 @@ impl Administration<'_> {
             },
         ];
         session.begin().await.map_err(StoreError::from)?;
-        append_all(session, &writes).await?;
+        if let Err(error) = append_all(session, &writes).await {
+            // A connection that cannot roll back is closed, which does.
+            let _ = session.rollback().await;
+            return Err(error.into());
+        }
         session.commit().await.map_err(Undone::of_commit)?;
         state["status"] = after.status().into();
         Ok(json!({ "state": state, "version": after.version, "appended": is_new }))
@@ -783,9 +788,11 @@ mod tests {
         assert_eq!(commit(refused("40001")), (Some(OVERTAKEN), OVERTAKEN));
         // Nothing is stored by what comes before the COMMIT.
         let before = |error: StoreError| Undone::from(error).told();
-        assert_eq!(before(DbError::Lost.into()), was_refused);
+        assert_eq!(before(DbError::Column.into()), was_refused);
         assert_eq!(before(StoreError::History), was_refused);
-        assert_eq!(before(StoreError::Conflict), (Some(OVERTAKEN), OVERTAKEN));
+        for first in [StoreError::Conflict, DbError::Lost.into()] {
+            assert_eq!(before(first), (Some(OVERTAKEN), OVERTAKEN));
+        }
         let why = Undone::Refused(NO_AUTHORITY);
         assert_eq!(why.told(), (Some(NO_AUTHORITY), NO_AUTHORITY));
     }
