@@ -382,6 +382,8 @@ export const channelsEnglishTranslations = {
   "channels.manualSync.description":
     "Download a file of your changes, upload it to TCGplayer yourself, then send us TCGplayer's export so we can check it.",
   "channels.manualSync.fallback.summary": "Use manual sync only if automatic sync can't run",
+  "channels.manualSync.stagedOnly":
+    "Manual sync can only update cards that are already in your TCGplayer Staged inventory. Changes to other cards are left out of the file.",
   "channels.manualSync.staged.title": "Your changes are in TCGplayer Staged",
   "channels.manualSync.staged.description":
     "The Chase Sets extension checked them there. They move to Live automatically after the next check.",
@@ -440,6 +442,7 @@ export const channelsEnglishTranslations = {
   "channels.manualSync.recovery.retry": "Finish pausing them, then your file is ready to download.",
   "channels.manualSync.metric.requested": "Listings with changes",
   "channels.manualSync.metric.composed": "Listings in the file",
+  "channels.manualSync.metric.notInStaged": "Left out, not in your Staged inventory",
   "channels.manualSync.metric.lease": "Time left",
   "channels.manualSync.lease.none": "Not started",
   "channels.manualSync.lease.value": "{minutes}m {seconds}s",
@@ -477,6 +480,8 @@ export const channelsEnglishTranslations = {
   "channels.manualSync.receipt.refused.description":
     "Nothing was saved. Send the file exactly as TCGplayer exported it.",
   "channels.manualSync.receipt.refused.empty": "Nothing was saved. The file has no listings in it.",
+  "channels.manualSync.receipt.refused.emptyStaged":
+    "Nothing was saved. Your Staged inventory is empty, so there is nothing to prepare a file from. Manual sync can only update cards that are already there.",
   "channels.manualSync.receipt.refused.tooLong": "Nothing was saved. The file has more than 100,000 rows.",
   "channels.manualSync.receipt.refused.columns":
     "Nothing was saved. The columns don't match this export. Check that you chose the right one, and send it exactly as TCGplayer made it.",

@@ -38428,7 +38428,10 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
             "connection": { "connectionId": id, "providerKey": "tcgplayer", "environment": "sandbox", "status": "active" },
             "inboundCoverage": { "state": "dark", "reason": "no-inbound-authority" },
             "run": { "runId": "run_1", "revision": 2, "state": "composed", "leaseExpiresAt": "2026-10-30T12:30:00.000Z",
-                     "uploadAttemptedAt": null },
+                     "uploadAttemptedAt": null,
+                     "members": [{ "memberKind": "composed", "refusalReason": null },
+                                 { "memberKind": "composed", "refusalReason": null },
+                                 { "memberKind": "refused", "refusalReason": "staged-basis-row-absent" }] },
             "actions": if id == "conn_recovery" { json!(["retry-clamp", "ingest-staged"]) } else { json!(["download", "ingest-staged"]) },
             "leaseCountdownMs": 90_000,
             "requestedListingCount": 3,
@@ -38491,6 +38494,14 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
             "probe": { "fileName": "staged.csv", "byteSize": 64, "logicalRows": 12,
                        "headerSha256": "ab".repeat(32), "observedAt": "2026-10-30T12:00:00.000Z" },
             "outcome": { "kind": "ingested", "snapshotId": "cis_1", "snapshotGeneration": 4, "parsedRowCount": 12 },
+        }))
+        .into_response(),
+        // An export without rows, of either kind.
+        ("POST", _, "/ingest") if body.contains("filename=\"empty.csv\"") => Json(json!({
+            "surface": query.trim_start_matches("surface="),
+            "probe": { "fileName": "empty.csv", "byteSize": 64, "logicalRows": 0,
+                       "headerSha256": "ab".repeat(32), "observedAt": "2026-10-30T12:00:00.000Z" },
+            "outcome": { "kind": "refused", "reason": "empty-export" },
         }))
         .into_response(),
         // A Live export whose columns are not TCGplayer's: Channels' refusal, as a receipt.
@@ -42144,6 +42155,9 @@ fn manual_fold(html: &str) -> (&str, bool, &str, &str) {
 /// The disclosure's summary: manual sync is the fallback.
 const MANUAL_FALLBACK: &str = "Use manual sync only if automatic sync can't run";
 
+/// What a file can hold, said before the seller starts.
+const STAGED_ONLY: &str = "Manual sync can only update cards that are already in your TCGplayer Staged inventory. Changes to other cards are left out of the file.";
+
 #[tokio::test]
 async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
     let pilot = Pilot::new().await;
@@ -42156,6 +42170,7 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
         "Chase Sets can't see your TCGplayer sales",
         "Listings with changes 3",
         "Listings in the file 2",
+        "Left out, not in your Staged inventory 1",
         "Finish by Oct 30, 2026",
     ] {
         assert!(words.contains(said), "{said}: {words}");
@@ -42175,10 +42190,11 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
     let (head, unfolded, folded, tail) = manual_fold(&html);
     assert!(unfolded, "a run in progress opens the disclosure: {html}");
     assert_eq!(text(head), "Manual TCGplayer sync Ready to download", "{head}");
-    // It starts with the sync's steps in order: the file is prepared, and downloading it is the one to do.
+    // It starts with what a file can hold, then the sync's steps in order: the file is prepared, and downloading it
+    // is the one to do.
     assert!(
         text(folded).replace("&#39;", "'").starts_with(&format!(
-            "{MANUAL_FALLBACK} Prepare the file (done) Download it Upload it to TCGplayer (not started) Confirm the upload (not started)"
+            "{MANUAL_FALLBACK} {STAGED_ONLY} Prepare the file (done) Download it Upload it to TCGplayer (not started) Confirm the upload (not started)"
         )),
         "{folded}"
     );
@@ -42296,7 +42312,7 @@ async fn a_connections_manual_sync_is_folded_away_unless_the_seller_needs_it() {
     let words = text(folded).replace("&#39;", "'");
     assert!(
         words.starts_with(&format!(
-            "{MANUAL_FALLBACK} Prepare the file Download it (not started) Upload it to TCGplayer (not started) Confirm the upload (not started)"
+            "{MANUAL_FALLBACK} {STAGED_ONLY} Prepare the file Download it (not started) Upload it to TCGplayer (not started) Confirm the upload (not started)"
         )),
         "{words}"
     );
@@ -42460,6 +42476,26 @@ async fn a_manual_sync_says_what_to_do_at_each_step_and_why_a_file_was_refused()
     let words = page(&html);
     assert!(words.contains("We couldn't use that file Nothing was saved. The columns don't match this export."), "{words}");
     assert!(words.contains("File: edited.csv") && !words.contains("header-mismatch"), "{words}");
+
+    // An empty Staged export leaves nothing to prepare a file from. An empty Live export is only an empty file.
+    for (surface, said) in [
+        (
+            "staged",
+            "Nothing was saved. Your Staged inventory is empty, so there is nothing to prepare a file from. Manual sync can only update cards that are already there.",
+        ),
+        ("live", "Nothing was saved. The file has no listings in it."),
+    ] {
+        let ingest = post_multipart(
+            &format!("{CONNECTION}?do=ingest"),
+            "channeler",
+            &[("surface", surface)],
+            &[("export", "empty.csv", "text/csv", b"TCGplayer Id\n")],
+        );
+        let (status, _, html) = pilot.send(ingest).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        let words = page(&html);
+        assert!(words.contains(&format!("We couldn't use that file {said} File: empty.csv")), "{surface}: {words}");
+    }
 }
 
 #[tokio::test]
