@@ -40,7 +40,9 @@ Releases before these events wrote their own seeded values on every bootstrap. A
 
 ## Publishing Resolved Product Measures
 
-Catalog publishes one Product Measure Publication per Catalog Item: the Resolved Product Measure of every Product a profile matches. The `catalog-product-measure-resolution` reaction publishes it when a Catalog Item is published, when a Category is assigned to or removed from it, and when one of its Field values is set or cleared.
+Catalog publishes one Product Measure Publication per Catalog Item: the Resolved Product Measure of every Product a profile matches. The `catalog-product-measure-resolution` reaction publishes it when a Catalog Item is published, when its Blueprint changes, when a Category is assigned to or removed from it, and when one of its Field values is set or cleared.
+
+Before moving an active item, publish its new Blueprint and wait for the Blueprint projection to catch up. A missing or draft Blueprint stalls this reaction for every card. Wait until the release that handles Blueprint assignments is complete and no older worker remains in the environment. An older worker, including one brought back by a rollback, can advance the checkpoint past an assignment without resolving it. A later Category or Field change on that item, or a sweep of its new Blueprint, repairs a missed assignment.
 
 A changed Blueprint or profile, or a change to when an Option applies, gives Catalog Items other measures without an event of their own. The worker job `catalog.product-measure-sweep` publishes those:
 

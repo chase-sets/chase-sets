@@ -668,6 +668,7 @@
       "handlers": {
         "catalog.catalog-item.published": "<function>",
         "catalog.catalog-item.category-assigned": "<function>",
+        "catalog.catalog-item.blueprint-assigned": "<function>",
         "catalog.catalog-item.category-removed": "<function>",
         "catalog.catalog-item.field-value-set": "<function>",
         "catalog.catalog-item.field-value-cleared": "<function>"
@@ -681,6 +682,7 @@
       "eventTypes": [
         "catalog.catalog-item.published",
         "catalog.catalog-item.category-assigned",
+        "catalog.catalog-item.blueprint-assigned",
         "catalog.catalog-item.category-removed",
         "catalog.catalog-item.field-value-set",
         "catalog.catalog-item.field-value-cleared"
@@ -895,6 +897,7 @@
       "handlers": {
         "catalog.catalog-item.published": "<function>",
         "catalog.catalog-item.category-assigned": "<function>",
+        "catalog.catalog-item.blueprint-assigned": "<function>",
         "catalog.catalog-item.category-removed": "<function>",
         "catalog.catalog-item.field-value-set": "<function>",
         "catalog.catalog-item.field-value-cleared": "<function>"
@@ -902,6 +905,7 @@
       "eventTypes": [
         "catalog.catalog-item.published",
         "catalog.catalog-item.category-assigned",
+        "catalog.catalog-item.blueprint-assigned",
         "catalog.catalog-item.category-removed",
         "catalog.catalog-item.field-value-set",
         "catalog.catalog-item.field-value-cleared"

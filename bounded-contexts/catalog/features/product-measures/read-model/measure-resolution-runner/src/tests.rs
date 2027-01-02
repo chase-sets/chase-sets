@@ -55,6 +55,7 @@ fn taken(item: &Item, profiles: &[Profile]) -> Vec<(String, String)> {
 
 #[test]
 fn only_the_reactions_facts_with_an_object_payload_are_applied() {
+    assert!(EVENT_TYPES.contains(&"catalog.catalog-item.blueprint-assigned"));
     for kind in EVENT_TYPES {
         assert_eq!(subscribed(&fact(1, kind, json!({}))), Ok(true));
         assert_eq!(subscribed(&fact(1, kind, json!([]))), Err(Stop::Data));
