@@ -270,13 +270,18 @@ impl Projection for AdminItems {
         let texts: Vec<_> = writes.iter().map(|(_, binds)| texts(binds)).collect();
         let refs: Vec<_> = texts.iter().map(|texts| refs(texts)).collect();
         let sent = stmts.iter().zip(refs.iter().map(Vec::as_slice));
+        let sent: Vec<_> = sent.collect();
+        // The item's next fact, in this same transaction, tells the same screens of the item.
+        if handler.may_leave() {
+            return handler.all(&sent).await.map(drop);
+        }
         // The fact's wrapper records its patch after the handler, in the
         // same transaction, whatever the handler wrote.
         let (key, topic, patch) = invalidation(row);
         let topics = [topic];
         realtime::record_behind(
             handler,
-            &sent.collect::<Vec<_>>(),
+            &sent,
             &Patch {
                 source_global_position: row.position,
                 projection_name: PROJECTION,

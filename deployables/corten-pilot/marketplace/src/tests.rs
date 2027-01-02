@@ -31153,6 +31153,11 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
         ("POST", "/api/settlement/payouts") if sent["amount"] == "14.00" => {
             refusal(StatusCode::SERVICE_UNAVAILABLE, "payout_request_unconfirmed", "We couldn't confirm your payout request.")
         }
+        ("POST", "/api/settlement/payouts") if sent["amount"] == "15.00" => refusal(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "payout_destination_unavailable",
+            "We can't check where your payouts go right now, so we didn't start this one.",
+        ),
         ("POST", "/api/settlement/payouts") => {
             committed(StatusCode::CREATED, "settlement", "42", json!({ "id": "pyo_new", "version": 1, "status": "requested" }))
         }
@@ -32430,15 +32435,19 @@ async fn a_payout_is_previewed_then_confirmed_with_its_attempt() {
         pilot.send(post(MONEY, "banker", &format!("intent=confirm-payout&amount=13.00&attempt={ATTEMPT}"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("That didn’t work") && html.contains("Recent sales are held"), "{html}");
+    let (status, _, html) =
+        pilot.send(post(MONEY, "banker", &format!("intent=confirm-payout&amount=15.00&attempt={ATTEMPT}"), false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "nothing was started, so the page says why: {html}");
+    assert!(text(&html).contains("start this one") && kept(&html, "15.00"), "{html}");
     let (status, _, _) = pilot.send(post(MONEY, "banker", "intent=confirm-payout&amount=5.00&attempt=nope", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "no attempt, nothing sent");
-    assert_eq!(money_writes(&pilot).iter().filter(|(p, ..)| p == "/api/settlement/payouts").count(), 2);
+    assert_eq!(money_writes(&pilot).iter().filter(|(p, ..)| p == "/api/settlement/payouts").count(), 3);
 
     // One that may have been made is no refusal. The page offers no new form with a new attempt, and the
     // 5xx makes the browser keep the attempt of the form it has (`SubmitKey`), so sending it again is the
     // same request to Settlement.
     let unconfirmed = format!("intent=confirm-payout&amount=14.00&attempt={ATTEMPT}");
-    for sent in 3..=4 {
+    for sent in 4..=5 {
         let (status, _, html) = pilot.send(post(MONEY, "banker", &unconfirmed, false)).await;
         assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
         assert!(text(&html).contains("Check your payouts before you ask for another, or contact support."), "{html}");
@@ -38285,7 +38294,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             _ => json!({"census":"complete","adoptable":1,"rows":[
                 {"title":"Charizard · Base Set 4/102","quantity":1,"priceUsd":"320.00","items":1,"match":"matched","matches":1,"blocker":null,"adoptKey":"adopt-charizard"},
                 {"title":"Mewtwo · Base Set 10/102","quantity":1,"priceUsd":"40.00","items":1,"match":"matched","matches":0,"blocker":"format","adoptKey":null},
-                {"title":"Mystery lot","quantity":2,"priceUsd":"9.00","items":1,"match":"unknown","matches":0,"blocker":"missing-sku","adoptKey":null},
+                {"title":"Mystery lot","quantity":2,"priceUsd":"9.00","items":1,"match":"unknown","matches":0,"blocker":"missing-sku","adoptKey":null,"dismissKey":"not-lot"},
                 {"title":"Blastoise · Base Set 2/102","quantity":1,"priceUsd":"150.00","items":1,"match":"matched","matches":1,"blocker":"listed-twice","adoptKey":null},
                 {"title":"Venusaur · Base Set 15/102","quantity":1,"priceUsd":"90.00","items":1,"match":"missing","matches":0,"blocker":"unmatched","adoptKey":null},
                 {"title":"Gyarados · Base Set 6/102","quantity":3,"priceUsd":"30.00","items":1,"match":"matched","matches":1,"blocker":"stock","adoptKey":null}
@@ -38367,7 +38376,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
                 {"title":"Pikachu · Base Set 58/102","quantity":1,"priceUsd":"14.00","status":if chosen {"linked"} else {"review"},"choices":options,"leaveKey":if chosen {None} else {Some("skip-pikachu")}},
                 {"title":"Dragonite · Fossil 4/62","quantity":1,"priceUsd":"68.00","status":"linked","choices":[]},
                 {"title":"Eevee · Jungle 51/64","quantity":3,"priceUsd":"2.50","status":"unmatched","choices":[]},
-                {"title":"Snorlax · Jungle 11/64","quantity":1,"priceUsd":"21.00","status":if chosen {"unmatched"} else {"unknown"},"choices":[]}
+                {"title":"Snorlax · Jungle 11/64","quantity":1,"priceUsd":"21.00","status":if chosen {"unmatched"} else {"unknown"},"dismissKey":if chosen {Value::Null} else {json!("not-snorlax")},"choices":[]}
             ]
         })).into_response());
     }
@@ -41700,7 +41709,7 @@ async fn ebay_listing_matches_link_only_the_sellers_choices_and_work_without_scr
     let (status, _, html) = pilot.send(post(path, "channeler", "", false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Leave unmatched") && html.contains("No matching stock") && html.contains("Confirm matches"), "{html}");
-    assert_eq!(html.matches("name=\"choices\"").count(), 1);
+    assert_eq!(html.matches("name=\"choices\"").count(), 2);
     assert!(
         html.contains(r#"<option value="">Decide later</option>"#)
             && html.contains(r#"<option value="skip-pikachu">Leave unmatched</option>"#),
@@ -41713,7 +41722,13 @@ async fn ebay_listing_matches_link_only_the_sellers_choices_and_work_without_scr
             && html.contains("Quantity changes: 0"),
         "{html}"
     );
-    assert!(html.contains("Couldn’t identify") && html.contains("These aren’t in Chase Sets"), "{html}");
+    assert!(html.contains("Couldn’t identify") && html.contains("none of these cards is in my Chase Sets stock"), "{html}");
+    // Each unknown listing has an answer of its own, beside what it is, and nothing is ticked in advance.
+    let (_, unknown) = html.split_once("Snorlax · Jungle 11/64").unwrap();
+    let (card, _) = unknown.split_once("none of these cards is in my Chase Sets stock").unwrap();
+    assert!(card.contains(r#"type="checkbox" name="choices" value="not-snorlax""#), "{card}");
+    assert!(text(card).contains("$21.00") && text(card).contains("Quantity: 1"), "{card}");
+    assert!(!card.contains(r#"" checked"#), "{card}");
     assert!(html.contains("data-patch") && !html.contains("inventoryItemId"));
     let (status, headers, saved) = pilot
         .send(post(path, "channeler", "intent=review&proof=snapshot&choices=choice-b&choices=&confirm_unknown=yes", true))
@@ -41724,6 +41739,10 @@ async fn ebay_listing_matches_link_only_the_sellers_choices_and_work_without_scr
         && c.body.contains(r#""intent":"review""#)
         && c.body.contains(r#""confirmUnknown":true"#)));
     assert!(saved.contains("Manage 2 matched listings with Chase Sets"), "{saved}");
+    // One ticked listing is sent as its own choice, without an answer for the others.
+    pilot.send(post(path, "channeler", "intent=review&proof=snapshot&choices=not-snorlax&choices=", false)).await;
+    let alone = |body: &str| body.contains(r#""choices":["not-snorlax"]"#) && body.contains(r#""confirmUnknown":false"#);
+    assert!(pilot.stand.calls.lock().unwrap().iter().any(|c| alone(&c.body)));
     let (status, _, managed) = pilot.send(post(path, "channeler", "intent=manage&proof=snapshot", false)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(!managed.contains("Ready to manage"));
