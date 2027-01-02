@@ -596,7 +596,10 @@ it.skipIf(!config)(
         expect(sent.slice(begun, ended + 1)).toEqual(
           shape.map((trip) => trip.map((text) => expect.stringMatching(text))),
         );
-        await parity();
+        expect((await itemsOf(native)).filter(({ item }) => item === "alone")).toEqual([
+          { item: "alone", applied: 1, last_position: String(alone) },
+        ]);
+        expect((await records())[3]).toEqual([{ at: alone }]);
 
         // However the transaction before it ended, each began with nothing prepared, or with
         // the one text that enters the facts of a larger page, all of them before the first is
