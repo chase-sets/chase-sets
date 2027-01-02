@@ -139,11 +139,23 @@ async fn taken(
     let read = apart(move || Ok::<_, Stop>(Sheet::read(text_in(&read)?, surface, pin.as_ref())));
     let outcome = match read.await?? {
         Ok(sheet) => {
+            // The list, and the driver's copy of it.
+            room::makes(2 * sheet.customs).await?;
+            let read = file.clone();
+            let read = apart(move || {
+                let customs = match surface {
+                    Surface::Live => Some(sheet.customs(text_in(&read)?)),
+                    Surface::Staged => None,
+                };
+                Ok::<_, Stop>((sheet, customs))
+            });
+            let (sheet, customs) = read.await??;
             let taken = Taken {
                 connection: which.id,
                 surface,
                 file: text_in(&file)?,
                 sheet: &sheet,
+                customs: customs.as_deref(),
                 at: &at,
                 captured,
                 // A header that says nothing is no time, and does not come here.

@@ -126,7 +126,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "provider-duplicate-prevention-resolver.ts",
-            0x1274_9fdd_699e_fccc
+            0xb59a_2d72_b8d5_ea5a
         ),
         whole!(
             "promotion/",

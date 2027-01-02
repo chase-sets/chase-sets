@@ -79,6 +79,8 @@ export const tcgplayerAnyPrintingSynonyms: readonly TcgplayerOptionSynonym[] = O
 export const catalogCardVariantPrintings = [
   { label: "Standard Set", printingKeys: ["normal", "unlimited"] },
   { label: "Standard Set Foil", printingKeys: ["holofoil", "unlimited-holofoil"] },
+  { label: "Unlimited", printingKeys: ["normal", "unlimited"] },
+  { label: "Unlimited Foil", printingKeys: ["holofoil", "unlimited-holofoil"] },
   { label: "Shadowless", printingKeys: ["unlimited", "unlimited-holofoil"] },
   { label: "Shadowless - Red Cheeks", printingKeys: ["unlimited", "unlimited-holofoil"] },
   { label: "1999-2000 Print", printingKeys: ["unlimited", "unlimited-holofoil"] },

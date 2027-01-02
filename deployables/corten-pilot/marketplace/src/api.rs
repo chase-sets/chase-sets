@@ -3804,6 +3804,16 @@ pub struct FacetValue {
     pub selected: bool,
 }
 
+impl SearchResults {
+    /// The record of `reference` (a type's key) that some of them have and none has another of: the only
+    /// value of its facet, with how many have it. Its id is in lower case, as the facets spell them.
+    pub fn only_reference(&self, reference: &str) -> Option<&FacetValue> {
+        let facet = self.facets.iter().find(|facet| facet.kind == "reference" && facet.id == reference)?;
+        let mut values = facet.values.iter().filter(|value| value.count > 0);
+        values.next().filter(|_| values.next().is_none())
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct CategoryCount {
     pub slug: String,
@@ -3920,6 +3930,36 @@ struct CardVariant {
     card_variant: String,
 }
 
+/// A set that has something to look at (`DiscoverySetSummary`, from `GET /api/marketplace/sets`).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SetSummary {
+    pub reference_record_id: String,
+    pub type_key: String,
+    pub slug: String,
+    pub name: String,
+    pub code: Option<String>,
+    pub game: Option<SetGame>,
+    pub series: Option<String>,
+    pub release_date: Option<String>,
+    pub item_count: u64,
+    pub for_sale_count: u64,
+    /// The set it is a part of, as a gallery is of its release.
+    pub release_id: Option<String>,
+}
+
+/// The game a set is of. Its key is its page's address.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SetGame {
+    pub id: String,
+    pub key: String,
+    pub name: String,
+}
+
+#[derive(Deserialize)]
+struct Sets {
+    sets: Vec<SetSummary>,
+}
+
 /// Marketplace search's calls.
 pub trait Search {
     /// A page of results; `query` is the API's query string, without the `?`.
@@ -3928,6 +3968,8 @@ pub trait Search {
     async fn categories(&self) -> Result<Vec<SearchCategory>, ApiError>;
     /// The category with the slug; `None` when there is none.
     async fn category(&self, slug: &str) -> Result<Option<SearchCategory>, ApiError>;
+    /// Every set of every game that has an item, the newest first.
+    async fn sets(&self) -> Result<Vec<SetSummary>, ApiError>;
     /// The set with the slug (or an old one) and its first items; `None` when there is none.
     async fn set(&self, slug: &str, edition: Option<&str>) -> Result<Option<SetPage>, ApiError>;
     /// What adding every result of `query` (a search's query string) to the buy cart would add
@@ -3963,6 +4005,10 @@ impl Search for Caller<'_> {
             Err(error) if error.status() == Some(StatusCode::NOT_FOUND) => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    async fn sets(&self) -> Result<Vec<SetSummary>, ApiError> {
+        Ok(self.read::<Sets>("/api/marketplace/sets", DISCOVERY).await?.sets)
     }
 
     async fn set(&self, slug: &str, edition: Option<&str>) -> Result<Option<SetPage>, ApiError> {

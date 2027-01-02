@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import type { JsonValue } from "@chase-sets/primitives/json";
+import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
 import type { BlueprintId, CatalogItemId, CategoryId, FieldId, ReferenceRecordId } from "../../../../ids";
 import type { CatalogServices } from "../../../../support/authoring-support/services";
 import { seedContext, sendSeedCommand } from "../../../../support/seed-support/context";
@@ -26,6 +26,7 @@ import {
 } from "../promotion/provider-source-observation-normalizer";
 import { tcgdexPokemonCardSourceObservationMappingContract } from "../tcgdex-executable-mapping-contract";
 import { fetchTcgdexSetObservationPayloads } from "../providers/tcgdex-client";
+import { tcgdexUnlimitedPrintLabels } from "../providers/tcgdex/card-variants";
 
 export const catalogBrowserE2ePromotedObservation = {
   observationId: "tcgdex_en_base2_60",
@@ -309,9 +310,20 @@ async function scenarioSourceObservation(
 
   return requireCatalogProviderSourceObservation({
     contract: tcgdexPokemonCardSourceObservationMappingContract,
-    payload: payload.payload,
+    payload: inTheWordsOfItsRecord(payload.payload),
     observedAt: payload.observedAt,
   });
+}
+
+/**
+ * Environments hold the scenario's events from when the ordinary print of a card with a 1st Edition was
+ * still called Standard Set, and the seed accepts only those exact events. It goes on writing them so.
+ */
+function inTheWordsOfItsRecord(payload: JsonObject): JsonObject {
+  const [unlimited] = tcgdexUnlimitedPrintLabels;
+  return JSON.parse(JSON.stringify(payload), (_key, value: unknown) =>
+    value === unlimited ? "Standard Set" : value,
+  ) as JsonObject;
 }
 
 /**

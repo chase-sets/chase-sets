@@ -158,8 +158,12 @@ fn no_route_opens_a_connection_or_starts_a_program() {
     }
     addresses.sort_unstable();
     // Where the browser returns to in the seller's extension, and the link to the seller's own portal.
-    // An answer tells them, and nothing here calls them.
-    assert_eq!(addresses, ["grants.rs", "grants.rs", "sales.rs"]);
+    // An answer tells them, and nothing here calls them. The address of a photo in a seller's file is
+    // only kept.
+    assert_eq!(
+        addresses,
+        ["grants.rs", "grants.rs", "sales.rs", "sheet.rs"]
+    );
     let (_, sales) = found.iter().find(|(name, _)| name == "sales.rs").unwrap();
     assert_eq!(sales.matches("PORTAL").count(), 3);
     assert_eq!(sales.matches("const SITE: &str = PORTAL;").count(), 1);

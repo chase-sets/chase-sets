@@ -147,6 +147,8 @@ fn a_printing_is_known_by_every_name_for_it() {
         assert_eq!(keys("7", plain), ["product:7"], "{plain}");
     }
     assert!(proves(Some("Standard Set Foil"), "Unlimited Holofoil"));
+    assert!(proves(Some("Unlimited Foil"), "Holofoil"));
+    assert!(!proves(Some("Unlimited"), "Holofoil"));
     assert!(proves(Some("shadowless - red cheeks"), "Unlimited"));
     assert!(proves(Some("1999-2000 Print"), "Unlimited Holofoil"));
     assert!(!proves(Some("Standard Set Foil"), "Unlimited"));
