@@ -302,7 +302,8 @@ list doesn't have.
 10. `UCP_BUSINESS_SIGNING_PUBLIC_JWKS`: with the setting before it, for the mount `agent-documents`, which
    is no context and has no database. Its
    [README](../../../infrastructure/platform-runtime/native-agent-documents/README.md) says what they hold. The host
-   does not start with a key that is not public.
+   does not start with a key that is not public. A release works the value out where it writes staging's Secret
+   (`scripts/lib/ucp-public-signing-keys.mjs`), and a preview, which has no key, is told `[]`.
 11. `agent-tools` in `PLATFORM_API_NATIVE_CONTEXTS`: a mount of this host itself, without a database of its own
    ("What agents find" below). `MCP_MAX_CONCURRENT_TOOL_CALLS`, `MCP_MAX_CONCURRENT_TOOL_CALLS_PER_PRINCIPAL`,
    `MCP_MAX_CONCURRENT_WRITE_TOOL_CALLS_PER_PRINCIPAL` and

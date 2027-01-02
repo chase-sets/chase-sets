@@ -10,6 +10,7 @@ import { buildHelmUpgradeArgs } from "./platform-kubernetes-deployment.mjs";
 
 const repoRoot = process.cwd();
 const actorKey = "EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON";
+const signingKeys = "UCP_BUSINESS_SIGNING_PUBLIC_JWKS";
 const managedPostgresCaSha256 = "a".repeat(64);
 
 describe("staging eBay receipt actor configuration threading", () => {
@@ -44,6 +45,7 @@ describe("staging eBay receipt actor configuration threading", () => {
         secretKey: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
         optional: true,
       },
+      { name: signingKeys, secret: true, secretKey: signingKeys, optional: true },
     ]);
     expect(stagingOverlay.components["platform-api"].env).toEqual(stagingApiEnv);
     expect(staging.components["platform-worker"].env.some((entry) => entry.name === actorKey)).toBe(false);
