@@ -66,7 +66,9 @@ export const walletFundingSchemaMigrations: readonly BcSchemaMigration[] = [
       `DO $$
 BEGIN
   IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint WHERE conname = 'payments_wallet_funding_creation_method_check'
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'payments_wallet_funding_creation_method_check'
+      AND conrelid = 'payments_wallet_funding_creation_reservations'::regclass
   ) THEN
     ALTER TABLE payments_wallet_funding_creation_reservations
       ADD CONSTRAINT payments_wallet_funding_creation_method_check

@@ -24,6 +24,7 @@ mod refusal;
 mod routes;
 mod search;
 mod searching;
+mod set_directory;
 mod shopping;
 mod shopping_jobs;
 mod signals;
