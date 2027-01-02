@@ -641,7 +641,6 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
     workSignalStore,
     getProjectionReplay: () => refreshProjectionReplaySummary(runtime),
     readConsistencyAuditLogger: logger,
-    projectionInlineApplyEnabled: config.projectionInlineApplyEnabled,
     readConsistency: config.readConsistency,
     readinessChecks: [
       {
