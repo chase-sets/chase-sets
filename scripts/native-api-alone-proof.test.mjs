@@ -1,0 +1,95 @@
+import { spawnSync } from "node:child_process";
+import { describe, expect, it } from "vitest";
+import { faultsOfPod, prove, question, readProcesses, readRefusals } from "./native-api-alone-proof.mjs";
+
+const host = "/usr/local/bin/chase-sets-platform-api";
+const pod = (change = {}) => ({
+  metadata: { name: "api-1" },
+  spec: { containers: [{ name: "platform-api-native", resources: { limits: { memory: "160Mi" } } }] },
+  status: { containerStatuses: [{ restartCount: 0 }] },
+  ...change,
+});
+const line = (type, method, route, reason) =>
+  `2027-01-02T06:01:31Z  INFO observe: Told. \u001b[3mtype\u001b[0m\u001b[2m=\u001b[0m"platform-api.native.${type}" ` +
+  `\u001b[3mmethod\u001b[0m\u001b[2m=\u001b[0m"${method}" route="${route}" reason="${reason}"`;
+
+/** A cluster with these pods, whose containers print and log this. */
+const cluster =
+  ({ pods = [pod()], processes = `process 1 ${host}\nprocess 20 /usr/bin/dash\npeak 104857600\n`, log = "" }) =>
+  (args) =>
+    ({ get: () => JSON.stringify({ items: pods }), exec: () => processes, logs: () => log })[args[0]]();
+const proved = (change) => prove({ namespace: "preview-1", release: "release-1" }, cluster(change));
+
+describe("the proof that a preview's API runs without Node", () => {
+  it("passes a pod with the native host alone, and tells its memory", () => {
+    expect(proved({})).toEqual({
+      lines: [
+        "api-1: most memory 100 MiB, limit 160Mi",
+        "api-1: runs the native host alone, which answered all it was asked",
+      ],
+      faults: [],
+    });
+  });
+
+  it("fails without a pod, and passes over one that is going", () => {
+    expect(proved({ pods: [] }).faults).toEqual(["there is no pod of the API"]);
+    const going = pod({ metadata: { name: "api-0", deletionTimestamp: "2027-01-02T06:01:31Z" } });
+    expect(proved({ pods: [going] }).faults).toEqual(["there is no pod of the API"]);
+  });
+
+  it("fails for any other container, also one that has ended or was added later", () => {
+    const own = { name: "platform-api-native" };
+    for (const spec of [
+      { containers: [{ name: "platform-api" }, own] },
+      { containers: [own], initContainers: [{ name: "first" }] },
+      { containers: [own], ephemeralContainers: [{ name: "debug" }] },
+      { containers: [{ name: "platform-api" }] },
+    ]) {
+      expect(faultsOfPod(pod({ spec }))).toEqual([expect.stringContaining("it holds ")]);
+    }
+    expect(faultsOfPod(pod({ spec: { containers: [own], shareProcessNamespace: true } }))).toHaveLength(1);
+    expect(faultsOfPod(pod({ status: { containerStatuses: [{ restartCount: 2 }] } }))).toEqual([
+      "it was restarted 2 times",
+    ]);
+  });
+
+  it("fails for any other program, for one it can't read, and where the host is missing", () => {
+    for (const other of ["/usr/local/bin/node", "/usr/bin/python3", "unread"]) {
+      const { faults } = proved({ processes: `process 1 ${host}\nprocess 7 ${other}\npeak 1\n` });
+      expect(faults).toEqual([`api-1: it also runs ${other}`]);
+    }
+    expect(proved({ processes: "process 20 /bin/sh\npeak \n" })).toMatchObject({
+      faults: ["api-1: the native host was not among its processes"],
+      lines: ["api-1: most memory not known, limit 160Mi"],
+    });
+  });
+
+  it("fails for a route that was refused or relayed, and only tells a path that no API has", () => {
+    const log = [
+      line("relay-refused", "POST", "/api/payments/provider/webhooks", "setting"),
+      line("relay-refused", "POST", "/api/payments/provider/webhooks", "setting"),
+      line("relay-refused", "GET", "none", "no-rule"),
+      line("relayed", "GET", "none", "no-rule"),
+      line("handed-back", "GET", "/api/other", "setting"),
+    ].join("\n");
+    expect(readRefusals(log)).toEqual({
+      refused: [
+        { method: "POST", route: "/api/payments/provider/webhooks", reason: "setting", count: 2 },
+        { method: "GET", route: "none", reason: "relayed", count: 1 },
+      ],
+      unknown: [{ method: "GET", route: "none", reason: "no-rule", count: 1 }],
+    });
+    expect(proved({ log }).faults).toEqual([
+      "api-1: it did not answer POST /api/payments/provider/webhooks (setting), count 2",
+      "api-1: it did not answer GET none (relayed), count 1",
+    ]);
+  });
+
+  it.skipIf(process.platform !== "linux")("asks a container in words its shell understands", () => {
+    const asked = spawnSync("sh", ["-c", question], { encoding: "utf8" });
+    expect(asked.status, asked.stderr).toBe(0);
+    // This test runs in Node, which the answer has to show.
+    expect(readProcesses(asked.stdout).others).toContainEqual(expect.stringMatching(/node/u));
+    expect(asked.stdout).toMatch(/^peak \d*$/mu);
+  });
+});
