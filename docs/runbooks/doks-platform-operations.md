@@ -814,6 +814,8 @@ A restore-point fork copies the passwords its source had when it was created. Af
 
 Cluster-scoped ingress-nginx, cert-manager, issuers, Argo Rollouts, and preview wildcard resources are managed by `scripts/doks-cluster-addons.mjs`. Application Ingress resources live in the platform chart.
 
+Platform Deploy passes `--skip-unchanged`. A release that installs an add-on writes a digest of that upgrade's arguments, chart files and values files into the Helm revision's description. The next release reads the latest revision of each add-on in its plan (`helm history <release> --max 1`) and installs nothing when every one is `deployed`, carries exactly the digest this release would write, and is under 24 hours old. In every other case it runs the whole plan as before: a read that fails or takes over 30 seconds, a rollback, a manual or maintenance upgrade, or any changed input. The first release after 24 hours therefore reinstalls every add-on, and that is what repairs an object edited in the cluster without a Helm revision; until then such an edit stays. The DNS-01 token Secret is applied at every release. A `force_deploy` release and the maintenance workflows never skip and write no digest, so the release after them installs again.
+
 ```bash
 node scripts/doks-cluster-addons.mjs --environment staging --dry-run
 gh workflow run platform-staging-cluster-addons.yml --ref main -f confirm="apply staging cluster addons" -f release_ref=<main-sha> -f preflight_only=true  # false runs the full staging plan

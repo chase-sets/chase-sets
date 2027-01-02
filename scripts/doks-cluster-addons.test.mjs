@@ -34,6 +34,7 @@ import {
   withTemporaryDirectory,
 } from "./doks-cluster-addons-golden.test-helper.mjs";
 import {
+  addonInputsDescription,
   applyDoksDnsTokenSecret,
   buildDoksDnsTokenSecretManifest,
   doksDnsTokenSecretName,
@@ -792,6 +793,308 @@ describe("production Argo Rollouts existing-release guard", () => {
         name === "install cert-manager" ? [command, ["kubectl", "apply", "-f", "-"]] : [command],
       ),
     );
+  });
+});
+
+describe("a release that finds its add-ons as installed", () => {
+  const context = "synthetic-production-context";
+  const now = Date.parse("2027-01-02T01:30:00Z");
+  const anHourAgo = "2027-01-02T00:30:00.157715395Z";
+  const argoRelease = {
+    name: "argo-rollouts",
+    namespace: "argo-rollouts",
+    chart: "argo-rollouts",
+    version: "2.41.0",
+    appVersion: "v1.9.0",
+    revision: 27,
+    status: "deployed",
+  };
+  const argoDeployment = {
+    apiVersion: "apps/v1",
+    kind: "Deployment",
+    metadata: {
+      name: "argo-rollouts",
+      namespace: "argo-rollouts",
+      labels: { "app.kubernetes.io/managed-by": "Helm" },
+      annotations: {
+        "meta.helm.sh/release-name": "argo-rollouts",
+        "meta.helm.sh/release-namespace": "argo-rollouts",
+      },
+    },
+  };
+  const upgradesOf = (options) => planClusterAddons(options).filter(({ command }) => command[1] === "upgrade");
+  const releaseOf = (command) => command[command[2] === "--install" ? 3 : 2];
+  const history = (command, changes = {}) =>
+    JSON.stringify([
+      {
+        revision: 2163,
+        updated: anHourAgo,
+        status: "deployed",
+        chart: "synthetic-1.0.0",
+        app_version: "1.0.0",
+        description: addonInputsDescription(command),
+        ...changes,
+      },
+    ]);
+  /** The latest revision of every add-on of a plan, as a release that installed these inputs an hour ago left it. */
+  const asInstalled = (options) =>
+    Object.fromEntries(upgradesOf(options).map(({ command }) => [releaseOf(command), [0, history(command)]]));
+
+  /** Runs the script against a cluster whose Helm history answers `histories[release]` as [exit code, output]. */
+  function release(argv, histories) {
+    const calls = [];
+    const signals = [];
+    const spawn = (command, args, { stdio, signal }) => {
+      calls.push([command, ...args]);
+      const child = new EventEmitter();
+      if (Array.isArray(stdio) && stdio[1] === "pipe") child.stdout = new PassThrough();
+      child.stdin = { end() {} };
+      let answer = [0, ""];
+      if (command === "kubectl" && args[0] === "config") answer = [0, `${context}\n`];
+      if (command === "helm" && args[1] === "metadata") answer = [0, JSON.stringify(argoRelease)];
+      if (command === "kubectl" && args[1] === "deployment") answer = [0, JSON.stringify(argoDeployment)];
+      if (command === "helm" && args[0] === "history") {
+        signals.push(signal);
+        answer = histories[args[1]] ?? [1, ""];
+      }
+      queueMicrotask(() => {
+        if (answer === "cannot start") return child.emit("error", new Error("spawn failed"));
+        child.stdout?.end(answer[1]);
+        child.emit("close", answer[0]);
+      });
+      return child;
+    };
+    const result = runClusterAddons(argv, {
+      spawn,
+      env: { DIGITALOCEAN_ACCESS_TOKEN: "synthetic-skip-test-token" },
+      now: () => now,
+    });
+    return { calls, signals, result };
+  }
+  const writes = (calls) =>
+    calls.filter(([command, verb]) => (command === "helm" && ["upgrade", "repo"].includes(verb)) || verb === "apply");
+
+  it("installs nothing in staging when the ingress revision carries these inputs, and only reads", async () => {
+    const options = { environment: "staging", component: "ingress-nginx" };
+    const argv = ["--environment", "staging", "--component", "ingress-nginx", "--skip-unchanged"];
+    const { calls, signals, result } = release(argv, asInstalled(options));
+    await expect(result).resolves.toBe(0);
+    expect(calls).toEqual([
+      ["helm", "history", "ingress-nginx", "--namespace", "ingress-nginx", "--max", "1", "--output", "json"],
+    ]);
+    expect(signals).toEqual([expect.any(AbortSignal)]);
+  });
+
+  it("installs nothing in production when all four revisions carry these inputs, and still applies the DNS token", async () => {
+    const { calls, result } = release(
+      ["--environment", "production", "--skip-unchanged"],
+      asInstalled({ environment: "production" }),
+    );
+    await expect(result).resolves.toBe(0);
+    const reads = calls.filter(([, verb]) => verb === "history");
+    expect(reads.map((call) => call[2])).toEqual([
+      "ingress-nginx",
+      "cert-manager",
+      "argo-rollouts",
+      "chase-sets-doks-ingress",
+    ]);
+    for (const read of reads) expect(read.slice(-2)).toEqual(["--kube-context", context]);
+    expect(reads[3].slice(3, 5)).toEqual(["--namespace", "cert-manager"]);
+    // The three ownership reads, the four history reads, then the one write that is left.
+    expect(calls).toHaveLength(8);
+    expect(writes(calls)).toEqual([["kubectl", "apply", "-f", "-"]]);
+  });
+
+  const fullPlan = (options, productionContext) =>
+    planClusterAddons(options).flatMap(({ name, command }) => {
+      const sent =
+        command[1] === "upgrade"
+          ? [
+              ...command,
+              "--description",
+              addonInputsDescription(command),
+              ...(productionContext ? ["--kube-context", productionContext] : []),
+            ]
+          : command;
+      return name === "install cert-manager" ? [sent, ["kubectl", "apply", "-f", "-"]] : [sent];
+    });
+
+  it.each([
+    ["was installed without these inputs", { description: "Upgrade complete" }],
+    ["was installed from other inputs", { description: `doks-addon-inputs sha256:${"0".repeat(64)}` }],
+    ["was rolled back", { description: "Rollback to 2162" }],
+    ["has no description", { description: undefined }],
+    ["failed", { status: "failed" }],
+    ["is still being upgraded", { status: "pending-upgrade" }],
+    ["is superseded", { status: "superseded" }],
+    ["was installed a day ago", { updated: "2027-01-01T01:30:00Z" }],
+    ["was installed in the future", { updated: "2027-01-02T01:30:01Z" }],
+    ["has no readable install time", { updated: "yesterday" }],
+    ["has no install time", { updated: undefined }],
+  ])("runs the whole production plan when one add-on %s", async (_name, changes) => {
+    const options = { environment: "production" };
+    const histories = asInstalled(options);
+    const certManager = upgradesOf(options).find(({ command }) => releaseOf(command) === "cert-manager");
+    histories["cert-manager"] = [0, history(certManager.command, changes)];
+    const { calls, result } = release(["--environment", "production", "--skip-unchanged"], histories);
+    await expect(result).resolves.toBe(0);
+    expect(writes(calls)).toEqual(fullPlan(options, context));
+  });
+
+  it.each([
+    ["cannot be read", [1, ""]],
+    ["is read with a failure after a plausible answer", "plausible"],
+    ["answers something that is not JSON", [0, "{"]],
+    ["has no revision", [0, "[]"]],
+    ["answers more than the latest revision", "two"],
+    ["answers one revision outside a list", "bare"],
+    ["answers null", [0, "null"]],
+    ["cannot be asked at all", "cannot start"],
+  ])("runs the whole staging plan when the Helm history %s", async (_name, answer) => {
+    const options = { environment: "staging", component: "ingress-nginx" };
+    const [{ command }] = upgradesOf(options);
+    const good = history(command);
+    const answers = {
+      plausible: [1, good],
+      two: [0, JSON.stringify([...JSON.parse(good), ...JSON.parse(good)])],
+      bare: [0, JSON.stringify(JSON.parse(good)[0])],
+    };
+    const { calls, result } = release(
+      ["--environment", "staging", "--component", "ingress-nginx", "--skip-unchanged"],
+      { "ingress-nginx": answers[answer] ?? answer },
+    );
+    await expect(result).resolves.toBe(0);
+    expect(calls.slice(1)).toEqual(fullPlan(options));
+    expect(calls.slice(1)).toHaveLength(1);
+  });
+
+  it("keeps the last 24 hours, to the millisecond", async () => {
+    const options = { environment: "staging", component: "ingress-nginx" };
+    const [{ command }] = upgradesOf(options);
+    const argv = ["--environment", "staging", "--component", "ingress-nginx", "--skip-unchanged"];
+    const at = (updated) => release(argv, { "ingress-nginx": [0, history(command, { updated })] });
+    const inside = at("2027-01-01T01:30:00.001Z");
+    await inside.result;
+    expect(writes(inside.calls)).toEqual([]);
+    const outside = at("2027-01-01T01:30:00.000Z");
+    await outside.result;
+    expect(writes(outside.calls)).toHaveLength(1);
+  });
+
+  it("neither reads the history nor marks the revision when a run does not ask to skip", async () => {
+    const { calls, result } = release(["--environment", "production"], asInstalled({ environment: "production" }));
+    await expect(result).resolves.toBe(0);
+    expect(calls.some(([, verb]) => verb === "history")).toBe(false);
+    expect(calls.flat()).not.toContain("--description");
+    expect(writes(calls).filter(([, verb]) => verb === "upgrade")).toHaveLength(4);
+  });
+
+  it("refuses to skip a maintenance upgrade of the existing staging ingress", async () => {
+    await expect(
+      runClusterAddons([
+        "--environment",
+        "staging",
+        "--component",
+        "ingress-nginx",
+        "--existing-ingress-only",
+        "--skip-unchanged",
+      ]),
+    ).rejects.toThrow("--skip-unchanged cannot be combined with --existing-ingress-only.");
+  });
+
+  it("names the inputs by their bytes, wherever the checkout is", () => {
+    withTemporaryDirectory("doks-addon-inputs-", (root) => {
+      const checkout = (name) => {
+        const chart = join(root, name, "chart");
+        mkdirSync(join(chart, "templates"), { recursive: true });
+        writeFileSync(join(chart, "Chart.yaml"), "name: synthetic\nversion: 1.0.0\n");
+        writeFileSync(join(chart, "templates", "issuer.yaml"), "kind: ClusterIssuer\n");
+        writeFileSync(join(root, name, "values.yaml"), "replicas: 1\n");
+        writeFileSync(join(root, name, "chart.tgz"), "archive bytes");
+        return {
+          chart,
+          values: join(root, name, "values.yaml"),
+          archive: join(root, name, "chart.tgz"),
+        };
+      };
+      const command = ({ chart, values }, ...rest) => [
+        "helm",
+        "upgrade",
+        "--install",
+        "synthetic",
+        chart,
+        "--namespace",
+        "synthetic",
+        "--values",
+        values,
+        "--set",
+        "enabled=true",
+        ...rest,
+      ];
+      const first = checkout("first");
+      const second = checkout("second");
+      const description = addonInputsDescription(command(first));
+      expect(description).toMatch(/^doks-addon-inputs sha256:[0-9a-f]{64}$/);
+      expect(addonInputsDescription(command(second))).toBe(description);
+      expect(addonInputsDescription(command({ ...second, chart: second.archive }))).toBe(
+        addonInputsDescription(command({ ...first, chart: first.archive })),
+      );
+
+      const changed = new Set([
+        description,
+        addonInputsDescription(command(first, "--timeout", "5m")),
+        addonInputsDescription(command(first).map((arg) => (arg === "enabled=true" ? "enabled=false" : arg))),
+        addonInputsDescription(command({ ...first, chart: first.archive })),
+      ]);
+      const changes = [
+        () => writeFileSync(second.values, "replicas: 2\n"),
+        () => writeFileSync(join(second.chart, "Chart.yaml"), "name: synthetic\nversion: 1.0.1\n"),
+        () => writeFileSync(join(second.chart, "templates", "issuer.yaml"), "kind: Issuer\n"),
+        () => writeFileSync(join(second.chart, "templates", "added.yaml"), ""),
+        () => rmSync(join(second.chart, "templates", "added.yaml")),
+        () => writeFileSync(join(second.chart, "issuer.yaml"), "kind: Issuer\n"),
+      ];
+      for (const change of changes.slice(0, 4)) {
+        change();
+        changed.add(addonInputsDescription(command(second)));
+      }
+      expect(changed.size).toBe(8);
+      changes[4]();
+      // Back to three files with the third changed, which was seen before.
+      expect(changed.has(addonInputsDescription(command(second)))).toBe(true);
+      changes[5]();
+      changed.add(addonInputsDescription(command(second)));
+      expect(changed.size).toBe(9);
+      second.archive && writeFileSync(second.archive, "other archive bytes");
+      changed.add(addonInputsDescription(command({ ...second, chart: second.archive })));
+      expect(changed.size).toBe(10);
+      expect(() => addonInputsDescription(command({ ...first, values: join(root, "missing.yaml") }))).toThrow();
+    });
+  });
+
+  it("gives the real plans four different names in production, and the staging ingress its own", () => {
+    const names = [
+      ...upgradesOf({ environment: "production" }),
+      ...upgradesOf({ environment: "staging", component: "ingress-nginx" }),
+    ].map(({ command }) => addonInputsDescription(command));
+    expect(new Set(names).size).toBe(5);
+  });
+
+  it("asks to skip in both release steps unless the release is forced, and nowhere else", () => {
+    const flag = " ${{ inputs.force_deploy != true && '--skip-unchanged' || '' }}";
+    const invocations = (name) =>
+      readFileSync(resolve(".github", "workflows", name), "utf8")
+        .split("\n")
+        .filter((line) => line.includes("doks-cluster-addons.mjs") && !line.trimStart().startsWith("#"))
+        .map((line) => line.trim());
+    expect(invocations("platform-production.yml")).toEqual([
+      `node ./scripts/doks-cluster-addons.mjs --environment staging --component ingress-nginx${flag}`,
+      `node ./scripts/doks-cluster-addons.mjs --environment production${flag}`,
+    ]);
+    for (const name of ["platform-staging-cluster-addons.yml", "platform-pr.yml"]) {
+      expect(invocations(name).length).toBeGreaterThan(0);
+      expect(invocations(name).join("\n")).not.toContain("--skip-unchanged");
+    }
   });
 });
 
