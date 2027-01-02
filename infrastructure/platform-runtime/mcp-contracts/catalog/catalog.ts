@@ -1132,7 +1132,7 @@ const workflowGuidance: Readonly<Record<string, string>> = {
   "catalog.create-scopes-from-proposals":
     "Create and publish a Scope Record from each proposal and accept its own provider mappings. TCGdex is asked for a Pokemon set's missing date and code. The answer names what happened to each; send the same proposals again with a new idempotencyKey to finish any that failed or did not start. New Scope Records appear after projection.",
   "catalog.propose-scope-mapping":
-    "Propose a Provider Scope Mapping. The mapping projection may lag; poll catalog.get-scope-coverage before previewing the Scope Sync Batch.",
+    "Propose a Provider Scope Mapping. With autoAccept it also replaces a mapping that was already decided; the answer says whether anything changed (changed, replaced) and how many Items of the scope hold a product id from the provider (itemsWithProductId). Syncing does not change those ids. If the old mapping named the wrong set, unlink the wrong ids before syncing again. The mapping projection may lag; poll catalog.get-scope-coverage before previewing the Scope Sync Batch.",
   "catalog.cancel-scope-sync-batch":
     "Cancel a Scope Sync Batch. This stops its imports, not candidate promotions; stop those with catalog.cancel-merge-candidate-bulk-job.",
   "catalog.list-merge-candidate-bulk-jobs":
