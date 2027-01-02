@@ -378,7 +378,7 @@ fn the_typescript_is_the_one_this_follows() {
             SET_EDITIONS,
             "export async function readSetEditions(",
             "",
-            0x9661_2177_0f6a_8cfb,
+            0x25b2_6540_dbc3_61a0,
         ),
         (SET_SECTIONS, "const SECTION_OF", "", 0x1661_334e_8b48_f444),
         (

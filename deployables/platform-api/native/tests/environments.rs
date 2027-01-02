@@ -41,6 +41,10 @@ const CHANGES: &[&str] = &[
     "DELETE /api/public-presence/admin/promo-bar-messages/{messageId}",
     "DELETE /api/public/catalog/operator-session/grant",
     "DELETE /api/settlement/accounts/{accountId}/payout-review-hold",
+    "OPTIONS /mcp",
+    "OPTIONS /mcp/resources",
+    "OPTIONS /mcp/services",
+    "OPTIONS /mcp/tools",
     "PATCH /api/catalog/source-observations/provider-profiles/{providerKey}/{profileVersion}/sections/{section}",
     "PATCH /api/inventory/storage-locations/{id}",
     "PATCH /api/marketplace/account/offers/submitted/{id}/price",
@@ -269,6 +273,8 @@ const CHANGES: &[&str] = &[
     "POST /api/inventory/items/{id}/adjustments",
     "POST /api/inventory/items/{id}/holds",
     "POST /api/inventory/items/{id}/offline-sales",
+    "POST /api/inventory/items/{id}/slab-correction",
+    "POST /api/inventory/items/{id}/slab-correction/draft",
     "POST /api/inventory/recovered-items/{id}/actions",
     "POST /api/inventory/restock-decisions/{id}/decision",
     "POST /api/inventory/stock-intake",
@@ -556,10 +562,12 @@ const CHANGES: &[&str] = &[
 
 /// The changes a preview's host leaves to the TypeScript API, though it answers their context. It makes every other one.
 const NOT_IN_PREVIEWS: &[&str] = &[
-    // Those of photos need a bucket and the program that draws them, and no preview gives the host either. The
-    // others ask Stripe or check what it sent, and no preview gives it a key. The connector's drill signs in in
-    // staging alone.
+    // Those of photos need a bucket and the program that draws them, and no preview gives the host either. Correcting
+    // a graded card needs the bucket, for its photos go along. The others ask Stripe or check what it sent, and no
+    // preview gives it a key. The connector's drill signs in in staging alone.
     "POST /api/auth/staging-persona-sign-in",
+    "POST /api/inventory/items/{id}/slab-correction",
+    "POST /api/inventory/items/{id}/slab-correction/draft",
     "POST /api/marketplace/account/checkout/recover",
     "POST /api/marketplace/account/payment-methods/reconcile",
     "POST /api/marketplace/account/payment-methods/setup-sessions",
@@ -608,6 +616,14 @@ const TOOLS_NOT_IN_PREVIEWS: &[&str] = &[
     "settlement.create-payout-onboarding-link",
     "settlement.refresh-readiness",
     "settlement.request-payout",
+];
+
+/// Those of them that staging answers, whose host has the account at the carrier, a test account.
+const TOOLS_IN_STAGING_ALONE: &[&str] = &[
+    "checkout.select-saved-address",
+    "fulfillment.advance-shipment",
+    "fulfillment.purchase-label",
+    "fulfillment.void-label",
 ];
 
 /// Those that staging leaves besides.
@@ -680,18 +696,22 @@ const RISKY_TOOLS_IN_STAGING: &[&str] = &[
     "checkout.add-cart-line",
     "checkout.cancel-session",
     "checkout.remove-cart-line",
+    "checkout.select-saved-address",
     "checkout.update-cart-line",
     "discovery.enqueue-google-shopping-diagnostics-refresh",
     "discovery.enqueue-google-shopping-dry-run-full-sync",
     "discovery.enqueue-google-shopping-dry-run-maintenance-sync",
+    "fulfillment.advance-shipment",
     "fulfillment.cancel-shipment",
     "fulfillment.complete-return-intake",
     "fulfillment.correct-return-intake",
     "fulfillment.dispatch-shipment",
+    "fulfillment.purchase-label",
     "fulfillment.raise-shipment-exception",
     "fulfillment.reconcile-unidentified-return-package",
     "fulfillment.record-unidentified-return-package",
     "fulfillment.update-channel-shipping-preferences",
+    "fulfillment.void-label",
     "identity.add-user-contact-method",
     "identity.assign-account-badge",
     "identity.cancel-invitation",
@@ -1005,6 +1025,11 @@ fn is_given_control(values: &str) -> bool {
     values.lines().any(|line| line.trim() == named)
 }
 
+/// How a host is told of the bucket of listings' photos, which takes more than any text.
+const PHOTO_STORAGE: &str = "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND";
+const PHOTO_BASE: &str = "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL";
+const PHOTO_ENDPOINT: &str = "MARKETPLACE_LISTING_PHOTO_S3_ENDPOINT";
+
 /// The public keys the business signs with, which a preview is told in so many words.
 const SIGNING_KEYS: &str = "UCP_BUSINESS_SIGNING_PUBLIC_JWKS";
 
@@ -1070,6 +1095,8 @@ fn lacking(values: &str, absent: &str) -> Config {
         // Set where the connector's drill signs in, and no host starts with it that is not staging's.
         VERIFIER => has_drill.then(|| "0".repeat(64)),
         "DEPLOYMENT_ENVIRONMENT" if has_drill => Some("staging".into()),
+        PHOTO_STORAGE => is_given(values, name).then(|| "s3".into()),
+        PHOTO_BASE | PHOTO_ENDPOINT => is_given(values, name).then(|| "https://localhost".into()),
         // No environment has a key that the business signs with, and a host starts on no other text than keys.
         SIGNING_KEYS => {
             setting(values, name).or_else(|| is_given(values, name).then(|| "[]".into()))
@@ -1078,11 +1105,16 @@ fn lacking(values: &str, absent: &str) -> Config {
         _ if is_control(name) || name.starts_with("DISCOVERY_") => charted(values, name),
         _ => None,
     };
+    let is_carrier = |name: &str| ["EASYPOST_MODE", "EASYPOST_API_BASE_URL"].contains(&name);
     let settings = |name: &str| {
         let mut known = CONTEXTS.iter().flat_map(|context| context.settings);
         let is_one = known.any(|setting| setting.name == name);
         let is_one = is_one && !is_control(name) && !is_of_ebay(name);
         let is_one = is_one && name != VERIFIER && name != absent && is_given(values, name);
+        // The host has no account at the carrier with a mode or an address that it cannot read.
+        if is_one && is_carrier(name) {
+            return charted(values, name);
+        }
         is_one.then(|| "something".to_owned())
     };
     Config::from(|name| var(name).or_else(|| settings(name)), CONTEXTS).unwrap()
@@ -1333,6 +1365,7 @@ async fn agents_are_answered_by_every_tool_but_these() {
 
     let [answered, left] = called(&configured(STAGING)).unwrap();
     let mut both = [TOOLS_NOT_IN_PREVIEWS, TOOLS_NOT_IN_STAGING].concat();
+    both.retain(|name| !TOOLS_IN_STAGING_ALONE.contains(name));
     both.sort_unstable();
     assert_eq!(left, both);
     let risky = risky();

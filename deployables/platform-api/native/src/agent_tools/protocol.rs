@@ -1,6 +1,7 @@
 //! Which version of the protocol a request speaks, as `mcp-protocol.ts` reads it, for the methods that
 //! are answered here.
 
+use chase_sets_api_mounts::coerce;
 use corten::http::HeaderMap;
 use serde_json::{Value, json};
 
@@ -50,6 +51,16 @@ pub fn some(text: &str) -> Option<&str> {
     Some(text.trim_matches(is_space)).filter(|text| !text.is_empty())
 }
 
+/// `expectedMcpNameHeaderValue`: the tool or the resource a request names. None for an empty name too.
+pub fn target<'a>(method: Option<&str>, params: &'a Value) -> Option<&'a str> {
+    let named = match method? {
+        "tools/call" | "prompts/get" => &params["name"],
+        "resources/read" => &params["uri"],
+        _ => return None,
+    };
+    named.as_str().filter(|named| !named.is_empty())
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub struct Protocol {
     version: String,
@@ -57,11 +68,11 @@ pub struct Protocol {
 }
 
 impl Protocol {
-    /// `resolveMcpRequestProtocol` and then `validateMcpRoutingHeaders`, by the native policy. `target` is the
-    /// tool or the resource the request names.
+    /// `resolveMcpRequestProtocol` and then `validateMcpRoutingHeaders`, by the native policy. `method` is None
+    /// for one that is no text, and `target` what the request names.
     pub fn of(
         headers: &HeaderMap,
-        method: &str,
+        method: Option<&str>,
         target: Option<&str>,
         params: &Value,
     ) -> Result<Self, Refused> {
@@ -111,11 +122,14 @@ impl Protocol {
                 ));
             }
             if !meta[META_CAN].is_object() {
-                let can = header(CLIENT_CAN).map(|can| serde_json::from_str::<Value>(&can));
+                let can = header(CLIENT_CAN).map(|can| {
+                    let read = coerce::parse(can.as_bytes());
+                    read.ok_or_else(|| coerce::is_no_json(can.as_bytes()))
+                });
                 match can {
                     Some(Ok(can)) if can.is_object() => {}
-                    Some(Err(_)) => return Err(Refused::Unclear),
-                    Some(Ok(_)) | None => {
+                    Some(Err(false)) => return Err(Refused::Unclear),
+                    Some(Ok(_) | Err(true)) | None => {
                         return needs(format!(
                             "client capabilities in params._meta.{META_CAN} or {CLIENT_CAN}"
                         ));
@@ -132,7 +146,7 @@ impl Protocol {
                         format!("{METHOD} is required for this MCP request."),
                     );
                 }
-                Some(routed) if routed != method => {
+                Some(routed) if method != Some(routed.as_str()) => {
                     return told(
                         INVALID_HEADER,
                         format!("{METHOD} must match the JSON-RPC method."),
@@ -142,6 +156,7 @@ impl Protocol {
             }
             match named.as_deref() {
                 None if target.is_some() => {
+                    let method = method.unwrap_or_default();
                     return told(INVALID_HEADER, format!("{NAME} is required for {method}."));
                 }
                 Some(named) if target.is_some_and(|target| target != named) => {
@@ -208,7 +223,7 @@ mod tests {
             let name: HeaderName = name.parse().unwrap();
             (name, HeaderValue::from_str(value).unwrap())
         });
-        Protocol::of(&headers.collect(), "tools/list", None, params)
+        Protocol::of(&headers.collect(), Some("tools/list"), None, params)
     }
 
     fn code(told: Result<Protocol, Refused>) -> Option<i32> {
@@ -272,7 +287,12 @@ mod tests {
             )
         };
         assert_eq!(code(of(&[version, method], &bare)), Some(INVALID_PARAMS));
-        for (can, expected) in [("{}", None), ("[]", Some(INVALID_PARAMS)), ("{", Some(0))] {
+        for (can, expected) in [
+            ("{}", None),
+            ("[]", Some(INVALID_PARAMS)),
+            ("{", Some(INVALID_PARAMS)),
+            ("1e999", Some(0)),
+        ] {
             assert_eq!(code(with(can)), expected, "{can}");
         }
     }
@@ -286,7 +306,7 @@ mod tests {
             });
             code(Protocol::of(
                 &headers.collect(),
-                "tools/call",
+                Some("tools/call"),
                 target,
                 &Value::Null,
             ))
@@ -303,6 +323,36 @@ mod tests {
             (&[(NAME, "a")], Some("a"), refused),
         ] {
             assert_eq!(of(headers, target), expected, "{headers:?} {target:?}");
+        }
+    }
+
+    #[test]
+    fn a_method_that_is_no_text_matches_no_header() {
+        let of = |headers: &[(&'static str, &'static str)]| {
+            let headers = headers.iter().map(|(name, value)| {
+                let name: HeaderName = name.parse().unwrap();
+                (name, HeaderValue::from_static(value))
+            });
+            code(Protocol::of(&headers.collect(), None, None, &Value::Null))
+        };
+        assert_eq!(of(&[]), None);
+        assert_eq!(of(&[(METHOD, "5")]), Some(INVALID_HEADER));
+    }
+
+    #[test]
+    fn a_request_names_a_tool_a_prompt_or_a_resource() {
+        let params = json!({ "name": "a", "uri": "b" });
+        for (method, named) in [
+            (Some("tools/call"), Some("a")),
+            (Some("prompts/get"), Some("a")),
+            (Some("resources/read"), Some("b")),
+            (Some("tools/list"), None),
+            (None, None),
+        ] {
+            assert_eq!(target(method, &params), named, "{method:?}");
+        }
+        for params in [json!({ "name": "" }), json!({ "name": 5 }), json!(["a"])] {
+            assert_eq!(target(Some("tools/call"), &params), None, "{params}");
         }
     }
 

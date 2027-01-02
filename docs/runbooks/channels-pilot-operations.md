@@ -196,7 +196,8 @@ exposes the actions gated by `resolveManualSyncActions` in
 on the run's current state:
 
 1. **Prepare the file** (`compose`, no run yet): builds a new outbound
-   reservation into a run.
+   reservation into a run. A change to a card that the seller's Staged export
+   has no row for is left out of the file, and the panel counts those.
 2. **Pause listings and download the file** (`download`, run state
    `composed`): claims the
    reservation as a side effect of the download call — the run lands in

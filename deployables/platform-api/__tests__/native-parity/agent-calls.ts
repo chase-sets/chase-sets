@@ -594,26 +594,43 @@ export async function places(bench: Bench) {
   await sameKept(bench, "what was kept of refusals", 10);
 }
 
-export async function relayed(bench: Bench) {
+/** What names nothing there is, and what a page calls. */
+export async function unnamed(bench: Bench) {
   const { compare, fixture } = bench;
   const { headers } = fixture.callers.owner;
-  const left: readonly (readonly [name: string, ask: Ask, status?: number])[] = [
+  const sent = (ask: Ask, more: Headers): Ask => ({ ...ask, headers: { ...ask.headers, ...more } });
+  const item = call(detail, { itemSlug: pikachu });
+  const asked: readonly (readonly [name: string, ask: Ask, status?: number])[] = [
     ["a tool nobody knows", call("nothing", {})],
+    ["a tool nobody knows for its owner", call("nothing", {}, headers)],
     ["no name", say("tools/call", { arguments: {} })],
     ["a name that is a number", say("tools/call", { name: 5 })],
     ["no params", say("tools/call", undefined)],
-    ["a tool of one's own", call("identity.get-account", {}), 401],
-    ["a tool of one's own for its owner", call("identity.get-account", {}, headers)],
-    ["a change of operators", call("identity.suspend-account", {}), 401],
-    ["a change of operators for an owner", call("identity.suspend-account", {}, headers)],
-    ["a change without a key", call("checkout.add-cart-line", {}, headers)],
     ["an address nobody knows", read("chase-sets://nothing")],
     ["an address with more", read(`${resource(pikachu)}/more`)],
     ["an address nobody can decode", read(resource("%zz"))],
     ["an address in capitals", read(resource(pikachu).toUpperCase())],
     ["no address", say("resources/read", {})],
+    ["a page's call", sent(item, { "sec-fetch-site": "same-origin" })],
+    ["a call of a page of ours", sent(item, { "sec-fetch-site": "cross-site", origin: "https://chasesets.com" })],
+    ["a call of a page of this host", sent(item, { origin: `https://${agentsHost}` })],
+    ["a call of another page", sent(item, { origin: "https://elsewhere.example" }), 403],
+    ["an address read by a page", sent(read(resource(pikachu)), { origin: "https://chasesets.com" })],
+  ];
+  for (const [name, ask, status = 200] of asked) await same(compare, name, status, ask);
+  await sameKept(bench, "what was kept of them", 3);
+}
+
+export async function relayed(bench: Bench) {
+  const { compare, fixture } = bench;
+  const { headers } = fixture.callers.owner;
+  const left: readonly (readonly [name: string, ask: Ask, status?: number])[] = [
+    ["a tool of one's own", call("identity.get-account", {}), 401],
+    ["a tool of one's own for its owner", call("identity.get-account", {}, headers)],
+    ["a change of operators", call("identity.suspend-account", {}), 401],
+    ["a change of operators for an owner", call("identity.suspend-account", {}, headers)],
+    ["a change without a key", call("checkout.add-cart-line", {}, headers)],
     ["a resource of one's own", read(`chase-sets://identity/${accounts.owner}/account`, headers)],
-    ["a page's call", call(detail, { itemSlug: pikachu }, { "sec-fetch-site": "same-origin" })],
     ["a call at a host that is none", call(detail, { itemSlug: pikachu }, { "x-forwarded-host": "a@shop.example" })],
     ["a long call", call(detail, { itemSlug: "x".repeat(70_000) })],
   ];

@@ -168,7 +168,7 @@ export class Twins {
   readonly #there = new Map<string, string>();
   readonly #back = new Map<string, string>();
 
-  /** Says that one side's hash is of what the other side's is of. */
+  /** Says that one side's hash, or an id that is made like one, is of what the other side's is of. */
   pair(typescript: string, native: string) {
     if (typescript === native || this.#there.has(typescript) || this.#back.has(native)) return;
     this.#there.set(typescript, native);
@@ -200,7 +200,10 @@ export class Twins {
       }
       if (left.kind === "id") {
         if (left.text.slice(0, -26) !== right.text.slice(0, -26)) return told;
-        if (!this.#mintedNow(left.text) || !this.#mintedNow(right.text)) return `${told}, and was not minted here`;
+        // One that is made of other ids says nothing of when it was made, and is paired by whoever knows what it is of.
+        const isPaired = this.#there.get(left.text) === right.text;
+        if (!isPaired && !(this.#mintedNow(left.text) && this.#mintedNow(right.text)))
+          return `${told}, and was not minted here`;
         minted ||= !left.text.startsWith("evt_");
       } else if (left.kind === "secret") {
         if (left.text.length !== right.text.length) return told;
@@ -367,10 +370,11 @@ export class Comparison {
   /**
    * Both sides answer `status`, the same headers and the same body. An answer the native host only
    * relayed has no header of its own, which `relayed` asks for. `hashOf` works out the hash or hashes an
-   * answer must hold, where they are of something each side said on its own, such as a time. `told` is
-   * the body to compare, for a list whose order the API leaves open, and `place` is where an answer sends to.
-   * `counts` looks only at how many events the headers name, where the rows are compared after it. `within` so many
-   * seconds they may say to wait. `commits` is for an answer that only one side had trouble with.
+   * answer must hold, where they are of something each side said on its own, such as a time, and the ids
+   * that are made of such a thing. `told` is the body to compare, for a list whose order the API leaves
+   * open, and `place` is where an answer sends to. `counts` looks only at how many events the headers
+   * name, where the rows are compared after it. `within` so many seconds they may say to wait. `commits`
+   * is for an answer that only one side had trouble with.
    */
   async same(
     name: string,
@@ -388,7 +392,7 @@ export class Comparison {
     }: Readonly<{
       door?: Door;
       relayed?: boolean;
-      hashOf?: (answer: Answer) => string | readonly string[] | null;
+      hashOf?: (answer: Answer, side: Side) => string | readonly string[] | null;
       told?: (answer: Answer) => string | Promise<string>;
       within?: number;
       place?: (to: string) => string;
@@ -410,7 +414,7 @@ export class Comparison {
         name,
         `answered ${typescript.status} and ${native.status}, not ${status}: ${typescript.text.slice(0, 300)} | ${native.text.slice(0, 300)}`,
       );
-    const [hashes, others] = [typescript, native].map((answer) => [hashOf?.(answer) ?? []].flat());
+    const [hashes, others] = sides.map((side) => [hashOf?.(answers[side], side) ?? []].flat());
     for (const [index, hash] of hashes!.entries()) if (others![index]) this.twins.pair(hash, others![index]);
     this.note(name, this.twins.difference(await told(typescript), await told(native)));
     const own = relayed ? {} : nativeHeaders;

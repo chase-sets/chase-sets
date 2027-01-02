@@ -77,6 +77,48 @@ pub async fn prior(
     }))
 }
 
+/// How the card an item has left came in: the last that did, as stock leaves oldest first.
+pub struct Last {
+    /// The event that says so.
+    pub event: Row,
+    /// What was paid for it as its entry says now, and the ids of the receipt and of that entry. None where the item
+    /// is from before receipts.
+    pub receipt: Option<Value>,
+    pub entry: Option<[String; 2]>,
+    /// How many corrections of its costs there are.
+    pub corrections: i64,
+}
+
+/// `lastReceived`, and what `readReceiptHistory` says of it.
+pub async fn last(work: &mut Work<'_>, account: &str, item: &str) -> Result<Last, Stop> {
+    let corrections = kept(work, &correction_stream(item)).await?;
+    let stock = kept(work, &format!("inventory.item-{item}")).await?;
+    let folded = folded(&stock, &corrections, account, item)?;
+    let folded = folded.ok_or(Stop::refused(UNAVAILABLE))?;
+    received(&stock, &folded, corrections.len() as i64).ok_or(Stop::refused(UNAVAILABLE))
+}
+
+fn received(stock: &[Event], folded: &Folded<'_>, corrections: i64) -> Option<Last> {
+    let is_received = |event: &&Event| match event.kind.as_str() {
+        CREATED => true,
+        ADJUSTED => moved(event).is_some_and(|moved| moved > 0.0),
+        _ => false,
+    };
+    let event = stock.iter().rev().find(is_received)?;
+    let mut current = folded.current.iter();
+    let now = current.find(|(_, entry)| entry.receipt_id == event.id);
+    Some(Last {
+        event: event.payload.clone(),
+        receipt: now.map(|(_, entry)| entry.receipt.clone()),
+        entry: now.map(|(id, _)| [event.id.clone(), (*id).to_owned()]),
+        corrections,
+    })
+}
+
+fn moved(event: &Event) -> Option<f64> {
+    event.payload.get("quantityDelta").and_then(Value::as_f64)
+}
+
 pub fn correction_stream(item: &str) -> String {
     format!("inventory.receipt-cost-{item}")
 }
@@ -134,6 +176,7 @@ async fn stream(db: &Pool, id: &str) -> Result<Vec<Event>, Failed> {
 /// An entry nothing has replaced yet.
 struct Current<'a> {
     receipt_id: &'a str,
+    receipt: &'a Value,
     quantity: Option<&'a Value>,
 }
 
@@ -184,8 +227,7 @@ fn folded<'a>(
         if event.payload.contains_key("correctedToItemId") {
             corrected.insert(last_received);
         }
-        let moved = event.payload.get("quantityDelta").and_then(Value::as_f64);
-        if moved.is_some_and(|moved| moved > 0.0) {
+        if moved(event).is_some_and(|moved| moved > 0.0) {
             last_received = &event.id;
         }
         // What was stored before there were receipts has none.
@@ -205,6 +247,7 @@ fn folded<'a>(
             receipt_id,
             Current {
                 receipt_id,
+                receipt,
                 quantity,
             },
         );
@@ -225,7 +268,7 @@ fn folded<'a>(
             return Ok(None);
         }
         told.push(entry(event, prior.receipt_id, replaced, receipt));
-        current.insert(&event.id, prior);
+        current.insert(&event.id, Current { receipt, ..prior });
     }
     Ok(Some(Folded {
         entries: told,

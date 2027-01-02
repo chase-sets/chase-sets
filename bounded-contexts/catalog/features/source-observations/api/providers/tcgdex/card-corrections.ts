@@ -700,7 +700,11 @@ function withSpecialPrints<Card extends CorrectableCard>(card: Card, setId: stri
     (detail) =>
       isOrdinaryPrint(detail) && isNoSubtype(detail.subtype) && ["normal", "holo"].some((of) => of === detail.type),
   );
-  const names = details.map(specialPrintName).map((name) => (name?.startsWith("foil:") && !isInPacks ? null : name));
+  const names = details.map((detail) => {
+    const name = specialPrintName(detail);
+    if (name) return name.startsWith("foil:") && !isInPacks ? null : name;
+    return isInPacks ? errorPrintName(detail, setId, cardNumber(card)) : null;
+  });
   return {
     ...card,
     variants_detailed: details.map((detail, index) => {
@@ -708,6 +712,22 @@ function withSpecialPrints<Card extends CorrectableCard>(card: Card, setId: stri
       return name && names.filter((other) => other === name).length === 1 ? { ...detail, specialPrint: name } : detail;
     }),
   };
+}
+
+/** Match the checked English printing, not another card with a similar error or a different stamp. */
+function errorPrintName(detail: Readonly<Record<string, unknown>>, set: string, number: number): string | null {
+  if ((detail.size ?? "standard") !== "standard" || detail.foil) return null;
+  const stamps = [detail.stamp ?? []].flat();
+  if (set === "base1" && number === 58 && detail.type === "normal" && detail.subtype === "shadowless-red-cheek") {
+    return stamps.length === 1 && isFirstEditionStamp(stamps[0]) ? "error-red-cheeks-1st-edition" : null;
+  }
+  if (stamps.length || detail.type !== "holo") return null;
+  if (set === "base2" && number >= 1 && number <= 16 && detail.subtype === "missing-expansion-symbol")
+    return "error-no-symbol";
+  if (set === "base3" && number === 15 && detail.subtype === "evolution-box-error") return "error-holo-cutout";
+  // TCGdex calls both copies of card 5 holo. The non-holo card 22 is a different card.
+  if (set === "base5" && number === 5 && detail.subtype === "no-holo-error") return "error-no-holo";
+  return null;
 }
 
 /** The name is ours, so one that TCGdex states says nothing. */

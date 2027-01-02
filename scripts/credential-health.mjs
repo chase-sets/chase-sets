@@ -14,6 +14,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { REPOSITORY_SCOPE, SPACES_LIVENESS_KINDS, loadCredentialInventory } from "./credential-inventory.mjs";
 import { rotationData as digitalOceanRotation } from "./digitalocean-oauth.mjs";
+import { resolveStagingSpaces, stagingSpacesBundle, stagingSpacesLegacy } from "./staging-runtime-spaces.mjs";
 
 const digitalOceanSwapTargets = new Set(
   Object.values(digitalOceanRotation.sets)
@@ -156,6 +157,16 @@ export async function checkCredentialLiveness(kind, credentials, options = {}) {
   const fetchImpl = options.fetch ?? globalThis.fetch;
   const endpoints = { ...DEFAULT_ENDPOINTS, ...options.endpoints };
   const now = options.now ?? new Date();
+  if (kind === "spaces-bucket-bundle") {
+    if (!credentials?.token) return { verdict: "absent", reason: "no-value" };
+    let pair;
+    try {
+      pair = resolveStagingSpaces({ [stagingSpacesBundle]: credentials.token });
+    } catch {
+      return { verdict: "dead", reason: "invalid-bundle" };
+    }
+    return checkCredentialLiveness("spaces-bucket", { ...pair, bucket: credentials.bucket }, options);
+  }
   if (kind === "digitalocean-account") {
     if (!credentials?.token) return { verdict: "absent", reason: "no-value" };
     const response = await request(fetchImpl, `${endpoints.digitalocean}/v2/account`, {
@@ -217,9 +228,11 @@ export async function runLivenessRow({ inventory, scope, env = process.env, ...o
   for (const entry of inventory.entries) {
     if (!entry.liveness || !entry.scope.includes(scope)) continue;
     const { kind, bucket } = entry.liveness;
+    if (kind === "spaces-bucket-bundle" && !env[entry.name]) continue;
+    if (scope === "staging" && stagingSpacesLegacy.includes(entry.name) && env[stagingSpacesBundle]) continue;
     const credentials = SPACES_LIVENESS_KINDS.includes(kind)
       ? { accessKeyId: env[entry.name], secretAccessKey: env[entry.pairedWith[0]], bucket }
-      : { token: env[entry.name] };
+      : { token: env[entry.name], bucket };
     results.push({ name: entry.name, kind, ...(await checkCredentialLiveness(kind, credentials, options)) });
   }
   return {
@@ -412,6 +425,9 @@ export function classifyCredentialHealth({
         const names = listed.get(scope);
         if (!names) {
           reasons.push(["warning", "metadata-not-collected"]);
+          continue;
+        }
+        if (scope === "staging" && names.has(stagingSpacesBundle) && stagingSpacesLegacy.includes(entry.name)) {
           continue;
         }
         if (!names.has(entry.name)) {

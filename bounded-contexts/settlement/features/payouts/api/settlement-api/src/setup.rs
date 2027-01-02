@@ -189,13 +189,9 @@ fn kept(told: &Account, before: &Readiness, email: Option<&str>, at: &str) -> Ke
     }
 }
 
-/// Whether what Stripe said is of an account of nobody else, of the one it was asked for where it has to be, and that
-/// one the seller's.
+/// Whether what Stripe said is of the account it was asked for, where it has to be, and that one the seller's. Another
+/// account is told as that, whoever owns it.
 fn fits(told: &Account, question: &Question<'_>) -> Result<(), Trouble> {
-    let is_others = |owner: &String| owner != question.account;
-    if told.owner.as_ref().is_some_and(is_others) {
-        return Err(Trouble::Owner);
-    }
     let is_another = |recorded: &str| recorded != told.reference;
     if question.is_exact && question.recorded.is_some_and(is_another) {
         return Err(Trouble::Moved);
@@ -353,7 +349,7 @@ impl Books<'_> {
                 Signal::DestinationChanged.record(Some(account), None);
             }
             return Ok(Answered {
-                readiness: Readiness::of(told.page(account, &kept, &at)),
+                readiness: Readiness::told(told.page(account, &kept, &at)),
                 told,
                 version: version + 1,
             });
@@ -458,7 +454,7 @@ mod tests {
             (Some("acc_1"), Some("acct_1"), Ok(())),
             (None, Some("acct_1"), Ok(())),
             (Some("acc_2"), Some("acct_1"), Err(Trouble::Owner)),
-            (Some("acc_2"), Some("acct_2"), Err(Trouble::Owner)),
+            (Some("acc_2"), Some("acct_2"), Err(Trouble::Moved)),
             (Some("acc_1"), Some("acct_2"), Err(Trouble::Moved)),
             (None, Some("acct_2"), Err(Trouble::Moved)),
             // One that was just made has to say whose it is.

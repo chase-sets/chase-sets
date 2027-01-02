@@ -39,7 +39,7 @@ async function sha256(text: string) {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
-/** Exactly the executor's envelope bytes for a fixture CSV at the fixture clock. */
+/** The executor's envelope bytes for a fixture CSV's ordinary rows alone, at the fixture clock. */
 async function measured(f: Fixture, csv: string) {
   const parsed = parseTcgplayerFullExport({ csv, surface: "live" }, { maxRecords: f.limits.maxRecords });
   if (parsed.kind !== "parsed") throw new Error("fixture-csv-refused");
@@ -79,6 +79,24 @@ describe("tcgplayer-live-export-completeness", () => {
     const result = await run(f);
     expect(result).toMatchObject({ fetches: 1, posts: 1, raw: 0 });
     expect(result.outcome).toMatchObject({ kind: "live-export-complete", parsedRowCount: 3 });
+  });
+  it("names the listings with photos beside the rows, and says so when there are none", async () => {
+    for (const photoIds of [["C-77", "C-78"], []]) {
+      const f = await liveExportFixture();
+      f.provider.reply = () => ({ body: liveExportCsv(3, { photoIds }) });
+      const result = await run(f);
+      expect(result.outcome).toMatchObject({ kind: "live-export-complete", parsedRowCount: 3 });
+      const { parsed } = JSON.parse(f.platform.posts[0]!).payload;
+      expect(parsed.rows).toHaveLength(3);
+      expect(parsed.customListings.map((listing: { externalId: string }) => listing.externalId)).toEqual(photoIds);
+    }
+  });
+  it("sends the rows without the listings with photos when one number is longer than the server takes", async () => {
+    const f = await liveExportFixture();
+    f.provider.reply = () => ({ body: liveExportCsv(3, { photoIds: ["C-77", `C-${"7".repeat(33)}`] }) });
+    const result = await run(f);
+    expect(result.outcome).toMatchObject({ kind: "live-export-complete", parsedRowCount: 3 });
+    expect(JSON.parse(f.platform.posts[0]!).payload.parsed).not.toHaveProperty("customListings");
   });
   it.each([
     ["non-200", { status: 500, body: "x" }, "download-unproven"],
@@ -145,6 +163,18 @@ describe("tcgplayer-live-export-completeness", () => {
       expect(result.raw).toBe(0);
     }
   });
+  it("drops the listings with photos, never the ordinary rows, when only together they are too large", async () => {
+    const limits = { maxBytes: 1_048_576, maxRecords: 1_000_000 };
+    const photoIds = Array.from({ length: 50 }, (_, index) => `C-${index + 1}`);
+    const f = await liveExportFixture({ limits });
+    const rows = (await sizedCsv(f, limits.maxBytes - 64)).csv;
+    const csv = rows + liveExportCsv(0, { photoIds }).split("\n").slice(1).join("\n");
+    f.provider.reply = () => ({ body: csv });
+    expect(await run(f)).toMatchObject({ outcome: { kind: "live-export-complete" }, posts: 1, raw: 0 });
+    const { parsed } = JSON.parse(f.platform.posts[0]!).payload;
+    expect(parsed).not.toHaveProperty("customListings");
+    expect(parsed.rows).toHaveLength(parsed.parsedRowCount);
+  });
   it("credentials are threaded under the registered host only", async () => {
     const credentialed = await liveExportFixture();
     credentialed.provider.reply = (request) =>
@@ -182,15 +212,15 @@ describe("tcgplayer-live-export-completeness guard mutants", () => {
     {
       name: "truncated tail repaired instead of refused",
       rewrite: [
-        'parseTcgplayerFullExport({ csv, surface: "live" }',
-        'parseTcgplayerFullExport({ csv: csv.slice(0, csv.lastIndexOf("\\n", csv.length - 2) + 1), surface: "live" }',
+        'parseTcgplayerFullExportWithDiagnostics({ csv, surface: "live" }',
+        'parseTcgplayerFullExportWithDiagnostics({ csv: csv.slice(0, csv.lastIndexOf("\\n", csv.length - 2) + 1), surface: "live" }',
       ],
       reply: { body: liveExportCsv(3).slice(0, -25) },
       candidate: "parse-refused",
     },
     {
       name: "record cap mapped to parse refusal",
-      rewrite: ['parsed.reason === "record-limit-exceeded" ? "cap-exceeded" : "parse-refused"', '"parse-refused"'],
+      rewrite: ['read.reason === "record-limit-exceeded" ? "cap-exceeded" : "parse-refused"', '"parse-refused"'],
       reply: { body: liveExportCsv(6) },
       candidate: "cap-exceeded",
       limits: { maxBytes: 1_048_576, maxRecords: 5 },
@@ -235,8 +265,8 @@ describe("tcgplayer-live-export-completeness guard mutants", () => {
     const multibyte = await sizedCsv(await liveExportFixture({ limits }), limits.maxBytes + 64);
     const mutant = liveExportExecutorMutant([
       [
-        "if (new TextEncoder().encode(body).byteLength > limits.maxBytes)",
-        "if (new TextEncoder().encode(JSON.stringify(snapshot)).byteLength > limits.maxBytes)",
+        "new TextEncoder().encode(body).byteLength <= limits.maxBytes",
+        "new TextEncoder().encode(JSON.stringify(snapshot)).byteLength <= limits.maxBytes",
       ],
     ]);
     for (const [executor, posts] of [

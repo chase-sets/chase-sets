@@ -14,7 +14,6 @@ const READS: &[&str] = &[
     // Left there on purpose.
     "/api/settlement/wallet/staging-proof-credits/{accountId}",
     // To be ported.
-    "/api/inventory/items/{id}/slab-correction",
     "/api/marketplace/support-requests/ops/{id}/attachments/access-audit",
 ];
 const CHANGES: &[&str] = &[
@@ -39,21 +38,11 @@ const CHANGES: &[&str] = &[
     // Left there on purpose.
     "/api/settlement/wallet/staging-proof-credits",
     // To be ported.
-    "/api/inventory/items/{id}/slab-correction",
-    "/api/inventory/items/{id}/slab-correction/draft",
     "/api/marketplace/account/listings/{id}/activate-channel",
     "/api/marketplace/account/listings/{id}/target-price",
     "/api/marketplace/support-requests/ops/{id}/attachment-operations/{operationId}/cleanup",
 ];
-/// What a browser asks before it sends an agent's call from another site. The TypeScript API answers in front of its
-/// routes, so its list of routes doesn't have these.
-const PREFLIGHTS: &[&str] = &["/mcp", "/ucp/mcp"];
-
-const LEFT: [(Method, &[&str]); 3] = [
-    (Method::GET, READS),
-    (Method::POST, CHANGES),
-    (Method::OPTIONS, PREFLIGHTS),
-];
+const LEFT: [(Method, &[&str]); 2] = [(Method::GET, READS), (Method::POST, CHANGES)];
 
 /// The route of such a request. None is one that is not listed.
 pub fn route_of(method: &Method, path: &str) -> Option<&'static str> {
@@ -147,7 +136,6 @@ mod tests {
         let template = "/api/identity/internal/auth/users/{userId}/contact-proof";
         assert_eq!(route_of(&Method::GET, user), Some(template));
         assert_eq!(route_of(&Method::POST, user), None);
-        assert_eq!(route_of(&Method::OPTIONS, "/mcp"), Some("/mcp"));
         for (path, area) in [
             (user, Some("/api/identity")),
             ("/api/identity", Some("/api/identity")),

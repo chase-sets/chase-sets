@@ -17,6 +17,8 @@ It selects nothing and has no route or job of its own.
   program, in a process that is given nothing but the photo and at most 20 seconds, and keeps them
   in the bucket. After a failure it removes what was kept. It also makes a kept copy into a JPEG. The feature
   `studio` is for a user that needs no `postgres`.
+- `studio::Files` is the bucket alone, for who makes no photo: it copies files from one key to another, and says
+  whether all of some are there.
 - `postgres::read` reads a seller's drafts. `postgres::add` puts a photo into one, in the last place
   and without saying which side it shows, and is safe to repeat. Its caller can name the graded card
   the photo shows (`is_card`), and a draft that is of another one then takes no photo.

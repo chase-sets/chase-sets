@@ -34,13 +34,18 @@ const exportPath = "/Admin/Pricing/DownloadMyExportCSV?type=Pricing";
 
 export function liveExportCsv(
   rows: number,
-  options: Readonly<{ header?: readonly string[]; title?: (index: number) => string }> = {},
+  options: Readonly<{
+    header?: readonly string[];
+    title?: (index: number) => string;
+    photoIds?: readonly string[];
+  }> = {},
 ): string {
   const header = options.header ?? tcgplayerLiveExportHeader;
   const lines = [header.join(",")];
-  for (let index = 0; index < rows; index++) {
+  const photoIds = options.photoIds ?? [];
+  for (let index = 0; index < rows + photoIds.length; index++) {
     const values: Record<string, string> = {
-      "TCGplayer Id": String(1000 + index),
+      "TCGplayer Id": photoIds[index - rows] ?? String(1000 + index),
       "Product Line": "Synthetic Line",
       "Set Name": "Synthetic Set",
       "Product Name": index === 0 ? sentinel : `Synthetic Card ${index}`,
@@ -55,7 +60,7 @@ export function liveExportCsv(
       "Total Quantity": "1",
       "Add to Quantity": "0",
       "TCG Marketplace Price": "1.25",
-      "Photo URL": "",
+      "Photo URL": index < rows ? "" : "https://photos.invalid/one.jpg",
     };
     lines.push(header.map((column) => values[column] ?? "").join(","));
   }

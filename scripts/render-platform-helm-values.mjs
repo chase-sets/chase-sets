@@ -500,6 +500,14 @@ export const doksProductionNativeProjectionGroups = [
   "support-refund",
   // What buyers, sellers and operators are told of eight other contexts' facts. It opens ten sessions, the most of all.
   "notice-facts",
+  // What became of the reports on feedback cases.
+  "case-delivery",
+  // What each context keeps of a payment dispute, and the notices that tell a seller of one.
+  "dispute-holds",
+  "dispute-orders",
+  "dispute-support",
+  "metrics-disputes",
+  "notice-disputes",
 ];
 // The groups without TypeScript handlers (`standalone` in native-shared-groups.ts). Nothing but the host runs them,
 // so a list that leaves one out is refused here, and a release waits until its new worker runs each of them
@@ -549,20 +557,15 @@ export const doksStagingNativeProjectionGroups = [
   "desired-state",
   // The stock an order asks for.
   "order-reserve",
-  // The typed quantity a channel sale takes, the postage of labels, and what became of the reports on feedback cases.
+  // The typed quantity a channel sale takes, and the postage of labels.
   "channel-sold",
   "label-postage",
-  "case-delivery",
-  // What each context keeps of a payment dispute, and the notices that tell a seller of one.
-  "dispute-holds",
-  "dispute-orders",
-  "dispute-support",
-  "metrics-disputes",
-  "notice-disputes",
   // The orders of accepted offers, and of the part of a batch whose sale ended early. They know no tax but zero, so a
   // worker that has to ask a tax provider may not list them.
   "offer-accept",
   "offer-batch-end",
+  // What the catalog providers reported, for the source review pages and promotions.
+  "source-observe",
 ];
 // The scheduled jobs that work on the databases alone and need no binding beyond those of the groups above.
 export const doksProductionNativeJobs = [
@@ -612,9 +615,16 @@ export const doksProductionNativeJobs = [
   "job:pricing.recommendation-jobs.lane-1",
   "marketplace.unlisted-stock-work",
   "channels-live-export-snapshots",
+  // Checkout holds and stopped checkouts whose time is up, closed sessions, carrier events tried again, and orders whose
+  // payment was refunded in full.
+  "inventory.checkout-hold-expiry",
+  "auth.session-closure-recovery",
+  "fulfillment.carrier-event-retry",
+  "ordering.refunded-order-cancellation",
+  "ordering.interrupted-order-release",
 ];
 // Staging also hands the host the dispatchers that send each context's email, the lane of sellers' price uploads, and
-// seven that finish what a request, a reader or a provider's message left open.
+// five that finish what a reader or an operator left open.
 export const doksStagingNativeJobs = [
   ...doksProductionNativeJobs,
   "auth.notification-dispatcher",
@@ -629,12 +639,7 @@ export const doksStagingNativeJobs = [
   "settlement.notification-dispatcher",
   "job:pricing.bulk-reprice-jobs.lane-1",
   "channels-tcgplayer-orders",
-  "inventory.checkout-hold-expiry",
   "catalog.product-measure-sweep",
-  "auth.session-closure-recovery",
-  "fulfillment.carrier-event-retry",
-  "ordering.refunded-order-cancellation",
-  "ordering.interrupted-order-release",
   // These ask Stripe, with the worker's own key: whether its balance covers what accounts are owed, what became of
   // payments and refunds nobody has finished, and whether an order that is due was paid after all.
   "settlement.liability-reconciliation",
@@ -764,7 +769,7 @@ export const nativeApiContexts = {
   "ebay-sellers": ["channels", "inventory", "marketplace"],
   fulfillment: ["catalog", "channels", "identity", "inventory", "ordering", "payments", "settlement"],
   identity: ["marketplace", "settlement"],
-  inventory: ["marketplace", "pricing", "checkout"],
+  inventory: ["marketplace", "pricing", "checkout", "channels", "commercial-terms", "identity"],
   marketplace: ["commercial-terms", "identity", "pricing", "inventory", "ordering", "channels", "control"],
   notifications: [
     ...["pricing", "ordering", "fulfillment", "inventory"],
@@ -813,6 +818,7 @@ export const nativeApiMounts = {
 // Of these, the databases that only the changes of a context read (`READ_BY_CHANGES` in its crate).
 export const nativeApiReadByChanges = {
   checkout: ["channels", "pricing", "control"],
+  inventory: ["channels", "commercial-terms", "identity"],
   marketplace: ["channels"],
 };
 
@@ -1068,6 +1074,11 @@ export const nativeApiDrillSettings = (contexts, except) =>
 const nativeApiStagingConnections = 2;
 const nativeApiProductionConnections = 3;
 
+// The account that labels are bought and addresses checked with. Staging's is a test account. Without it the host leaves
+// all of that to the TypeScript API, as it leaves the carrier's reports without the secret they are signed with.
+// The hosts of previews and of production are not given theirs.
+export const nativeApiStagingCarrier = ["EASYPOST_API_BASE_URL", "EASYPOST_API_KEY", "EASYPOST_MODE"];
+
 /** The TypeScript API's settings the native host needs too, by name. */
 function nativeApiSettings(contexts, databases, more, connections) {
   const own = new Set([
@@ -1157,6 +1168,7 @@ export const nativeApiStagingHost = nativeApiHostOf(nativeApiContexts, {
   more: [
     ...nativeApiListedSettings("stagingPrepaidBalanceEnv", "stagingListingPhotoEnv"),
     ...nativeApiDrillSettings(nativeApiContexts, nativeApiStagingExcept),
+    ...nativeApiStagingCarrier,
     publicSigningKeys,
   ],
   connections: nativeApiStagingConnections,

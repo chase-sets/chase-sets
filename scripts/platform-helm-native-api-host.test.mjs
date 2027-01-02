@@ -22,6 +22,7 @@ import {
   nativeApiReadByChanges,
   nativeApiReads,
   nativeApiRelay,
+  nativeApiStagingCarrier,
   nativeApiStagingExcept,
   nativeApiStagingHost,
   socialSignInRoutes,
@@ -154,7 +155,7 @@ const streams = ["PLATFORM_CONTROL_DATABASE_URL", "REALTIME_STREAM_LIMITER"];
 const isCountedTogether = (contexts) => "agent-tools" in contexts || "realtime" in contexts;
 /**
  * The account that labels are bought and addresses checked with, and what its reports are signed with. Without its key
- * the host leaves all of it to the TypeScript API.
+ * the host leaves all of it to the TypeScript API, and without the secret the reports. Only staging's host has the account.
  */
 const carrier = ["EASYPOST_API_BASE_URL", "EASYPOST_API_KEY", "EASYPOST_MODE", "EASYPOST_WEBHOOK_SECRET"];
 /**
@@ -547,6 +548,26 @@ describe("the platform API's native host in its pod", () => {
     expect(staging).toBeLessThanOrEqual(Number(env.DATABASE_POOL_MAX));
   });
 
+  // Labels are bought and addresses checked with it, so the host may have it only where it is a test account.
+  it.each([
+    ["staging", buildPlatformHelmStagingValues, nativeApiStagingCarrier],
+    ["preview", buildPlatformHelmPreviewValues, []],
+    ["production", buildPlatformHelmProductionValues, []],
+  ])("is given the carrier's account in %s only by reference and as a test account", (_environment, build, names) => {
+    const values = build();
+    const [api, native] = workload(documents(render(values))).spec.template.spec.containers.map(settings);
+    const given = Object.entries(native).filter(([name]) => name.startsWith("EASYPOST_"));
+    expect(Object.fromEntries(given)).toEqual(Object.fromEntries(names.map((name) => [name, api[name]])));
+    if (names.length === 0) return;
+    expect(native.EASYPOST_MODE).toEqual({ value: "test" });
+    expect(native.EASYPOST_API_KEY).toEqual({
+      valueFrom: { secretKeyRef: { name: expect.any(String), key: "EASYPOST_API_KEY" } },
+    });
+    // Nothing that is set for a whole environment may say otherwise.
+    const overrides = [values.global?.envOverrides, values.components["platform-api"].envOverrides];
+    for (const own of overrides) expect(own ?? {}).not.toHaveProperty("EASYPOST_MODE");
+  });
+
   // The digest of the secret that the connector's drill signs in with, in staging alone. Without the key in its Secret
   // a container starts all the same, and has no such sign-in.
   const drill = "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256";
@@ -587,7 +608,7 @@ describe("the platform API's native host in its pod", () => {
     ["preview", nativeApiPreviewContexts, buildPlatformHelmPreviewValues, ofSomeContexts, nativeApiPreviewExcept],
   ])(
     "is given every setting it reads that the TypeScript API has in %s",
-    (_environment, answered, build, some, except) => {
+    (environment, answered, build, some, except) => {
       const crated = Object.keys(answered).filter((context) => !(context in hostFiles));
       const gallery = "bounded-contexts/marketplace/features/listings/domain/native-public-gallery";
       const usesGallery = (context) =>
@@ -625,7 +646,8 @@ describe("the platform API's native host in its pod", () => {
       );
       expect(shared).toEqual(expect.arrayContaining(streams));
       // Some contexts tell a browser the publishable key whether or not Stripe is asked.
-      const withheld = [...carrier, ...stripe.filter((name) => !some.includes(name))];
+      const ofCarrier = environment === "staging" ? nativeApiStagingCarrier : [];
+      const withheld = [...carrier, ...stripe].filter((name) => ![...some, ...ofCarrier].includes(name));
       // The sign-in of the connector's drill is one of Auth's changes.
       const ofDrill = nativeApiDrillSettings(answered, except);
       const apart = [...streams, ...withheld, ...(ofDrill.length > 0 ? [] : [drill])];
@@ -741,18 +763,27 @@ describe("the platform API's native host in its pod", () => {
       ...Object.entries(stripeSettings).map(
         ([as, setting]) => `components.platform-api.nativeHost.componentEnvAs.${as}=${setting}`,
       ),
+      `components.platform-api.nativeHost.env.${prepaid}=true`,
+    ]);
+    // The worker holds added money too. Its setting comes behind the whole list that every preview's worker has.
+    const workerEnv = preview.components["platform-worker"].env;
+    expect(workerEnv.map(({ name }) => name)).not.toContain(prepaid);
+    const entry = `components.platform-worker.env[${workerEnv.length}]`;
+    expect(args.filter((arg) => arg.startsWith("components.platform-worker.env"))).toEqual([
+      `${entry}.name=${prepaid}`,
+      `${entry}.value=true`,
     ]);
 
     const nativeHost = {
       ...nativeApiPreviewHost.nativeHost,
       alone: true,
       componentEnvAs: stripeSettings,
-      env: { ...nativeApiPreviewHost.nativeHost.env, PLATFORM_API_NATIVE_CONTEXTS: contexts },
+      env: { ...nativeApiPreviewHost.nativeHost.env, PLATFORM_API_NATIVE_CONTEXTS: contexts, [prepaid]: "true" },
     };
     const global = { ...preview.global, envOverrides: { DEPLOYMENT_ENVIRONMENT: "preview" } };
     const both = workload(documents(render({ ...preview, global }))).spec.template.spec;
     const alone = workload(documents(render({ ...withApi(preview, { nativeHost }), global }))).spec.template.spec;
-    // The host is the one of every preview. It differs in two settings and in what it asks Stripe with, which is the
+    // The host is the one of every preview. It differs in three settings and in what it asks Stripe with, which is the
     // component's own: the key and the secrets by their place in the preview's Secret.
     const [component, native] = both.containers;
     const taken = Object.entries(stripeSettings).map(([as, setting]) => {
@@ -766,7 +797,7 @@ describe("the platform API's native host in its pod", () => {
     const env = native.env.map((one) =>
       one.name === "PLATFORM_API_NATIVE_CONTEXTS" ? { ...one, value: contexts } : one,
     );
-    env.splice(upstream + 1, 0, { name: "PLATFORM_API_RELAYS", value: "refused" });
+    env.splice(upstream + 1, 0, { name: "PLATFORM_API_RELAYS", value: "refused" }, { name: prepaid, value: "true" });
     const [{ env: aloneEnv, ...aloneHost }, ...rest] = alone.containers;
     expect(rest).toEqual([]);
     const byName = (one, other) => one.name.localeCompare(other.name);

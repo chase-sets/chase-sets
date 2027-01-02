@@ -9,6 +9,7 @@ use crate::{
     native::{HandedOver, Matched, Native, SLOW},
     observe::Handovers,
     ownership::{Left, Ownership, Why},
+    pages,
 };
 use chase_sets_api_mounts::Answer;
 use chase_sets_platform_control_api::health;
@@ -399,7 +400,13 @@ where
         {
             *request.uri_mut() = asked;
         }
-        request.extensions_mut().insert(Matched { native, owned });
+        let page = pages::taken(owned.rule.path, request.headers_mut());
+        let matched = Matched {
+            native,
+            owned,
+            page,
+        };
+        request.extensions_mut().insert(matched);
         let answering = self.inner.call(request);
         Box::pin(async move {
             let mut response = answering.await?;

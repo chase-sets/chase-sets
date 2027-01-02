@@ -164,7 +164,7 @@ async function validateValues(plan, values, options) {
     const { kind, bucket } = member.liveness;
     const credentials = SPACES_LIVENESS_KINDS.includes(kind)
       ? { accessKeyId: values.get(member.name), secretAccessKey: values.get(member.pairedWith[0]), bucket }
-      : { token: values.get(member.name) };
+      : { token: values.get(member.name), bucket };
     const result = await checkCredentialLiveness(kind, credentials, { fetch: options.fetch });
     if (result.verdict !== "live") {
       throw new RotationError(

@@ -7,7 +7,7 @@ import type { CatalogProviderVariantRule } from "../profile-types";
  * print is from. A foil alone does not.
  *
  * Left out on purpose: World Championship decks, which have another back and can't be played, oversized cards,
- * misprints, and prize cards of a single place.
+ * unconfirmed misprints, and prize cards of a single place.
  */
 const specialPrints: Readonly<Record<string, string>> = {
   "foil:cosmos": "Cosmos Foil",
@@ -79,6 +79,24 @@ export const specialPrintRules: readonly CatalogProviderVariantRule[] = Object.e
     sourceKeys: [`special:${print}`],
     displayName: `${catalogSpecialPrintCardVariantPrefix}${name}`,
     sortOrder: 110 + index,
+    parallelSet: false,
+  }),
+);
+
+/** See Catalog's pokemon-error-cards.md for the checked prints. Shadowless Red Cheeks already has a key. */
+const errorPrints: Readonly<Record<string, string>> = {
+  "no-symbol": "No Symbol",
+  "red-cheeks-1st-edition": "Red Cheeks (1st Edition)",
+  "holo-cutout": "Holo Cutout",
+  "no-holo": "No Holo",
+};
+
+export const errorPrintRules: readonly CatalogProviderVariantRule[] = Object.entries(errorPrints).map(
+  ([print, name], index) => ({
+    variantKey: `error-${print}`,
+    sourceKeys: [`special:error-${print}`],
+    displayName: `Error - ${name}`,
+    sortOrder: 200 + index,
     parallelSet: false,
   }),
 );

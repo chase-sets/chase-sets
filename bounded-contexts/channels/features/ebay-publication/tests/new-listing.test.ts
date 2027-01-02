@@ -126,6 +126,40 @@ describe("a card eBay does not have yet", () => {
     for (const unknown of [null, "N/A", "1".repeat(31)]) expect(ready(graded(unknown)).certificate).toBeNull();
   });
 
+  it.each([
+    ["Mint", condition.optionIds.mint],
+    ["Pristine", condition.optionIds.pristine],
+  ])("says a card is in %s condition, which eBay has no value for", (name, optionId) => {
+    const listing = ready(
+      facts({
+        selectedOptions: [raw[0]!, choose(condition.dimensionId, optionId)],
+        itemSubtitle: text("Fossil Holofoil Rare ".repeat(4)),
+      }),
+    );
+    expect(listing.condition.descriptors).toEqual([["40001", "400010"]]);
+    expect(listing.title).toMatch(new RegExp(`^Dragonite 4/62 Fossil .* ${name} condition$`));
+    expect(listing.title.length).toBeLessThanOrEqual(80);
+    expect(listing.description).toContain(
+      `<p>This card is in ${name} condition. eBay has no ${name} option for ungraded cards, so it is listed as Near mint or better.</p>`,
+    );
+  });
+
+  it("cuts a name of one long word by whole characters, and never the condition", () => {
+    const mint = [raw[0]!, choose(condition.dimensionId, condition.optionIds.mint)];
+    const { title } = ready(facts({ selectedOptions: mint, itemTitle: text("A".repeat(90)) }));
+    expect(title).toBe(`${"A".repeat(65)} Mint condition`);
+    const split = facts({ selectedOptions: mint, itemTitle: text(`${"A".repeat(64)}\u{1F409}AAA`) });
+    expect(ready(split).title).toBe(`${"A".repeat(64)} Mint condition`);
+  });
+
+  it("states no condition eBay already shows", () => {
+    const nearMint = ready(
+      facts({ selectedOptions: [raw[0]!, choose(condition.dimensionId, condition.optionIds.nearMint)] }),
+    );
+    expect(nearMint.title).toBe("Dragonite 4/62 Fossil Holofoil Rare");
+    for (const listing of [nearMint, ready(graded("12345678"))]) expect(listing.description).not.toContain("condition");
+  });
+
   it("follows the price and quantity rules the seller set for eBay", () => {
     const listing = ready(facts(), { ...scope, settings: { ...scope.settings, priceIncreasePercent: 10 } });
     expect(listing.price).toEqual({ amountMinor: 2200, currency: "USD" });
