@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { repoRoot } from "../lib/repo.mjs";
-import { staleCargoLocks } from "./cargo-locks.mjs";
+import { cargoLockViolations, staleCargoLocks } from "./cargo-locks.mjs";
 
 const manifest = (name, rest = "") => `[package]\nname = "${name}"\nversion = "0.1.0"\n${rest}`;
 const locked = (name, dependencies = []) =>
@@ -124,6 +124,65 @@ describe("Cargo.lock files and the manifests of the crates they hold", () => {
     ]);
   });
 
+  it("names a crate and a lock file outside the workspace the root declares", () => {
+    const reader = "bounded-contexts/shop/reader";
+    const picture = "bounded-contexts/catalog/features/source-observations/api/seeding/picture-maker";
+    const pilot = "deployables/corten-pilot";
+    const tree = (members, changes = {}) => ({
+      "Cargo.toml": `[workspace]\nmembers = ${JSON.stringify(members)}\n`,
+      "Cargo.lock": members.map((each) => locked(path.posix.basename(each))).join(""),
+      [reader + "/Cargo.toml"]: manifest("reader"),
+      [picture + "/Cargo.toml"]: manifest("picture-maker", "[profile.dev]\nopt-level = 1\n"),
+      [picture + "/Cargo.lock"]: locked("picture-maker"),
+      [pilot + "/Cargo.toml"]: '[workspace]\nmembers = ["web"]\n',
+      [pilot + "/Cargo.lock"]: locked("web"),
+      [pilot + "/web/Cargo.toml"]: manifest("web"),
+      ...changes,
+    });
+    const found = (contents) => {
+      const files = Object.keys(contents).filter((file) => contents[file] !== undefined);
+      return cargoLockViolations({ files, read: (file) => contents[file] });
+    };
+    expect(found(tree([reader]))).toEqual([]);
+    // Without a Cargo.toml in the root, each crate may have a lock file of its own.
+    const unshared = { "Cargo.toml": undefined, "Cargo.lock": undefined, [reader + "/Cargo.lock"]: locked("reader") };
+    expect(found(tree([], unshared))).toEqual([]);
+
+    const violations = (members, changes) => found(tree(members, changes));
+    expect(violations([])).toEqual([
+      expect.stringMatching(/^bounded-contexts\/shop\/reader\/Cargo\.toml: add "bounded-contexts\/shop\/reader" to /),
+    ]);
+    expect(violations([reader], { [reader + "/Cargo.lock"]: locked("reader") })).toEqual([
+      expect.stringMatching(/^bounded-contexts\/shop\/reader\/Cargo\.lock: .*delete this one/),
+    ]);
+    expect(
+      violations([reader], { [reader + "/Cargo.toml"]: manifest("reader", "[profile.dev.package.sha2]\n") }),
+    ).toEqual([expect.stringMatching(/^bounded-contexts\/shop\/reader\/Cargo\.toml: cargo ignores \[profile\]/)]);
+    expect(violations([reader], { [picture + "/Cargo.lock"]: undefined })).toEqual([
+      expect.stringMatching(/picture-maker\/Cargo\.toml: .*which is missing/),
+    ]);
+    const tool = { "deployables/new/Cargo.toml": manifest("new"), "deployables/new/Cargo.lock": locked("new") };
+    expect(violations([reader], tool)).toEqual([
+      expect.stringMatching(/^deployables\/new\/Cargo\.toml: only crates under .*`ownLockFiles`/),
+      expect.stringMatching(/^deployables\/new\/Cargo\.lock: only crates under .*`ownLockFiles`/),
+    ]);
+    expect(violations([reader], { "Cargo.toml": "<<<<<<< HEAD\n" })).toContainEqual(
+      expect.stringMatching(/^Cargo\.toml:1: /),
+    );
+    // A crate that cannot be read does not hide what is wrong with the others.
+    const other = "infrastructure/other/Cargo.toml";
+    const unreadable = violations([], { [other]: "<<<<<<< HEAD\n" });
+    expect(unreadable).toContainEqual(expect.stringMatching(/^infrastructure\/other\/Cargo\.toml:1: /));
+    expect(unreadable).toContainEqual(expect.stringMatching(/reader\/Cargo\.toml: add /));
+    const gone = Object.assign(new Error("gone"), { code: "ENOENT" });
+    const contents = tree([reader]);
+    const read = (file) => {
+      if (file === other) throw gone;
+      return contents[file];
+    };
+    expect(cargoLockViolations({ files: [...Object.keys(contents), other], read })).toContain(other + " is not there");
+  });
+
   it("fails as a command with the lock file and the repair, and passes once it is repaired", () => {
     const root = mkdtempSync(path.join(tmpdir(), "cargo-locks-"));
     try {
@@ -144,7 +203,7 @@ describe("Cargo.lock files and the manifests of the crates they hold", () => {
       const found = check();
       expect(found.status).toBe(1);
       expect(found.stdout).toBe(
-        "::error title=Stale Cargo.lock::host/Cargo.lock: runner lacks serde; write it again with " +
+        "::error title=Cargo.lock::host/Cargo.lock: runner lacks serde; write it again with " +
           "`cargo metadata --format-version 1 --manifest-path host/Cargo.toml` and discard what that prints\n",
       );
     } finally {
