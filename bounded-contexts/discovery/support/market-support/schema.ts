@@ -324,7 +324,7 @@ export const discoveryMarketSchemaMigrations: readonly BcSchemaMigration[] = [
     migrationId: "20270103_discovery_market_product_measures_dropped",
     description:
       "Drop the table with one shipping measure row per product: a listing takes its measure from its own event, and later ones from Catalog's.",
-    statements: ["SET LOCAL lock_timeout = '5s';", "DROP TABLE IF EXISTS discovery_market_product_measures;"],
+    statements: ["DROP TABLE IF EXISTS discovery_market_product_measures;"],
   },
   {
     migrationId: "20261225_discovery_market_listings_inventory_item_idx",
