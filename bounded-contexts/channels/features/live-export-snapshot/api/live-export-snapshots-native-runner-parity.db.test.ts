@@ -2348,11 +2348,15 @@ it.skipIf(!config)(
         await connected("once");
         const { yugiohCardPrint, pokemonCardSingle } = catalogSeedIds.blueprints;
         type Asked = Readonly<
-          Partial<Record<"blueprint" | "listed" | "status" | "state" | "dimension" | "language", string>> & {
+          Partial<
+            Record<"blueprint" | "listed" | "status" | "state" | "dimension" | "language" | "besides", string>
+          > & {
+            held?: boolean;
             ignored?: boolean;
             selection?: readonly unknown[];
           }
         >;
+        const confirmed = [{ dimensionId: "channel-sku:printing", optionId: "printing:unlimited" }];
         const prints: readonly (readonly [sku: string, number: string, printing: string, over: Asked])[] = [
           ["721", "MP18-EN131", "1st Edition", {}],
           ["722", "DB2-EN227", "Unlimited", {}],
@@ -2366,6 +2370,19 @@ it.skipIf(!config)(
           ["730", "MP18-EN137", "1st Edition", { state: "matched" }],
           ["731", "MP18-EN138", "1st Edition", { dimension: "dim_printing" }],
           ["732", "MP18-EN139", "1st Edition", { language: "ja" }],
+          // Whose seller has another printing of the card already, or the same by another name.
+          ["733", "MP18-EN140", "1st Edition", {}],
+          ["734", "MP18-EN140", "Unlimited", { state: "matched", besides: "733" }],
+          ["735", "MP18-EN141", "1st Edition", {}],
+          ["736", "MP18-EN141", "First Edition", { state: "matched", besides: "735" }],
+          ["737", "MP18-EN142", "1st Edition", {}],
+          ["738", "MP18-EN142", "Unlimited", { held: true, dimension: "dim_form", besides: "737" }],
+          ["739", "MP18-EN143", "1st Edition", {}],
+          ["740", "MP18-EN143", "Unlimited", { besides: "739" }],
+          ["741", "MP18-EN144", "1st Edition", {}],
+          ["742", "MP18-EN144", "Unlimited", { selection: confirmed, dimension: "dim_form", besides: "741" }],
+          ["743", "MP18-EN145", "1st Edition", {}],
+          ["744", "MP18-EN145", "Unlimited", { selection: confirmed, besides: "743" }],
         ];
         for (const [sku, number, printing, over] of prints) {
           const {
@@ -2377,25 +2394,28 @@ it.skipIf(!config)(
             state = "needs-you",
             dimension = "channel-sku:printing",
             language = "en",
+            besides,
+            held = false,
           } = over;
-          await inStock(
-            `INSERT INTO inventory_catalog_items (catalog_item_id,status,updated_at,language_code,blueprint_id,card_number)
+          if (besides === undefined)
+            await inStock(
+              `INSERT INTO inventory_catalog_items (catalog_item_id,status,updated_at,language_code,blueprint_id,card_number)
               VALUES ($1,$2,$3,$4,$5,$6)`,
-            [`card-${number}`, status, ago(50), language, blueprint, number],
-          );
+              [`card-${number}`, status, ago(50), language, blueprint, number],
+            );
           const asked = state === "needs-you";
           await inStock(
             `INSERT INTO inventory_channel_sku_links
               (account_id,provider_key,sku_id,connection_id,evidence_digest,listing,state,reason,facts,catalog_item_id,dimension_id,
-                question_options,product_id,seller_selection,ignored,attempts,next_attempt_at,updated_at)
-              VALUES ($1,'tcgplayer',$2,'once',$3,$4::jsonb,$5,$6,$7::jsonb,$8,$9,$10::jsonb,$11,$12::jsonb,$13,3,$14,$14)`,
+                question_options,product_id,seller_selection,ignored,attempts,next_attempt_at,updated_at,raw_candidate)
+              VALUES ($1,'tcgplayer',$2,'once',$3,$4::jsonb,$5,$6,$7::jsonb,$8,$9,$10::jsonb,$11,$12::jsonb,$13,3,$14,$14,$15::jsonb)`,
             [
               accountOf("once"),
               sku,
               "1".repeat(64),
               JSON.stringify({ number: listed }),
               state,
-              asked ? "choose-printing" : null,
+              asked ? (held ? "confirm-raw-listings" : "choose-printing") : null,
               JSON.stringify({ printing, productId: sku }),
               `card-${number}`,
               asked ? dimension : null,
@@ -2404,6 +2424,7 @@ it.skipIf(!config)(
               JSON.stringify(selection),
               ignored,
               ago(50),
+              held ? JSON.stringify({ productId: `card-${number}::`, selectedOptions: [] }) : null,
             ],
           );
         }

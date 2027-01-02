@@ -1,6 +1,10 @@
 use crate::{
-    editions::{LISTED, Printed, YUGIOH_CARD, proves_only_edition, single_edition},
-    resolution::{Form, PRINTING_CONFIRMATION, Resolution, Statement, Target, resolve},
+    editions::{
+        LISTED, Printed, YUGIOH_CARD, names_only_edition, proves_only_edition, single_edition,
+    },
+    resolution::{
+        Form, PRINTING_CONFIRMATION, Resolution, Statement, Target, is_same_printing, resolve,
+    },
     selection::{Choice, Schema, choices_json, read_choices},
     vocabulary::{
         CONDITIONS, Facts, LANGUAGE_CODES, LANGUAGES, PRINTINGS, SHARED_PRINTINGS, Synonym,
@@ -144,6 +148,7 @@ fn target(schema: Option<Schema>) -> Target {
         variant: None,
         number: None,
         blueprint: None,
+        holds_other_printing: false,
     }
 }
 
@@ -222,7 +227,11 @@ fn it_maps_the_facts_onto_the_items_options() {
     let both = target(schema(&[condition(), printing()]));
     let none = Form::default();
     let near = facts("Near Mint", "Holofoil", "English");
-    let Resolution::Matched { product, evidence } = resolve(&near, Some(&both), &[], &none, None)
+    let Resolution::Matched {
+        product,
+        evidence,
+        settled_by_card: false,
+    } = resolve(&near, Some(&both), &[], &none, None)
     else {
         panic!("not matched");
     };
@@ -786,6 +795,12 @@ fn a_card_printed_in_one_edition_settles_its_printing() {
         let told = of(item, printing, listing);
         assert!(told.starts_with(&asked), "{item:?} {listing:?}: {told}");
     };
+    // Nor does the card settle it once its seller has another printing of it.
+    let other = Target {
+        holds_other_printing: true,
+        ..print(Some("MP18-EN131"))
+    };
+    asks(&other, "1st Edition", Some("MP18-EN131"));
     // Another edition than its only one.
     for (number, printing) in [
         ("MP18-EN131", "Unlimited"),
@@ -866,6 +881,66 @@ fn a_card_that_settles_its_printing_has_no_product_ready_before_its_form_is_know
         of(&proven, &Form::default()),
         format!("confirm-raw-listings dim_form opt_raw,opt_graded or {product}")
     );
+}
+
+#[test]
+fn a_match_says_whether_the_card_alone_settled_its_printing() {
+    let print = |variant: Option<&str>| Target {
+        variant: variant.map(str::to_owned),
+        number: Some("MP18-EN131".into()),
+        blueprint: Some(YUGIOH_CARD.into()),
+        ..target(card(&["raw", "graded"]))
+    };
+    let first = facts("NM", "1st Edition", "English");
+    let listing = Some("MP18-EN131");
+    let settled = |item: &Target| match resolve(&first, Some(item), &[], &raw("all-raw"), listing) {
+        Resolution::Matched {
+            settled_by_card, ..
+        } => Some(settled_by_card),
+        _ => None,
+    };
+    assert_eq!(settled(&print(None)), Some(true));
+    assert_eq!(settled(&print(Some("1st Edition"))), Some(false));
+    let other = |variant| Target {
+        holds_other_printing: true,
+        ..print(variant)
+    };
+    assert_eq!(settled(&other(None)), None);
+    assert_eq!(settled(&other(Some("1st Edition"))), Some(false));
+    // No listing is settled so that is not taken for one before its card is read.
+    for (number, printing, may) in [
+        (listing, "1st Edition", true),
+        (listing, "First Edition", true),
+        (listing, "Unlimited", false),
+        (Some("CRMS-EN023"), "1st Edition", false),
+        (None, "1st Edition", false),
+    ] {
+        assert_eq!(
+            names_only_edition(number, printing),
+            may,
+            "{number:?} {printing}"
+        );
+    }
+}
+
+#[test]
+fn an_edition_is_one_printing_under_all_its_names() {
+    for (one, other, is_same) in [
+        ("1st Edition", "First Edition", true),
+        ("1st", "1st edition", true),
+        ("Unlimited", "Unlimited Edition", true),
+        ("Limited", "Limited Edition", true),
+        ("1st Edition", "Unlimited", false),
+        ("Limited", "Unlimited", false),
+        ("1st Edition", "1st Edition Holofoil", false),
+        ("Cold Foil", "cold-foil", true),
+        ("Cold Foil", "Foil", false),
+        // Names of one printing in another game are compared as they are written.
+        ("Holofoil", "Holo", false),
+    ] {
+        assert_eq!(is_same_printing(one, other), is_same, "{one} {other}");
+        assert_eq!(is_same_printing(other, one), is_same, "{other} {one}");
+    }
 }
 
 #[test]
@@ -953,6 +1028,29 @@ mod sql {
             assert!(flat(native).contains(incumbent), "native: {incumbent}");
             assert!(store.contains(incumbent), "incumbent: {incumbent}");
         }
+        // What another printing of the card is asked with, and the lock it is asked under.
+        let (_, settled) = store
+            .split_once("const settledPrintingSql = (link: string, selection: string, dimension: string) => `")
+            .expect("a rule");
+        let (settled, _) = settled.split_once("`;").expect("its end");
+        let settled = settled
+            .replace("${link}", "link")
+            .replace("${selection}::jsonb", "$4::text::jsonb")
+            .replace("${dimension}", "$5");
+        let (_, placed) = store
+            .split_once(
+                "const placed = await db.query<{ printing: string | null; confirmed: boolean }>( `",
+            )
+            .expect("a statement");
+        let (placed, _) = placed.split_once("`,").expect("its end");
+        assert_eq!(placed.replace("${confirmed}", &settled), flat(PLACED));
+        assert!(store.contains("const confirmed = settledPrintingSql(\"link\", \"$4\", \"$5\");"));
+        assert!(store.contains(&format!("db.query(\"{LOCK}\", [")));
+        let lock = printing_lock(
+            "${input.accountId}",
+            "${input.catalogEvidence.catalogItemId}",
+        );
+        assert!(store.contains(&format!("`{lock}`,")));
         // The rules this job folds into one locked transaction.
         let runtime = flat(RUNTIME_TS);
         for rule in [
@@ -961,6 +1059,9 @@ mod sql {
             "const catalogItemId = exact?.catalog_item_id ?? product?.catalog_item_id;",
             "exactSelection: exact ? exact.selected_options : null,",
             "row.listing.number || null,",
+            "const settled = resolution.kind === \"matched\" && resolution.printingSettledByCard;",
+            "const printingConfirmation = answered ?? (settled ? { printing: facts.printing, alone: false } : undefined);",
+            "if (written === \"another-printing\" && !answered) { holdsOtherPrinting = true; continue; }",
             "return { state: \"excluded\", facts, reason: resolution.reason, catalogItemId: targetItemId };",
         ] {
             assert!(runtime.contains(rule), "{rule}");

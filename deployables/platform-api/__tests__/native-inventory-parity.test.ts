@@ -119,6 +119,8 @@ describeParity(
     "printings of one card": async () => (await printings()).confirmed,
     "cards that may have another printing": async () => (await printings()).doubtful,
     "printings that wait for each other": async () => (await printings()).heldUp,
+    "printings a card settles itself": async () => (await printings()).settled,
+    "printings a card settles while another is confirmed": async () => (await printings()).settledAtOnce,
     "printings that are cut off": async () => (await printings()).failures,
     "answers about listings nobody may give": async () => (await channel()).refused,
     "an answer about a listing by every caller": async () => (await channel()).callers,

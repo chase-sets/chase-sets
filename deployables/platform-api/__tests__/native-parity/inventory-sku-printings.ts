@@ -1,3 +1,4 @@
+import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import type { PgPoolClient } from "@chase-sets/event-core-postgres";
 import { atOnce, type Bench } from "./bench";
 import { accounts, id, insert, refusal, type CallerName } from "./callers";
@@ -39,12 +40,14 @@ const confirm = (bench: Bench, skus: unknown, caller?: CallerName) =>
 const page = (...skus: readonly Listed[]) => skus.map(([sku, revision]) => ({ skuId: String(sku), revision }));
 
 /** Cards of which nobody knows whether they have another printing. */
-const cards = { dragon: 921, wizard: 922, knight: 923, graded: 924 } as const;
+const cards = { dragon: 921, wizard: 922, knight: 923, graded: 924, tin: 925 } as const;
 const numbers: Readonly<Record<number, string>> = {
   921: "TST-EN001",
   922: "TST-EN002",
   923: "TST-EN003",
   924: "TST-EN004",
+  // Printed in its first edition only, which settles that edition without a question.
+  925: "MP18-EN132",
 };
 const plain = schema(dimension("Condition", ["near-mint", "good"]));
 const gradable = schema(dimension("Form", ["raw", "graded"]), dimension("Condition", ["near-mint", "good"]));
@@ -61,9 +64,10 @@ async function prepare(bench: Bench) {
         title: `Seen ${n}`,
         status: "active",
         language_code: "en",
-        product_schema: n === cards.graded ? gradable : plain,
+        product_schema: n === cards.graded || n === cards.tin ? gradable : plain,
         card_variant: null,
         card_number: numbers[n],
+        ...(n === cards.tin ? { blueprint_id: catalogSeedIds.blueprints.yugiohCardPrint } : {}),
         updated_at: then,
       });
       await insert(db, "inventory_catalog_external_catalog_item_references", {
@@ -349,6 +353,17 @@ export async function doubtful(bench: Bench) {
     await everywhere(bench, "DELETE FROM inventory_items WHERE item_id = $1", [item(n)]);
 }
 
+/** Another answer has the card, and is done before this one looks. */
+const takes = (of: number, other: number) => async (client: PgPoolClient) => {
+  const lock = `inventory.channel-sku-printing:${accounts.owner}:${card(of)}`;
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [lock]);
+  await client.query(
+    `UPDATE ${tables.links} SET state = 'matched', reason = NULL, dimension_id = NULL, question_options = '[]',
+        product_id = 'taken', revision = revision + 1 WHERE account_id = $1 AND sku_id = $2`,
+    [accounts.owner, String(other)],
+  );
+};
+
 export async function heldUp(bench: Bench) {
   await lists(bench, [
     open(7771, cards.dragon, first),
@@ -356,16 +371,6 @@ export async function heldUp(bench: Bench) {
     open(7773, cards.wizard, first),
     open(7774, cards.wizard, unlimited),
   ]);
-  // Another answer has the card, and is done before this one looks.
-  const takes = (of: number, other: number) => async (client: PgPoolClient) => {
-    const lock = `inventory.channel-sku-printing:${accounts.owner}:${card(of)}`;
-    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [lock]);
-    await client.query(
-      `UPDATE ${tables.links} SET state = 'matched', reason = NULL, dimension_id = NULL, question_options = '[]',
-          product_id = 'taken', revision = revision + 1 WHERE account_id = $1 AND sku_id = $2`,
-      [accounts.owner, String(other)],
-    );
-  };
   for (const [name, status, ask, of, other] of [
     ["an answer about a card that is being answered about", 409, answer(bench, 7772, optionOf(unlimited)), 921, 7771],
     ["a page with a card that is being answered about", 200, confirm(bench, page([7773, 1])), 922, 7774],
@@ -403,6 +408,145 @@ export async function heldUp(bench: Bench) {
     compare.note("how many were told", told.filter(({ status }) => status === 200).length === 6 ? null : "not six");
   }
 }
+
+/** One whose seller is asked what form the card has, and then, of most printings, whether it is that one. */
+const formOf = (sku: number, named: string, change: Row = {}): Row => ({
+  ...open(sku, cards.tin, named),
+  ...asked("form", ["raw", "graded"], "choose-form"),
+  ...change,
+});
+/** One with its raw product ready for the answer about all of them. */
+const ready = (sku: number, named: string): Row =>
+  formOf(sku, named, {
+    reason: "confirm-raw-listings",
+    raw_candidate: {
+      productId: `${card(cards.tin)}::form:raw|condition:near-mint`,
+      selectedOptions: [
+        { dimensionId: "form", optionId: "raw" },
+        { dimensionId: "condition", optionId: "near-mint" },
+      ],
+    },
+  });
+const isRaw = "matched form:raw|condition:near-mint seller-answer";
+
+/** A card that was printed in one edition settles that printing, unless its seller has another one of it. */
+export async function settled(bench: Bench) {
+  const byThem = JSON.stringify([{ dimensionId: printing, optionId: optionOf(unlimited) }]);
+  for (const [name, other, state] of [
+    ["nothing else", open(7802, cards.dragon, unlimited), "matched"],
+    ["another printing", matched(open(7802, cards.tin, unlimited), cards.tin), "needs-you"],
+    [
+      "another printing that is set aside",
+      { ...matched(open(7802, cards.tin, unlimited), cards.tin), ignored: true },
+      "needs-you",
+    ],
+    ["another printing that waits for the answer about all", ready(7802, unlimited), "needs-you"],
+    ["another printing its seller confirmed", formOf(7802, unlimited, { seller_selection: byThem }), "needs-you"],
+    ["another printing nobody confirmed", open(7802, cards.tin, unlimited), "matched"],
+    ["one confirmed for another card", open(7802, cards.tin, unlimited, { seller_selection: byThem }), "matched"],
+    [
+      "another printing that is held out",
+      formOf(7802, unlimited, { state: "excluded", reason: "not-in-catalog" }),
+      "matched",
+    ],
+    ["the same by another name", matched(open(7802, cards.tin, "First Edition"), cards.tin), "matched"],
+    ["the same by its short name", matched(open(7802, cards.tin, "1st"), cards.tin), "matched"],
+    ["the same in foil", matched(open(7802, cards.tin, "1st Edition Holofoil"), cards.tin), "needs-you"],
+    [
+      "another seller's printing",
+      { ...matched(open(7802, cards.tin, unlimited), cards.tin), account_id: accounts.stranger },
+      "matched",
+    ],
+  ] as const satisfies readonly (readonly [string, Row, string])[]) {
+    await lists(bench, [formOf(7801, first), other]);
+    await answers(bench, `a card of one edition beside ${name}`, 7801, "raw", 1, state);
+    await stands(bench, `a card of one edition beside ${name}`, { 7801: state === "matched" ? isRaw : isAsked });
+    if (state === "needs-you")
+      await isRefused(bench, `its edition beside ${name}`, answer(bench, 7801, optionOf(first), 2));
+  }
+  await everywhere(bench, `DELETE FROM ${tables.links} WHERE account_id = $1`, [accounts.stranger]);
+
+  // One that waits with its product ready has its printing, for a single answer and for a page.
+  await lists(bench, [ready(7811, first), open(7812, cards.tin, unlimited), open(7813, cards.tin, "First Edition")]);
+  await isRefused(bench, "a printing beside one that waits", answer(bench, 7812, optionOf(unlimited)));
+  await becomes(bench, "a page with a printing beside one that waits", [[7812, 1]], ["another-printing"]);
+  await answers(bench, "the same printing beside one that waits", 7813, optionOf("First Edition"), 1, "needs-you");
+
+  // Any card's edition is one printing under all its names.
+  await lists(bench, [
+    matched(open(7821, cards.dragon, unlimited), cards.dragon),
+    open(7822, cards.dragon, "Unlimited Edition"),
+    open(7823, cards.dragon, "unlimited"),
+    open(7824, cards.dragon, "Limited"),
+    matched(open(7825, cards.wizard, "Limited"), cards.wizard),
+    open(7826, cards.wizard, "Limited Edition"),
+  ]);
+  await answers(bench, "an edition by another name", 7822, optionOf("Unlimited Edition"), 1, "matched");
+  await isRefused(bench, "another edition", answer(bench, 7824, optionOf("Limited")));
+  await becomes(
+    bench,
+    "a page of editions by other names",
+    [
+      [7823, 1],
+      [7826, 1],
+      [7824, 1],
+    ],
+    ["another-printing", "confirmed", "another-printing"],
+  );
+  await stands(bench, "editions by other names", { 7822: isMatched, 7823: isAsked, 7824: isAsked, 7826: isMatched });
+}
+
+/** Such an answer waits for one about the card's other printing, and the other for it. */
+export async function settledAtOnce(bench: Bench) {
+  const { databases, compare } = bench;
+  await lists(bench, [formOf(7831, first), open(7832, cards.tin, unlimited)]);
+  await blocking(
+    bench,
+    takes(cards.tin, 7832),
+    async (free) => {
+      const told = compare.same("the form of a card that is being answered about", 200, answer(bench, 7831, "raw"));
+      await waiting(bench, "inventory");
+      await free();
+      const { native } = await told;
+      compare.note(
+        "the form, once the other is done",
+        native.text.includes('"needs-you"') ? null : `says ${native.text}`,
+      );
+    },
+    "inventory",
+  );
+  await stands(bench, "a card that was answered about", { 7831: isAsked });
+  // No other answer has to wait for it.
+  await lists(bench, [formOf(7833, unlimited), open(7834, cards.tin, first)]);
+  await blocking(
+    bench,
+    takes(cards.tin, 7834),
+    async () => {
+      await compare.same("the form of a printing the card does not settle", 200, answer(bench, 7833, "raw"));
+    },
+    "inventory",
+  );
+
+  for (let round = 0; round < 3; round++) {
+    const isFirst = (n: number) => n % 4 < 2;
+    const open12 = Array.from({ length: 12 }, (_, n) =>
+      isFirst(n) ? formOf(7840 + n, first) : open(7840 + n, cards.tin, unlimited, { seller_selection: saidRaw }),
+    );
+    await lists(bench, open12);
+    const asks = open12.map((_, n) => answer(bench, 7840 + n, isFirst(n) ? "raw" : optionOf(unlimited)));
+    await atOnce(bench, "a card's own edition and another at once", [200, 409], asks);
+    for (const side of sides) {
+      const { rows } = await databases.on(side, "inventory").query<{ printings: string; listings: string }>(
+        `SELECT count(DISTINCT facts ->> 'printing') AS printings, count(*) AS listings FROM ${tables.links}
+          WHERE account_id = $1 AND state = 'matched'`,
+        [accounts.owner],
+      );
+      const isOne = rows[0]!.printings === "1" && rows[0]!.listings === "6";
+      compare.note(`a card's own edition and another at once (${side})`, isOne ? null : JSON.stringify(rows[0]));
+    }
+  }
+}
+const saidRaw = JSON.stringify([{ dimensionId: "form", optionId: "raw" }]);
 
 /** The host dies at the second of three listings, and the page is sent again. */
 export async function failures(bench: Bench) {
