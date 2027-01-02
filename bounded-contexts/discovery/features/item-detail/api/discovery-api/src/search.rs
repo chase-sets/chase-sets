@@ -37,6 +37,7 @@ use http::StatusCode;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use std::{cmp::Ordering, fmt, sync::Arc};
+use tokio::sync::Semaphore;
 
 /// `discovery.features.browse.api.route.set.not.found`
 pub const NO_SUCH_SET: &str = "Set not found.";
@@ -150,13 +151,37 @@ pub async fn vocabulary(db: &Pool) -> Result<Vocabulary, Failed> {
 /// The filter counts that every search of this process shares.
 pub struct Shared {
     counts: Counts<FilterCounts>,
+    statements: Statements,
     collation: Arc<EnglishOfferCollation>,
 }
 
 impl Shared {
-    pub fn new(collation: Arc<EnglishOfferCollation>) -> Self {
-        let counts = Counts::new();
-        Self { counts, collation }
+    pub fn new(db: &Pool, collation: Arc<EnglishOfferCollation>) -> Self {
+        Self {
+            counts: Counts::new(),
+            statements: Statements::beside(db.connections()),
+            collation,
+        }
+    }
+}
+
+/// How many statements of counts run at once. One count has several and they are slow, so they leave a
+/// connection to everything else that reads the database, where there are two.
+#[derive(Clone)]
+struct Statements(Arc<Semaphore>);
+
+impl Statements {
+    fn beside(connections: usize) -> Self {
+        Self(Arc::new(Semaphore::new(
+            connections.saturating_sub(1).max(1),
+        )))
+    }
+
+    /// Waits for its turn without a limit of its own: a count has one.
+    async fn next<T>(&self, read: impl Future<Output = Result<T, Failed>>) -> Result<T, Failed> {
+        let turn = self.0.acquire().await;
+        let _turn = turn.map_err(|_| Failed("no more filters are counted".into()))?;
+        read.await
     }
 }
 
@@ -164,17 +189,31 @@ impl Shared {
 pub struct Reads {
     db: Pool,
     shared: Option<Arc<Shared>>,
+    /// None where the statements wait only for a connection.
+    turns: Option<Statements>,
 }
 
 impl Reads {
     fn alone(db: &Pool) -> Self {
-        let (db, shared) = (db.clone(), None);
-        Self { db, shared }
+        Self {
+            db: db.clone(),
+            shared: None,
+            turns: None,
+        }
     }
 
     pub fn sharing(db: &Pool, shared: &Arc<Shared>) -> Self {
-        let (db, shared) = (db.clone(), Some(shared.clone()));
-        Self { db, shared }
+        Self {
+            shared: Some(shared.clone()),
+            ..Self::alone(db)
+        }
+    }
+
+    fn counting(db: &Pool, turns: Statements) -> Self {
+        Self {
+            turns: Some(turns),
+            ..Self::alone(db)
+        }
     }
 }
 
@@ -245,7 +284,11 @@ fn text_of(mut row: SearchRow, column: &str) -> Result<String, Failed> {
 
 impl Reads {
     async fn of<T: DeserializeOwned>(&self, statement: &Statement) -> Result<Vec<T>, Unserved> {
-        let found = bound(&self.db, statement.sql(), statement.bindings()).await;
+        let read = bound(&self.db, statement.sql(), statement.bindings());
+        let found = match &self.turns {
+            Some(turns) => turns.next(read).await,
+            None => read.await,
+        };
         found.and_then(typed).map_err(Unserved)
     }
 
@@ -271,12 +314,12 @@ impl Reads {
 }
 
 async fn count(
-    db: Pool,
+    reads: Reads,
     collation: Arc<EnglishOfferCollation>,
     read: CountRead,
 ) -> Result<FilterCounts, Failed> {
     let compare = move |left: &str, right: &str| collation.compare_text(left, right);
-    read.now(&Reads::alone(&db), compare).await.map_err(failed)
+    read.now(&reads, compare).await.map_err(failed)
 }
 
 /// Why a search was not read, as it is logged.
@@ -345,8 +388,13 @@ impl LexicalQueryPort for Reads {
         };
         let key = read.key();
         // Others may wait for it when this search has gone.
-        let Shared { counts, collation } = &**shared;
-        let count = || count(self.db.clone(), collation.clone(), read.clone());
+        let Shared {
+            counts,
+            statements,
+            collation,
+        } = &**shared;
+        let reads = || Reads::counting(&self.db, statements.clone());
+        let count = || count(reads(), collation.clone(), read.clone());
         let told = counts.read(&key, count).await;
         told.map_err(|failed| LexicalReadError::Port(Unserved(failed)))
     }
@@ -475,6 +523,22 @@ mod tests {
         let sql = schemas_sql(&statement);
         assert_eq!(sql.matches("numeric_value").count(), 1);
         assert!(sql.contains("option.numeric_value::text,"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn counts_leave_a_connection_to_others() {
+        use std::time::Duration;
+        for (connections, seconds) in [(0, 6), (1, 6), (2, 6), (3, 3), (7, 1)] {
+            let turns = Statements::beside(connections);
+            let begun = tokio::time::Instant::now();
+            let second = async || {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                Ok(())
+            };
+            let all = try_join_all((0..6).map(|_| turns.next(second()))).await;
+            assert!(all.is_ok());
+            assert_eq!(begun.elapsed().as_secs(), seconds, "{connections}");
+        }
     }
 
     #[test]
