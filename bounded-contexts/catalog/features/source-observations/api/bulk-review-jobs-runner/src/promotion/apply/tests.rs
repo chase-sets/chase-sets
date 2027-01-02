@@ -653,6 +653,156 @@ fn an_applied_pokemon_card_gets_the_picture_its_record_names_later() {
 }
 
 #[test]
+fn a_cards_one_picture_gives_way_to_the_prints_own() {
+    let own = pictures::of_print("base1-4u");
+    let shared = picture_at("a", &format!("{BASE}/high.webp"));
+    let print = picture_at("b", &own);
+    let mut world = pokemon(BASE.into());
+    let told = run_as(&mut world, "job_1", &Ok(Some(shared.clone())));
+    assert_eq!(told.status, "promoted", "{}", told.value);
+    let (stream, _) = item(&world);
+    let mut changed = world.streams[RECORD][0].payload.clone();
+    changed["normalized"]["imageBaseUrl"] = own.into();
+    changed["sourceRecordHash"] = "h2".into();
+    world.add(RECORD, "catalog.source-observation.changed", changed);
+    let before = world.streams[&stream].len();
+
+    // One that cannot be had leaves the other.
+    for cause in [Cause::NotFound, Cause::Passing] {
+        let told = run_as(&mut world, "job_2", &unmade(Some(cause)));
+        assert_eq!(told.status, "skipped-not-eligible");
+        assert_eq!(told.value["diagnosticCode"], "asset-processing-failed");
+        assert_eq!(world.streams[&stream].len(), before);
+    }
+    // And so does an operator who gave the Item another one, or took it away.
+    for addresses in [json!(["https://pictures.test/operator.webp"]), json!([])] {
+        let given = json!({ "imageUrls": addresses });
+        world.add(&stream, item::IMAGES_SET, given);
+        let told = run_as(&mut world, "job_2", &Ok(Some(print.clone())));
+        assert_eq!(told.status, "skipped-not-eligible");
+        assert_eq!(told.value.get("diagnosticCode"), None);
+        let (_, kept) = item(&world);
+        assert_eq!(kept.told["productAssetSets"], json!([shared]));
+    }
+    world.streams.get_mut(&stream).unwrap().truncate(before);
+
+    let told = run_as(&mut world, "job_3", &Ok(Some(print.clone())));
+    assert_eq!(told.status, "promoted", "{}", told.value);
+    let added = world.streams[&stream][before..].iter();
+    let kinds: Vec<_> = added.map(|entry| entry.kind.as_str()).collect();
+    assert_eq!(kinds, [item::ASSETS_SET]);
+    assert_eq!(item(&world).1.told["productAssetSets"], json!([print]));
+    let told = run_as(&mut world, "job_4", &Ok(Some(print)));
+    assert_eq!(told.status, "skipped-not-eligible");
+    assert_eq!(world.streams[&stream].len(), before + 1);
+}
+
+/// A picture as it is once it is kept, of a file at that address.
+fn picture_at(source: &str, address: &str) -> Value {
+    let hash = crate::promotion::keys::sha256(address);
+    let mut set = picture(source);
+    set["sourcePolicy"] = json!({ "sourceProviderKey": "tcgdex", "sourceUrlHash": hash });
+    set
+}
+
+#[test]
+fn a_picture_is_cut_to_its_card_where_the_prints_own_cannot_be_had() {
+    let mut uncut = picture_at("a", &format!("{BASE}/high.webp"));
+    uncut["variants"][0]["storageKey"] = "item-a-trim-alpha-v1-detail.webp".into();
+    let mut world = pokemon(BASE.into());
+    run_as(&mut world, "job_1", &Ok(Some(uncut.clone())));
+    let mut changed = world.streams[RECORD][0].payload.clone();
+    changed["normalized"]["imageBaseUrl"] = pictures::of_print("base1-4u").into();
+    changed["sourceRecordHash"] = "h2".into();
+    world.add(RECORD, "catalog.source-observation.changed", changed);
+
+    let lacking = unmade(Some(Cause::NotFound));
+    let mut steps = 1..9;
+    let asked = steps.find_map(
+        |steps| match run_with(&mut world, "job_2", &lacking, steps) {
+            Ok(Step::Picture(order, rest)) if matches!(*order, Order::Recut { .. }) => Some(rest),
+            _ => None,
+        },
+    );
+    let rollout = Rollout::read(Work::Promotion, |_| None).unwrap();
+    let unit = unit(&rollout, "job_2");
+    // Where that fails too, its operator reads why the print's own did not come.
+    let why = Why::default();
+    let words = "Words.".into();
+    let made = Some(Err(Unmade {
+        words,
+        cause: None,
+        why,
+    }));
+    let rest = asked.unwrap();
+    let mut step = done(go_on(&mut world, unit, (*rest).clone(), made)).unwrap();
+    while let Step::Next(rest) = step {
+        step = done(go_on(&mut world, unit, *rest, None)).unwrap();
+    }
+    let Step::End(told) = step else {
+        panic!("{step:?}");
+    };
+    let why = Why::Answered(403).to_string();
+    assert!(told.reason.is_some_and(|told| told.contains(&why)));
+    assert_eq!(item(&world).1.told["productAssetSets"], json!([uncut]));
+
+    let mut cut = uncut;
+    cut["variants"][0]["storageKey"] = "item-a-card-shape-v1-detail.webp".into();
+    let made = Some(Ok(Some(cut.clone())));
+    let step = done(go_on(&mut world, unit, *rest, made));
+    assert!(!matches!(step, Ok(Step::Picture(..))), "{step:?}");
+    assert_eq!(item(&world).1.told["productAssetSets"], json!([cut]));
+}
+
+#[test]
+fn records_that_name_different_prints_leave_the_picture() {
+    let (own, other) = (
+        pictures::of_print("base1-4u"),
+        pictures::of_print("base1-4s"),
+    );
+    let second = "catalog.source-observation-o2";
+    let mut world = pokemon(BASE.into());
+    // The card has a second record.
+    let mut twin = world.streams[RECORD][0].payload.clone();
+    twin["observationId"] = "o2".into();
+    twin["externalKey"] = "card-2".into();
+    world.add(second, "catalog.source-observation.recorded", twin);
+    let created = &mut world.streams.get_mut(CANDIDATE).unwrap()[0].payload;
+    let mut member = created["snapshot"]["membership"][0].clone();
+    member["observationId"] = "o2".into();
+    member["externalKey"] = "card-2".into();
+    let members = created["snapshot"]["membership"].as_array_mut().unwrap();
+    members.push(member);
+    let shared = picture_at("a", &format!("{BASE}/high.webp"));
+    let told = run_as(&mut world, "job_1", &Ok(Some(shared.clone())));
+    assert_eq!(told.status, "promoted", "{}", told.value);
+    let say = |world: &mut World, hash: &str, pictures: [&str; 2]| {
+        for (stream, address) in [RECORD, second].into_iter().zip(pictures) {
+            let mut changed = world.streams[stream][0].payload.clone();
+            changed["normalized"]["imageBaseUrl"] = address.into();
+            changed["sourceRecordHash"] = hash.into();
+            world.add(stream, "catalog.source-observation.changed", changed);
+        }
+    };
+    let print = picture_at("b", &own);
+
+    say(&mut world, "h2", [&own, &other]);
+    let told = run_as(&mut world, "job_2", &Ok(Some(print.clone())));
+    assert_eq!(told.status, "skipped-not-eligible");
+    assert_eq!(item(&world).1.told["productAssetSets"], json!([shared]));
+
+    say(&mut world, "h3", [&own, &own]);
+    let told = run_as(&mut world, "job_3", &Ok(Some(print.clone())));
+    assert_eq!(told.status, "promoted", "{}", told.value);
+
+    // The other one's does not take turns with the picture the Item has.
+    say(&mut world, "h4", [&own, &other]);
+    let told = run_as(&mut world, "job_4", &Ok(Some(picture_at("c", &other))));
+    assert_eq!(told.status, "skipped-not-eligible");
+    assert_eq!(item(&world).1.told["productAssetSets"], json!([print]));
+}
+
+#[test]
 fn a_later_job_corrects_what_the_plan_wrote_and_the_source_changed() {
     let mut world = sealed();
     assert_eq!(run(&mut world).status, "promoted");

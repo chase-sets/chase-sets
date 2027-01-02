@@ -15,6 +15,7 @@ use reqwest::{
     redirect::Policy,
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{future::poll_fn, path::PathBuf, process::Stdio, task::Poll, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -71,6 +72,8 @@ pub struct Studio {
     limit: Duration,
     /// How long a picture may take to come, with every address it leads to.
     patience: Duration,
+    /// `scrydexCardBack`
+    card_back: String,
 }
 
 impl std::fmt::Debug for Studio {
@@ -233,6 +236,7 @@ impl Studio {
             turn: Semaphore::new(1),
             limit: LIMIT,
             patience: DEADLINE,
+            card_back: pictures::SCRYDEX_CARD_BACK.into(),
         })
     }
 
@@ -242,13 +246,7 @@ impl Studio {
             Ok(made) => made,
             Err(_) => Err(Miss::coded(LATE, None)),
         };
-        let is_tcgdex = matches!(
-            order,
-            Order::Fetch {
-                way: Way::Tcgdex | Way::PokemonTcgData,
-                ..
-            }
-        );
+        let is_tcgdex = matches!(order, Order::Fetch { way, .. } if way.is_of_tcgdex());
         made.map(Some).or_else(|miss| {
             let (item, provider) = match order {
                 Order::Fetch { item, provider, .. } => (item, Some(provider.as_str())),
@@ -281,16 +279,25 @@ impl Studio {
                 ..
             } => {
                 let body = self.fetched(*way, provider, address).await?;
+                if *way == Way::Scrydex && hash(&body) == self.card_back {
+                    return Err(Miss {
+                        cause: Some(Cause::NotFound),
+                        why: Why::Absent,
+                        ..Miss::told(format!("Scrydex has no picture at {address}."))
+                    });
+                }
                 // TCGdex's own is kept as it came. Of its cards, no picture is looked for among the held ones.
                 let is_encoded = *way == Way::Tcgdex;
-                let is_looked_for = !matches!(way, Way::Tcgdex | Way::PokemonTcgData);
-                let known = held.iter().filter(|_| is_looked_for);
+                let known = held.iter().filter(|_| !way.is_of_tcgdex());
                 let known: Vec<_> = known.filter_map(|set| text(set, "sourceHash")).collect();
                 let (hash, mut prepared, source, sizes) =
                     match self.process(&body, is_encoded, *corner, &known).await? {
-                        Reply::Refused(_) if *way == Way::PokemonTcgData => {
-                            let words =
-                                format!("Pokemon TCG Data picture cannot be read for {address}.");
+                        Reply::Refused(_) if matches!(way, Way::PokemonTcgData | Way::Scrydex) => {
+                            let of = match way {
+                                Way::Scrydex => "Scrydex",
+                                _ => "Pokemon TCG Data",
+                            };
+                            let words = format!("{of} picture cannot be read for {address}.");
                             return Err(Miss::told(words).settled());
                         }
                         Reply::Refused(words) => return Err(Miss::told(words)),
@@ -391,7 +398,7 @@ impl Studio {
                 let asked = timeout(self.patience, self.bounded(provider, address)).await;
                 asked.unwrap_or_else(|_| Err(Miss::bounded(LATE, None)))
             }
-            Way::Lorcana | Way::Tcgdex | Way::PokemonTcgData => {
+            Way::Lorcana | Way::Tcgdex | Way::PokemonTcgData | Way::Scrydex => {
                 let asked = timeout(self.patience, self.asked(way, provider, address)).await;
                 let asked = asked.unwrap_or_else(|_| Err(Miss::coded(LATE, None)));
                 let asked = asked.map_err(|miss| match miss.code {
@@ -426,8 +433,8 @@ impl Studio {
         })?;
         let status = reply.status();
         let of = match way {
-            Way::Tcgdex | Way::PokemonTcgData => "TCGdex asset",
-            _ => "Lorcana image asset",
+            Way::Lorcana => "Lorcana image asset",
+            _ => "TCGdex asset",
         };
         if !status.is_success() {
             let status = status.as_u16();
@@ -447,7 +454,7 @@ impl Studio {
         let kind = kind_of(&reply);
         let is_lorcana = way == Way::Lorcana;
         let wanted = match way {
-            Way::PokemonTcgData => "image/png",
+            Way::PokemonTcgData | Way::Scrydex => "image/png",
             _ => WEBP,
         };
         if is_lorcana && !kind.to_lowercase().starts_with("image/") {
@@ -645,6 +652,11 @@ fn reply(made: &[u8]) -> Option<Reply> {
         prepared,
         sizes: bodies,
     })
+}
+
+fn hash(body: &[u8]) -> String {
+    let digest = Sha256::digest(body);
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 enum Unread {

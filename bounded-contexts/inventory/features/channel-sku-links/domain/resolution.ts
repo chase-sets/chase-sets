@@ -48,16 +48,17 @@ export type ChannelSkuCatalogTarget = Readonly<{
  * The seller's own account-level statement about the form of their TCGplayer listings. Only
  * `all-raw` and `raw-except-marked` (some are slabs, marked one by one, the rest raw) are evidence
  * of a raw card; `some-graded` means the seller is still marking slabs, so nothing defaults yet.
+ * `all-raw` says it of every listing, so stocking a graded copy of a card suggests nothing against it.
  */
 export type ChannelSkuFormAssertion = "all-raw" | "some-graded" | "raw-except-marked";
 export type ChannelSkuFormContext = Readonly<{
   assertion: ChannelSkuFormAssertion | null;
   assertedAt: string | null;
-  /** Chase Sets already stocks a graded unit of this Catalog Item for the seller: this SKU may be a slab. */
+  /** Chase Sets already stocks a graded unit of this Catalog Item for the seller: unless all are raw, this SKU may be a slab. */
   holdsGradedUnit: boolean;
   /**
    * The seller once marked this SKU as a slab. It outlives changed listing evidence, so the SKU is
-   * asked about again instead of defaulting to raw.
+   * asked about again instead of defaulting to raw. Only the seller starting the SKU over clears it.
    */
   sellerMarkedSlab: boolean;
 }>;
@@ -320,9 +321,10 @@ export function resolveChannelSku(
         formEvidence = { source: "seller-answer" };
         return null;
       }
-      // A graded unit already in stock, or the seller's own earlier mark, is evidence this SKU may be
-      // a slab: ask about this SKU itself, whatever the account-level statement says.
-      if (form.holdsGradedUnit || form.sellerMarkedSlab) return ask(questionFor.form, dimension.dimensionId, optionIds);
+      // The seller's own earlier mark is evidence this SKU may be a slab, and so is a graded unit in
+      // stock unless they said every listing is raw: ask about this SKU itself.
+      if (form.sellerMarkedSlab || (form.holdsGradedUnit && form.assertion !== "all-raw"))
+        return ask(questionFor.form, dimension.dimensionId, optionIds);
       const rawOption = dimension.allowedOptions.find(
         (option) => key(option.code) === "raw" && optionIds.includes(option.optionId),
       );
