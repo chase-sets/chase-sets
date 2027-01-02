@@ -1,4 +1,3 @@
-import type { ReadConsistencyWorkSignalGateway } from "@chase-sets/bounded-context-runtime";
 import {
   createIdentityProjectionFreshnessWaiter,
   type IdentityProjectionFreshnessWaiter,
@@ -18,7 +17,6 @@ export const SOCIAL_SIGN_IN_PROJECTIONS = [
 export function createSocialSignInProjectionFreshnessWaiter(
   input: Readonly<{
     readProjectionPosition: (projectionName: string) => Promise<string>;
-    workSignalGateway?: ReadConsistencyWorkSignalGateway;
     timeoutMs?: number;
     pollIntervalMs?: number;
   }>,
@@ -26,6 +24,5 @@ export function createSocialSignInProjectionFreshnessWaiter(
   return createIdentityProjectionFreshnessWaiter({
     ...input,
     projectionNames: SOCIAL_SIGN_IN_PROJECTIONS,
-    routePath: "/api/auth/social/:provider/callback",
   });
 }

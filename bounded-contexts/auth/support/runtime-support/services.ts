@@ -76,7 +76,6 @@ import {
   type AgentWebhookOutbox,
   type AgentWebhookTarget,
 } from "../ucp-support/agent-webhooks";
-import type { ReadConsistencyWorkSignalGateway } from "@chase-sets/bounded-context-runtime";
 import {
   createAuthIdentityInvitationProjectionPositionReader,
   createInvitationProjectionFreshnessWaiter,
@@ -246,11 +245,6 @@ export type AuthHostPorts = Readonly<{
    * on one through the journey, so neither lock rides a transaction-pooled backend.
    */
   pendingRegistrationLocks?: PgTransactionalPool;
-  /**
-   * The host's projection wake gateway, the one its read-after-write middleware
-   * uses, so the acceptance-link wait wakes Auth's invitation projection.
-   */
-  readConsistencyWorkSignalGateway?: ReadConsistencyWorkSignalGateway;
 }>;
 
 export type AgentWebhookOrderResolvers = Readonly<{
@@ -344,11 +338,9 @@ export function createAuthServices(pool: PgTransactionalPool, ports: AuthHostPor
     },
     awaitInvitationProjectionFreshness: createInvitationProjectionFreshnessWaiter({
       readInvitationProjectionPosition: createAuthIdentityInvitationProjectionPositionReader(db),
-      workSignalGateway: ports.readConsistencyWorkSignalGateway,
     }),
     awaitSocialSignInProjectionFreshness: createSocialSignInProjectionFreshnessWaiter({
       readProjectionPosition: (projectionName) => readIdentityProjectionPosition(db, projectionName),
-      workSignalGateway: ports.readConsistencyWorkSignalGateway,
     }),
     sessions,
     sessionEpochs,
