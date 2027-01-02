@@ -195,7 +195,7 @@ fn the_rules_are_the_incumbent_text() {
             JOBS,
             "  async function enqueueIntegrationJob(",
             "\n  }\n",
-            0xe541_9490_bcab_6589,
+            0x4b9c_19d5_94b6_1ba9,
         ),
         (
             REQUESTS,

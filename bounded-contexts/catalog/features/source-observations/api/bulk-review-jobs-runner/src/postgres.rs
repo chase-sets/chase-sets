@@ -1,6 +1,6 @@
 //! The lane: its statements and transactions.
 use crate::{
-    Decision, Event, Outcome, UNBOUND,
+    Decision, Event, Outcome,
     candidate::{self, Actor},
     counts::{self, Place},
     job::{self, CANCELLED, Served, Settled, Told},
@@ -68,11 +68,6 @@ const UNITS: &str = "SELECT unit_id, state IN ('completed', 'failed', 'skipped')
      FROM catalog_source_observation_bulk_review_work_units
      WHERE job_id = $1
      ORDER BY created_at, unit_id";
-/// `runProviderSendJob`: whether a job says which provider send window it was asked in,
-/// or that there was none.
-const BOUND: &str = "SELECT window_id IS NULL OR (phase IS NOT NULL AND pass IS NOT NULL)
-     FROM catalog_provider_send_job_bindings
-     WHERE job_id = $1";
 /// `bulkReviewProgressWhileUnitsAreOpen`: how far a job had come before the unit that ended now,
 /// while another is open.
 const LEFT: &str = "SELECT progress
@@ -115,9 +110,6 @@ pub const FURTHER: &[&str] = &[MARKETPLACE];
 /// What the worker is set up with.
 #[derive(Debug, Clone, Default)]
 pub struct Settings {
-    /// Whether a provider send window may be armed here
-    /// (`CATALOG_PROVIDER_SEND_WINDOW_ENABLED`).
-    pub windows: bool,
     /// Which promotions are stopped.
     pub promotions: Rollout,
     /// Which promoted observations are not brought up to date.
@@ -134,11 +126,9 @@ pub struct Settings {
 
 static SETTINGS: OnceLock<Settings> = OnceLock::new();
 
-/// Names the settings once, before the first pass. False if they were named already, and where a
-/// provider send window may be armed: a promotion asks a provider for its pictures, and these are
-/// not counted against a window here.
+/// Names the settings once, before the first pass. False if they were named already.
 pub fn keep(settings: Settings) -> bool {
-    !settings.windows && SETTINGS.set(settings).is_ok()
+    SETTINGS.set(settings).is_ok()
 }
 
 /// One leased pass of the first lane of `catalog.source-observation-bulk-jobs`, after the host has
@@ -169,17 +159,6 @@ async fn run_named<const LANE: u8>(
     owner: &str,
 ) -> Result<Done, Error> {
     let settings = SETTINGS.get().ok_or(Error::Session)?.clone();
-    run_served::<LANE>(interval_ms, target, control, owner, settings).await
-}
-
-/// The same whatever the windows are, for the parity fixture.
-pub async fn run_served<const LANE: u8>(
-    interval_ms: i32,
-    target: Endpoint<'_>,
-    control: Endpoint<'_>,
-    owner: &str,
-    settings: Settings,
-) -> Result<Done, Error> {
     let lane = BulkReviews::<LANE> { settings };
     run_lane_fenced(&lane, interval_ms, target, control, owner).await
 }
@@ -282,7 +261,7 @@ impl<const LANE: u8> Lane for BulkReviews<LANE> {
                 false => observation::ATTEMPTS,
             };
         let serve = async |held: &mut Held<'_, '_>| {
-            let outcome = asked.review(held, self.settings.windows).await?;
+            let outcome = asked.review(held).await?;
             let state = match outcome.status {
                 "failed" => UnitState::Failed,
                 "skipped" | "skipped-not-eligible" => UnitState::Skipped,
@@ -538,14 +517,11 @@ impl Asked {
     }
 
     /// Decides on the record as it is now and writes what that asks for.
-    async fn review(&self, handler: &mut Handler<'_>, windows: bool) -> Result<Outcome, Error> {
+    async fn review(&self, handler: &mut Handler<'_>) -> Result<Outcome, Error> {
         let context = match &self.context {
             Ok(context) => context,
             Err(words) => return Ok(Outcome::failed(words)),
         };
-        if windows && !bound(handler, &self.job).await? {
-            return Ok(Outcome::failed(UNBOUND));
-        }
         let now = now()?;
         let (stream, loaded, failed, decision) = match self.of {
             Of::Refused(words) => return Ok(Outcome::failed(words)),
@@ -657,12 +633,6 @@ async fn old(handler: &Handler<'_>, job: &str) -> Result<bool, Error> {
     let statement = handler.prepare(SETTLED).await?;
     let rows = handler.query(&statement, &[&job]).await?;
     get(rows.first().ok_or(Error::Database)?, 0)
-}
-
-async fn bound(handler: &Handler<'_>, job: &str) -> Result<bool, Error> {
-    let statement = handler.prepare(BOUND).await?;
-    let rows = handler.query(&statement, &[&job]).await?;
-    rows.first().map_or(Ok(false), |row| get(row, 0))
 }
 
 fn told(job: &Record, units: Vec<Served>) -> Told {

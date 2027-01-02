@@ -13,7 +13,7 @@ const receipt = (quantity: number, change: Payload = {}): Payload => ({
   allocation: [{ unitCents: "125", quantity }],
   ...change,
 });
-const unknown = (quantity: number) =>
+export const unknown = (quantity: number) =>
   receipt(quantity, { status: "unknown", currencyCode: null, totalCents: null, allocation: [] });
 
 type Correction = readonly [receipt: number, replaced: number, payload: Payload];

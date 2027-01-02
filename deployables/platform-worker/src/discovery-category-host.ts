@@ -75,6 +75,7 @@ import {
   hostContexts,
   isMultiSourceGroup,
   sharedGroupCascadeBudget,
+  sharedGroupCascadesNatively,
   sharedGroupFurtherContexts,
   sharedGroupMemberCascadeBudget,
   isNativeSharedGroupName,
@@ -283,6 +284,7 @@ export function sharedGroupBinding(
   const sources = sharedGroupSources(name);
   const source = sources.length === 1 ? sources[0] : undefined;
   const cascadeBudget = sharedGroupCascadeBudget(name);
+  const cascadesNatively = sharedGroupCascadesNatively(name);
   const reacts = sharedGroupReacts(name);
   const further = sharedGroupFurtherContexts(name);
   const inline = sharedGroupAppliesInline(name);
@@ -302,7 +304,7 @@ export function sharedGroupBinding(
     subscription.sourceContextName !== source ||
     subscription.targetContextName !== registered.targetContextName ||
     subscription.projectionName !== registered.projectionName ||
-    subscription.projectionCascadeChunkSize !== cascadeBudget ||
+    subscription.projectionCascadeChunkSize !== (cascadesNatively ? undefined : cascadeBudget) ||
     subscription.handlerKind !== (reacts ? "reaction" : "projection") ||
     (subscription.inlineApply === true) !== inline ||
     !subscription.eventTypes?.length
@@ -318,6 +320,7 @@ export function sharedGroupBinding(
     checkpointKey: subscription.checkpointKey,
     order: subscription.order,
     ...(cascadeBudget === undefined ? {} : { cascadeBudget }),
+    ...(cascadesNatively ? { cascadesNatively: true as const } : {}),
     eventTypes: Object.freeze([...subscription.eventTypes]),
     ...(unhandled.length ? { unhandledEventTypes: unhandled } : {}),
     ...(subscription.streamPrefixes ? { streamPrefixes: Object.freeze([...subscription.streamPrefixes]) } : {}),

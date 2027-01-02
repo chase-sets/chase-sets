@@ -15,8 +15,12 @@ pub struct Statements {
     pub item: &'static str,
     /// `refreshCatalogMirrorItem`'s write.
     pub item_schema: &'static str,
-    /// `refreshCatalogMirrorItemsByBlueprint`.
+    /// `refreshCatalogMirrorItemsByBlueprint`, which the consumers run in pages.
     pub blueprint_schema: &'static str,
+    /// A blueprint's items behind one, for `blueprint_schema` in pages.
+    pub page_items: &'static str,
+    /// `blueprint_schema` for a page of its items.
+    pub page_schema: &'static str,
     /// `findBlueprintIdsByDimension`.
     pub by_dimension: &'static str,
     /// `findBlueprintIdsByDimensionOption`.
@@ -78,6 +82,14 @@ macro_rules! statements {
          updated_at = "#, $items, r#".updated_at
      WHERE blueprint_id = $1
        AND product_schema IS DISTINCT FROM $2::jsonb"#),
+            page_items: concat!("SELECT catalog_item_id FROM ", $items, "
+     WHERE blueprint_id = $1 AND catalog_item_id > $2 ORDER BY catalog_item_id"),
+            page_schema: concat!(r#"UPDATE "#, $items, r#"
+     SET product_schema = $3::text::jsonb,
+         updated_at = "#, $items, r#".updated_at
+     WHERE catalog_item_id = ANY($1)
+       AND blueprint_id = $2
+       AND product_schema IS DISTINCT FROM $3::text::jsonb"#),
             by_dimension: concat!(r#"SELECT blueprint_id
      FROM "#, $blueprints, r#"
      WHERE dimension_rules @> $1::jsonb

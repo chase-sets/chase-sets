@@ -6,8 +6,8 @@ use crate::{
     CONTEXT, NOT_WHOLE, acquired, adjustments, agent_changes, agents, allocations, attempts, cards,
     certificates, channel_sku_changes, channel_skus, checkouts, collisions, for_attention,
     for_ebay, holds, import_commits, import_creates, import_rows, import_stock, imports, items,
-    jobs, location_changes, mutations, offline_sales, receipts, recovered, recovered_changes,
-    reductions, restock, returned, stock, stock_intake,
+    jobs, location_changes, mutations, offline_sales, printings, receipts, recovered,
+    recovered_changes, reductions, restock, returned, stock, stock_intake,
 };
 use chase_sets_api_mounts::{Access, Rule, Waits};
 use chase_sets_inventory_import_batch_jobs_runner::{
@@ -29,6 +29,7 @@ const CALLED: &str = include_str!("../../../../../../../infrastructure/platform-
 const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const RECEIPTS: &str = include_str!("../../receipt-history.ts");
+const CORRECTION_ROUTES: &str = include_str!("../../slab-correction-route.ts");
 const INTAKE_ROUTES: &str = include_str!("../../stock-intake-route.ts");
 const INTAKE: &str = include_str!("../../stock-intake.ts");
 const INTAKE_BODIES: &str = include_str!("../../stock-intake-request.ts");
@@ -382,7 +383,7 @@ fn the_typescript_is_the_one_this_follows() {
             RECEIPTS,
             "export async function readReceiptHistory(",
             "\n}\n",
-            0xe2f2_51d3_9928_8ad2,
+            0xa2af_0850_d5fe_99f5,
         ),
         (
             INTAKE_ROUTES,
@@ -1006,7 +1007,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_ROUTES,
             "  /** The seller's one answer for all their TCGplayer",
             "",
-            0x62a2_75e9_98c6_9ead,
+            0x8f94_0626_ddda_c331,
         ),
         (
             SKU_RUNTIME,
@@ -1025,13 +1026,13 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_RUNTIME,
             "  async function productReference(",
             "\n  async function reviewItem(",
-            0x38cd_2850_aa07_56ab,
+            0xb7cf_be41_d76d_71d4,
         ),
         (
             SKU_RUNTIME,
             "    async answer(",
             "\n    /** Summary first",
-            0x5a86_e427_b1d4_42c8,
+            0xf31b_e747_d40d_67b8,
         ),
         (
             SKU_RUNTIME,
@@ -1067,7 +1068,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_STORE,
             "async function lockChannelSkuFormAssertion(",
             "\nexport async function reopenChannelSkuLinksForCatalogItem(",
-            0xdde1_18dc_dba4_3563,
+            0xecec_68a1_41bf_8fd2,
         ),
         (
             SKU_STORE,
@@ -1097,7 +1098,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_RESOLUTION,
             "const dimensionNames",
             "",
-            0xf0b6_84fa_f966_9b66,
+            0xd283_15af_e4a7_f02e,
         ),
         (
             SKU_KEYS,
@@ -1283,7 +1284,7 @@ fn the_typescript_is_the_one_this_follows() {
             RECEIPTS,
             "export async function correctReceiptCost(",
             "\n}\n",
-            0x8842_f620_42b7_e62b,
+            0x8ba1_edf3_f7a1_3124,
         ),
         (
             COSTS,
@@ -1319,7 +1320,7 @@ fn the_typescript_is_the_one_this_follows() {
             COLLISIONS,
             "    reduceItem: async (params, context) => {",
             "\n    },\n",
-            0x3b5b_afba_c7a5_6af5,
+            0x4535_550b_671d_aa2c,
         ),
         (
             COLLISIONS,
@@ -2132,6 +2133,36 @@ fn the_files_that_wait_are_the_typescript_ones() {
     assert_eq!(flat(&asked), flat(for_attention::UNRESOLVED));
 }
 
+/// So are the listings and the stock that a card's printing is held to.
+#[test]
+fn a_printing_is_held_to_what_the_typescript_asks_for() {
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let refusal = part(SKU_STORE, "async function printingRefusal(", "\n}\n");
+    let (_, confirmed) = refusal.split_once("const confirmed = \"").unwrap();
+    let (confirmed, _) = confirmed.split_once("\";").unwrap();
+    let key = channel_skus::card_key("item.title", "item.card_number");
+    let statements = refusal.split('`').skip(1).step_by(2).map(|asked| {
+        let asked = asked
+            .replace("${confirmed}", confirmed)
+            .replace("$4::jsonb", "$4::text::jsonb")
+            .replace("${cardKeySql(\"item.title\", \"item.card_number\")}", &key)
+            .replace(
+                "${candidatesSql(\"link\")}",
+                &channel_skus::candidates("link"),
+            );
+        flat(&asked)
+    });
+    let here = [printings::PLACED, &**printings::OPEN, printings::STOCKED];
+    assert_eq!(statements.collect::<Vec<_>>(), here.map(flat));
+    let lock = printings::lock_of(
+        "${input.accountId}",
+        "${input.catalogEvidence.catalogItemId}",
+    );
+    assert_eq!(SKU_STORE.matches(&format!("`{lock}`")).count(), 1);
+    let most = format!("const MAX_PAGE = {};", printings::MOST);
+    assert_eq!(SKU_RUNTIME.matches(&most).count(), 1);
+}
+
 /// What a returned card is, may be and becomes, and every word an operator is told about it.
 #[test]
 fn a_returned_card_is_spoken_of_in_the_same_words() {
@@ -2187,13 +2218,14 @@ fn a_returned_card_is_spoken_of_in_the_same_words() {
 const BASE: &str = "/api/inventory";
 
 /// The function that registers the routes of each part, and the file that has it.
-const PARTS: [(&str, &str); 14] = [
+const PARTS: [(&str, &str); 15] = [
     ("inventoryCatalogItemRoutes", CARD_ROUTES),
     ("inventoryMutationReadRoutes", ATTEMPT_ROUTES),
     ("inventoryStorageLocationRoutes", LOCATION_ROUTES),
     ("inventoryImportBatchRoutes", IMPORT_ROUTES),
     ("ledgerRoutes", LEDGER_ROUTES),
     ("inventoryItemRoutes", ROUTES),
+    ("inventorySlabCorrectionRoutes", CORRECTION_ROUTES),
     ("inventoryStockIntakeRoutes", INTAKE_ROUTES),
     ("inventoryChannelStockAllocationRoutes", ALLOCATION_ROUTES),
     ("inventoryChannelSkuLinkRoutes", SKU_ROUTES),
@@ -2202,6 +2234,14 @@ const PARTS: [(&str, &str); 14] = [
     ("inventoryHoldRoutes", HOLD_ROUTES),
     ("inventoryTurnaroundRoutes", TURNAROUND_ROUTES),
     ("inventoryCheckoutReservationRoutes", HOLD_ROUTES),
+];
+
+/// The routes the TypeScript API keeps: correcting a card asks Channels where it is for sale, ends its
+/// listings and makes a new draft, all in that process.
+const LEFT: [&str; 3] = [
+    "GET /api/inventory/items/{id}/slab-correction",
+    "POST /api/inventory/items/{id}/slab-correction",
+    "POST /api/inventory/items/{id}/slab-correction/draft",
 ];
 
 /// The paths a function registers for a method, with its parameters as a rule writes them.
@@ -2254,13 +2294,27 @@ fn here(is_read: bool) -> impl Iterator<Item = &'static Rule> {
     rules.filter(move |rule| (rule.method == Method::GET) == is_read)
 }
 
-/// A read the TypeScript gains must be moved here.
+/// The same without those it keeps, each of which has to be one of them.
+fn expected(methods: &[&str]) -> Vec<String> {
+    let mut offered = offered(methods);
+    for left in LEFT {
+        let (method, _) = left.split_once(' ').unwrap();
+        if !methods.contains(&method.to_lowercase().as_str()) {
+            continue;
+        }
+        let at = offered.iter().position(|route| route == left);
+        offered.remove(at.unwrap_or_else(|| panic!("{left} is not there")));
+    }
+    offered
+}
+
+/// A read the TypeScript gains must be moved here, or named as one it keeps.
 #[test]
 fn every_read_is_here() {
     let paths = here(true).map(|rule| format!("GET {}", rule.path));
     let mut paths: Vec<String> = paths.collect();
     paths.sort_unstable();
-    assert_eq!(paths, offered(&["get"]));
+    assert_eq!(paths, expected(&["get"]));
 }
 
 /// The same of what changes something, which needs the permission the TypeScript asks for whatever
@@ -2281,7 +2335,7 @@ fn every_change_is_here() {
     });
     let mut named: Vec<String> = named.collect();
     named.sort_unstable();
-    assert_eq!(named, offered(&["post", "put", "patch", "delete"]));
+    assert_eq!(named, expected(&["post", "put", "patch", "delete"]));
 }
 
 #[test]
@@ -2574,6 +2628,7 @@ fn a_caller_reads_the_same_words() {
         (RUNTIME, adjustments::NO_CORRECTION),
         (RUNTIME, adjustments::ONLY_RECEIPTS),
         (RECEIPTS, adjustments::NOT_CURRENT),
+        (RECEIPTS, adjustments::CARD_CORRECTED),
         (COSTS, adjustments::NO_LOT),
         (ITEMS, adjustments::NO_CHANGE),
         (COLLISIONS, reductions::TOO_FEW),

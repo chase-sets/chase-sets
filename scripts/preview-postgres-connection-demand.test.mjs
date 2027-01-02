@@ -147,7 +147,7 @@ describe("preview Postgres connection demand (#10022)", () => {
       names.map((name) => `cs_preview_${name}@chase_sets_preview_${name}`).sort(),
     );
     expect(pools.every((row) => row.phase === "runtime" && row.max === maximum)).toBe(true);
-    // Calls of agents' tools have a pool of their own beside the one of the control database.
+    // Open streams and calls of agents' tools have a pool of their own beside the one of the control database.
     expect(opened.filter((row) => !pools.includes(row)).map(({ pool, max }) => [pool, max])).toEqual([
       ["cs_preview_control@chase_sets_preview_control", Math.floor(maximum / 3)],
     ]);

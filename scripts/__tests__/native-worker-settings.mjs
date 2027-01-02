@@ -16,7 +16,6 @@ import {
   getPlatformWorkerContextsForRuntimeProfile,
   loadConfig,
 } from "../../deployables/platform-worker/src/config.ts";
-import { loadCatalogProviderSendWindowEnabled } from "../../infrastructure/platform-runtime/config-schema.ts";
 import { createEventStoreWakeNotificationConfigForSourceContext } from "../../infrastructure/platform-runtime/source-context-wake-registry.ts";
 import { repoRoot } from "../lib/repo.mjs";
 import {
@@ -187,7 +186,6 @@ function named(config, env, { embeds, ...decisions }) {
     attentionRecipients: [...config.customerFeedbackAttentionTeamRecipientUserIds].sort(byBytes),
     recomputesDisplayIdentities: config.catalogDisplayIdentityRecomputeEnabled,
     quotesTaxesWithAProvider: config.taxProviderBackedQuotesRequired,
-    asksCatalogProvidersInWindows: loadCatalogProviderSendWindowEnabled(env),
     rechecksChannelListings: config.channelListingRecheckEnabled,
     hasChannelKeyring: config.channelCredentialKeyring !== null,
     decisions,
@@ -419,14 +417,6 @@ const written = {
   "local development": { ...dev, DEPLOYMENT_ENVIRONMENT: "local" },
   "Node's test environment": { ...dev, NODE_ENV: "test" },
   "Node's production environment": { ...without(live, "DEPLOYMENT_ENVIRONMENT"), NODE_ENV: "production" },
-  "send windows on staging": {
-    ...dev,
-    DEPLOYMENT_ENVIRONMENT: "staging",
-    STRIPE_CONNECT_WEBHOOK_SECRET: "b",
-    CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "true",
-  },
-  "send windows elsewhere": { ...dev, CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "true" },
-  "send windows in other words": { ...dev, CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "yes" },
   "wakes that are ignored": { ...dev, WORKER_WAKE_DISABLED_PROJECTIONS: " ordering:b, catalog:a:c,,ordering:b" },
   "an ignored wake without its context": { ...dev, WORKER_WAKE_DISABLED_PROJECTIONS: "ordering:b,:a" },
   "an ignored wake without its name": { ...dev, WORKER_WAKE_DISABLED_PROJECTIONS: "ordering:" },
@@ -658,7 +648,7 @@ const FLAG = /_(ENABLED|REQUIRED|DRY_RUN)$/;
 /** Each number in each way of writing it, and each switch the other way round. */
 function generated(names) {
   const numbers = names.filter((name) => NUMBER.test(name));
-  const flags = names.filter((name) => FLAG.test(name) && name !== "CATALOG_PROVIDER_SEND_WINDOW_ENABLED");
+  const flags = names.filter((name) => FLAG.test(name));
   const all = (value) => ({ ...dev, ...Object.fromEntries(numbers.map((name, i) => [name, value(i)])) });
   const defaults = flat(run(dev));
   return {

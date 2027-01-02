@@ -59,7 +59,11 @@ pub fn compile_facet_summary(
 
 /// Every group of one kind with its first values, in one pass over the items.
 /// Equal reference and dimension lists are unpacked once and count for every
-/// item that has them; an item's fields are nearly always its own.
+/// item that has them; an item's fields are nearly always its own. An item
+/// holds a field that is not a reference once, so only references and
+/// dimensions mark an item's first element of a group or value: the search
+/// projection is the only writer of the field list, and it writes one element
+/// for each field of the item.
 fn summary_arm(kind: FacetKind, filter: &BaseFilter) -> String {
     let FacetShape {
         name,
@@ -85,6 +89,19 @@ fn summary_arm(kind: FacetKind, filter: &BaseFilter) -> String {
     };
     let sort_columns = sort_columns(kind);
     let order = value_order(kind, "value");
+    let (first_of_group, first_of_value, firsts) = if kind == FacetKind::Field {
+        ("", "", String::new())
+    } else {
+        (
+            " FILTER (WHERE facet.first_of_group)",
+            " FILTER (WHERE facet.first_of_value)",
+            format!(
+                ",
+                   ROW_NUMBER() OVER (PARTITION BY element->>'{group}') = 1 AS first_of_group,
+                   ROW_NUMBER() OVER (PARTITION BY element->>'{group}', element->>'{value}') = 1 AS first_of_value"
+            ),
+        )
+    };
     format!(
         "SELECT
              '{name}'::text AS kind,
@@ -100,14 +117,12 @@ fn summary_arm(kind: FacetKind, filter: &BaseFilter) -> String {
                facet.value->>'{group}' AS id,
                facet.value->>'{value}' AS value,
                MAX(facet.value->>'label') AS group_label,
-               SUM(listed.items) FILTER (WHERE facet.first_of_group) AS group_items,
+               SUM(listed.items){first_of_group} AS group_items,
                MAX(facet.value->>'{label}') AS label,
-               COALESCE(SUM(listed.items) FILTER (WHERE facet.first_of_value), 0)::integer AS count,{sort_columns}
+               COALESCE(SUM(listed.items){first_of_value}, 0)::integer AS count,{sort_columns}
                FROM ({items}) AS listed
                CROSS JOIN LATERAL (
-                 SELECT element AS value,
-                   ROW_NUMBER() OVER (PARTITION BY element->>'{group}') = 1 AS first_of_group,
-                   ROW_NUMBER() OVER (PARTITION BY element->>'{group}', element->>'{value}') = 1 AS first_of_value
+                 SELECT element AS value{firsts}
                  FROM jsonb_array_elements(listed.elements) AS unpacked(element){elements}
                ) AS facet
                GROUP BY facet.value->>'{group}', facet.value->>'{value}'
@@ -302,9 +317,20 @@ pub fn compile_facet_values(
             (
                 filter.from.clone(),
                 format!("item.{body}_filter_values"),
-                "COUNT(*) FILTER (WHERE facet.counts_item)",
+                // Only read for a field the summary offered, which is never a
+                // reference, and an item holds such a field once.
+                if kind == FacetKind::Field {
+                    "COUNT(*)"
+                } else {
+                    "COUNT(*) FILTER (WHERE facet.counts_item)"
+                },
                 format!(" WHERE {}", filter.conditions.join(" AND ")),
             )
+        };
+        let counts_item = if kind == FacetKind::Field {
+            String::new()
+        } else {
+            format!(", ROW_NUMBER() OVER (PARTITION BY element->>'{option}') = 1 AS counts_item")
         };
         let sql = format!(
             "WITH facet_values AS (
@@ -315,7 +341,7 @@ pub fn compile_facet_values(
                  BOOL_OR(facet.value->>'{option}' = ANY(${selected_slot}::text[])) AS selected
                FROM {from}
                CROSS JOIN LATERAL (
-                 SELECT element AS value, ROW_NUMBER() OVER (PARTITION BY element->>'{option}') = 1 AS counts_item
+                 SELECT element AS value{counts_item}
                  FROM jsonb_array_elements({elements}) AS elements(element)
                  WHERE element->>'{key}' = ${group_slot}
                ) AS facet{conditions}

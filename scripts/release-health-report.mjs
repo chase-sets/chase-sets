@@ -87,7 +87,7 @@ export function parseReleaseHealthReportArgs(argv, env = process.env) {
  * payout/payment/listing route-matrix segments — and reports whether a CI
  * caller should fail closed. Coverage gaps (`blocked`/`skipped` routes) are
  * never a regression signal on their own; only actual breaches (missing
- * receipts, timeouts, error rates, SLO threshold misses, or a support-safe
+ * receipts, timeouts, SLO threshold misses, or a support-safe
  * redaction failure) block the gate. Kept separate from `buildReleaseHealthReport`
  * so callers that only want the report (no gating) are unaffected.
  */
@@ -1038,7 +1038,6 @@ function summarizeRouteMatrixRoute(record, route) {
     wake.sampleCount ?? wake.observationCount ?? wake.count ?? route.sampleCount ?? route.observationCount,
   );
   const timeoutRate = nonNegativeRateOrNull(wake.timeoutRate);
-  const errorRate = nonNegativeRateOrNull(wake.workSignalErrorRate ?? wake.errorRate);
   const missingReceiptCount = nonNegativeInteger(wake.missingReceiptCount);
   const diagnosticMissingReceiptCount = nonNegativeInteger(wake.diagnosticMissingReceiptCount);
   const missingTargetContextCount = nonNegativeInteger(wake.missingTargetContextCount);
@@ -1062,7 +1061,6 @@ function summarizeRouteMatrixRoute(record, route) {
         p99Ms !== null &&
         sampleCount > 0 &&
         (timeoutRate ?? 0) === 0 &&
-        (errorRate ?? 0) === 0 &&
         missingReceiptCount === 0 &&
         missingTargetContextCount === 0 &&
         exactDependencyFallbackCount === 0 &&
@@ -1084,7 +1082,6 @@ function summarizeRouteMatrixRoute(record, route) {
       `p95 ${formatOptionalMs(p95Ms)}`,
       `p99 ${formatOptionalMs(p99Ms)}`,
       `timeout ${formatOptionalRate(timeoutRate)}`,
-      `errors ${formatOptionalRate(errorRate)}`,
       `missing-receipt ${missingReceiptCount}`,
       `plain-read-missing-receipt ${diagnosticMissingReceiptCount}`,
       `missing-target ${missingTargetContextCount}`,

@@ -20,10 +20,10 @@ import { createCatalogServices, type CatalogServices } from "../../../support/au
 import { localizedTextMapFromEnglish, type CatalogValue } from "../../../support/runtime-support/common";
 import { providerScopeMappingStreamId } from "../../provider-scope-mapping/domain/domain";
 import { buildProviderScopeMappingCandidate } from "../../provider-scope-mapping/domain/mapping";
+import { CatalogIntegrationRolloutControlError } from "../../source-observations/api/governance/catalog-integration-rollout-controls";
 import { ProviderAdapterRegistry } from "../../source-observations/api/provider-adapters/registry";
 import { catalogProviderIntegrationProfileVersions } from "../../source-observations/api/provider-integration-profiles";
 import { queryProviderIntegrationOptions } from "../../source-observations/api/providers/provider-option-queries";
-import { ProviderSendStoppedError } from "../../source-observations/api/providers/provider-send-admission";
 import type { TcgdexSetFacts } from "../../source-observations/api/providers/tcgdex-client";
 import { createYgojsonProviderAdapter } from "../../source-observations/api/providers/ygojson/adapter";
 import { createYgoprodeckProviderAdapter } from "../../source-observations/api/providers/ygoprodeck/adapter";
@@ -1095,7 +1095,13 @@ describeDb("canonical Scope Record proposal acceptance db", () => {
         base2: { seriesId: "base", officialSetCode: "JU", releaseDate: "1999-06-16" },
         neo1: { seriesId: "neo", officialSetCode: "N1", releaseDate: "2000-12-16" },
         A1: { seriesId: "tcgp", officialSetCode: "A1", releaseDate: "2024-10-30" },
-        gym1: new ProviderSendStoppedError("authority-unavailable"),
+        gym1: new CatalogIntegrationRolloutControlError({
+          allowed: false,
+          capability: "provider-option-query",
+          controls: [],
+          diagnosticCode: "catalog-integration-rollout-control-denied",
+          message: null,
+        }),
         ecard1: new Error("TCGdex request failed with 503."),
       };
       const ids = new Map<string, string>();

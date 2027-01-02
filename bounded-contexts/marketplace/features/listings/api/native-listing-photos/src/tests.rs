@@ -22,7 +22,7 @@ const GOVERNANCE_TS: &str = include_str!("../../../domain/evidence-governance.ts
 /// The incumbent's rules this crate has its own copy of: where each begins, where what follows
 /// it begins, and the digest of the text between without line breaks and indentation. One that
 /// changes has to be read again, and its change made here.
-const RULES: [(&str, &str, &str, &str); 18] = [
+const RULES: [(&str, &str, &str, &str); 19] = [
     (
         DRAFT_TS,
         "export function createDraftPhotoServices(",
@@ -85,9 +85,15 @@ const RULES: [(&str, &str, &str, &str); 18] = [
     ),
     (
         RUNTIME_TS,
+        "const listingStore = {",
+        "\n  };",
+        "c97ff54a4baf7baee102914df372e62b847c4d28d3e5d865450ade7fde24992c",
+    ),
+    (
+        RUNTIME_TS,
         "const draftPhotos = createDraftPhotoServices({",
         "\n  });",
-        "3961fcaffd5607bebd2eddb0dde67503976c2efc19916b6b8a81000d277c4874",
+        "a2e1a849302c7bb91960a6a86a96f42ab29d97578225cef0b9de27c9ac95d1a2",
     ),
     (
         DOMAIN_TS,

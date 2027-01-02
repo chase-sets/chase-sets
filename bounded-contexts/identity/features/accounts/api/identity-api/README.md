@@ -485,7 +485,9 @@ or with one that is not whole and meant for this deployment, nobody may.
 1. A request names `accountId`, `capabilityKey` and `expectedVersion`, the version whoever asks last saw. It needs a
    person who is named, who signed in no more than 15 minutes ago, and an account of the caller's tenant.
 2. Every request of somebody who is signed in, and whose body could be read, leaves an event of its attempt, with what
-   came of it. Where it cannot be stored, nothing is given.
+   came of it. Where it cannot be stored, nothing is given. The event of a change is stored with the change. So where
+   nobody can say whether that was stored, the answer is 503 `assignment_unavailable`, and no event says that it was
+   refused.
 3. Who may is recorded whenever it changes, with a higher revision. A host that was told less than what is recorded gives
    nothing: 403 `authority_receipt_stale`. A change and the event of its attempt are stored in one transaction,
    which holds only while the record is the same. Both hosts record who may when they start, before they answer
@@ -502,7 +504,7 @@ or with one that is not whole and meant for this deployment, nobody may.
 | They signed in longer ago | 403 | `recent_authentication_required` |
 | It is another thing | 403 | `invalid_capability_key` |
 | The account is not there or another tenant's | 403, and 404 for the read | `target_account_outside_tenant`, `account_not_found` |
-| Another change was first | 409 | `assignment_concurrency_conflict` |
+| Another change was first, or the connection to the database ended before the commit was sent | 409 | `assignment_concurrency_conflict` |
 | What is recorded of who may cannot be read, or says something else at the same revision | 503 | `authority_unavailable` |
 | `expectedVersion` is not the version now, or nobody can say | 503 | `assignment_unavailable` |
 

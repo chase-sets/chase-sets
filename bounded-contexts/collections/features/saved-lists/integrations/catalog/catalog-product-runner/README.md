@@ -29,6 +29,17 @@ The group's reset truncates its four owned tables in the reset transaction, and
 refuses when a table outside the group references one of them by foreign key
 (the incumbent would reset that table's group with it).
 
+A fact about a dimension, an option or a blueprint writes the new schema to every
+card of each blueprint it touches, 500 cards a statement. A transaction begins no
+further statement after 10 s. It then keeps the last card's id in
+`event_projection_cascade_progress`, and the next pass goes on behind it. The
+checkpoint stays before the fact until every card is done, so no later fact is applied
+meanwhile, and until then some cards show the old schema and some the new one. If the
+group goes to the incumbent in between, that applies the whole fact again and ends with
+the same rows; the kept id then stays until the group's next reset, and no other fact reads
+it. Cards whose stored schema stays the same are left alone. An operator's retry of such a
+fact also stops after 10 s, with `cascade`, and the operation goes on in further steps.
+
 ## Differences from the incumbent
 
 - A payload that is not an object, or an array or object member bound directly
