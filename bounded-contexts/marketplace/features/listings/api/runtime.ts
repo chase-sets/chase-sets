@@ -3257,6 +3257,10 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
             if (addedUnitCount > 0 && listing.status === "paused") {
               assertActiveListingCapacity([{ status: "active", quantityCap }], supply?.available_quantity ?? 0, true);
             }
+            // It goes back on sale by itself unless its seller had paused it, and publishing asks then.
+            if (soldOut && listing.pauseReasonBeforeSold !== "seller")
+              if (await isListedElsewhere(deps, params.accountId, listing.inventoryItemId))
+                throw new MarketplaceListingDomainError("listed-elsewhere", "The item may sell in an outside listing.");
 
             const command = {
               type: "UpdateListingQuantityCap",

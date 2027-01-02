@@ -1,6 +1,6 @@
 //! Which listings can become inventory, as `listing-stock.test.ts` has them.
 use super::{STOCK_TS, flat};
-use crate::stock::{COMPANIES, GRADES, List, READS_PER_DAY, judge};
+use crate::stock::{COMPANIES, GRADES, List, READS_PER_DAY, awards, judge};
 use chase_sets_channels_ebay_listing_check_runner::{
     census::{Graded, Item, Listing},
     condition,
@@ -10,6 +10,9 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 const IDS: &str = include_str!("../../../../../../../../contracts/catalog-seed/ids.ts");
+const RECORDS: &str = include_str!(
+    "../../../../../../../catalog/support/authoring-support/catalog-api/src/first/records.json"
+);
 
 /// eBay's words for a slab of this company and grade.
 fn slab(company: &str, grade: &str) -> String {
@@ -110,7 +113,7 @@ fn a_ten_can_be_two_grades_because_ebay_has_one_word_for_both() {
 }
 
 #[test]
-fn every_company_and_grade_of_the_catalog_is_known() {
+fn every_company_and_the_grades_it_awards_are_known() {
     let ids = flat(IDS);
     let stock = flat(STOCK_TS);
     let options = |prefix: &str| ids.matches(&format!("\"{prefix}")).count();
@@ -125,15 +128,126 @@ fn every_company_and_grade_of_the_catalog_is_known() {
         let at = stock[from..].find(&entry);
         from += at.unwrap_or_else(|| panic!("{entry}"));
     }
-    for (company, _) in COMPANIES {
-        for (grade, _) in GRADES {
+    let mut awarded = Vec::new();
+    for (company, name) in COMPANIES {
+        awarded.push(
+            GRADES
+                .iter()
+                .filter(|(grade, _)| awards(company, grade))
+                .count(),
+        );
+        for (grade, _) in GRADES.iter().filter(|(grade, _)| awards(company, grade)) {
             let condition = slab(company, grade);
-            let list = every(&[listing(|it| it.items[0].condition = Some(condition))]);
+            let list = every(&[listing(|it| {
+                it.title = Some(format!("Dragonite {name}"));
+                it.items[0].condition = Some(condition);
+            })]);
             let found = &list.choices[0].slab;
             assert_eq!(found.company_id, company);
-            assert!(found.grades.iter().any(|it| it.option_id == grade));
+            assert!(found.grades.iter().any(|it| it.option_id == *grade));
+            assert!(found.grades.iter().all(|it| awards(company, it.option_id)));
         }
     }
+    assert_eq!(awarded, [13, 13, 13, 13, 13, 13, 20, 10, 20, 19]);
+}
+
+/// The Catalog's first data says of each grade which companies award it.
+#[test]
+fn the_grades_a_company_awards_are_the_catalogs() {
+    let records: Vec<Value> = serde_json::from_str(RECORDS).unwrap();
+    let grade = records
+        .iter()
+        .find(|it| it["id"] == "dim_seed_grade")
+        .unwrap();
+    let mut read = 0;
+    for event in grade["events"].as_array().unwrap() {
+        let Some(option) = event[1]["optionId"].as_str() else {
+            continue;
+        };
+        let companies = event[1]["appliesWhen"][0]["optionIds"].as_array().unwrap();
+        for (company, _) in COMPANIES {
+            let expected = companies.iter().any(|it| it == company);
+            assert_eq!(awards(company, option), expected, "{company} {option}");
+        }
+        read += 1;
+    }
+    assert_eq!(read, GRADES.len());
+}
+
+/// A listing with this title and condition.
+fn titled(id: &str, title: Option<&str>, condition: &str) -> Listing {
+    listing(|it| {
+        it.listing_id = id.into();
+        it.title = title.map(str::to_owned);
+        it.items[0].condition = Some(condition.into());
+    })
+}
+
+#[test]
+fn a_company_has_its_own_grades_and_is_asked_which_of_two_tens_it_is() {
+    for (company, grade, name, labels) in [
+        ("bccg", "9", "BCCG", vec!["9"]),
+        ("bgs", "mint_9", "BGS", vec!["Mint 9"]),
+        ("rcg", "10", "RCG", vec!["10", "Crown Jewel 10"]),
+    ] {
+        let condition = slab(
+            &format!("chc_seed_grading_company_{company}"),
+            &format!("chc_seed_grade_{grade}"),
+        );
+        let list = every(&[titled("1", Some("Dragonite"), &condition)]);
+        let found = &list.choices[0].slab;
+        let told: Vec<&str> = found.grades.iter().map(|it| it.label).collect();
+        assert_eq!((found.company, told), (name, labels));
+    }
+}
+
+/// eBay files these companies under "Other".
+#[test]
+fn a_company_ebay_has_no_name_for_is_taken_from_the_title() {
+    let other = slab("chc_seed_grading_company_ags", "chc_seed_grade_9");
+    for (title, company) in [
+        ("Dragonite AGS 9", "AGS"),
+        ("Dragonite ags9 holo", "AGS"),
+        ("Dragonite Forensic Card Grading 9", "FCG"),
+        ("FCG-9 Dragonite", "FCG"),
+    ] {
+        let list = every(&[titled("1", Some(title), &other)]);
+        let found = &list.choices[0].slab;
+        assert_eq!(
+            (found.company, found.grades[0].label),
+            (company, "9"),
+            "{title}"
+        );
+        assert_eq!(found.grades.len(), 1);
+    }
+    for title in [
+        Some("Dragonite 9"),
+        Some("Dragonite bags 9"),
+        Some("Dragonite AGS FCG 9"),
+        Some("Dragonite AGSX 9"),
+        None,
+    ] {
+        let list = value(&every(&[titled("1", title, &other)]));
+        assert_eq!(list["choices"], json!([]), "{title:?}");
+        assert_eq!(list["skipped"][0]["reason"], "grading", "{title:?}");
+    }
+}
+
+#[test]
+fn slabs_of_two_such_companies_with_one_number_are_told_apart_by_their_titles() {
+    let other = slab("chc_seed_grading_company_ags", "chc_seed_grade_9");
+    let of = |id: &str, title: &str| titled(id, Some(title), &other);
+    let list = every(&[of("1", "AGS 9"), of("2", "FCG 9"), of("3", "FCG 9 again")]);
+    assert_eq!(list.choices.len(), 1);
+    assert_eq!(list.choices[0].listing_id, "1");
+    let list = value(&list);
+    assert_eq!(list["skipped"][0]["reason"], "duplicate");
+    assert_eq!(list["skipped"][0]["count"], 2);
+    // One whose title names no company could be any of them.
+    let list = value(&every(&[of("1", "AGS 9"), of("2", "Dragonite 9")]));
+    assert_eq!(list["choices"], json!([]));
+    assert_eq!(list["skipped"][0]["reason"], "duplicate");
+    assert_eq!(list["skipped"][1]["reason"], "grading");
 }
 
 #[test]

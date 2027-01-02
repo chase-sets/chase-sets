@@ -61,6 +61,7 @@ fn stock(change: impl FnOnce(&mut Stock)) -> Stock {
         price_usd: Some("14.00".into()),
         title: "Dragonite".into(),
         subtitle: Some("Fossil".into()),
+        unnamed_grader: None,
         condition: Some("LIKE_NEW".into()),
         publish_quantity: 1,
     };
@@ -193,6 +194,35 @@ fn a_graded_card_is_found_by_its_certificate() {
         it.certificate = Some("12345678".into());
     }));
     assert_eq!(case.judge().choices[0].label, "itmslab");
+}
+
+#[test]
+fn a_slab_ebay_files_under_other_is_found_only_by_a_title_that_names_its_company() {
+    let titled = |title: &str| {
+        let graded = listing(|it| {
+            it.title = Some(title.into());
+            it.items[0].product = None;
+            it.items[0].certificate = Some("12345678".into());
+            it.items[0].graded = Graded::Complete;
+        });
+        let mut case = case(vec![graded]);
+        case.stock = vec![stock(|it| {
+            it.item_id = "itm_slab".into();
+            it.graded = true;
+            it.certificate = Some("12345678".into());
+            it.unnamed_grader = Some("chc_seed_grading_company_ags");
+        })];
+        serde_json::to_value(case.judge()).unwrap()
+    };
+    assert_eq!(
+        titled("Dragonite AGS 9")["choices"][0]["itemId"],
+        "itm_slab"
+    );
+    for title in ["Dragonite FCG 9", "Dragonite 9"] {
+        let list = titled(title);
+        assert_eq!(list["choices"], json!([]));
+        assert_eq!(list["skipped"][0]["reason"], "stock");
+    }
 }
 
 type Change = fn(&mut Case);

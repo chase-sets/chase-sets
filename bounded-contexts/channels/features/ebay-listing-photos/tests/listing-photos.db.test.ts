@@ -23,7 +23,12 @@ const generous = {
   callsPerCheck: 33,
   windowSeconds: 86400,
 };
-type Draft = { open: boolean; room: number; photos: { photoId: string; side: string | null; body: string }[] };
+type Draft = {
+  slab?: [company: string, number: string | null];
+  open: boolean;
+  room: number;
+  photos: { photoId: string; side: string | null; body: string }[];
+};
 
 /** A connected seller with cards from their eBay listings in inventory, each with a draft and two photos on eBay. */
 async function shop(cards: number) {
@@ -129,11 +134,14 @@ async function shop(cards: number) {
           : [],
       ),
     readLimit: async () => 1000,
-    addPhoto: async ({ accountId, listingId, body }, by) => {
+    addPhoto: async ({ accountId, listingId, body, isCard }, by) => {
       const other = port.add?.(listingId);
       if (other) return other;
       const draft = drafts.get(listingId);
       if (accountId !== owner || !draft?.open) return { outcome: "closed" };
+      const [gradingCompany, certificationNumber] = draft.slab ?? [];
+      if (isCard && !isCard(gradingCompany ? { gradingCompany, certificationNumber: certificationNumber! } : null))
+        return { outcome: "other-card" };
       contexts.push(by);
       const picture = new TextDecoder().decode(body);
       const known = draft.photos.find((photo) => photo.body === picture);
@@ -304,7 +312,7 @@ describe("the photos of a seller's eBay listings in the drafts of the same cards
       await list(9);
       await listing("lst_goodra");
       s.listed.set(number(9), [address(9, 1), address(9, 2)]);
-      s.drafts.set("lst_goodra", { open: true, room: 24, photos: [] });
+      s.drafts.set("lst_goodra", { slab: ["cgc", "#6037 232123"], open: true, room: 24, photos: [] });
       const ids = async () => (await s.shown()).cards.map(({ listingId }) => listingId);
       return { ...s, list, listing, ids };
     }
@@ -367,6 +375,110 @@ describe("the photos of a seller's eBay listings in the drafts of the same cards
       await s.listing("lst_goodra", { status: "withdrawn" });
       await s.listing(draftOf(9));
       expect(await s.ids()).not.toContain(number(8));
+    });
+
+    /** The card came in with the list and its draft was removed, so the seller added it again by hand with another grade. */
+    async function addedAgain() {
+      const s = await single();
+      await s.stock(9);
+      await s.db.query("UPDATE channels_ebay_listing_stock SET listing=listing||$1 WHERE listing_id=$2", [
+        JSON.stringify({ company: "CGC", certificate: slab }),
+        number(9),
+      ]);
+      await s.db.query("TRUNCATE channels_listing_publication_facts");
+      await s.listing(draftOf(9));
+      s.drafts.set(draftOf(9), { open: true, room: 24, photos: [] });
+      const remove = async () => {
+        await s.listing(draftOf(9), { status: "withdrawn" });
+        s.drafts.get(draftOf(9))!.open = false;
+      };
+      const again = () => s.listing("lst_goodra", { slab: { grade: "Mint+ 9.5" } });
+      return { ...s, remove, again };
+    }
+
+    it("offers the photos of a card again when its draft was removed and the same slab has a new one", async () => {
+      const s = await addedAgain();
+      await s.bring(9);
+      await s.run();
+      const first = [...s.drafts.get(draftOf(9))!.photos];
+      expect(await s.card(9)).toMatchObject({ draftId: draftOf(9), status: "done" });
+      await s.remove();
+      expect(await s.card(9)).toMatchObject({ draftId: draftOf(9), draft: { open: false } });
+
+      // However old the list is: the card is known from the day it was added.
+      await s.again();
+      await s.db.query("UPDATE channels_ebay_stock_runs SET read_at=now()-interval '2 days'");
+      expect(await s.ids()).toEqual([number(9), number(1)]);
+      expect(await s.card(9)).toMatchObject({
+        draftId: "lst_goodra",
+        certificate: slab,
+        listOld: false,
+        status: "none",
+        missed: [],
+        draft: { open: true, photos: [] },
+      });
+      await s.bring(9, 1);
+      expect(await s.card(9)).toMatchObject({ draftId: "lst_goodra", status: "waiting" });
+      expect(await s.run()).toBe(2);
+      expect(await s.card(9)).toMatchObject({ draftId: "lst_goodra", status: "done", missed: [] });
+      const { photos } = s.drafts.get("lst_goodra")!;
+      expect(photos.map(({ body }) => body)).toEqual([address(9, 1), address(9, 2)]);
+      expect(s.drafts.get(draftOf(9))!.photos).toEqual(first);
+      const [front, back] = photos.map(({ photoId }) => photoId);
+      expect(await s.ask({ intent: "confirm", cards: [{ listingId: number(9), front, back }] })).toMatchObject({
+        unsaved: [],
+      });
+    });
+
+    it("adds nothing once the seller gave the draft another number, before Channels knows it", async () => {
+      const s = await single();
+      await s.bring(9);
+      const draft = s.drafts.get("lst_goodra")!;
+      for (const number of ["6037232124", null]) {
+        draft.slab = ["CGC", number];
+        await s.later();
+        await s.run();
+        expect(draft.photos).toEqual([]);
+        expect(await s.card(9)).toMatchObject({ status: "waiting" });
+      }
+      draft.slab = ["CGC", slab];
+      await s.later();
+      await s.run();
+      expect(draft.photos).toHaveLength(2);
+    });
+
+    it("keeps to the first draft while it is there, and to neither when two others have the number", async () => {
+      const s = await addedAgain();
+      await s.again();
+      expect(await s.card(9)).toMatchObject({ draftId: draftOf(9) });
+      await s.remove();
+      await s.listing("lst_other");
+      expect(await s.card(9)).toMatchObject({ draftId: draftOf(9), draft: { open: false } });
+      await s.listing("lst_other", { status: "withdrawn" });
+      expect(await s.card(9)).toMatchObject({ draftId: "lst_goodra" });
+      // It was asked for the new draft, which is then no longer the only one.
+      await s.bring(9);
+      await s.listing("lst_other", { status: "active" });
+      await s.run();
+      expect(s.drafts.get("lst_goodra")!.photos).toEqual([]);
+      expect(s.asked).toEqual([]);
+    });
+
+    it("offers an eBay listing for a new draft of another grade when a removed one here had eBay's grade", async () => {
+      const s = await single();
+      await s.listing("lst_goodra", { status: "withdrawn" });
+      await s.listing("lst_second", { slab: { grade: "Mint+ 9.5" } });
+      expect(await s.card(9)).toMatchObject({ draftId: "lst_second", status: "none" });
+      // The same slab was listed on eBay a second time, and its first listing was added with the list.
+      await s.stock(9);
+      await s.db.query(
+        "UPDATE channels_ebay_listing_stock SET listing=listing||$1,draft_id='lst_goodra' WHERE listing_id=$2",
+        [JSON.stringify({ company: "CGC", certificate: slab }), number(9)],
+      );
+      await s.list(8);
+      const { cards } = await s.shown();
+      expect(cards.filter(({ draftId }) => draftId === "lst_second")).toMatchObject([{ listingId: number(8) }]);
+      expect(cards.filter(({ listingId }) => listingId === number(9))).toMatchObject([{ draftId: "lst_goodra" }]);
     });
 
     it("adds nothing to a draft that was published, or lost its match, after the seller asked", async () => {

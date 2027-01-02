@@ -18,7 +18,8 @@ It selects nothing and has no route or job of its own.
   in the bucket. After a failure it removes what was kept. It also makes a kept copy into a JPEG. The feature
   `studio` is for a user that needs no `postgres`.
 - `postgres::read` reads a seller's drafts. `postgres::add` puts a photo into one, in the last place
-  and without saying which side it shows, and is safe to repeat.
+  and without saying which side it shows, and is safe to repeat. Its caller can name the graded card
+  the photo shows (`is_card`), and a draft that is of another one then takes no photo.
 
 Account, listing, bytes, content type and the context to record under are the caller's. A photo is
 recorded under the version of the draft that was judged, and judged again up to five times when the
