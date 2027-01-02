@@ -8803,7 +8803,6 @@ export const englishTranslations = {
   "marketplace.features.listings.api.listingGatePolicyRoute.authentication.context.missing": "Authentication context missing.",
   "marketplace.features.listings.api.listingGatePolicyRoute.authentication.context.missing.2": "Authentication context missing.",
   "marketplace.features.listings.api.listingGatePolicyRoute.authentication.required": "Authentication required.",
-  "marketplace.features.listings.api.listingGatePolicyRoute.document.not.found": "Policy document not found.",
   "marketplace.features.listings.api.listingGatePolicyRoute.error.invalid": "Check the listing policy settings and try again.",
   "marketplace.features.listings.api.listingGatePolicyRoute.forbidden": "Forbidden.",
   "marketplace.features.listings.api.listingGatePolicyRoute.request.failed": "Request failed.",
