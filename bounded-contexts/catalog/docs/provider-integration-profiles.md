@@ -161,13 +161,13 @@ A card's reverse foil is named by what TCGdex details of it:
 
 English cards were also printed for events, shops, decks and blister packs, with a stamp or a foil that no booster pack has. `special-prints.ts` names those that are an Item of the release they were printed in, as `Special Print - Prerelease Stamp`:
 
-- The name comes from all the stamps of a version and its foil, such as `pre-release+staff` or `player-rewards-program+cosmos`. A combination that is not listed stays as it was: it is no variant, and waits until someone adds its name.
+- The name comes from all the stamps of a version and its foil, such as `pre-release+staff` or `player-rewards-program+foil:cosmos`. A combination that is not listed stays as it was: it is no variant, and waits until someone adds its name.
 - Left out on purpose are World Championship decks, oversized cards, misprints and prizes for a single place.
 - The card must have an ordinary print. In a Black Star Promos set or a POP series each card is the print it is.
 - Two finishes of one card under the same name are not told apart by it, so neither becomes a variant.
 - A foil without a stamp, such as Cosmos Foil, can be the card's only holo. Then it is the card's holo: it keeps the variant key `holofoil` and with it the observation and Item it had as `Standard Set Foil`, and only its name changes. Beside a plain holo it is a variant with a key of its own.
 - A stamp names the event, shop or product a print is from. A foil alone does not, so its origin is not confirmed.
-- Each has a TCGplayer product of its own. The product tells the print, and its SKU can have any finish.
+- Each has a TCGplayer product of its own. The product tells the print, and its SKU can have any finish. A product that TCGdex records for the whole card is never a special print's.
 
 Discovery counts them as `Special Prints` beside a release's editions and not as part of its checklist.
 

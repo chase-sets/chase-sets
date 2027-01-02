@@ -347,6 +347,10 @@ pub fn corrected(card: &Value, place: Place<'_>) -> Option<Value> {
     if !is_read || !card.is_object() {
         return None;
     }
+    // The name is ours, so one that TCGdex states says nothing.
+    for detail in details_of(&mut card).filter_map(Value::as_object_mut) {
+        detail.shift_remove("specialPrint");
+    }
     if place.language.to_lowercase() == "en" {
         let number = plain(&card["localId"]).unwrap_or_default();
         for (_, _, fact, value) in CORRECTED
@@ -697,17 +701,28 @@ fn is_ordinary_print(detail: &Value) -> bool {
         && (!is_truthy(&detail["foil"]) || detail["type"] == "reverse")
 }
 
-/// `specialPrintName`: its stamps in alphabetical order and then its foil.
+/// `specialPrintName`: its stamps in alphabetical order and then its foil. TCGdex's words for both are
+/// small, with dashes, and anything else is no name we know.
 fn special_print(detail: &Value) -> Option<String> {
     let subtype = &detail["subtype"];
     let is_plain = subtype.is_null() || subtype == "" || subtype == "unlimited";
+    let foil = match &detail["foil"] {
+        Value::Null => "",
+        foil => foil.as_str()?,
+    };
     let mut names = special_stamps(detail);
     names.sort_unstable();
-    let is_foil = detail["type"] == "holo" && is_truthy(&detail["foil"]);
-    if !is_standard(detail) || !is_plain || (names.is_empty() && !is_foil) {
+    let is_foil_alone = detail["type"] == "holo" && !foil.is_empty() && stamps(detail).is_empty();
+    if !is_standard(detail) || !is_plain || (names.is_empty() && !is_foil_alone) {
         return None;
     }
-    names.extend(text(detail, "foil").filter(|foil| !foil.is_empty()));
+    let is_kept = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-';
+    let is_word = |word: &&str| !word.is_empty() && word.bytes().all(is_kept);
+    if !names.iter().all(is_word) || !(foil.is_empty() || is_word(&foil)) {
+        return None;
+    }
+    let foil = (!foil.is_empty()).then(|| format!("foil:{foil}"));
+    names.extend(foil.as_deref());
     Some(names.join("+"))
 }
 
@@ -939,21 +954,29 @@ impl<'a> Rules<'a> {
     fn special(self, detail: &Value) -> Option<String> {
         let name = text(detail, "specialPrint").map(js::trim);
         let source = SPECIAL.to_owned() + name.filter(|name| !name.is_empty())?;
-        self.of_source(&source).is_some().then_some(source)
+        let mut names = self.all().iter().flat_map(|rule| list(rule, "sourceKeys"));
+        names.any(|of| *of == source).then_some(source)
     }
 
     /// `onlyHolo`: the version whose foil a card's only holo has. It is the card's holo, under that
-    /// variant's key. Beside a plain holo it is a variant of its own.
-    fn only_holo(self, card: &Value) -> Option<&Value> {
+    /// variant's key. Beside a plain holo it is a variant of its own. TCGplayer sells it as a product of its
+    /// own, so a product recorded for the whole card is not about it.
+    pub fn only_holo(self, card: &Value) -> Option<&Value> {
         let said = |detail, member| js::trim(text(detail, member).unwrap_or_default());
+        let holo = self.key("holo");
+        let mut marks = card["variants"].as_object().into_iter().flatten();
+        if !marks.any(|(name, mark)| *mark == true && self.key(name) == holo) {
+            return None;
+        }
         let mut holos = list(card, "variants_detailed").iter().filter(|detail| {
             let mut stamps = stamps(detail).into_iter().filter_map(Value::as_str);
-            said(detail, "type") == "holo"
+            self.key(said(detail, "type")) == holo
+                && ["", "unlimited"].contains(&said(detail, "subtype"))
                 && ["", "standard"].contains(&said(detail, "size"))
                 && stamps.all(|stamp| js::trim(stamp).is_empty())
         });
         let only = holos.next().filter(|_| holos.next().is_none())?;
-        (card["variants"]["holo"] == true && self.special(only).is_some()).then_some(only)
+        self.special(only).is_some().then_some(only)
     }
 
     /// `compareVariantSourceKeys`

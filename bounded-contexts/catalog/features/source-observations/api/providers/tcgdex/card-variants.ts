@@ -94,18 +94,23 @@ function reverseFoilLook(profile: CatalogProviderIntegrationProfile, card: Tcgde
 function specialPrintSourceKey(profile: CatalogProviderIntegrationProfile, detail: JsonRecord): string | null {
   const name = text(detail.specialPrint);
   const sourceKey = `${specialPrintPrefix}${name}`;
-  return name && variantRuleBySourceKey(profile, sourceKey) ? sourceKey : null;
+  const { variantRules } = profile.normalizedObservationMapping;
+  return name && variantRules.some((rule) => rule.sourceKeys.includes(sourceKey)) ? sourceKey : null;
 }
 
 /**
  * The version whose foil a card's only holo has. Then it is the card's holo, under that variant's key, so an Item
  * made before the foil had a name stays the same Item. Beside a plain holo it is a variant of its own.
+ *
+ * TCGplayer sells it as a product of its own, so a product recorded for the whole card is not about it.
  */
 function onlyHolo(profile: CatalogProviderIntegrationProfile, card: TcgdexCardVariants): JsonRecord | null {
-  if (card.variants?.holo !== true) return null;
+  const isHolo = (type: string) => normalizeVariantKey(profile, type) === normalizeVariantKey(profile, "holo");
+  if (!Object.entries(card.variants ?? {}).some(([key, value]) => value === true && isHolo(key))) return null;
   const holos = (card.variants_detailed ?? []).filter(
     (detail) =>
-      text(detail.type) === "holo" &&
+      isHolo(text(detail.type)) &&
+      ["", "unlimited"].includes(text(detail.subtype)) &&
       ["", "standard"].includes(text(detail.size)) &&
       [detail.stamp ?? []].flat().map(text).filter(Boolean).length === 0,
   );
@@ -282,6 +287,7 @@ export function tcgdexCardReferencesByVariant(input: {
     (rule) => rule.target === "catalog-item-reference",
   );
   const versions = cardVersions(profile, card);
+  const specialHoloKey = onlyHolo(profile, card) ? normalizeVariantKey(profile, "holo") : null;
   const sharedProducts = new Set<string>();
   const referencesByVariant = new Map<string, readonly SourceObservationExternalCatalogItemReference[]>();
 
@@ -304,7 +310,8 @@ export function tcgdexCardReferencesByVariant(input: {
       rank === versionRank.oversized
         ? []
         : own.filter((version) => version.rank === rank).flatMap((version) => read(version.detail));
-    const fromCard = rank === versionRank.oversized || detailedOnly(variant.sourceKey) ? [] : read(card);
+    const isOwnPrint = detailedOnly(variant.sourceKey) || variant.key === specialHoloKey;
+    const fromCard = rank === versionRank.oversized || isOwnPrint ? [] : read(card);
 
     const references = [...new Set(rules.map((rule) => rule.providerKey))].flatMap((providerKey) => {
       const named = fromVersions.filter((reference) => reference.providerKey === providerKey);

@@ -787,9 +787,9 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CORRECTED,
             "",
             "the corrections",
-            0xd8a5_9d60_1a7c_e9c6,
+            0x897a_fa0f_77eb_0599,
         ),
-        (TCGDEX_VARIANTS, "", "the variants", 0x1b55_4a0f_de9a_3452),
+        (TCGDEX_VARIANTS, "", "the variants", 0x8fe4_409f_3a20_6f82),
         (REFERENCES, "", "the references", 0xc47c_6c98_68fe_23ad),
         (
             NAMES_TAKEN,

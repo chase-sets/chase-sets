@@ -185,6 +185,13 @@ describe("the variants of a TCGdex card", () => {
       ["a misprint", version("normal", 2, { subtype: "no-e-reader" })],
       ["a misprint with a stamp", stamped("normal", 2, ["snowflake"], { subtype: "d-edition-error" })],
       ["a reverse foil's look", version("reverse", 2, { foil: "league" })],
+      ["a stamp beside a known one", stamped("normal", 2, ["snowflake", "?"])],
+      ["a foil with a stamp's name", version("holo", 2, { foil: "snowflake" })],
+      ["a 1st Edition's foil", stamped("holo", 2, ["1st-edition"], { foil: "cosmos" })],
+      ["two stamps written as one", stamped("normal", 2, ["pre-release+staff"])],
+      ["an unknown subtype", stamped("normal", 2, ["snowflake"], { subtype: [] })],
+      ["an unknown foil", stamped("normal", 2, ["snowflake"], { foil: 5 })],
+      ["a name that TCGdex states", stamped("normal", 2, ["a-champion"], { specialPrint: "snowflake" })],
     ])("leave out %s", (_, detail) => {
       const card = { variants: { normal: true, reverse: true }, variants_detailed: [...plain, detail] };
       expect(labels(card).map(([label]) => label)).toEqual(["Standard Set*", "Parallel Set - Reverse Foil"]);
@@ -198,6 +205,39 @@ describe("the variants of a TCGdex card", () => {
       expect(labels(card).map(([label]) => label)).toEqual(["Standard Set*", "Parallel Set - Reverse Foil"]);
     });
 
+    it("keep the card's own holo however TCGdex writes it, and never take a misprint for it", () => {
+      const cosmos = version("holo", 3, { foil: "cosmos" });
+      const card = (...more: ReturnType<typeof version>[]) =>
+        labels({ variants: { normal: true, holofoil: true }, variants_detailed: [plain[0], ...more] });
+      const own = [
+        ["Standard Set*", "tcgplayer product:1"],
+        ["Special Print - Cosmos Foil", "tcgplayer product:3"],
+      ];
+      expect(card(cosmos)).toEqual(own);
+      expect(card(version("holo", 7, { subtype: "no-e-reader" }), cosmos)).toEqual(own);
+      expect(card(version("holofoil", 2), cosmos)).toEqual([
+        own[0],
+        ["Standard Set Foil", "tcgplayer product:2"],
+        own[1],
+      ]);
+    });
+
+    it("do not take the product recorded for the whole card", () => {
+      const card = {
+        variants: { normal: true, holo: true },
+        variants_detailed: [plain[0], version("holo", null, { foil: "cosmos" })],
+        thirdParty: { tcgplayer: 9 },
+        pricing: { tcgplayer: { holofoil: { productId: 9 } } },
+      };
+      expect(labels(card)).toEqual([["Standard Set*", "tcgplayer product:1"], ["Special Print - Cosmos Foil"]]);
+    });
+
+    it("each have a name and a key of their own", () => {
+      const rules = profile.normalizedObservationMapping.variantRules;
+      for (const all of [rules.map((rule) => rule.variantKey), rules.map((rule) => rule.displayName)])
+        expect(new Set(all).size).toBe(all.length);
+    });
+
     it("are the card itself where it has no ordinary print, in a promo series and in another language", () => {
       const only = { variants: { holo: true }, variants_detailed: [stamped("holo", 2, ["snowflake"])] };
       expect(labels(only).map(([label]) => label)).toEqual(["Standard Set Foil*"]);
@@ -209,6 +249,11 @@ describe("the variants of a TCGdex card", () => {
         ["dp5", "de"],
       ])
         expect(labels(card, set, language).map(([label]) => label)).toEqual(["Standard Set*"]);
+      const stated = {
+        ...card,
+        variants_detailed: [plain[0], stamped("holo", 2, ["staff"], { specialPrint: "staff" })],
+      };
+      expect(labels(stated, "dp5", "de")).toHaveLength(1);
     });
 
     it("stay unnamed for a stored profile version without them", () => {

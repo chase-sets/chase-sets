@@ -49,7 +49,7 @@ fn profile() -> Value {
                 rule("poke-ball", &["pokeball", "poke-ball"], "Poke Ball", 40, &[]),
                 rule("master-ball", &["masterball", "master-ball"], "Master Ball", 50, &[]),
                 rule("dusk-ball", &["duskball", "dusk-ball"], "Dusk Ball", 60, &[]),
-                rule("special-cosmos", &["special:cosmos"], "Cosmos Foil", 110, &[]),
+                rule("special-cosmos", &["special:foil:cosmos"], "Cosmos Foil", 110, &[]),
                 rule("special-pre-release-staff", &["special:pre-release+staff"], "Staff Stamp", 111, &[]),
                 rule("special-snowflake", &["special:snowflake"], "Snowflake Stamp", 112, &[]),
             ],
@@ -213,10 +213,39 @@ fn a_print_that_did_not_come_in_a_booster_pack_is_an_item_of_its_own() {
         vec![json!({ "type": "normal", "stamp": ["snowflake"], "subtype": "d-edition-error" })],
         vec![json!({ "type": "normal", "stamp": ["a-champion"] })],
         vec![json!({ "type": "reverse", "foil": "cosmos" })],
+        // Words that only look like a known name, and a name TCGdex states itself.
+        vec![json!({ "type": "normal", "stamp": ["snowflake", "?"] })],
+        vec![json!({ "type": "holo", "foil": "snowflake" })],
+        vec![json!({ "type": "holo", "stamp": ["1st-edition"], "foil": "cosmos" })],
+        vec![json!({ "type": "normal", "stamp": ["pre-release+staff"] })],
+        vec![json!({ "type": "normal", "stamp": ["snowflake"], "subtype": [] })],
+        vec![json!({ "type": "normal", "stamp": ["snowflake"], "foil": 5 })],
+        vec![json!({ "type": "normal", "stamp": ["a-champion"], "specialPrint": "snowflake" })],
     ];
     for more in &left_out {
         assert_eq!(read("dp5", &card(marks.clone(), more)).len(), 2, "{more:?}");
     }
+    let stated = json!({ "type": "normal", "stamp": ["snowflake"], "specialPrint": "snowflake" });
+    assert_eq!(read_in("dp5", "de", &card(marks.clone(), &[stated])).len(), 2);
+
+    // TCGdex can write the finish in another way, and a misprint is no plain holo.
+    let marks = json!({ "normal": true, "holofoil": true });
+    let misprint = json!({ "type": "holo", "subtype": "no-e-reader", "thirdParty": { "tcgplayer": 7 } });
+    for more in [vec![cosmos.clone()], vec![misprint, cosmos.clone()]] {
+        let printed = read("dp5", &card(marks.clone(), &more));
+        assert_eq!(printed[1], "Cosmos Foil tcgplayer product:3", "{more:?}");
+        assert_eq!(printed.len(), 2);
+    }
+    let holo = json!({ "type": "holofoil", "thirdParty": { "tcgplayer": 2 } });
+    let beside = read("dp5", &card(marks.clone(), &[holo, cosmos]));
+    assert_eq!(beside[1], "Standard Set Foil tcgplayer product:2");
+    assert_eq!(beside[2], "Cosmos Foil tcgplayer product:3");
+    // The product of the whole card is not the special print's.
+    let mut whole = card(marks, &[json!({ "type": "holo", "foil": "cosmos" })]);
+    whole["thirdParty"] = json!({ "tcgplayer": 9 });
+    whole["pricing"] = json!({ "tcgplayer": { "holofoil": { "productId": 9 } } });
+    assert_eq!(read("dp5", &whole)[1], "Cosmos Foil");
+
     // A card without an ordinary print is the print it is.
     let only = json!({ "variants": { "holo": true }, "variants_detailed": [snow("holo")] });
     assert_eq!(read("dp5", &only), ["Standard Set Foil*"]);
