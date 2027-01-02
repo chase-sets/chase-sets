@@ -252,7 +252,10 @@ async function sell(asked, accountId, listing, pause, step) {
   return { readsUntilStocked, ...reads };
 }
 
-/** Adds a photo to the draft, loads what was stored of it as a buyer's browser does, and takes the photo away again. */
+/**
+ * Adds a photo to the draft, loads what was stored of it as a buyer's browser does, and takes the photo away again. The
+ * bucket itself has the pictures too, so what `keepEvidence` asks it for is asked at the right address.
+ */
 async function pictured({ send, ask }, listingId, until) {
   const page = `${LISTINGS}/${listingId}`;
   const form = formWithPhoto("listingPhotoAltText", "Staging smoke");
@@ -270,13 +273,13 @@ async function pictured({ send, ask }, listingId, until) {
     for (const { publicUrl } of stored) {
       const address = URL.parse(publicUrl);
       assert(address?.origin === PICTURES, "Expected the photo's pictures to be where staging's pictures are.");
-      const picture = await send("a picture of the photo", `${address.pathname}${address.search}`, {
-        from: PICTURES,
-        isSignedIn: false,
-      });
-      assertStatus("a picture of the photo", picture, 200);
-      const isPicture = picture.headers.get("Content-Type")?.startsWith("image/");
-      assert(isPicture, "Expected a picture of the photo to be a picture.");
+      for (const from of [PICTURES, BUCKET]) {
+        const loading = from === BUCKET ? "a picture of the photo in the bucket" : "a picture of the photo";
+        const picture = await send(loading, `${address.pathname}${address.search}`, { from, isSignedIn: false });
+        assertStatus(loading, picture, 200);
+        const isPicture = picture.headers.get("Content-Type")?.startsWith("image/");
+        assert(isPicture, `Expected ${loading} to be a picture.`);
+      }
     }
   } finally {
     await ask("taking the photo away", `${page}/photos/${encodeURIComponent(photo.photoId)}`, { method: "DELETE" });

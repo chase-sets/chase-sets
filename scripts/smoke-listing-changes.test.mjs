@@ -15,6 +15,7 @@ const away = "/api/marketplace/account/listing-availability";
 const unlisted = "/api/marketplace/account/unlisted-stock";
 const stock = "/api/inventory/items";
 const pictures = "https://assets.staging.chasesets.com";
+const bucket = "https://chase-sets-staging-catalog-assets.nyc3.digitaloceanspaces.com";
 const evidence = "/api/marketplace/operations/return-intake/evidence";
 const evidenceKey = "return-intake/a1b2/rie_1/c3d4.png";
 const unanswered = "unanswered";
@@ -32,6 +33,7 @@ const offer = (id, { price = "17.99", graded = null, option = "chc_1" } = {}) =>
 const receiptOf = (sourceContextName) =>
   encodeURIComponent(JSON.stringify([{ sourceContextName, maxGlobalPosition: "7", eventIds: ["evt_1"] }]));
 
+const webp = { "Content-Type": "image/webp" };
 const answer = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers });
 
 /**
@@ -55,7 +57,7 @@ async function run({
   hasAccount = true,
   isBehind = false,
   picturesAt = pictures,
-  picture = () => new Response("webp", { headers: { "Content-Type": "image/webp" } }),
+  picture = () => new Response("webp", { headers: webp }),
   keep = () => answer({ attachment: { storageKey: evidenceKey } }, 201),
   evidencePicture = () => new Response("", { status: 403 }),
 } = {}) {
@@ -163,7 +165,7 @@ async function run({
     }
     if (origin !== host) {
       loaded.push({ url, headers });
-      return picture();
+      return picture(origin);
     }
     const isForm = init.body instanceof FormData;
     const body = init.body && !isForm ? JSON.parse(init.body) : init.body;
@@ -367,7 +369,12 @@ describe("listing change probe", () => {
     const bytes = Buffer.from(await file.arrayBuffer());
     expect(bytes.subarray(1, 4).toString()).toBe("PNG");
     expect(bytes.subarray(-8, -4).toString()).toBe("IEND");
-    expect(loaded.map(({ url }) => url)).toEqual([`${pictures}/thumbnail.webp`, `${pictures}/search-card.webp`]);
+    expect(loaded.map(({ url }) => url)).toEqual([
+      `${pictures}/thumbnail.webp`,
+      `${bucket}/thumbnail.webp`,
+      `${pictures}/search-card.webp`,
+      `${bucket}/search-card.webp`,
+    ]);
     expect(loaded.every(({ headers }) => !headers.has("Authorization"))).toBe(true);
     expect(listing.evidence.map(({ status }) => status)).toEqual(["removed"]);
   });
@@ -379,11 +386,15 @@ describe("listing change probe", () => {
     ],
     [{ picture: () => new Response("", { status: 403 }) }, "Expected a picture of the photo to return 200, got 403"],
     [{ picture: () => new Response("{}") }, "Expected a picture of the photo to be a picture."],
+    [
+      { picture: (origin) => new Response("", { status: origin === bucket ? 404 : 200, headers: webp }) },
+      "Expected a picture of the photo in the bucket to return 200, got 404",
+    ],
     [{ picturesAt: "https://elsewhere.example" }, "to be where staging's pictures are."],
   ])("tells what failed of the photo and lists the card all the same", async (options, reason) => {
     const ran = await run(options);
     expect(ran.result.error).toContain(reason);
-    expect(ran.loaded.every(({ url }) => url.startsWith(pictures))).toBe(true);
+    expect(ran.loaded.every(({ url }) => [pictures, bucket].includes(new URL(url).origin))).toBe(true);
     expect(ran.listing.evidence.every(({ status }) => status === "removed")).toBe(true);
     expect(ran.wasOnSale).toHaveLength(2);
     expect(ran.listing.status).toBe("withdrawn");
@@ -395,7 +406,7 @@ describe("listing change probe", () => {
     expect(kept.map(({ url }) => url)).toEqual([
       `${host}${evidence}`,
       `${pictures}/${evidenceKey}`,
-      `https://chase-sets-staging-catalog-assets.nyc3.digitaloceanspaces.com/${evidenceKey}`,
+      `${bucket}/${evidenceKey}`,
     ]);
     expect(kept.map(({ headers }) => headers.get("Authorization"))).toEqual(["Bearer session_admin", null, null]);
     expect(kept[0].body.get("facilityId")).toBe("staging-smoke");
