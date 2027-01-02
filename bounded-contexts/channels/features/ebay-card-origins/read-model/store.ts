@@ -270,6 +270,9 @@ const settleSeconds = 5 * 60;
  * a pause that something else ended, or that was let go, is never Marketplace's to make again. Once its listings may have
  * begun to go back, `held_at` is the epoch, so the next pause has a new name and waits for nothing, also when the last one
  * never finished.
+ *
+ * A try that did not finish is repeated under its name. Only while an older release is unfinished does every fourth try
+ * take a new one, because that release may put a listing back behind the pause, which the same name can't undo.
  */
 export async function claimOriginHold(db: PgQueryable): Promise<OriginHold | null> {
   const { rows } = await db.query<OriginHold>(
@@ -279,7 +282,8 @@ export async function claimOriginHold(db: PgQueryable): Promise<OriginHold | nul
            AND (origin.held_at IS NULL OR origin.held_at<now()-make_interval(secs => $3)) END
        ORDER BY origin.retry_at,origin.item_id LIMIT 1 FOR UPDATE SKIP LOCKED)
      UPDATE channels_ebay_card_origins origin SET attempts=origin.attempts+1,
-       hold_ids=CASE WHEN next.settled OR (origin.held_at IS NULL AND origin.hold_ids<>'{}') THEN origin.hold_ids
+       hold_ids=CASE WHEN next.settled OR (origin.held_at IS NULL AND origin.hold_ids<>'{}'
+         AND NOT (cardinality(origin.hold_ids)>1 AND origin.attempts%4=2)) THEN origin.hold_ids
          ELSE origin.hold_ids||$1::uuid END,
        held_at=CASE WHEN next.settled THEN 'epoch'::timestamptz END,
        retry_at=now()+make_interval(secs => least(60*power(2,least(origin.attempts,10)),$2))
