@@ -672,6 +672,8 @@ async function analyzeRun(options, run, recorded) {
   if (!isEligibleRun(options, workflow, run)) return [];
   if (workflow !== "Platform Deploy") {
     const jobs = (await fetchRunJobs(options, run.id)).slice(0, options.maxJobs ?? DEFAULT_MAX_JOBS);
+    // A run of Platform Ephemeral Verification without the Node API verifies no release, whichever way it ends.
+    if (jobs.some((job) => job.name === "Native API Alone")) return [];
     const failed = jobs.filter(isFailedJob);
     // PR Required fails whenever another job does, so it is left out when a failed job already explains it. GitHub
     // shows a job that ran out of time as cancelled. That job is not recorded itself, so PR Required then stays.

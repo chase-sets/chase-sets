@@ -176,6 +176,7 @@ export const editionItems: readonly Row[] = [
   ["Standard Set", "standard"],
   ["Standard Set", "standard"],
   ["Standard Set Foil", "standard-foil"],
+  ["1999-2000 Print", "last-print"],
   ["Parallel Set - Reverse Foil", "reverse"],
   ["1st Edition", "first", "draft"],
   // No search finds a blank value.
