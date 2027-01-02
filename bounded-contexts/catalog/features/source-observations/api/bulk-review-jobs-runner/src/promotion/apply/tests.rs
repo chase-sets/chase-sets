@@ -729,7 +729,11 @@ fn a_picture_is_cut_to_its_card_where_the_prints_own_cannot_be_had() {
     // Where that fails too, its operator reads why the print's own did not come.
     let why = Why::default();
     let words = "Words.".into();
-    let made = Some(Err(Unmade { words, cause: None, why }));
+    let made = Some(Err(Unmade {
+        words,
+        cause: None,
+        why,
+    }));
     let rest = asked.unwrap();
     let mut step = done(go_on(&mut world, unit, (*rest).clone(), made)).unwrap();
     while let Step::Next(rest) = step {
