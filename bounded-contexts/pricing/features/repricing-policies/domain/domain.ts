@@ -3,7 +3,7 @@ import { compareMoneyAmounts, tryMoneyToCents, trySignedMoneyToCents } from "@ch
 import type { AccountId, RepricingPolicyId } from "@chase-sets/primitives/typed-ids";
 import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 import { worstCaseRepricingFloorAmount } from "./floor-resolution";
-import type { ItemGrading } from "./item-grading";
+import { itemGradings, type ItemGrading } from "./item-grading";
 import { bindAuthoringIntent, recognizeAuthoringIntent, type RepricingAuthoringIntent } from "./authoring-intent";
 import { cashTargetGoal } from "./goals/cash-target";
 import { fixedPercentileGoal } from "./goals/fixed-percentile";
@@ -371,7 +371,9 @@ function normalizeTerminal(terminal: RepricingTerminalBehavior, floor: Repricing
   }
 }
 
-function normalizeCondition(condition: RepricingRuleCondition): RepricingRuleCondition {
+type PolicySource = "submitted" | "stored";
+
+function normalizeCondition(condition: RepricingRuleCondition, source: PolicySource): RepricingRuleCondition {
   switch (condition.type) {
     case "category": {
       const categoryId = condition.categoryId.trim();
@@ -379,6 +381,8 @@ function normalizeCondition(condition: RepricingRuleCondition): RepricingRuleCon
       return { type: "category", categoryId };
     }
     case "item-grading":
+      // Older policies could contain an unknown grading. Read them without accepting it on a new write.
+      assert(source === "stored" || itemGradings.includes(condition.grading), "Choose a valid item form.");
       return condition;
     case "quantity-at-least":
       assert(
@@ -480,7 +484,7 @@ function normalizeGuardrails(
   });
 }
 
-function normalizeRules(rules: readonly RepricingRule[]): readonly RepricingRule[] {
+function normalizeRules(rules: readonly RepricingRule[], source: PolicySource): readonly RepricingRule[] {
   assert(rules.length > 0, "A repricing policy must define at least one rule.");
   assert(
     rules.length <= REPRICING_POLICY_RULE_CAP,
@@ -488,7 +492,7 @@ function normalizeRules(rules: readonly RepricingRule[]): readonly RepricingRule
   );
 
   const normalized = rules.map((rule) => ({
-    conditions: rule.conditions.map(normalizeCondition),
+    conditions: rule.conditions.map((condition) => normalizeCondition(condition, source)),
     directive: normalizeDirective(rule.directive),
   }));
 
@@ -524,6 +528,19 @@ function normalizeMaxChangesPerDay(maxChangesPerDay: number): number {
     `Max changes per day must be a whole number between ${REPRICING_POLICY_MIN_CHANGES_PER_DAY} and ${REPRICING_POLICY_MAX_CHANGES_PER_DAY_CAP}.`,
   );
   return maxChangesPerDay;
+}
+
+export function normalizeCreatedPolicy(command: CreateRepricingPolicyCommand, source: PolicySource) {
+  const rules = normalizeRules(command.rules, source);
+  const next = {
+    name: normalizeName(command.name),
+    scope: normalizeScope(command.scope),
+    excludedListingIds: normalizeIdList(command.excludedListingIds, "Excluded listing id"),
+    rules,
+    maxChangesPerDay: normalizeMaxChangesPerDay(command.maxChangesPerDay),
+  };
+  const intent = recognizeAuthoringIntent(command, resolvePricingGoal);
+  return intent ? bindAuthoringIntent(next, intent.source) : next;
 }
 
 // -- Aggregate state ------------------------------------------------------
@@ -671,22 +688,13 @@ export const decideRepricingPolicy: AggregateDecider<
   switch (command.type) {
     case "CreateRepricingPolicy": {
       assert(state.policyId === null, "Repricing policy has already been created.");
-      const rules = normalizeRules(command.rules);
-      const next = {
-        name: normalizeName(command.name),
-        scope: normalizeScope(command.scope),
-        excludedListingIds: normalizeIdList(command.excludedListingIds, "Excluded listing id"),
-        rules,
-        maxChangesPerDay: normalizeMaxChangesPerDay(command.maxChangesPerDay),
-      };
-      const intent = recognizeAuthoringIntent(command, resolvePricingGoal);
       return [
         {
           type: "pricing.repricing-policy.created",
           data: {
             policyId: command.policyId,
             accountId: command.accountId,
-            ...(intent ? bindAuthoringIntent(next, intent.source) : next),
+            ...normalizeCreatedPolicy(command, "submitted"),
             createdAt: command.createdAt,
           },
         },
@@ -699,7 +707,7 @@ export const decideRepricingPolicy: AggregateDecider<
         name: normalizeName(command.name),
         scope: normalizeScope(command.scope),
         excludedListingIds: normalizeIdList(command.excludedListingIds, "Excluded listing id"),
-        rules: normalizeRules(command.rules),
+        rules: normalizeRules(command.rules, "submitted"),
         maxChangesPerDay: normalizeMaxChangesPerDay(command.maxChangesPerDay),
       };
       const intent = recognizeAuthoringIntent(command, resolvePricingGoal);

@@ -305,7 +305,7 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0xfea0_32e4_f241_0b16,
         ),
-        (INSTALLED, "function timestamp(", "", 0x2d11_c18d_2b8a_0e54),
+        (INSTALLED, "function timestamp(", "", 0xea17_55a3_8583_ba8d),
         (
             DOMAIN,
             "function normalizeMoneyAmount(",
@@ -322,7 +322,7 @@ fn the_typescript_is_the_one_this_follows() {
             DOMAIN,
             "function normalizeAnchorChain(",
             "\n// -- Aggregate state",
-            0x8df2_dd84_c659_2470,
+            0x4044_6ae7_2fa7_2388,
         ),
         (
             DOMAIN,
@@ -334,7 +334,7 @@ fn the_typescript_is_the_one_this_follows() {
             DOMAIN,
             "    case \"CreateRepricingPolicy\": {",
             "\n    case \"ReviseRepricingPolicy\": {",
-            0x757a_be44_f155_54c1,
+            0x5605_71eb_58cb_f657,
         ),
         (
             DOMAIN,
@@ -1392,7 +1392,7 @@ fn the_typescript_is_the_one_this_follows() {
             DOMAIN,
             "    case \"ReviseRepricingPolicy\": {",
             "\nexport const evolveRepricingPolicy:",
-            0x1eba_abef_2bd6_dc74,
+            0xc656_cc64_9e7e_5e13,
         ),
         (
             HALT,

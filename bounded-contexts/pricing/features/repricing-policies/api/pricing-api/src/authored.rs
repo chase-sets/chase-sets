@@ -3,8 +3,9 @@
 
 use crate::health::goals::parameters;
 use chase_sets_api_mounts::{coerce, money::cents};
-use chase_sets_pricing_repricing_round_planner::{Goal, goals};
+use chase_sets_pricing_repricing_round_planner::{Goal, Grading, goals};
 use chase_sets_projection_runner::js;
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 /// `REPRICING_POLICY_PERCENT_MAGNITUDE_CAP`
@@ -116,7 +117,22 @@ fn own(value: Option<&Value>) -> Result<Map<String, Value>> {
 /// The scope, exclusions, rules and daily limit that are kept of a body, with how its seller made it if
 /// the body still says what that comes to.
 pub fn kept(body: &Value) -> Result<Value> {
-    let rules = rules(body.get("rules"))?;
+    normalized(body, Source::Submitted)
+}
+
+/// Previously saved policies could contain an unknown grading. Do not refuse to read them.
+pub fn stored(body: &Value) -> Result<Value> {
+    normalized(body, Source::Stored)
+}
+
+#[derive(Clone, Copy)]
+enum Source {
+    Submitted,
+    Stored,
+}
+
+fn normalized(body: &Value, source: Source) -> Result<Value> {
+    let rules = rules(body.get("rules"), source)?;
     let scope = scope(body.get("scope"))?;
     let excluded = excluded(body)?;
     together(body, &scope, &excluded, &rules)
@@ -128,7 +144,7 @@ pub fn revised(body: &Value) -> Result<Map<String, Value>> {
     holds(!name.is_empty(), "Repricing policy name must not be blank.")?;
     let scope = scope(body.get("scope"))?;
     let excluded = excluded(body)?;
-    let rules = rules(body.get("rules"))?;
+    let rules = rules(body.get("rules"), Source::Submitted)?;
     let mut revised = Map::from_iter([("name".to_owned(), name.into())]);
     if let Value::Object(kept) = together(body, &scope, &excluded, &rules)? {
         revised.extend(kept);
@@ -209,7 +225,7 @@ fn scope(given: Option<&Value>) -> Result<Value> {
     }
 }
 
-fn rules(given: Option<&Value>) -> Result<Vec<Value>> {
+fn rules(given: Option<&Value>, source: Source) -> Result<Vec<Value>> {
     let count = length(given)?;
     holds(
         count > 0.0,
@@ -220,7 +236,9 @@ fn rules(given: Option<&Value>) -> Result<Vec<Value>> {
     let mut rules = Vec::new();
     for rule in items(given)? {
         let conditions = items(member(Some(rule), "conditions")?)?.iter();
-        let conditions: Vec<Value> = conditions.map(condition).collect::<Result<_>>()?;
+        let conditions: Vec<Value> = conditions
+            .map(|given| condition(given, source))
+            .collect::<Result<_>>()?;
         let directive = directive(rule.get("directive"))?;
         rules.push(json!({ "conditions": conditions, "directive": directive }));
     }
@@ -238,7 +256,7 @@ fn rules(given: Option<&Value>) -> Result<Vec<Value>> {
     Ok(rules)
 }
 
-fn condition(given: &Value) -> Result<Value> {
+fn condition(given: &Value, source: Source) -> Result<Value> {
     let at = |name: &str| given.get(name);
     let some = |name: &str, message: &str| {
         let is_some = number(at(name)).is_some_and(|count| count.fract() == 0.0 && count > 0.0);
@@ -251,7 +269,11 @@ fn condition(given: &Value) -> Result<Value> {
             holds(!id.is_empty(), message)?;
             return Ok(json!({ "type": "category", "categoryId": id }));
         }
-        Some("item-grading" | "cost-basis-present" | "cost-basis-absent") => {}
+        Some("item-grading") => holds(
+            matches!(source, Source::Stored) || Grading::deserialize(&given["grading"]).is_ok(),
+            "Choose a valid item form.",
+        )?,
+        Some("cost-basis-present" | "cost-basis-absent") => {}
         Some("quantity-at-least") => some(
             "quantity",
             "A quantity-at-least condition requires a positive whole number.",
@@ -854,6 +876,16 @@ mod tests {
             (of, None) => drop(of.as_object_mut().unwrap().remove(last)),
         }
         body
+    }
+
+    #[test]
+    fn an_unknown_grading_can_be_read_but_not_saved() {
+        let grading = json!({ "type": "item-grading", "grading": "other" });
+        let body = with("/rules/0/conditions/0", Some(grading.clone()));
+        assert_eq!(stored(&body).unwrap()["rules"][0]["conditions"][0], grading);
+        let refused = || Refused::Told("Choose a valid item form.".into());
+        assert_eq!(kept(&body), Err(refused()));
+        assert_eq!(revised(&body), Err(refused()));
     }
 
     #[test]

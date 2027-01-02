@@ -1,4 +1,4 @@
-//! Whether a policy that was asked for is one a seller could still save: `parseRepricingPolicyState`
+//! Whether a policy that was asked for is still readable: `parseRepricingPolicyState`
 //! of `configuration-state.ts`. The TypeScript answers 500 for one it refuses.
 
 use crate::{authored, configuration::is_time};
@@ -17,7 +17,7 @@ pub fn is_policy(state: &Value) -> bool {
         && is_time(&state["createdAt"])
         && is_time(&state["updatedAt"])
         && state["excludedListingIds"].is_array()
-        && authored::kept(state).is_ok()
+        && authored::stored(state).is_ok()
 }
 
 /// The rules of a policy that reads as one.
