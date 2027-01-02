@@ -9,7 +9,7 @@ import {
 
 const releaseCommit = "225e00cb6e3772770b3ae764c30b5d9e6d03aa42";
 
-function stagingSummary() {
+function stagingSummary({ seeded = false } = {}) {
   const image = {
     releaseCommit,
     platformImage: `registry.example.invalid/synthetic-platform:${releaseCommit}`,
@@ -17,7 +17,7 @@ function stagingSummary() {
   };
   const checkedAt = "2026-07-21T11:00:00.000Z";
   return {
-    schemaVersion: "staging-advisory-evidence/v2",
+    schemaVersion: `staging-advisory-evidence/${seeded ? "v2" : "v3"}`,
     checkedAt,
     ...image,
     admission: { outcome: "admitted", error: "" },
@@ -30,7 +30,7 @@ function stagingSummary() {
       windowCensus: { admissionAt: "2026-07-21T10:30:00.000Z", publicationAt: checkedAt, overlaps: [] },
     },
     postWindow: { outcome: "success", error: "" },
-    scenarioSeed: { outcome: "success" },
+    ...(seeded ? { scenarioSeed: { outcome: "success" } } : {}),
     marketplaceE2e: { outcome: "success" },
     failedPhases: [],
   };
@@ -83,6 +83,25 @@ describe("release health GitHub metadata", () => {
       mutate(summary);
       expect(validateStagingAdvisorySummary(summary)).toEqual(["staging-summary-invalid"]);
     }
+  });
+
+  it("still reads the summaries of runs that seeded, and keeps the two forms apart", () => {
+    expect(validateStagingAdvisorySummary(stagingSummary({ seeded: true }))).toEqual([]);
+    const failed = { ...stagingSummary({ seeded: true }), scenarioSeed: { outcome: "failure" } };
+    failed.freshness = { ...failed.freshness, status: "stale" };
+    expect(validateStagingAdvisorySummary({ ...failed, failedPhases: ["scenario-seed"] })).toEqual([]);
+    for (const summary of [
+      failed,
+      { ...failed, failedPhases: ["scenario-seed"], freshness: { ...failed.freshness, status: "fresh" } },
+      { ...stagingSummary(), scenarioSeed: { outcome: "success" } },
+      { ...stagingSummary(), schemaVersion: "staging-advisory-evidence/v2" },
+      {
+        ...stagingSummary(),
+        freshness: { ...stagingSummary().freshness, status: "stale" },
+        failedPhases: ["scenario-seed"],
+      },
+    ])
+      expect(validateStagingAdvisorySummary(summary)).toEqual(["staging-summary-invalid"]);
   });
 
   it("derives PR and merge queue timestamps from GitHub API records", () => {
