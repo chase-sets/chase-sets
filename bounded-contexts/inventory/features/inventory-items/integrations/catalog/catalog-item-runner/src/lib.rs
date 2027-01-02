@@ -111,9 +111,9 @@ pub const REPLAY: Replay = Replay {
     lease: LEASE,
     event_types: &EVENT_TYPES,
     checkpoint_stride: NonZeroUsize::new(100).unwrap(),
-    // Far more rows than a transaction has time for: its time ends one, not their number.
+    // Of 100 cards each (see `rewrite`). The worker registers the same budget.
     cascades: Cascades::Bounded {
-        budget: NonZeroU32::new(50_000).unwrap(),
+        budget: NonZeroU32::new(500).unwrap(),
     },
     // The incumbent's.
     statement_seconds: NonZeroU32::new(30).unwrap(),

@@ -60,6 +60,7 @@ fn the_replay_matches_the_worker_graph_contract() {
         json!(REPLAY.checkpoint_stride.get())
     );
     assert!(matches!(REPLAY.cascades, Cascades::Bounded { .. }));
+    assert_eq!(REPLAY.pass_timeout.as_secs(), 40);
     for unset in [
         "projectionCascadeChunkSize",
         "projectionTransactionTimeoutMs",

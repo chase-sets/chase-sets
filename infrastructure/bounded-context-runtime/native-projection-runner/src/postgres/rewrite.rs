@@ -6,8 +6,10 @@ use super::{Cursor, Error, Handler};
 use std::time::{Duration, Instant};
 use tokio_postgres::types::Type;
 
-/// How many rows one statement is given, and how long a transaction begins further ones.
+/// How many rows one statement is given, how many of them count as one of the cascade
+/// budget, and how long a transaction begins further statements.
 const ROWS: usize = 500;
+const COUNTED: usize = 100;
 const TIME: Duration = Duration::from_secs(10);
 
 /// The two statements of a table that is written in pages.
@@ -23,8 +25,12 @@ pub struct Pages {
 pub type Part = (String, Option<String>);
 
 /// Writes `parts`, or as many of their rows as this transaction may. It is the handler's
-/// one cascade site. A projection needs `Cascades::Bounded`, whose budget counts the rows
-/// that were changed.
+/// one cascade site. A projection needs `Cascades::Bounded`, of whose budget every 100
+/// rows, changed or not, take one: a pass that is cut reports no more than the budget,
+/// which the worker knows the group by.
+///
+/// Outside a shared page a transaction writes at least one statement's rows before it
+/// looks at the time, so a slow read of the ids cannot keep the cursor where it is.
 ///
 /// A kept cursor holds only for the same parts with the same values. Where another event
 /// has changed them since, as before an operator's retry, the pages start again.
@@ -56,16 +62,17 @@ pub async fn rewrite(
         let rows = rows.iter().map(|row| row.try_get(0));
         let rows: Vec<String> = rows.collect::<Result<_, _>>().map_err(|_| Error::State)?;
         for chunk in rows.chunks(ROWS) {
-            let room = handler.allowance().unwrap_or(0) - written;
-            if room < ROWS as u32 || began.elapsed() >= TIME {
+            let count = u32::try_from(chunk.len().div_ceil(COUNTED)).map_err(|_| Error::State)?;
+            let room = handler.allowance().unwrap_or(0);
+            if room < written + count || (written > 0 && began.elapsed() >= TIME) {
                 let left = Cursor {
                     id: Some(format!("{print:016x}.{at}.{after}")),
                     completed: false,
                 };
                 return handler.save_cursor(left, written).await;
             }
-            let changed = handler.execute(&write, &[&chunk, part, value]).await?;
-            written += u32::try_from(changed).map_err(|_| Error::State)?;
+            handler.execute(&write, &[&chunk, part, value]).await?;
+            written += count;
             after = chunk.last().cloned().unwrap_or_default();
         }
         after = String::new();
@@ -130,9 +137,9 @@ mod tests {
         }
     }
 
+    /// The runners that use this have passes of 40 s.
     #[test]
-    fn a_page_is_far_below_a_pass() {
-        let defaults = crate::tests::fixture();
-        assert!(TIME * 2 < defaults.pass_timeout);
+    fn a_transaction_leaves_a_statement_its_whole_time() {
+        assert!(TIME + Duration::from_secs(30) <= Duration::from_secs(40));
     }
 }
