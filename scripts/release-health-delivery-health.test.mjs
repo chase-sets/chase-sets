@@ -3422,8 +3422,12 @@ describe("facts kept from the previous record", () => {
     expect(pullReads(openFixture.ledger)).toHaveLength(3);
     const fresh = { ...source, pulls: [{ ...pull, updatedAt: iso(5), mergedAt: iso(5) }] };
     expect((await collect(transport(fresh))).facts.pulls).toEqual({});
-    // Nor is one kept whose file list came back shorter than its own count.
-    expect((await collect(transport({ ...source, pullChanged: { 7: 6 } }))).facts.pulls).toEqual({});
+    // One whose file list came back shorter than its own count is neither kept nor a sample.
+    const short = await collect(transport({ ...source, pullChanged: { 7: 6 } }));
+    expect(short.facts.pulls).toEqual({});
+    expect(measured(short.record)).toMatchObject({ nonGeneratedChurn: { sampleCount: 0 }, prScope: { evaluated: 0 } });
+    expect(short.record.windows.rolling24h.prs.detailsUnread).toBe(1);
+    expect(short.record.completeness.reasons).toEqual(["truncated:pull-request-nested-data"]);
 
     // A pull request whose files and reviews were not read is no sample of size, churn, reviews or scope.
     const unread = await collect(transport(source, { remaining: "1500" }));

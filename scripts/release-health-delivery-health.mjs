@@ -207,11 +207,13 @@ async function collectSourceData({ options, policy, client, queryStart }) {
     }
   };
   // Releases and every other workflow spend the same hourly allowance, and this job sees only the counter
-  // that answers its own requests. So the run lists are always read, and everything read per run or pull
-  // request is optional: newest first, it stops after the policy's number of requests or when the lowest
-  // remaining count of any answer reaches the policy's reserve. The next collections read the rest.
-  // The check is made once per run or pull request, not per request, so each parallel reader can finish
-  // the item it began: a collection can pass the limit by that item's own few requests for each reader.
+  // that answers its own requests. This rule limits what a collection spends of it; it is no guarantee.
+  // The run lists, the previous record and issue publication are always read, whatever remains.
+  // Everything read per run or pull request is optional: newest first, no new one is begun after the
+  // policy's number of requests, or once the lowest remaining count of any answer is at the policy's
+  // reserve. A run or pull request that was begun is read to its end, by each parallel reader; only for a
+  // verification run is the check made again, between its jobs and its artifact. The next collections
+  // read the rest.
   let withheld = false;
   const spare = () => {
     const { requests, rateLimitRemaining: left } = client.status();
@@ -2102,7 +2104,8 @@ async function enrichPullRequestWindow(client, pulls, maxPages, concurrency, pre
       }
       pull.reviewsTruncated = false;
       pull.filesTruncated = false;
-      pull.nestedDataTruncated = false;
+      // A list shorter than the pull request's own count is not a complete read, here as in the kept facts.
+      pull.nestedDataTruncated = !completePullFacts(pull);
     } catch {
       pull.nestedDataTruncated = true;
       if (pull.files === null) pull.files = [];
