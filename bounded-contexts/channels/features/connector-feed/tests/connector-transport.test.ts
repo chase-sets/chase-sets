@@ -111,7 +111,6 @@ function http() {
       .mockResolvedValue({ reservation: null, pollWindowSeconds: 60, connectionState: "active" }),
     report: vi.fn<ConnectorTransportServices["report"]>().mockResolvedValue(undefined),
     ingest: vi.fn<ConnectorTransportServices["ingest"]>().mockResolvedValue(undefined),
-    readMarketCoverage: vi.fn<ConnectorTransportServices["readMarketCoverage"]>().mockResolvedValue(null),
     readAdmittedConnectorInboundEvents: vi.fn<ConnectorTransportServices["readAdmittedConnectorInboundEvents"]>(),
     readMarketCoverage: vi.fn<ConnectorTransportServices["readMarketCoverage"]>(),
   };
