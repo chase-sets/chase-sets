@@ -406,10 +406,17 @@ impl Program {
                 care::refunds(&payments, environment, stop.subscribe(), unread).await;
             }
         };
+        let names: Vec<&str> = scheduler.jobs.names().collect();
+        let lateness = care::lateness(
+            async || scheduler.databases().control.late(&names).await,
+            self.settings.deployment.name(),
+            stop.subscribe(),
+            telemetry::late_jobs,
+        );
         self.passes.export(since_epoch);
         let count = self.settings.operations.runners;
         let working = async {
-            let (groups_ended, jobs_ended, (), (), (), ()) = tokio::join!(
+            let (groups_ended, jobs_ended, (), (), (), (), ()) = tokio::join!(
                 driven("schedule.run", &lines, groups_spoke, &hear_groups),
                 driven("jobs.run", &jobs, jobs_spoke, &hear_jobs),
                 runners.serve(
@@ -419,6 +426,7 @@ impl Program {
                 ),
                 care::upkeep(&care, stop.subscribe(), &tables, compact, forget),
                 refunds,
+                lateness,
                 relay.serve(stop.subscribe(), look),
             );
             groups_ended.and(jobs_ended)

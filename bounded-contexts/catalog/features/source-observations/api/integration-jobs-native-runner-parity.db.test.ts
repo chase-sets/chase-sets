@@ -79,6 +79,7 @@ import {
   PAID,
   paidFor,
 } from "./integration-jobs-native-runner-parity.test-support";
+import { gatherMergeCandidates } from "../tests/gathered-merge-candidates.test-support";
 import { setsInOneFile } from "./integration-jobs-files-parity.test-support";
 import { setsOfLorcana } from "./integration-jobs-lorcana-parity.test-support";
 import { setsOfTcgdex, type ItemEvent } from "./integration-jobs-tcgdex-parity.test-support";
@@ -761,8 +762,7 @@ it.skipIf(!config)(
         /** Makes the candidates of what other providers said. */
         const gathered = async () => {
           await project();
-          const { sourceObservations } = services.get(inc)!;
-          await sourceObservations.generateCatalogMergeCandidates({ syncRunId: "run_prior", context: others });
+          await gatherMergeCandidates(inc, others, { syncRunId: "run_prior" });
           await project();
         };
         /** The candidate that has an observation. */

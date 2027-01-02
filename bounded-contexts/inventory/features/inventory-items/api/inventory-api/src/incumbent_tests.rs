@@ -953,7 +953,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_ROUTES,
             "app.get(\"/\", async (c) =>",
             "\n  /** The seller's one answer",
-            0x719b_b2e5_89e4_92ff,
+            0x510e_405f_aa75_b9f6,
         ),
         (
             SKU_RUNTIME,
@@ -965,7 +965,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_RUNTIME,
             "  async function reviewItem(",
             "\n  return {\n",
-            0x0f9b_cdbf_fe0d_6567,
+            0x80be_3ec5_25c9_1244,
         ),
         (
             SKU_RUNTIME,
@@ -1001,14 +1001,14 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_STORE,
             "export async function countChannelSkuLinks(",
             "\n/**",
-            0xf0c4_a198_d47c_64a3,
+            0x9c9f_671d_c108_a99d,
         ),
         (SKU_ROUTES, "function body(", "\n}\n", 0x1e94_2c82_093d_84f0),
         (
             SKU_ROUTES,
             "  /** The seller's one answer for all their TCGplayer",
             "",
-            0x8f94_0626_ddda_c331,
+            0xd0b9_625a_b906_6b87,
         ),
         (
             SKU_RUNTIME,
@@ -1027,13 +1027,13 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_RUNTIME,
             "  async function productReference(",
             "\n  async function reviewItem(",
-            0xd628_7a79_d3fe_7cf4,
+            0x5d04_b301_7f36_af49,
         ),
         (
             SKU_RUNTIME,
             "    async answer(",
             "\n    /** Summary first",
-            0xf31b_e747_d40d_67b8,
+            0xbc6b_ba1b_6c63_b86b,
         ),
         (
             SKU_RUNTIME,
@@ -1057,7 +1057,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_STORE,
             "export async function writeChannelSkuResolution(",
             "\n}\n",
-            0x7485_6264_12aa_b774,
+            0x36e9_5dd8_beab_ec13,
         ),
         (
             SKU_STORE,
@@ -1069,13 +1069,13 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_STORE,
             "async function lockChannelSkuFormAssertion(",
             "\nexport async function reopenChannelSkuLinksForCatalogItem(",
-            0x7fb4_d4db_37c4_a841,
+            0x0156_d6ff_bdad_82a1,
         ),
         (
             SKU_STORE,
             "export async function setChannelSkuLinkIgnored(",
             "\n}\n",
-            0x72b6_feb6_2289_6423,
+            0x858d_a1e5_7e18_69a4,
         ),
         (
             SKU_STORE,
@@ -1099,7 +1099,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_RESOLUTION,
             "const dimensionNames",
             "",
-            0xf547_76d5_1f07_9d1c,
+            0xc199_5012_f8f1_b168,
         ),
         (
             SKU_KEYS,
