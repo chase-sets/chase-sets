@@ -95,7 +95,6 @@ describe("platform control plane", () => {
     expect(statements[0]).toContain("CREATE TABLE IF NOT EXISTS platform_scheduled_runners");
     expect(statements[0]).toContain("CREATE TABLE IF NOT EXISTS platform_projection_wake_intents");
     expect(statements[0]).toContain("CREATE TABLE IF NOT EXISTS platform_projection_checkpoint_readiness");
-    expect(statements[0]).toContain("CREATE TABLE IF NOT EXISTS platform_projection_checkpoint_waiters");
     expect(statements[0]).toContain("CREATE TABLE IF NOT EXISTS platform_projection_wake_relay_cursors");
     expect(statements[0]).toContain("CREATE TABLE IF NOT EXISTS platform_projection_status_snapshots");
     expect(statements[0]).toContain("CREATE TABLE IF NOT EXISTS platform_projection_operations");
@@ -128,6 +127,7 @@ describe("platform control plane", () => {
     expect(platformControlPlaneSchemaSql).not.toContain("evidence_window_refuse_journal_principal_write");
     expect(platformControlPlaneSchemaMigrations.map(({ migrationId }) => migrationId)).toEqual([
       "20261020_evidence_window_journal_principal_write_refusal",
+      "20270102_drop_projection_checkpoint_waiters",
     ]);
     const [migration] = platformControlPlaneSchemaMigrations;
     expect(statements[1]).toBe(platformControlPlaneSchemaMigrationSql(migration!));
@@ -144,6 +144,27 @@ describe("platform control plane", () => {
       "FOR EACH STATEMENT EXECUTE FUNCTION evidence_window_refuse_journal_principal_write()",
     );
     expect(statements[1]).toContain("USING ERRCODE = '42501'");
+  });
+
+  it("drops the checkpoint waiters table once, behind a short lock wait, and no longer creates it at boot", async () => {
+    const statements: string[] = [];
+    await bootstrapPlatformControlPlane({
+      query: async (sql: string) => {
+        statements.push(sql);
+        return { rows: [], rowCount: 0 };
+      },
+    });
+
+    expect(platformControlPlaneSchemaSql).not.toContain("platform_projection_checkpoint_waiters");
+    const drop = statements[2]!;
+    expect(drop).toBe(platformControlPlaneSchemaMigrationSql(platformControlPlaneSchemaMigrations[1]!));
+    expect(drop).toContain(
+      "IF NOT EXISTS (SELECT 1 FROM bounded_context_schema_migrations WHERE migration_id = '20270102_drop_projection_checkpoint_waiters')",
+    );
+    // The wait is set before the statement that needs the lock, and a table that is already gone is no error.
+    expect(drop.indexOf("EXECUTE $statement$SET LOCAL lock_timeout = '5s'$statement$;")).toBeGreaterThan(-1);
+    expect(drop.indexOf("SET LOCAL lock_timeout")).toBeLessThan(drop.indexOf("DROP TABLE"));
+    expect(drop).toContain("EXECUTE $statement$DROP TABLE IF EXISTS platform_projection_checkpoint_waiters$statement$;");
   });
 
   it("refuses a migration id or statement it cannot quote", () => {

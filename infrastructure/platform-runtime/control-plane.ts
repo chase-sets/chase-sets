@@ -604,6 +604,13 @@ $function$`,
   FOR EACH STATEMENT EXECUTE FUNCTION evidence_window_refuse_journal_principal_write()`,
     ],
   },
+  {
+    // No statement of this release or the one before names the table. A process of an earlier release
+    // that starts afterwards creates it again, empty, from its boot SQL and leaves it unused.
+    migrationId: "20270102_drop_projection_checkpoint_waiters",
+    description: "Drop the projection checkpoint waiters table that nothing reads or writes.",
+    statements: ["SET LOCAL lock_timeout = '5s'", "DROP TABLE IF EXISTS platform_projection_checkpoint_waiters"],
+  },
 ];
 
 const PLATFORM_CONTROL_SCHEMA_MIGRATION_LOCK = "platform-control-schema-migrations";
