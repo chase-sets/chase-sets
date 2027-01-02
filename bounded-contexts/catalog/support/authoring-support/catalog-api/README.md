@@ -173,7 +173,8 @@ counts units with the code of this crate.
 
 An import is a job as well, and the sync of a set is one that has an import for each of its providers.
 Both are read with [the crate that says how such a sync stands](../../../features/source-observations/read-model/sync-run-status-native/src/lib.rs)
-(`imports.rs`). What its operator does about an import (`import_changes.rs`) is one transaction that
+(`imports.rs`). An import that was asked for another unit than the one it is linked to counts as failed
+and is not told. What its operator does about an import (`import_changes.rs`) is one transaction that
 holds the job: the job, the event that tells its followers, what the sync state of the set says of it
 (`import_unit.rs`) and, for what the browser extension is asked for, the request.
 [The runner](../../../features/source-observations/api/integration-jobs-runner/README.md) or the
