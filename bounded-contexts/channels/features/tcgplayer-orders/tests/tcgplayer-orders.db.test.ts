@@ -2623,10 +2623,24 @@ describeDb("TCGplayer connector sale interpretation", () => {
       expect(await openOrderAttention()).toEqual([]);
     });
 
-    it("offers no card of a line that left the order and came back, since nothing is held for it", async () => {
+    it("offers no card for several copies when Inventory could not hold them all", async () => {
+      await photoListing("slab-1", "101", historyClock(6 * 3_600_000)(0));
+      const at = historyClock(5 * 3_600_000);
+      await enableAutomaticSales(at(0));
+      await readHistory(at, 10, [soldOrder("SOLD", at(5), { lines: [{ ...one[0]!, quantity: 5_000 }] })]);
+      await pass();
+      expect(Object.keys(await heldStock())).toEqual(["item-1", "slab-1"]);
+      expect(await choosable()).toEqual([]);
+    });
+
+    it.each([
+      ["before the seller answers", false],
+      ["after the seller answered", true],
+    ])("offers no card of a line that left the order %s and came back", async (_name, answered) => {
       await photoListing("slab-1", "101", historyClock(6 * 3_600_000)(0));
       const { at, end, sold } = await soldOne();
       await pass();
+      if (answered) await chooseCard("SOLD", "slab-1");
       await readHistory(at, end + 3601, [{ ...sold, lines: [] }]);
       await pass();
       await readHistory(at, end + 9000, [sold]);

@@ -461,15 +461,17 @@ async function interpretOrder(
   const giveBack = (
     line: Pick<TcgplayerSaleLine, "productId" | "skuId">,
     because: "another-item-sold" | "order-cancelled",
-    recordedOn?: string,
-  ) => releaseLineCards(deps, fenced, scope, line, cards, because, recordedOn);
+    outcome: Readonly<{ recordedOn?: string; gone?: boolean }> = {},
+  ) => releaseLineCards(deps, fenced, scope, line, cards, because, outcome);
   if (cards.length) {
     const shown = new Set(order.lines.map((line) => JSON.stringify([line.productId, line.skuId])));
     // Nobody will say which card a line was once the order is cancelled, settled by hand or without that line.
     for (const identity of new Set(cards.map((card) => card.lineIdentity)))
       if (!begun.has(identity) && (cancellation.cancelled || seller.leave || (!superseded && !shown.has(identity)))) {
         const [productId, skuId] = JSON.parse(identity) as [string, string];
-        await giveBack({ productId, skuId }, cancellation.cancelled ? "order-cancelled" : "another-item-sold");
+        await giveBack({ productId, skuId }, cancellation.cancelled ? "order-cancelled" : "another-item-sold", {
+          gone: true,
+        });
       }
   }
   if (!superseded && !order.lines.length && !order.cancelled)
@@ -529,7 +531,8 @@ async function interpretOrder(
     }
     if (step === "leave" || saleKey === null || fingerprint === null) {
       if (!order.cancelled) leftLines += 1;
-      if (step === "leave") await giveBack(line, order.cancelled ? "order-cancelled" : "another-item-sold");
+      if (step === "leave")
+        await giveBack(line, order.cancelled ? "order-cancelled" : "another-item-sold", { gone: true });
       continue;
     }
     // Inventory may already hold a sale an earlier attempt sent, so it is finished on that item
@@ -610,7 +613,7 @@ async function interpretOrder(
       outcomes.push({ identity, state: "gap", reason: "tcgplayer-order-recording-refused", detail: null });
       continue;
     }
-    await giveBack(line, "another-item-sold", target.inventoryItemId);
+    await giveBack(line, "another-item-sold", { recordedOn: target.inventoryItemId });
     // An earlier read of the order can be the last to finish, after the one that says it was cancelled.
     if (cancellation.cancelled) await deps.channelSaleCanceller({ accountId, saleKey });
     await fenced(async (db) => {

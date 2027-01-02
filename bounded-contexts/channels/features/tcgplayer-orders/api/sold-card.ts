@@ -5,7 +5,8 @@ import {
   chosenCard,
   findPossibleCards,
   keepLineCards,
-  markLineCards,
+  markCardHeld,
+  markCardsReleased,
   readLineCards,
   type LineCard,
 } from "../read-model/line-cards";
@@ -50,19 +51,26 @@ export async function findSoldCard(
   for (const { inventoryItemId, state, quantity } of cards)
     if (state === "waiting")
       await fenced(async (db) => {
-        const { status } = await deps.channelSaleHolds.hold({
+        const { status, heldQuantity } = await deps.channelSaleHolds.hold({
           accountId: order.accountId,
           saleKey,
           itemId: inventoryItemId,
           quantity,
         });
         // Stock that is free later is held then.
-        if (status !== "nothing-free") await markLineCards(db, order, identity, [inventoryItemId], "held");
+        if (status !== "nothing-free")
+          await markCardHeld(db, order, identity, inventoryItemId, {
+            state: status === "active" ? "held" : "released",
+            quantity: heldQuantity,
+          });
       });
   return { kind: "unclear" };
 }
 
-/** Gives back what a line still holds, but for the card its sale is being recorded on. */
+/**
+ * Gives back what a line still holds, but for the card its sale is being recorded on. `gone`: the line records nothing
+ * any more, so what the seller chose for it ends as well.
+ */
 export async function releaseLineCards(
   deps: Readonly<{ channelSaleHolds: ChannelSaleHolds }>,
   fenced: Fenced,
@@ -70,11 +78,11 @@ export async function releaseLineCards(
   line: Pick<TcgplayerSaleLine, "productId" | "skuId">,
   cards: readonly LineCard[],
   because: "another-item-sold" | "order-cancelled",
-  recordedOn: string | null = null,
+  outcome: Readonly<{ recordedOn?: string; gone?: boolean }>,
 ): Promise<void> {
   const identity = JSON.stringify([line.productId, line.skuId]);
   const itemIds = cards.flatMap((card) =>
-    card.lineIdentity === identity && card.state !== "released" && card.inventoryItemId !== recordedOn
+    card.lineIdentity === identity && card.state !== "released" && card.inventoryItemId !== outcome.recordedOn
       ? [card.inventoryItemId]
       : [],
   );
@@ -90,6 +98,6 @@ export async function releaseLineCards(
       itemIds,
       because,
     });
-    await markLineCards(db, order, identity, itemIds, "released");
+    await markCardsReleased(db, order, identity, itemIds, outcome.gone ?? false);
   });
 }

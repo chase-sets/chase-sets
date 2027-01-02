@@ -20,14 +20,15 @@ export const photoListingsTable = `CREATE TABLE IF NOT EXISTS channel_tcgplayer_
 /**
  * The cards one order line could be. `waiting`: its stock still has to be held. `held`: it is. `chosen`: the line is
  * this card, said by the seller (`by_seller`) or the only one possible. `released`: it was another card, or none of them.
- * `quantity` is what the line asked for when the card was written down, which is all that is held for it, and
- * `line_quantity` what it asks for now.
+ * `quantity` is what the line asked for when the card was written down, `held_quantity` how much of that Inventory holds,
+ * and `line_quantity` what the line asks for now.
  */
 export const orderLineCardsTable = `CREATE TABLE IF NOT EXISTS channel_order_line_cards (
     connection_id text NOT NULL, order_reference text NOT NULL, line_identity text NOT NULL,
     inventory_item_id text NOT NULL, listing_id text NOT NULL,
     photo boolean NOT NULL, state text NOT NULL CHECK (state IN ('waiting','held','chosen','released')),
-    quantity integer NOT NULL, line_quantity integer NOT NULL, by_seller boolean NOT NULL DEFAULT false,
+    quantity integer NOT NULL, line_quantity integer NOT NULL, held_quantity integer NOT NULL DEFAULT 0,
+    by_seller boolean NOT NULL DEFAULT false,
     PRIMARY KEY (connection_id,order_reference,line_identity,inventory_item_id)
   )`;
 export const photoListingSkuIndex =
@@ -40,6 +41,7 @@ export type LineCard = Readonly<{
   photo: boolean;
   state: "waiting" | "held" | "chosen" | "released";
   quantity: number;
+  heldQuantity: number;
   bySeller: boolean;
 }>;
 type PossibleCard = Pick<LineCard, "inventoryItemId" | "listingId" | "photo">;
@@ -53,7 +55,7 @@ const exportsAsked = 20;
 export async function readLineCards(db: PgQueryable, order: Order): Promise<readonly LineCard[]> {
   const { rows } = await db.query<LineCard>(
     `SELECT line_identity AS "lineIdentity",inventory_item_id AS "inventoryItemId",listing_id AS "listingId",
-       photo,state,quantity,by_seller AS "bySeller"
+       photo,state,quantity,held_quantity AS "heldQuantity",by_seller AS "bySeller"
      FROM channel_order_line_cards WHERE connection_id=$1 AND order_reference=$2
      ORDER BY line_identity,photo DESC,inventory_item_id`,
     [order.connectionId, order.orderNumber],
@@ -68,14 +70,15 @@ export type PossibleCards =
   | Readonly<{ kind: "cards"; certain: boolean; cards: readonly PossibleCard[] }>;
 
 /**
- * Whether a whole line can be recorded on this card: a listing with photos is one copy, and nothing is held beyond the
- * quantity first asked for or after the cards were freed. What can't be is left to the seller to settle by hand.
+ * Whether a whole line can be recorded on this card. A line of one always can, as any other sale, also when nothing was
+ * free to hold. Several copies can be different cards, so they need one that is not a listing with photos and is held
+ * for all of them. What can't be is left to the seller to settle by hand.
  */
-function coversLine(card: Pick<LineCard, "photo" | "quantity">, lineQuantity: number) {
-  return lineQuantity <= card.quantity && (!card.photo || lineQuantity === 1);
+function coversLine(card: Pick<LineCard, "photo" | "quantity" | "heldQuantity">, lineQuantity: number) {
+  return lineQuantity <= card.quantity && (lineQuantity === 1 || (!card.photo && lineQuantity <= card.heldQuantity));
 }
 export const choosableCardSql =
-  "(card.state IN ('waiting','held') AND card.line_quantity<=card.quantity AND (NOT card.photo OR card.line_quantity=1))";
+  "(card.state IN ('waiting','held') AND card.line_quantity<=card.quantity AND (card.line_quantity=1 OR (NOT card.photo AND card.line_quantity<=card.held_quantity)))";
 /** The card a line is, unless the line has become more than that card. */
 export function chosenCard(cards: readonly LineCard[], lineQuantity: number) {
   return cards.find((card) => card.state === "chosen" && coversLine(card, lineQuantity));
@@ -154,7 +157,7 @@ export async function keepLineCards(
   possible: Extract<PossibleCards, { kind: "cards" }>,
   first: boolean,
 ): Promise<void> {
-  const only = first && possible.certain && coversLine({ ...possible.cards[0]!, quantity: lineQuantity }, lineQuantity);
+  const only = first && possible.certain && lineQuantity === 1;
   await db.query(
     `UPDATE channel_order_line_cards SET line_quantity=$4
      WHERE connection_id=$1 AND order_reference=$2 AND line_identity=$3 AND line_quantity<>$4`,
@@ -179,18 +182,36 @@ export async function keepLineCards(
     );
 }
 
-/** A chosen card stays chosen: its hold ended, not the answer. */
-export async function markLineCards(
+/** What Inventory answered: `held` with how much, or `released` when that hold had ended before. */
+export async function markCardHeld(
+  db: PgQueryable,
+  order: Order,
+  lineIdentity: string,
+  inventoryItemId: string,
+  hold: Readonly<{ state: "held" | "released"; quantity: number }>,
+): Promise<void> {
+  await db.query(
+    `UPDATE channel_order_line_cards SET state=$5,held_quantity=$6 WHERE connection_id=$1 AND order_reference=$2
+       AND line_identity=$3 AND inventory_item_id=$4 AND state='waiting'`,
+    [order.connectionId, order.orderNumber, lineIdentity, inventoryItemId, hold.state, hold.quantity],
+  );
+}
+
+/**
+ * The cards' holds ended. The card the line is stays chosen, unless the line itself went away: what the seller chose
+ * then is not held any more, so a line that comes back is a new question.
+ */
+export async function markCardsReleased(
   db: PgQueryable,
   order: Order,
   lineIdentity: string,
   inventoryItemIds: readonly string[],
-  state: "held" | "released",
+  lineGone: boolean,
 ): Promise<void> {
   await db.query(
-    `UPDATE channel_order_line_cards SET state=$5 WHERE connection_id=$1 AND order_reference=$2
-       AND line_identity=$3 AND inventory_item_id=ANY($4::text[]) AND state<>'chosen'`,
-    [order.connectionId, order.orderNumber, lineIdentity, inventoryItemIds, state],
+    `UPDATE channel_order_line_cards SET state='released' WHERE connection_id=$1 AND order_reference=$2
+       AND line_identity=$3 AND inventory_item_id=ANY($4::text[]) AND (state<>'chosen' OR (by_seller AND $5))`,
+    [order.connectionId, order.orderNumber, lineIdentity, inventoryItemIds, lineGone],
   );
 }
 
