@@ -10,7 +10,7 @@ use crate::{
 use chase_sets_projection_runner::{
     event_store::{
         APPEND_LOCK, ENSURE_HEAD, LOCK_HEAD, MOVE_HEAD, SHARE_APPEND, category, context_name,
-        payload_limit,
+        is_storable, payload_limit,
     },
     js, time,
 };
@@ -126,6 +126,9 @@ pub enum StoreError {
     Conflict,
     /// `payload_too_large`. Nothing was sent.
     PayloadTooLarge,
+    /// An event's payload or metadata is no object, or no reader would get back what was stored
+    /// ([`is_storable`]). Nothing was sent.
+    Unstorable,
     /// One append names a stream or an event id twice. Nothing was sent.
     Repeated,
     /// The stored history has a gap, a row that is not an event or another length than its head
@@ -141,6 +144,9 @@ impl fmt::Display for StoreError {
         match self {
             Self::Conflict => f.write_str("another writer changed the stream first"),
             Self::PayloadTooLarge => f.write_str("an event payload is over the limit of its type"),
+            Self::Unstorable => {
+                f.write_str("an event's payload or metadata is not one that can be read back")
+            }
             Self::Repeated => f.write_str("an append names a stream or an event id twice"),
             Self::History => f.write_str("the stream's stored history is not valid"),
             Self::TooLong => f.write_str("the stream's stored history is too long"),
@@ -482,14 +488,19 @@ fn once<'a>(
 }
 
 fn render(id: String, given: &NewEvent) -> Result<Rendered<'_>, StoreError> {
+    // Before it is written as text, which takes a call for each level.
+    let has_metadata = !given.metadata.is_null();
+    if !is_storable(&given.payload) || (has_metadata && !is_storable(&given.metadata)) {
+        return Err(StoreError::Unstorable);
+    }
     let payload = js::stringify(&given.payload);
     if payload.len() > payload_limit(given.kind) {
         return Err(StoreError::PayloadTooLarge);
     }
-    let metadata = if given.metadata.is_null() {
-        "{}".to_owned()
-    } else {
+    let metadata = if has_metadata {
         js::stringify(&given.metadata)
+    } else {
+        "{}".to_owned()
     };
     Ok(Rendered {
         id,
@@ -643,7 +654,7 @@ async fn insert(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_projection_runner::event_store::{LARGE_PAYLOAD_LIMIT, PAYLOAD_LIMIT};
+    use chase_sets_projection_runner::event_store::{LARGE_PAYLOAD_LIMIT, LEVELS, PAYLOAD_LIMIT};
     use serde_json::json;
 
     #[test]
@@ -661,6 +672,31 @@ mod tests {
         assert_eq!(refusal("\u{e9}".repeat(room / 2 + 1)), large);
         let plain = event(String::new());
         assert!(render("evt_1".into(), &plain).is_ok_and(|event| event.metadata == "{}"));
+    }
+
+    #[test]
+    fn an_event_that_no_reader_would_take_is_refused() {
+        let refusal = |payload: Value, metadata: Value| {
+            let event = NewEvent {
+                kind: "a.b",
+                payload,
+                metadata,
+            };
+            render("evt_1".into(), &event).err()
+        };
+        let deep = |levels| (1..levels).fold(json!({}), |inner, _| json!({ "a": inner }));
+        assert_eq!(refusal(deep(LEVELS), deep(LEVELS)), None);
+        for (payload, metadata) in [
+            (deep(LEVELS + 1), Value::Null),
+            (json!({}), deep(LEVELS + 1)),
+            (json!([]), Value::Null),
+            (Value::Null, Value::Null),
+            (json!({}), json!([])),
+            (json!({}), json!("a")),
+        ] {
+            let refused = refusal(payload.clone(), metadata.clone());
+            assert_eq!(refused, Some(StoreError::Unstorable), "{payload} {metadata}");
+        }
     }
 
     #[test]
