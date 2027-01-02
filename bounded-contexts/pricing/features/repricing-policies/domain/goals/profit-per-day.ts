@@ -23,18 +23,17 @@ export const profitPerDayGoal = definePricingGoal({
     const points = curve.bySellTime;
     if (points.length === 0) return { kind: "unavailable", reason: "curve-feature-missing:medianSellDays" };
     const hurdle = economics.dailyReturnHurdle.effectiveValue;
-    const discountedNet = ({ price, medianSellDays }: GoalCurvePoint, sellDays = medianSellDays!): number => {
-      const net = netProceedsAtPrice(price, economics);
-      return net > 0 ? net * Math.exp(-hurdle * sellDays) : net;
-    };
+    const discounted = (net: number, sellDays: number): number => (net > 0 ? net * Math.exp(-hurdle * sellDays) : net);
+    const discountedNet = (point: GoalCurvePoint, sellDays = point.medianSellDays!): number =>
+      discounted(netProceedsAtPrice(point.price, economics), sellDays);
     const best = maximizeOverCandidates(
       logSpacedHorizons(points[0]!.medianSellDays, points.at(-1)!.medianSellDays, BEST_RETURN_SAMPLE_COUNT),
       (sellDays) => discountedNet(pointAtSellTime(points, sellDays), sellDays),
     );
     if (best === undefined) throw new Error("Profit per day needs finite Net Proceeds and Daily Return Hurdle.");
     // A price whose competitors were not all read may be the best one. It is not when it earns less even without them.
-    // Samples would miss a whole cent between them. No part of a stretch is worth more than its highest price sold
-    // after its shortest wait, because both change in one direction along it.
+    // Samples would miss a whole cent between them. No part of a stretch is worth more than the better net of its two
+    // ends after the better of their waits: the shorter one, or the longer one under a hurdle below zero.
     const mayWin = (
       pointAt: (position: number) => GoalCurvePoint,
       from: number,
@@ -42,7 +41,9 @@ export const profitPerDayGoal = definePricingGoal({
       halvings: number,
     ): boolean => {
       const [low, high] = [pointAt(from), pointAt(to)];
-      if (discountedNet(high, Math.min(low.medianSellDays!, high.medianSellDays!)) <= best.value) return false;
+      const net = Math.max(netProceedsAtPrice(low.price, economics), netProceedsAtPrice(high.price, economics));
+      const betterWait = hurdle < 0 ? Math.max : Math.min;
+      if (discounted(net, betterWait(low.medianSellDays!, high.medianSellDays!)) <= best.value) return false;
       if (halvings === 0 || discountedNet(high) > best.value) return true;
       const middle = (from + to) / 2;
       return mayWin(pointAt, from, middle, halvings - 1) || mayWin(pointAt, middle, to, halvings - 1);
