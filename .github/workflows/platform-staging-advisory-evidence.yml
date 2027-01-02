@@ -28,10 +28,9 @@ jobs:
   staging-advisory-evidence:
     name: Staging Advisory Evidence
     runs-on: ubuntu-24.04
-    timeout-minutes: 106
+    timeout-minutes: 75
     environment: staging
     outputs:
-      scenario_seed_error: ${{ steps.summarize.outputs.scenario_seed_error }}
       advisory_preflight_error: ${{ steps.advisory_preflight.outputs.error }}
       post_window_error: ${{ steps.post_window.outputs.error }}
       freshness_status: ${{ steps.post_window.outputs.freshness_status || 'unknown' }}
@@ -46,7 +45,6 @@ jobs:
       TF_VAR_environment: staging
       CHASE_SETS_HELM_RELEASE: chase-sets-platform
       CHASE_SETS_KUBERNETES_NAMESPACE: chase-sets-platform
-      PLATFORM_IMAGE_REF: ${{ inputs.platform_image }}@${{ inputs.platform_image_digest }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -136,17 +134,6 @@ jobs:
           GITHUB_API_URL: https://api.github.com
         run: |
           set -euo pipefail
-          protocol="$(node infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs --protocol-version 2>/dev/null || true)"
-          if [ "$protocol" != "owner-fenced-seed-yield/v1" ]; then
-            echo "advisory preflight refused: owner-fenced-seed-yield/v1 marker is absent" >&2
-            {
-              echo "freshness_status=stale"
-              echo "freshness_reason=owner-fenced-seed-yield/v1 marker is absent"
-              echo "error=owner-fenced-seed-yield/v1 marker is absent"
-              echo "admission_outcome=refused"
-            } >> "$GITHUB_OUTPUT"
-            exit 1
-          fi
           export ADVISORY_WAIT_POLL_MS=30000
           # The applied release can be older than this script, so it comes from the workflow's commit.
           evaluator="$RUNNER_TEMP/staging-advisory-evaluator"
@@ -155,67 +142,9 @@ jobs:
           cd "$evaluator"
           node scripts/staging-advisory-evaluator.mjs wait-admit
 
-      - name: Seed staging Kubernetes scenario data
-        id: scenario_seed
-        if: steps.advisory_preflight.outcome == 'success'
-        continue-on-error: true
-        timeout-minutes: 15
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-        run: |
-          set -euo pipefail
-          mkdir -p artifacts/staging-advisory-evidence
-          catalog_asset_public_base_url="$(terraform -chdir=infrastructure/digitalocean/platform output -raw catalog_asset_public_base_url)"
-          catalog_asset_s3_bucket="$(terraform -chdir=infrastructure/digitalocean/platform output -raw catalog_asset_s3_bucket)"
-          catalog_asset_s3_endpoint="$(terraform -chdir=infrastructure/digitalocean/platform output -raw catalog_asset_s3_endpoint)"
-          catalog_asset_s3_region="$(terraform -chdir=infrastructure/digitalocean/platform output -raw catalog_asset_s3_region)"
-          if [ -z "$catalog_asset_public_base_url" ] || [ -z "$catalog_asset_s3_bucket" ] || [ -z "$catalog_asset_s3_endpoint" ] || [ -z "$catalog_asset_s3_region" ]; then
-            echo "Staging catalog asset runtime env outputs are required before scenario seeding." >&2
-            exit 1
-          fi
-          managed_postgres_ca_sha256="$(helm get values "$CHASE_SETS_HELM_RELEASE" --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --output json | jq -r '.global.managedPostgresCaSha256 // empty')"
-          if ! [[ "$managed_postgres_ca_sha256" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "The deployed staging Helm release is not managed-Postgres-CA mount-aware." >&2
-            exit 1
-          fi
-          # The seed Job's active deadline is this timeout less 60 seconds. Recent successful seeds finish 7 to 8
-          # minutes after the Job is created; with a 9-minute timeout (8-minute deadline) a seed that printed success
-          # near the deadline was then reported failed, most likely by the deadline.
-          pnpm run platform:kubernetes-deployment -- scenario-seed \
-            --image "$PLATFORM_IMAGE_REF" \
-            --image-pull-secret chase-sets \
-            --runtime-env "DEPLOYMENT_ENVIRONMENT=staging" \
-            --runtime-env "CHASE_SETS_RUNTIME_PROFILE=public" \
-            --runtime-env "CATALOG_ASSET_PUBLIC_BASE_URL=${catalog_asset_public_base_url}" \
-            --runtime-env "CATALOG_ASSET_S3_BUCKET=${catalog_asset_s3_bucket}" \
-            --runtime-env "CATALOG_ASSET_S3_ENDPOINT=${catalog_asset_s3_endpoint}" \
-            --runtime-env "CATALOG_ASSET_S3_REGION=${catalog_asset_s3_region}" \
-            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
-            --release "$CHASE_SETS_HELM_RELEASE" \
-            --quiesce-workers true \
-            --managed-postgres-ca-sha256 "$managed_postgres_ca_sha256" \
-            --timeout 14m \
-            --out artifacts/staging-advisory-evidence/scenario-seed.json
-
-      - name: Await staging scenario-seed Job termination
-        id: await_scenario_seed
-        if: always() && steps.scenario_seed.outcome != 'skipped'
-        timeout-minutes: 15
-        env:
-          ADVISORY_CANCELLED: ${{ job.status == 'cancelled' }}
-        run: |
-          set -euo pipefail
-          # The applied release can be older than this script, so it comes from the workflow's commit.
-          cleanup="$RUNNER_TEMP/staging-scenario-seed-cleanup"
-          mkdir -p "$cleanup"
-          git archive "$GITHUB_SHA" scripts/staging-scenario-seed-cleanup.mjs | tar -x -C "$cleanup"
-          cd "$cleanup"
-          node scripts/staging-scenario-seed-cleanup.mjs "$GITHUB_WORKSPACE"
-
       - name: Resolve Playwright Chromium version
         id: staging-playwright-chromium
-        if: steps.advisory_preflight.outcome == 'success' && steps.scenario_seed.outcome == 'success' && steps.await_scenario_seed.outcome == 'success'
+        if: steps.advisory_preflight.outcome == 'success'
         timeout-minutes: 2
         run: |
           set -euo pipefail
@@ -228,7 +157,7 @@ jobs:
 
       - name: Cache Playwright Chromium for staging critical flows
         id: staging-playwright-chromium-cache
-        if: steps.advisory_preflight.outcome == 'success' && steps.scenario_seed.outcome == 'success' && steps.await_scenario_seed.outcome == 'success'
+        if: steps.advisory_preflight.outcome == 'success'
         timeout-minutes: 1
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
@@ -238,7 +167,7 @@ jobs:
             playwright-chromium-${{ runner.os }}-
 
       - name: Install Playwright Chromium for staging critical flows
-        if: steps.advisory_preflight.outcome == 'success' && steps.scenario_seed.outcome == 'success' && steps.await_scenario_seed.outcome == 'success'
+        if: steps.advisory_preflight.outcome == 'success'
         timeout-minutes: 11
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright-chromium
@@ -247,7 +176,7 @@ jobs:
 
       - name: Staging marketplace critical flows
         id: marketplace_e2e
-        if: steps.advisory_preflight.outcome == 'success' && steps.scenario_seed.outcome == 'success' && steps.await_scenario_seed.outcome == 'success'
+        if: steps.advisory_preflight.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 16
         env:
@@ -288,9 +217,6 @@ jobs:
           PLATFORM_IMAGE: ${{ inputs.platform_image }}
           PLATFORM_IMAGE_DIGEST: ${{ inputs.platform_image_digest }}
           ADMISSION_AT: ${{ steps.advisory_preflight.outputs.admission_at || '' }}
-          SCENARIO_SEED_OUTCOME: ${{ steps.scenario_seed.outcome || 'skipped' }}
-          AWAIT_SCENARIO_SEED_OUTCOME: ${{ steps.await_scenario_seed.outcome || 'skipped' }}
-          SCENARIO_SEED_CLEANUP_OUTCOME: ${{ steps.await_scenario_seed.outputs.cleanup_outcome || '' }}
         run: |
           set -euo pipefail
           # The applied release can be older than this script, so it comes from the workflow's commit.
@@ -308,7 +234,6 @@ jobs:
           RELEASE_COMMIT: ${{ inputs.release_commit }}
           PLATFORM_IMAGE: ${{ inputs.platform_image }}
           PLATFORM_IMAGE_DIGEST: ${{ inputs.platform_image_digest }}
-          SCENARIO_SEED_OUTCOME: ${{ steps.scenario_seed.outcome || 'skipped' }}
           MARKETPLACE_E2E_OUTCOME: ${{ steps.marketplace_e2e.outcome || 'skipped' }}
           ADVISORY_PREFLIGHT_OUTCOME: ${{ steps.advisory_preflight.outcome || 'skipped' }}
           POST_WINDOW_OUTCOME: ${{ steps.post_window.outcome || 'skipped' }}
@@ -354,17 +279,8 @@ jobs:
           echo "Advisory evidence is ${FRESHNESS_STATUS}: ${FRESHNESS_REASON}; production promotion is unaffected." >&2
           exit 1
 
-      - name: Fail scenario-seed advisory signal
-        if: always() && steps.advisory_preflight.outcome == 'success' && steps.scenario_seed.outcome != 'success'
-        timeout-minutes: 1
-        env:
-          SCENARIO_SEED_OUTCOME: ${{ steps.scenario_seed.outcome || 'skipped' }}
-        run: |
-          echo "Advisory scenario-seed phase failed with outcome ${SCENARIO_SEED_OUTCOME}; production promotion is unaffected." >&2
-          exit 1
-
       - name: Fail marketplace E2E advisory signal
-        if: always() && steps.advisory_preflight.outcome == 'success' && steps.scenario_seed.outcome == 'success' && steps.await_scenario_seed.outcome == 'success' && steps.marketplace_e2e.outcome != 'success'
+        if: always() && steps.advisory_preflight.outcome == 'success' && steps.marketplace_e2e.outcome != 'success'
         timeout-minutes: 1
         env:
           MARKETPLACE_E2E_OUTCOME: ${{ steps.marketplace_e2e.outcome || 'skipped' }}
@@ -388,7 +304,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ADVISORY_RESULT: ${{ needs.staging-advisory-evidence.result }}
-          SCENARIO_SEED_ERROR: ${{ needs.staging-advisory-evidence.outputs.scenario_seed_error }}
           ADVISORY_PREFLIGHT_ERROR: ${{ needs.staging-advisory-evidence.outputs.advisory_preflight_error }}
           POST_WINDOW_ERROR: ${{ needs.staging-advisory-evidence.outputs.post_window_error }}
           FRESHNESS_STATUS: ${{ needs.staging-advisory-evidence.outputs.freshness_status }}
@@ -417,7 +332,6 @@ jobs:
 
           - Release commit: ${RELEASE_COMMIT}
           - Advisory result: ${ADVISORY_RESULT}
-          - Scenario seed bootstrap error: ${SCENARIO_SEED_ERROR:-none captured}
           - Advisory preflight: ${ADVISORY_PREFLIGHT_ERROR:-none captured}
           - Post-window evaluator: ${POST_WINDOW_ERROR:-none captured}
           - Freshness: ${FRESHNESS_STATUS:-unknown} — ${FRESHNESS_REASON:-post-window did not complete}
@@ -426,7 +340,7 @@ jobs:
           - Workflow run: ${RUN_URL}
           - Evidence artifacts: ${ARTIFACTS_URL}
 
-          Inspect scenario-seed and deployed marketplace E2E evidence. Reruns are serialized in the advisory lane and reconcile the same representative staging contracts.
+          Inspect the deployed marketplace E2E evidence. Reruns are serialized in the advisory lane.
           EOF
           )"
           bash ./scripts/file-incident.sh file "$title" "$body"

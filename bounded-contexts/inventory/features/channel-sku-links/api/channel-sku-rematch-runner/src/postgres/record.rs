@@ -1,6 +1,6 @@
 //! `recordEnrichment`: what a seller's extension read of a SKU, for the API that takes it in.
 
-use super::{resolved, writes};
+use super::{Held, resolved, writes};
 use crate::{links::Written, vocabulary::Facts};
 use chase_sets_projection_runner::postgres::{Error, Handler};
 
@@ -10,7 +10,7 @@ const LAST_RETRY_SECONDS: i64 = 6 * 60 * 60;
 
 /// The SKU an answer is for, while it waits for just that one.
 pub const ASKED: &str = "SELECT revision, attempts, candidate_product_id, seller_marked_slab,
-  listing->>'number' AS listing_number
+  seller_selection::text AS seller_selection, listing->>'number' AS listing_number
 FROM inventory_channel_sku_links
 WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = $2
   AND state = 'matching' AND claim_generation = $3 AND evidence_digest = $4";
@@ -70,6 +70,7 @@ pub async fn record(handler: &mut Handler<'_>, account: &str, read: &Read) -> Re
     let candidate: Option<String> = row.try_get("candidate_product_id").map_err(unread)?;
     let marked_slab: bool = row.try_get("seller_marked_slab").map_err(unread)?;
     let listing: Option<String> = row.try_get("listing_number").map_err(unread)?;
+    let answers: String = row.try_get("seller_selection").map_err(unread)?;
     let link = (account, sku.as_str(), revision, *claim);
     let facts = match said {
         Said::Absent => {
@@ -101,9 +102,13 @@ pub async fn record(handler: &mut Handler<'_>, account: &str, read: &Read) -> Re
             .await?;
         return Ok(());
     };
-    let (item, written) =
-        resolved(handler, account, facts, listing.as_deref(), marked_slab).await?;
-    writes(handler, link, item, &written, Some(facts)).await?;
+    let held = Held {
+        listing: listing.as_deref(),
+        marked_slab,
+        answers: &answers,
+    };
+    let became = resolved(handler, account, facts, &held).await?;
+    became.keep(handler, link, facts).await?;
     Ok(())
 }
 

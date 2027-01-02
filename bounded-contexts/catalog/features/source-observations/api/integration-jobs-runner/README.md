@@ -21,8 +21,8 @@ keeps the lane to itself, logs why, and its host starts with all its other group
 - where the host cannot keep the cards' pictures as the worker does (`catalog-pictures`), which
   `nativePictures` decides, as for the bulk review lane
 - where the worker has an account at Scrydex (`SCRYDEX_API_KEY` and `SCRYDEX_TEAM_ID`) and runs elsewhere
-  than in staging (`catalog-imports`), because the checks of that account are kept from staging alone; see
-  [Scrydex](#scrydex)
+  than in staging or production (`catalog-imports`), because the checks of that account are kept from
+  those two alone; see [Scrydex](#scrydex)
 
 ## One pass
 
@@ -216,6 +216,11 @@ Before that, an English card without a picture is looked up in
 name. If it is there, the address of the file at pokemon-tcg-data is recorded, as it is. A test holds the list to
 that of the TypeScript.
 
+TCGdex has one picture for a card, whatever prints it has. A print of an English card that is listed in
+[`src/tcgdex/scrydex-print-pictures.json`](src/tcgdex/scrydex-print-pictures.json) by set, number and variant gets
+the picture of it at Scrydex, or that of the print most like it, which its record then says. A test holds this list
+to that of the TypeScript too.
+
 A card marked in reverse foil has no plain reverse foil if all the reverse foils on its detailed list,
 jumbo ones aside, are ball or Team Rocket patterns without a stamp and TCGplayer's prices, as
 TCGdex tells them, name none. If that mark was the card's own, no other variant takes its key.
@@ -348,9 +353,14 @@ one records nothing twice and writes what is still missing.
 - An import of every set of a language or a series does not ask what English calls the sets on the
   list. That is asked with the cards of each set.
 - A set or card of TCGdex that is not written as one fails the set by its address, and so does one
-  that a redirect leads elsewhere. A list of sets that is not written as one fails the job so.
+  that a redirect leads elsewhere. An entry of `variants_detailed` that is no version, such as a number,
+  names none and the card goes on, as the incumbent has it. A card whose `localId` is an object or a list,
+  or whose set has a list as its `releaseDate`, counts as no card, where the incumbent makes a text or a year of it.
+  A list of sets that is not written as one fails the job so.
 - An MTGJSON file that is no JSON, or whose `cards` are no list, fails the set with "MTGJSON set '...'
-  cannot be read."
+  cannot be read." A card that is null, or whose `finishes` are neither a list nor a text, fails it with
+  "MTGJSON card payload cannot be read." A Scryfall card with such `finishes` fails its set with
+  "Scryfall card payload cannot be read."
 - An answer of YGOPRODeck, YGOJSON, Lorcast or LorcanaJSON that is no JSON, or holds something else than
   sets, cards or a product, fails the set in words of its own. So does a next page of YGOPRODeck's at another address.
 - The incumbent waits 60 seconds for MTGJSON, and for YGOPRODeck, YGOJSON and Lorcast without a limit of
@@ -440,7 +450,6 @@ The control role needs SELECT, INSERT, UPDATE and DELETE on `platform_control_le
 
 Before the cutover:
 
-- Keep the checks of Scrydex's account from production too, or the worker keeps the lane there.
 - Decide whether 125 candidates are enough for one exchange. The number keeps the shared append lock
   short, and it can grow once a transaction appends its streams with fewer round trips.
 - Measure where the lane is to run how long such an exchange keeps other appends of Catalog waiting.

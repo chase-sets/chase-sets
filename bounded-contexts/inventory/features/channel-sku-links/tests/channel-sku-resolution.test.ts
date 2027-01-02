@@ -654,21 +654,27 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
     }
   });
 
-  it("asks about one SKU itself when a graded unit of its item is already in stock, even after an all-raw answer", () => {
+  it("asks about one SKU itself when a graded unit of its item is already in stock, unless every listing is raw", () => {
     const slab = { ...facts, condition: "NM", printing: "Normal" };
-    expect(resolveChannelSku(slab, seededTarget(), [], { ...allRaw, holdsGradedUnit: true })).toEqual({
-      kind: "needs-you",
-      question: "choose-form",
-      catalogItemId: "cat_eevee",
-      dimensionId: seeded.form.dimensionId,
-      optionIds: formOptions,
-      selectedOptions: [],
-      rawCandidate: null,
-    });
-    expect(resolveChannelSku(slab, seededTarget(), raw, { ...allRaw, holdsGradedUnit: true })).toMatchObject({
-      kind: "matched",
-      formEvidence: { source: "seller-answer" },
-    });
+    for (const assertion of [null, "some-graded", "raw-except-marked"] as const) {
+      const stocked = { ...allRaw, assertion, holdsGradedUnit: true };
+      expect(resolveChannelSku(slab, seededTarget(), [], stocked)).toEqual({
+        kind: "needs-you",
+        question: "choose-form",
+        catalogItemId: "cat_eevee",
+        dimensionId: seeded.form.dimensionId,
+        optionIds: formOptions,
+        selectedOptions: [],
+        rawCandidate: null,
+      });
+      expect(resolveChannelSku(slab, seededTarget(), raw, stocked)).toMatchObject({
+        kind: "matched",
+        formEvidence: { source: "seller-answer" },
+      });
+    }
+    expect(resolveChannelSku(slab, seededTarget(), [], { ...allRaw, holdsGradedUnit: true })).toEqual(
+      confirmedRaw(seeded.condition.optionIds.nearMint),
+    );
   });
 
   it("asks again about a SKU the seller once marked as a slab, never defaulting it to raw", () => {
@@ -749,6 +755,7 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
         ["Premium Parallel Set - Poke Ball", ["Holofoil", "Reverse Holofoil"]],
         ["Premium Parallel Set - Dusk Ball", ["Reverse Holofoil"]],
         ["Premium Parallel Set - Master Ball", ["Holofoil"]],
+        ["Special Print - Snowflake Stamp", ["Normal", "Holofoil", "Reverse Holofoil", "Unlimited"]],
       ] as const) {
         for (const printing of printings) {
           expect(resolveChannelSku(sku(printing), variantTarget(cardVariant))).toEqual(heldOnForm(nearMint));
