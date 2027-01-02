@@ -37870,9 +37870,7 @@ fn automatic_sales_api(method: &str, id: &str, body: &str) -> Response {
         }
         ("GET", "conn_which_card") => {
             let mut on = state(true);
-            let choice = |id: &str, title: &str, grade: Option<&str>| {
-                json!({ "inventoryItemId": id, "title": title, "grade": grade, "photo": grade.is_some(), "canChoose": id != "itm_part" })
-            };
+            let choice = |id: &str, title: &str, grade: Option<&str>| json!({ "inventoryItemId": id, "title": title, "grade": grade, "photo": grade.is_some(), "canChoose": id != "itm_part" });
             on["toCheck"] = json!({ "count": 1, "orders": [{
                 "orderNumber": "T-CARD", "soldAt": "2026-12-21T14:30:00.000Z", "reasons": ["which-card"], "moreItems": 0,
                 "items": [{ "title": "Dragonite", "description": null, "productId": "8801", "quantity": 1, "inventoryItemId": null }],
