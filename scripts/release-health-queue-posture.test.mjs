@@ -65,17 +65,17 @@ describe("merge queue posture", () => {
         parameter: "max_entries_to_build",
         label: "maximum pull requests to build",
         liveValue: 4,
-        policyValue: 2,
+        policyValue: 3,
       },
       {
         parameter: "max_entries_to_merge",
         label: "maximum pull requests to merge",
         liveValue: 4,
-        policyValue: 2,
+        policyValue: 3,
       },
     ]);
-    expect(result.markdown).toContain("| maximum pull requests to build | `4` | `2` |");
-    expect(result.markdown).toContain("| maximum pull requests to merge | `4` | `2` |");
+    expect(result.markdown).toContain("| maximum pull requests to build | `4` | `3` |");
+    expect(result.markdown).toContain("| maximum pull requests to merge | `4` | `3` |");
   });
 
   it.each([

@@ -39,9 +39,9 @@ Queue admission requires:
 
 Queue behavior:
 
-- Batch deployable pull requests through GitHub native merge queue with a maximum group size of two.
+- Batch deployable pull requests through GitHub native merge queue with a maximum group size of three.
 - Documentation-only and non-deployable changes may batch when the merge queue can still prove `PR Required`.
-- Increase beyond two only when release-health metrics show low staging failure, low production smoke failure, low rollback/fix-forward rate, low canary abort rate, low queue wait, and low main-to-production drift.
+- Increase beyond three only when release-health metrics show low staging failure, low production smoke failure, low rollback/fix-forward rate, low canary abort rate, low queue wait, and low main-to-production drift.
 - After a merge group fails, read its failing job before queueing the pull request again. Requeue the same commit only when that job shows a cause outside the pull request, such as a runner, registry or provider failure, or that it was built on top of another entry that failed. Otherwise merge current `main`, reproduce and fix the failure, and push before queueing. A pull request can be green on its own and still fail with current `main`, so requeueing it unchanged fails again and also fails the entries behind it.
 - If a batched merge group turns red, split and retry the batch to isolate the offending pull request before re-enqueueing healthy changes. This reduces deploy count on green paths but can add bisection time when a grouped PR fails `PR Required`.
 
@@ -72,24 +72,24 @@ The release still needs a successful `PR Required` check. Recovery refuses a mis
 - Keep `main` production-ready. Every push starts automatic selection without a quiet period. Only the current tip is admitted. Coalesce waiting candidates, but let an admitted commit finish while newer merges arrive. Dispatch only that exact commit while it remains on main's lineage. Platform Deploy verifies provenance and `PR Required`, checks cumulative changes since production and serializes promotion. An unverifiable lineage stops dispatch.
 - Keep direct pushes disabled for normal work. Emergency release bypass must be explicit and audited.
 
-Required GitHub native merge queue settings for `main` after the #4022 operator action:
+Required GitHub native merge queue settings for `main`:
 
 | Setting | Value |
 | --- | --- |
 | Merge method | `SQUASH` |
 | Grouping strategy | `ALLGREEN` |
 | Minimum pull requests to merge | `1` |
-| Maximum pull requests to merge | `2` |
-| Maximum pull requests to build | `2` |
+| Maximum pull requests to merge | `3` |
+| Maximum pull requests to build | `3` |
 | Minimum merge wait | `0 minutes` |
 | Required check | `PR Required` |
-| Check response timeout | `60 minutes` |
+| Check response timeout | `120 minutes` |
 
 The machine-readable source of truth is `scripts/release-health-merge-queue-policy.json`; the table above documents the same policy for operators. `.github/workflows/platform-merge-queue-posture.yml` runs `pnpm run ops -- release-health:queue-posture` daily and on demand. The read-only guard fetches ruleset `17097957` with `GET`, compares every checked-in queue parameter and required check with live state, writes a release-health artifact, and fails the workflow when drift is present. It never mutates repository ruleset state. Run the same command locally with a token in `GH_TOKEN` or `GITHUB_TOKEN`; a non-zero exit means an operator must reconcile live state in GitHub. Update the policy file and this table together whenever the release policy changes.
 
 `.github/workflows/platform-pr.yml` must run on `pull_request` and `merge_group` so `PR Required` is evaluated for both pull request heads and merge queue synthetic commits. Non-blocking coverage telemetry intentionally lives in `.github/workflows/platform-coverage.yml`, which runs daily against `main` and can be started by hand on another branch; merge groups do not wait on coverage artifacts.
 
-Operator action for #4022: GitHub merge queue sizing is repository ruleset state, not workflow code. In the GitHub UI, edit repository ruleset `17097957` (`Require merge queue for main`) and set the merge queue rule for `refs/heads/main` to **Maximum pull requests to merge = 2** and **Maximum pull requests to build = 2**. API operators may instead `GET /repos/chase-sets/chase-sets/rulesets/17097957`, preserve the existing ruleset payload, and `PUT /repos/chase-sets/chase-sets/rulesets/17097957` with the `merge_queue` rule parameters `max_entries_to_merge: 2` and `max_entries_to_build: 2`; keep `min_entries_to_merge: 1`, `grouping_strategy: "ALLGREEN"`, `merge_method: "SQUASH"`, and `check_response_timeout_minutes: 120`. The check response timeout is 120 minutes because a 60-minute timeout ejected green entries while hosted runners were backlogged (2026-11-19).
+Operator action for #4022: GitHub merge queue sizing is repository ruleset state, not workflow code. In the GitHub UI, edit repository ruleset `17097957` (`Require merge queue for main`) and set the merge queue rule for `refs/heads/main` to **Maximum pull requests to merge = 3** and **Maximum pull requests to build = 3**. API operators may instead `GET /repos/chase-sets/chase-sets/rulesets/17097957`, preserve the existing ruleset payload, and `PUT /repos/chase-sets/chase-sets/rulesets/17097957` with the `merge_queue` rule parameters `max_entries_to_merge: 3` and `max_entries_to_build: 3`; keep `min_entries_to_merge: 1`, `grouping_strategy: "ALLGREEN"`, `merge_method: "SQUASH"`, and `check_response_timeout_minutes: 120`. The check response timeout is 120 minutes because a 60-minute timeout ejected green entries while hosted runners were backlogged (2026-11-19). The queue went from two entries to three on 2026-12-31: the median time in the queue, checks included, was 45.9 minutes in the day before (206 pull requests) and 24.1 minutes in the day after (216).
 
 Current repository evidence from June 1, 2026:
 
@@ -190,6 +190,10 @@ When a check fails, recover by fix-forward or by rolling back to the last smoke-
 ## Rolling Delivery Health SLIs
 
 `.github/workflows/platform-delivery-health.yml` publishes the canonical `delivery-health/v1` record hourly and a distinct daily trend at 08:43 UTC. Every record includes rolling 24-hour, rolling 7-day, and last-20 views, so operators do not need to join separate artifacts. Records and Markdown summaries are retained for 30 days. The weekly flake digest links this record instead of calculating competing delivery rates.
+
+The same artifact holds `delivery-health-facts.json`: what the collector read of each finished deploy attempt (jobs and release records), each finished Platform PR attempt (its exact end) and each merged pull request (files and reviews). A finished attempt does not change, and a merged pull request's files are final while a later review moves the time of its last change, so the next collection takes them from the newest record on `main` and asks GitHub only about what is new or has changed. A collection given an earlier `--checked-at` than the file's own time does not use it. A release record stays counted from the file after its artifact has expired or been deleted, because it was true when read. The file is working data for the collector, not a report.
+
+A collection limits what it spends of the hourly request allowance that releases share; the limit is not a guarantee. The run lists, the previous record and issue publication are always read, whatever remains of the allowance. Of everything read per run or pull request, newest first, no new one is begun once the collection has sent about `collection.requestLimit` requests or an answer shows `collection.allowanceReserve` or fewer requests remaining (both in the policy file). A run or pull request that was begun is read to its end by each parallel reader, so a collection can pass the limit by a few requests for each reader; only for a verification run is the check made again, between its jobs and its artifact. What stays unread is no sample of any number: the record is `partial` with the reason `source:request-allowance`, unread pull requests are counted in `prs.detailsUnread`, unread runs are listed as `source:jobs:<run>`, the affected indicators read `insufficient-data`, and no issue is opened for them. The next collections read the rest beside the kept facts, so after a start without a facts file the week is complete with the fifth collection.
 
 A workflow run belongs to the window in which its latest attempt started. GitHub can change `updated_at` on runs that finished months ago, so that field never places a run.
 
@@ -376,7 +380,7 @@ The report includes SLO posture for cautious merge-queue batch tuning. Initial t
 | Canary abort rate | `<= 5%` |
 | CI retry or flake rate | `<= 5%` when telemetry is present |
 
-Increase deployable batch size only when all thresholds pass, p95 queue wait is known, and there are at least 10 recent deployable release attempts. The report returns `increase-to-2`, `hold`, or `decrease-or-hold`; do not mutate repository merge queue rules automatically from the report. If any threshold fails, decrease or hold batch size until the cause is understood.
+Increase deployable batch size only when all thresholds pass, p95 queue wait is known, and there are at least 10 recent deployable release attempts. The report returns `increase-by-one`, `hold`, or `decrease-or-hold`; do not mutate repository merge queue rules automatically from the report. If any threshold fails, decrease or hold batch size until the cause is understood.
 
 The same report includes a release process review checklist plus the Capacity and Image Review section. Review it weekly during the milestone sweep and after each production deploy batch. Use `release-health/v1` records, projection freshness artifacts, and `push-wake-capacity-evidence/v1`; do not resize staging or split image groups from memory, anecdotes, or one-off local timings.
 
