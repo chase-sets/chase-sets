@@ -64,6 +64,7 @@ const logo = [
   { type: "normal", size: "standard" },
   { type: "normal", size: "standard", stamp: ["set-logo"] },
 ];
+const oddly = { rarity: "None", variants: marks("normal", "reverse"), variants_detailed: [...odd, ...logo] };
 
 /** What the cards of a set say of the variants they were printed in. */
 const printed: Readonly<Record<string, readonly JsonObject[]>> = {
@@ -460,17 +461,10 @@ export async function setsOfTcgdex(bench: Bench) {
     await both("v-" + what, await imported("sv1"));
     await gone();
   }
-  // Cards whose corrections change every version on the list, or only some.
-  for (const [set, number, language] of [
-    ["SM12a", "11", "ja"],
-    ["SM12a", "13", "ja"],
-    ["base2", "1", "en"],
-    ["ex13", "1", "en"],
-    ["SV8a", "190", "ja"],
-  ] as const) {
-    const one = { rarity: "None", variants: marks("normal", "reverse"), variants_detailed: [...odd, ...logo] };
-    provider.says(sets(set, [card(`${set}-${number}`, one)], {}, language));
-    await both(`v-odd-${set}-${number}`, await imported(set, { language }));
+  // Cards whose corrections change some versions on the list.
+  for (const set of ["base2", "ex13"]) {
+    provider.says(sets(set, [card(set + "-1", oddly)]));
+    await both("v-odd-" + set, await imported(set));
     await gone();
   }
   // Told in words of its own.
@@ -591,6 +585,12 @@ export async function setsOfTcgdex(bench: Bench) {
   await abroad("v2-lost-once", { language: "it" });
   provider.says(sets("ex13", cards("ex13", 2), { serie: null }, "de"));
   await abroad("v2-none", { language: "de" });
+  // Cards whose corrections change every version on the list, or only some.
+  for (const id of ["SM12a-11", "SM12a-13", "SV8a-190"]) {
+    const set = id.split("-")[0]!;
+    provider.says(sets(set, [card(id, oddly)], {}, "ja"));
+    await abroad("v2-odd-" + id, { language: "ja" }, set);
+  }
   await gone();
   for (const [set, language, given] of marked) {
     provider.says(
