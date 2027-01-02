@@ -1162,7 +1162,7 @@ it.skipIf(!config)(
           return { incumbents, natives };
         };
         const left = async () => toldAtLast(await outbox(inc), await outbox(native)).left;
-        const before = await left();
+        const leftBefore = await left();
         const imported = async (id: string) => {
           await create(id);
           await change(id, "blueprint-assigned", { blueprintId: "bp_a" });
@@ -1177,7 +1177,7 @@ it.skipIf(!config)(
         await imported("r_b");
         expect(await refreshes("r-run")).toEqual({ incumbents: 16, natives: 4 });
         // Each tells of itself when it is created and once more at its last fact.
-        expect((await left()) - before).toBe(12);
+        expect((await left()) - leftBefore).toBe(12);
         expect(await stored("list", "r_a")).toMatchObject({ title: "Imported r_a", source_stream_version: "8" });
         // Queued by the last fact that can change the item's identity, not by the last.
         expect(await stored("work", "r_a")).toMatchObject({
