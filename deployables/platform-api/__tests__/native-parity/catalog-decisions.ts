@@ -185,6 +185,46 @@ export async function names(bench: Bench) {
   await compare.same("names: after it all", 200, at("/alias-review?limit=1000", "platform admin"));
 }
 
+/** A provider's own mapping of a set, which needed nobody's yes. */
+const acceptedAtOnce = (bench: Bench, mappingId: string, providerKey: string, unitKey: string, more: JsonObject = {}) =>
+  told(bench, `catalog.provider-scope-mapping-${mappingId}`, [
+    [
+      "catalog.provider-scope-mapping.proposed",
+      {
+        mappingId,
+        scopeRecordId: scope.set,
+        providerKey,
+        unitKey,
+        coordinates: {
+          productLineId: null,
+          seriesId: null,
+          setId: "base1",
+          setName: "Base",
+          language: {
+            languageCode: null,
+            providerLanguageCode: null,
+            providerLanguageId: null,
+            providerLocale: null,
+            providerLanguageName: null,
+          },
+          ...more,
+        },
+        confidence: "manual",
+        reviewStatus: "auto-accepted",
+        provenance: {
+          source: "operator-manual-mapping",
+          sourceId: null,
+          sourceProfileKey: null,
+          sourceProfileVersion: null,
+          mappingFingerprint: null,
+        },
+        evidence: { score: 1 },
+        actor: "system",
+        policyVersion: "provider-scope-mapping-v1",
+      },
+    ],
+  ]);
+
 /** What an operator decides about what a provider calls a set, and what they propose themselves. */
 export async function mappings(bench: Bench) {
   const { compare, at } = bench;
@@ -222,6 +262,11 @@ export async function mappings(bench: Bench) {
     await propose(`none, for ${JSON.stringify(dispositionReason)}`, 400, { ...none, dispositionReason });
   await propose("none, and yet one", 400, { ...none, coordinates: about.coordinates, dispositionReason: "a" });
   await propose("a reason without a disposition", 400, { ...about, disposition: "none", dispositionReason: "a" });
+  for (const autoAccept of [0, 1, "", "false", "true", {}, []])
+    await propose(`accepted where it says ${JSON.stringify(autoAccept)}`, 400, { ...about, autoAccept });
+  for (const scopeRecordId of ["proposed-scope-any", " proposed-scope-any "])
+    for (const autoAccept of [false, true])
+      await propose("of a set that is only proposed", 400, { ...about, scopeRecordId, autoAccept });
   await unreadable(bench, "mappings: a proposal that is null", proposals, "null");
   await unreadable(bench, "mappings: a unit that is no text", proposals, { ...about, unitKey: { toString: 1 } });
 
@@ -234,7 +279,7 @@ export async function mappings(bench: Bench) {
     unitKey: "DECIDED",
     coordinates: { setName: " Base ", setId: "base1 ", seriesId: "" },
     confidence: "sure",
-    autoAccept: 0,
+    autoAccept: null,
   });
   await propose("proposed again at the other host", 201, about, { door: "back" });
   await propose("proposed with more", 201, {
@@ -246,12 +291,12 @@ export async function mappings(bench: Bench) {
     ...about,
     unitKey: "accepted",
     confidence: "high",
-    autoAccept: "false",
+    autoAccept: true,
     reason: ` ${words} `,
   });
   await propose("proposed and accepted again", 201, { ...about, unitKey: "accepted", autoAccept: true });
   await propose("accepted, proposed with less", 201, { ...about, unitKey: "accepted", confidence: "candidate" });
-  await propose("accepted for no text", 201, { ...about, unitKey: "for a number", autoAccept: {}, reason: 7 });
+  await propose("accepted for no text", 201, { ...about, unitKey: "for a number", autoAccept: true, reason: 7 });
   const nothing = await propose("none, for a reason", 201, { ...none, unitKey: "none", dispositionReason: " None \n" });
   await propose("none, for the same reason", 201, { ...none, unitKey: "none", dispositionReason: "None" });
   await propose("none, for another reason", 201, { ...none, unitKey: "none", dispositionReason: "Never" });
@@ -263,42 +308,7 @@ export async function mappings(bench: Bench) {
   });
   // Another kind of event than a proposal, from a provider that was read.
   const read = await propose("one more", 201, { ...about, unitKey: "read" });
-  await told(bench, `catalog.provider-scope-mapping-${read}`, [
-    [
-      "catalog.provider-scope-mapping.proposed",
-      {
-        mappingId: read,
-        scopeRecordId: scope.set,
-        providerKey: "tcgdex",
-        unitKey: "read",
-        coordinates: {
-          productLineId: null,
-          seriesId: null,
-          setId: "base1",
-          setName: "Base",
-          language: {
-            languageCode: null,
-            providerLanguageCode: null,
-            providerLanguageId: null,
-            providerLocale: null,
-            providerLanguageName: null,
-          },
-        },
-        confidence: "manual",
-        reviewStatus: "auto-accepted",
-        provenance: {
-          source: "operator-manual-mapping",
-          sourceId: null,
-          sourceProfileKey: null,
-          sourceProfileVersion: null,
-          mappingFingerprint: null,
-        },
-        evidence: { score: 1 },
-        actor: "system",
-        policyVersion: "provider-scope-mapping-v1",
-      },
-    ],
-  ]);
+  await acceptedAtOnce(bench, read, "tcgdex", "read");
   await propose("one that was accepted at once", 201, { ...about, unitKey: "read" });
 
   for (const body of ["{", "", "[]", "7"]) await decide(`the body ${JSON.stringify(body)}`, 400, body);
@@ -331,11 +341,129 @@ export async function mappings(bench: Bench) {
   await decide("one of two that can be revoked", 400, { intent: "revoke", mappingIds: [one, nothing], reason: "a" });
   await decide("revoked again", 200, { intent: "revoke", mappingIds: [one, read], reason: "b" });
   await decide("revoked, rejected", 400, { intent: "reject", mappingIds: [one], reason: "a" });
-  await propose("revoked, proposed and accepted", 201, { ...about, autoAccept: 1, reason: "\n" }, { door: "back" });
+  await propose("revoked, proposed and accepted", 201, { ...about, autoAccept: true, reason: "\n" }, { door: "back" });
   await decide("revoked at the native host", 200, { intent: "revoke", mappingIds: [one], reason: "c" });
-  await propose("revoked, proposed and accepted at the native host", 201, { ...about, autoAccept: 1 });
+  await propose("revoked, proposed and accepted at the native host", 201, { ...about, autoAccept: true });
   await bench.sync();
   await compare.same("mappings: after it all", 200, at("/provider-scope-mappings/inbox", "platform admin"));
+}
+
+/** An operator corrects a mapping that was decided about, and is told of the items it was used for. */
+export async function corrections(bench: Bench) {
+  const change = changing(bench);
+  const databases = sides.map((side) => bench.databases.on(side, "catalog"));
+  const providerKey = "counted";
+  const card = (n: number, applied_catalog_item_id: string, status = "promoted") => ({
+    candidate_id: `mcd_counted_${n}`,
+    scope_record_id: n === 5 ? scope.odd : scope.set,
+    identity_fingerprint: `counted ${n}`,
+    status,
+    identity_json: {},
+    promotion_intent: "create-catalog-item",
+    applied_catalog_item_id,
+  });
+  const cards = [
+    card(1, item.kept),
+    card(2, item.kept),
+    card(3, item.plain),
+    card(4, item.held, "ready"),
+    card(5, item.held),
+  ];
+  // Of the set, two items have an id of the provider. One of them has two.
+  const ids = [
+    [providerKey, "1", item.kept],
+    [providerKey, "2", item.kept],
+    [providerKey, "3", item.plain],
+    [providerKey, "4", item.held],
+    ["counted too", "5", item.held],
+  ] as const;
+  for (const db of databases) {
+    for (const row of cards) await insert(db, "catalog_merge_candidates", row);
+    for (const [provider_key, external_key, catalog_item_id] of ids)
+      await insert(db, "catalog_external_catalog_item_references", { provider_key, external_key, catalog_item_id });
+  }
+
+  type Told = Readonly<{ mappingId: string; changed: boolean; replaced: boolean; itemsWithProductId: number }>;
+  const about = { scopeRecordId: scope.set, providerKey, unitKey: "corrected" };
+  /** What is sent, and the events it adds: none where nothing changes, null where it is refused. */
+  const says = async (name: string, added: number | null, sent: Record<string, unknown>, isNew = false) => {
+    const path = ["POST", "/provider-scope-mappings/propose"] as const;
+    const its = `a correction: ${name}`;
+    const answers = await change(its, added === null ? 400 : 201, path, { ...about, ...sent });
+    if (added === null) return "";
+    const told = answers.native.json<Told>();
+    // To accept the one that is there adds one event and replaces nothing.
+    const isReplaced = !isNew && (added === 2 || (added === 1 && !sent.autoAccept));
+    const expected = [added > 0, isReplaced, isReplaced ? 2 : 0];
+    const got = [told.changed, told.replaced, told.itemsWithProductId];
+    bench.compare.note(its, JSON.stringify(got) === JSON.stringify(expected) ? null : `tells ${JSON.stringify(got)}`);
+    return told.mappingId;
+  };
+  const decide = (intent: string, mappingIds: readonly string[]) =>
+    change(`a correction: ${intent}`, 200, ["POST", "/provider-scope-mappings/commands"], {
+      intent,
+      mappingIds,
+      reason: "a",
+    });
+  const now = { autoAccept: true };
+  const first = { setId: "base1", setName: "Base" };
+  const second = { setId: "base2", setName: "Base 2" };
+
+  const one = await says("a first one", 1, { coordinates: first }, true);
+  await acceptedAtOnce(bench, one, providerKey, about.unitKey, {
+    productLineId: "3",
+    seriesId: "base",
+    language: {
+      languageCode: "ja",
+      providerLanguageCode: "JP",
+      providerLanguageId: "7",
+      providerLocale: null,
+      providerLanguageName: "Japanese",
+    },
+  });
+  await says("the same", 0, { coordinates: first });
+  await says("the same, accepted", 0, { coordinates: first, ...now });
+  await says("another, which nobody accepts", null, { coordinates: second });
+  for (const coordinates of [{ setName: "Base" }, { setId: "base1" }, { setId: "base1", seriesId: "other" }])
+    await says(`half of it, ${JSON.stringify(coordinates)}`, null, { coordinates, ...now });
+  await says("another", 2, { coordinates: second, ...now, reason: ` ${words} ` });
+  await says("another, again", 0, { coordinates: second, ...now });
+  await says("only another id", 2, { coordinates: { setId: "base3" }, ...now });
+  await says("only its id", 0, { coordinates: { setId: "base3" }, ...now });
+  await says("only another name", 2, { coordinates: { setName: "Base 4" }, ...now });
+  await says("another series", 2, { coordinates: { setName: "Base 4", seriesId: "other" }, ...now });
+  await says("the name of that series", 0, { coordinates: { setName: "Base 4" }, ...now });
+  await says("another product line", 2, { coordinates: { setName: "Base 4", productLineId: "4" }, ...now });
+  const none = { coordinates: {}, disposition: "no-equivalent", dispositionReason: "None" };
+  await says("none, which nobody accepts", null, none);
+  await says("none", 2, { ...none, ...now });
+  await says("none, again", 0, none);
+  await says("none, for another reason", 2, { ...none, dispositionReason: "Never", ...now });
+  await says("one after all", 2, { coordinates: first, ...now });
+
+  await decide("revoke", [one]);
+  await says("revoked, the same", 1, { coordinates: first });
+  await says("revoked, the same, again", 0, { coordinates: first });
+  await decide("reject", [one]);
+  await says("rejected, half of it", null, { coordinates: { setId: "base1" } });
+  await says("rejected, another", 1, { coordinates: second });
+  await says("one that waits, accepted", 1, { coordinates: second, ...now });
+  await decide("revoke", [one]);
+  await says("revoked, the same, accepted", 1, { coordinates: second, ...now });
+  await decide("revoke", [one]);
+  await says("revoked, another, accepted", 2, { coordinates: first, ...now });
+  await says("one that waits", 1, { unitKey: "waits", coordinates: first }, true);
+  await says("one that waits, another", 1, { unitKey: "waits", coordinates: { setId: "base2" } });
+  await says("one that waits, another, accepted", 2, { unitKey: "waits", coordinates: { setId: "base3" }, ...now });
+  await says("accepted at once", 2, { unitKey: "at once", coordinates: first, ...now }, true);
+
+  await bench.sync();
+  const inbox = bench.at("/provider-scope-mappings/inbox?limit=1000", "platform admin");
+  await bench.compare.same("corrections: after it all", 200, inbox);
+  for (const db of databases) {
+    await db.query("DELETE FROM catalog_merge_candidates WHERE candidate_id LIKE 'mcd\\_counted\\_%'");
+    await db.query("DELETE FROM catalog_external_catalog_item_references WHERE provider_key LIKE 'counted%'");
+  }
 }
 
 /** Two callers decide about one thing at once. */

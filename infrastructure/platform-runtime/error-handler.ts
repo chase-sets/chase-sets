@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import { conflictResponse, internalErrorResponse, validationFailedResponse } from "@chase-sets/http/responses";
 import { isUnhandledVariant } from "@chase-sets/primitives/unhandled-variant";
+import { isCommitOutcomeUnknown } from "./commit-outcome";
 
 type EventStoreErrorLike = Readonly<{
   code: string;
@@ -21,6 +22,12 @@ function isEventStoreError(error: unknown): error is EventStoreErrorLike {
 }
 
 export function errorHandler(error: unknown, c: Context): Response {
+  // The store calls this a conflict, but the change may be stored, so it is never told as refused.
+  if (isCommitOutcomeUnknown(error)) {
+    console.error("A change may or may not be stored:", error);
+    return c.json(internalErrorResponse(), 500);
+  }
+
   if (isDomainError(error) && !isUnhandledVariant(error)) {
     return c.json(validationFailedResponse(error.message), 400);
   }

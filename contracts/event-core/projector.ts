@@ -214,6 +214,8 @@ export type ProjectionHandlerSet = Readonly<{
   eventTypes?: readonly string[];
   streamPrefixes?: readonly string[] | undefined;
   errorPolicy?: ProjectionErrorPolicy;
+  /** Only the native projection host applies it: it names its event types and has no handlers here. */
+  nativeHost?: boolean;
 }>;
 
 export type ProjectionHandlerSetConfig = Omit<ProjectionHandlerSet, "projectionName"> &
@@ -224,6 +226,13 @@ export type ProjectionHandlerSetConfig = Omit<ProjectionHandlerSet, "projectionN
 export function createProjectionHandlerSet(config: ProjectionHandlerSetConfig): ProjectionHandlerSet {
   const batchSize = assertPositiveInteger(config.batchSize ?? 100, "batchSize");
   const checkpointBatchSize = assertPositiveInteger(config.checkpointBatchSize ?? batchSize, "checkpointBatchSize");
+  if (
+    config.nativeHost === true &&
+    (!config.eventTypes?.length || Object.keys(config.handlers).length > 0 || config.inlineApply === true)
+  )
+    throw new Error(
+      `Projection '${config.projectionName}' of the native host must name its event types and register no handlers.`,
+    );
   return {
     projectionName: config.projectionName,
     handlers: config.handlers,
@@ -233,6 +242,7 @@ export function createProjectionHandlerSet(config: ProjectionHandlerSetConfig): 
     eventTypes: config.eventTypes ?? Object.keys(config.handlers).sort(),
     streamPrefixes: config.streamPrefixes,
     errorPolicy: config.errorPolicy ?? "strict-per-stream",
+    ...(config.nativeHost === true ? { nativeHost: true } : {}),
   };
 }
 

@@ -610,7 +610,7 @@ fn the_typescript_is_the_one_this_follows() {
             "\nfunction withCompiledOpenWindows(",
             0x2cbb_37e3_9f1b_0643,
         ),
-        (ERRORS, "function isDomainError(", "", 0xfa5d_d11b_1c18_ba7f),
+        (ERRORS, "function isDomainError(", "", 0x4fd9_839c_fe12_e9e1),
         (
             CASES,
             "function requireSupportAccess(",

@@ -8,7 +8,7 @@ use chase_sets_projection_runner::js;
 use serde_json::Value;
 
 /// `CatalogProviderScope`, as far as discovery asks for it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProviderScope {
     Language,
     ProductLine,
@@ -195,6 +195,14 @@ impl Observation {
         ]
         .into_iter()
         .find_map(|name| self.text(name).and_then(text::date))
+    }
+
+    /// Whether the provider's id is only a name of the option.
+    pub fn is_known_by_name(&self) -> bool {
+        let id = text::match_key(&self.external_id);
+        let names = ["cleanSetName", "setName"].map(|name| self.text(name));
+        let mut names = names.into_iter().flatten().chain([self.label.as_str()]);
+        names.any(|name| text::match_key(name) == id)
     }
 
     fn text(&self, name: &str) -> Option<&str> {

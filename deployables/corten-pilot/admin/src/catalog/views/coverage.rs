@@ -75,6 +75,7 @@ pub fn coverage_page<'a>(
     p: Pilot,
     screen: &'a CoverageScreen,
     notice: Option<String>,
+    kept_ids: Option<u32>,
     back: ScopeBack,
     manage: bool,
 ) -> impl Render + 'a {
@@ -97,6 +98,7 @@ pub fn coverage_page<'a>(
                     id={&screen.scope_record_id}
                     coverage={screen.matrix.as_ref().map(|m| &m.coverage)}
                     propose={propose.as_ref()}
+                    kept_ids={kept_ids}
                     manage={manage}
                     via={Via::Coverage}
                 />
