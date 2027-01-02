@@ -10263,7 +10263,7 @@ async fn a_product_shows_what_is_inside_and_a_part_shows_the_products_it_comes_i
     assert_eq!(hrefs(inside, "The promo"), ["/items/promo"], "{inside}");
     assert_eq!(hrefs(inside, "The pack"), ["/items/pack"], "{inside}");
     let words = text(inside);
-    assert!(words.contains("What's inside") && words.contains("There may be more in the package."), "{words}");
+    assert!(words.contains("What&#39;s inside") && words.contains("There may be more in the package."), "{words}");
     assert!(words.contains("Quantity: 2") && words.contains("Randomized") && !words.contains("Guaranteed"), "{words}");
     assert_eq!(products.matches("<li").count(), 1, "{products}");
     assert_eq!(hrefs(products, "The case"), ["/items/case"], "{products}");
