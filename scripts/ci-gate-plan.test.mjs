@@ -1129,6 +1129,7 @@ describe("shared CI gate plan", () => {
       "deployables/corten-pilot/e2e/support/system.ts",
       "scripts/dev-system.mjs",
       "scripts/dev-system-config.mjs",
+      "scripts/dev-native-api.mjs",
       "scripts/platform-compose-ingress.mjs",
       "deployables/platform-worker/native/src/bin/discovery-projections.rs",
       "deployables/platform-worker/native/Cargo.lock",
@@ -1243,6 +1244,7 @@ describe("shared CI gate plan", () => {
       "deployables/corten-pilot/e2e/admin/support/seed-contract-gap.ts",
       "scripts/dev-system.mjs",
       "scripts/dev-system-config.mjs",
+      "scripts/dev-native-api.mjs",
       "scripts/platform-compose-ingress.mjs",
       "scripts/browser-e2e-readiness.mjs",
     ];
@@ -1315,6 +1317,7 @@ describe("shared CI gate plan", () => {
       "deployables/corten-pilot/e2e/public/public-shell-gutter.spec.ts",
       "scripts/dev-system.mjs",
       "scripts/dev-system-config.mjs",
+      "scripts/dev-native-api.mjs",
       "scripts/platform-compose-ingress.mjs",
       "scripts/browser-e2e-readiness.mjs",
       "scripts/playwright-chromium-install.mjs",

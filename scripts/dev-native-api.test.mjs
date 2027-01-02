@@ -23,6 +23,14 @@ describe("the API's native host in the development stack", () => {
     expect(resolveDevNativeApi(named)).toEqual({ binary, contexts });
   });
 
+  it("answers for the API's health where it may ask the TypeScript API nothing", () => {
+    const named = { CHASE_SETS_DEV_NATIVE_API: "preview", PLATFORM_API_NATIVE_BINARY: binary };
+    expect(resolveDevNativeApi(named).contexts).not.toContain("platform-health");
+    const alone = resolveDevNativeApi({ ...named, PLATFORM_API_RELAYS: "refused" });
+    expect(alone.contexts).toEqual([...Object.keys(nativeApiPreviewContexts), "platform-health"].sort());
+    expect(resolveDevNativeApi({ PLATFORM_API_RELAYS: "refused" })).toBeUndefined();
+  });
+
   it("has to be built before anything starts", () => {
     expect(() => requireDevNativeApi(undefined)).not.toThrow();
     expect(() => requireDevNativeApi({ binary })).toThrow("is not built at");

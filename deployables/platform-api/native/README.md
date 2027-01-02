@@ -776,7 +776,8 @@ Besides the routes that are left to it, this host needs first:
 `CHASE_SETS_DEV_NATIVE_API` puts this host in front of the TypeScript API of `pnpm run dev`, with the
 contexts it names; `preview` stands for all that a preview's host answers. Unset, the stack has the
 TypeScript API alone. Build the host first with `cargo build` here, or name another build with
-`PLATFORM_API_NATIVE_BINARY`. `PLATFORM_API_RELAYS=refused` is passed on to it.
+`PLATFORM_API_NATIVE_BINARY`. `PLATFORM_API_RELAYS=refused` is passed on to it, and then it also answers
+`platform-health`, because the stack waits until its API says that it is ready.
 
 The required browser tests have the TypeScript API alone. The workflow "Native Browser" runs the same specs
 through this host each day on main, and by hand

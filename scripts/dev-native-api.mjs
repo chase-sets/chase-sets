@@ -15,9 +15,13 @@ const upstreamPortOffset = 4;
 /** What the payment provider's stand-in of the TypeScript API calls its publishable key. */
 const offlinePublishableKey = "pk_seed_offline";
 
+/** Answers the API's own health. No preview names it: there the TypeScript API is asked how it is. */
+const healthContext = "platform-health";
+
 /**
  * The host to start, or undefined. CHASE_SETS_DEV_NATIVE_API lists the contexts it answers; `preview` stands for all
- * that a preview's host answers.
+ * that a preview's host answers. With PLATFORM_API_RELAYS=refused it answers for the API's health too, since the stack
+ * waits for that.
  */
 export function resolveDevNativeApi(environment = process.env, platform = process.platform) {
   const named = (environment.CHASE_SETS_DEV_NATIVE_API ?? "")
@@ -26,6 +30,7 @@ export function resolveDevNativeApi(environment = process.env, platform = proces
     .filter(Boolean);
   if (named.length === 0) return undefined;
   const contexts = named.flatMap((name) => (name === "preview" ? Object.keys(nativeApiPreviewContexts) : [name]));
+  if (environment.PLATFORM_API_RELAYS?.trim() === "refused") contexts.push(healthContext);
   const configured = environment.PLATFORM_API_NATIVE_BINARY?.trim();
   const built = platform === "win32" ? "chase-sets-platform-api.exe" : "chase-sets-platform-api";
   const binary = configured
