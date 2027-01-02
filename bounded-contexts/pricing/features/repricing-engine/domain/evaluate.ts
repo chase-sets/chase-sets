@@ -143,12 +143,7 @@ export type RepricingGoalTrace = Readonly<{
 export type RepricingAnchorTrace = Readonly<{
   source: RepricingAnchor["source"];
   amount: string;
-  stratum:
-    | "market-estimate"
-    | "hard-ask"
-    | "any-ask"
-    | "last-sold"
-    | "curve-objective";
+  stratum: "market-estimate" | "hard-ask" | "any-ask" | "last-sold" | "curve-objective";
   contributingListingCount: number;
   goal?: RepricingGoalTrace;
   /** The sales a last-sold anchor took the middle price of, newest first. */

@@ -814,9 +814,7 @@ export function createPlatformApiHost(
               ? { sellerMarketEvidenceSubjects: pricingHostPorts.sellerMarketEvidenceSubjects }
               : {}),
             ...(pricingHostPorts.sellerMarketNames ? { sellerMarketNames: pricingHostPorts.sellerMarketNames } : {}),
-            ...(pricingHostPorts.sellerExportPrices
-              ? { sellerExportPrices: pricingHostPorts.sellerExportPrices }
-              : {}),
+            ...(pricingHostPorts.sellerExportPrices ? { sellerExportPrices: pricingHostPorts.sellerExportPrices } : {}),
           }
         : {}),
     },

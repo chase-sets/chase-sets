@@ -295,7 +295,12 @@ export function generateRound(seed: number, at?: number): GeneratedRound {
       : { mode: "absolute", amount: `${chance(0.5) ? "-" : ""}${authored(core * between(0, 0.1))}`.replace("- ", "-") },
     ...(chance(0.7)
       ? {}
-      : { saleCosts: { percent: clamp(decimal(between(0, 50)), 0, 50), amountPerCard: chance(0.5) ? "0.00" : authored(0.3) } }),
+      : {
+          saleCosts: {
+            percent: clamp(decimal(between(0, 50)), 0, 50),
+            amountPerCard: chance(0.5) ? "0.00" : authored(0.3),
+          },
+        }),
     floor:
       defect === "floor-amount"
         ? { mode: "absolute", amount: "free" }

@@ -115,7 +115,8 @@ describe("seller market curve", () => {
       { ...ask, condition: "Lightly Played", deliveredAmount: "1.00" },
       { ...ask, variant: "Holofoil", deliveredAmount: "1.50" },
     ];
-    const supplied = (own: readonly (typeof ask)[]) => build({ ...from, supply: { ...from.supply!, asks: [...own, ...others] } })!;
+    const supplied = (own: readonly (typeof ask)[]) =>
+      build({ ...from, supply: { ...from.supply!, asks: [...own, ...others] } })!;
     const { floorEvidence } = supplied(asks);
     expect(floorEvidence.secondAskAmount).toBe(6.1);
     expect(floorEvidence.lowestSaleAmount).toBe(4);

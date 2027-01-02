@@ -142,7 +142,12 @@ export function compilePresetBody(
           : input.preset === "tcgplayer-sales"
             ? [
                 { source: "curve-objective", goalId: "profit-per-day", goalVersion: 1, parameters: {} },
-                { source: "curve-objective", goalId: "fixed-percentile", goalVersion: 1, parameters: { percentile: 65 } },
+                {
+                  source: "curve-objective",
+                  goalId: "fixed-percentile",
+                  goalVersion: 1,
+                  parameters: { percentile: 65 },
+                },
               ]
             : [{ source: "market-estimate" }, { source: "lowest-competing-ask" }, { source: "last-sold" }],
     ...(input.preset === "tcgplayer-sales"
@@ -206,7 +211,9 @@ export function compilePresetBody(
       preset: input.preset,
       knob: input.knob,
       ageDays: input.ageDays ?? repricingPresetAgeDays.defaultValue,
-      ...(input.preset === "tcgplayer-sales" && input.costPerCard !== undefined ? { costPerCard: input.costPerCard } : {}),
+      ...(input.preset === "tcgplayer-sales" && input.costPerCard !== undefined
+        ? { costPerCard: input.costPerCard }
+        : {}),
     },
   );
 }

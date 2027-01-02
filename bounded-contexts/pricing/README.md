@@ -78,9 +78,9 @@ four inputs, one idempotent trace insert, and a cursor/claim-generation-fenced a
 can additionally read Demand Curves, Economics and one page-wide basket query. Live admission,
 including budget, revision checks, pause recovery, cooldown and Spiral Breaker, is unchanged.
 
-A dry run also prices the seller's drafts, which live rounds leave alone, in plans of their own. Their traces carry `draft: true` and no
-health, and the summary counts them apart, as `drafts`, so that Pricing Health and a goal change judge only listings on
-sale. A price held back by `maxMovePercent` also gets `unlimitedTargetAmount`: what the same round gives without that
+A dry run also prices the seller's drafts, which live rounds leave alone, in plans of their own. Their traces carry
+`draft: true` and no health, and the summary counts them apart, as `drafts`, so that Pricing Health and a goal change
+judge only listings on sale. A price held back by `maxMovePercent` also gets `unlimitedTargetAmount`: what the same round gives without that
 limit. Later rounds move toward it, but a price of a few cents may never move, because 10% of it is less than a cent.
 
 Dry runs never request a Marketplace gateway or append domain events. Their outcomes are `changed`,
@@ -270,12 +270,18 @@ floor the seller enters. Every editor starts from these rather than its own copy
 
 `POST /account/repricing-policies/presets/compile` requires `pricing.manage` and answers the policy
 body a preset's controls compile to (`compilePresetBody`), with its authoring intent bound. It takes
-`preset`, `knob`, `ageDays` (slow stock only), `notBelowLowPrice` (Follow TCGplayer's market price only), `name`, `currencyCode`, `floor` and `scope`, and
+`preset`, `knob`, `ageDays` (slow stock only), `costPerCard` (Price from TCGplayer sales only), `name`,
+`currencyCode`, `floor` and `scope`, and
 answers `validation_failed` for an unknown preset, a knob or age outside its range, or a floor or
 scope of no known kind. Amounts, the currency and the scope's members are checked when the body is
 previewed or saved, so a half-written policy still compiles. It reads and writes nothing.
 The marketplace's editor compiles through this endpoint, because the page does not load the domain
 module.
+
+The preset Price from TCGplayer sales (`tcgplayer-sales`) prices each card for the most profit per day on the seller's own
+Demand Curve, then at the 65th percentile of its sales, and otherwise keeps the price. Its knob is what a sale costs in percent
+(`saleCosts`), and its `tcgplayer-evidence-floor` keeps a target near TCGplayer's market price unless the card really
+goes for less. See [the private TCGplayer evidence](./docs/tcgplayer-price-signals.md).
 
 Intentional domain assertion messages reach the editor through `validation_failed` error details.
 `details[].message` is untranslated server text; a future additional locale must account for this

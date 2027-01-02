@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { moneyToCents } from "@chase-sets/primitives/money";
-import { evaluateRepricingListing, type RepricingListingEvaluation } from "../../features/repricing-engine/domain/evaluate";
+import {
+  evaluateRepricingListing,
+  type RepricingListingEvaluation,
+} from "../../features/repricing-engine/domain/evaluate";
 import {
   freshUntil,
   goalDirective,

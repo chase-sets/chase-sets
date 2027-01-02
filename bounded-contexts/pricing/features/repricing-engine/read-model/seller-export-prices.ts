@@ -79,8 +79,7 @@ export async function readSellerExportPrices(
       const known = byProduct.get(key);
       byProduct.set(
         key,
-        known === null ||
-          (known !== undefined && known.marketAmount !== row.marketAmount)
+        known === null || (known !== undefined && known.marketAmount !== row.marketAmount)
           ? null
           : {
               marketAmount: row.marketAmount,

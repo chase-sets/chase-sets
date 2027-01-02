@@ -58,7 +58,11 @@ export function buildSellerMarketCurve(
     asOf: string;
     policies?: SellerMarketCurvePolicies;
   }>,
-): Readonly<{ curve: DemandCurveWithPoints; source: SellerMarketSource; floorEvidence: RepricingFloorEvidence }> | null {
+): Readonly<{
+  curve: DemandCurveWithPoints;
+  source: SellerMarketSource;
+  floorEvidence: RepricingFloorEvidence;
+}> | null {
   const currencyCode = input.currencyCode.trim().toUpperCase();
   const policies = input.policies ?? {
     demandCurve: DEMAND_CURVE_LAUNCH_POLICY_VALUE,

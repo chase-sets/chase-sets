@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { MoneyAmount } from "@chase-sets/primitives/money";
 import type { RepricingRuleDirective } from "../../repricing-policies/domain/domain";
-import { resolvedGoalEconomics, unavailableGoalEconomics } from "../../repricing-policies/tests/fixtures/goal-economics";
+import {
+  resolvedGoalEconomics,
+  unavailableGoalEconomics,
+} from "../../repricing-policies/tests/fixtures/goal-economics";
 import { evaluateRepricingListing, type RepricingMarketInputSnapshot } from "../domain/evaluate";
 import { readsDemandCurve, readsExportPrices } from "../domain/round";
 import {
@@ -176,15 +179,12 @@ describe("reading the export's prices", () => {
   });
 
   it("uses a seller's export for that seller's raw listings only, for a day after it was taken", async () => {
-    const found = await readSellerExportPrices(
-      readers({ acc_1: ["1"], acc_2: ["1"] }, { acc_1: [row("1", "2.00")] }),
-      [
-        own,
-        { ...own, listingId: "lst_other_seller", sellerAccountId: "acc_2" },
-        { ...own, listingId: "lst_graded", grading: "graded" },
-        { ...own, listingId: "lst_unknown", grading: null },
-      ],
-    );
+    const found = await readSellerExportPrices(readers({ acc_1: ["1"], acc_2: ["1"] }, { acc_1: [row("1", "2.00")] }), [
+      own,
+      { ...own, listingId: "lst_other_seller", sellerAccountId: "acc_2" },
+      { ...own, listingId: "lst_graded", grading: "graded" },
+      { ...own, listingId: "lst_unknown", grading: null },
+    ]);
     expect([...found]).toEqual([
       [
         "lst_1",

@@ -151,25 +151,25 @@ through `apply-recommendations`; the action redirects to
 the open list. There is no separate "activate policy" toggle distinct from
 applying recommendations on this route.
 
-### Repricing From A Seller's TCGplayer Export
+### Repricing From A Seller's TCGplayer Sales
 
-A policy can follow TCGplayer's market price in the seller's own Live export (the preset "Follow TCGplayer's market
-price"). The export is renewed about every six hours and counts for 24 hours. Without a fresh price the card keeps its
-price, and the policy's page says why.
+A policy can price each card from the seller's own TCGplayer evidence (the preset "Price from TCGplayer sales"). The
+seller says what a sale costs, and TCGplayer's market price in their newest Live export bounds the result for 24
+hours. Without enough recent sales the card keeps its price, and the policy's page says why.
 
 **Before the first such policy.** Every API server and worker of the environment must run a release that knows it,
-the native repricing and preview lanes included. An older worker can't read the new starting prices and fails the
-whole round of a card, for every seller who prices that card. Check the running images, then preview the policy: a
+the native repricing and preview lanes included. An older worker doesn't know the floor and fails the whole round of a
+card, for every seller who prices that card. It would also price with Chase Sets' fees in place of the entered cost. Check the running images, then preview the policy: a
 preview that completes shows that its lane knows them.
 
 **Before a rollback** to a release without it, in this order:
 
-1. In a read-only session on Pricing's database, list the policies that use the export:
+1. In a read-only session on Pricing's database, list the policies that use the floor or the cost of a sale:
 
    ```sql
    SELECT policy_id, seller_account_id, status
    FROM pricing_repricing_policies
-   WHERE position('"tcgplayer-' IN rules::text) > 0 AND status = 'active';
+   WHERE rules::text ~ '"(tcgplayer-evidence-floor|saleCosts)"' AND status = 'active';
    ```
 
 2. Have their sellers pause them, or stop repricing for the account. Listings keep their prices.

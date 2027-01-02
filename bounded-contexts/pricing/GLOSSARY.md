@@ -340,8 +340,8 @@ to it (`takenFrom`). It shares the candidate assignment predicate with Repricing
 ## Repricing Anchor Chain
 
 A **Repricing Anchor Chain** is the ordered list of Repricing Anchors a Repricing Rule's directive tries in
-sequence -- market-estimate, lowest-competing-ask, comp-percentile, last-sold, curve-objective, tcgplayer-market-price or
-tcgplayer-low-price -- so a rule degrades gracefully when its first-choice signal is unavailable, ending in a seller-chosen terminal behavior (hold,
+sequence -- market-estimate, lowest-competing-ask, comp-percentile, last-sold or curve-objective -- so a rule
+degrades gracefully when its first-choice signal is unavailable, ending in a seller-chosen terminal behavior (hold,
 pause, fallback-price, price-at-floor, or notify-only) if every anchor in the chain is exhausted. Each exhausted
 anchor records its input state; a curve-objective member may also record why it could not solve
 (`economics-unavailable`, `goal-retired`, or `curve-feature-missing:<feature>`), and a last-sold member that it had
@@ -351,13 +351,13 @@ anchor records its input state; a curve-objective member may also record why it 
 
 A **Last-Sold Anchor** is the middle price of the three newest sales of the exact product in the listing's currency, each to a different buyer and all within the engine's last-sold window, so one unusual sale cannot set a price. Sales and purchases by the listing's own seller, excluded trades and sales without a recorded currency never count. With fewer than three it is absent and the chain goes on, unless a sale was left out for its currency, which fails closed. Its trace holds the three amounts and dates, and no account or order.
 
-## Seller Export Anchor
+## TCGplayer Evidence Floor
 
-A **Seller Export Anchor** (`tcgplayer-market-price` or `tcgplayer-low-price`) is TCGplayer's own price for the listing's exact matched SKU, as the seller's newest complete Live export gave it. It is used for that seller's raw listings in US dollars only, for 24 hours after the export was taken. It is absent when the export has no row or no amount for the card, or when a product's matched SKUs have different prices, and stale after those 24 hours. Its trace holds when the export was taken. No other seller's price, estimate or curve is made from it.
+A **TCGplayer Evidence Floor** is a post-max-move guardrail for a price that comes from a seller's own TCGplayer evidence. It raises a target to a share of TCGplayer's market price less some cents (`percentOfMarket`, `centsLess`), but never above the lowest recent sale or the second-cheapest ask of another seller in the listing's own condition, so a card that really goes for less can follow. The market price is the one in the seller's newest complete Live export, for the exact matched SKU of a raw listing in US dollars, and counts for 24 hours. Without it the guardrail is inert. No price ever starts from that market price.
 
-## TCGplayer Low-Price Floor
+## Sale Costs
 
-A **TCGplayer Low-Price Floor** is a pre-max-move guardrail without parameters, which a seller switches on: a target below TCGplayer's low price in their own fresh export is raised to that price, before the largest change per round and the seller's floor and ceiling apply. Without a fresh low price it is inert. The low price may be the seller's own listing, so a card that is already the cheapest goes no lower.
+**Sale Costs** (`saleCosts`) are what a rule's author says a sale costs, as a percent of the price and an amount per card. For that rule's goals they replace every fee and handling cost from Commercial Terms and the seller's overhead; the Daily Return Hurdle stays. A seller who prices for TCGplayer enters TCGplayer's fee there.
 
 ## Curve-Objective Anchor
 
