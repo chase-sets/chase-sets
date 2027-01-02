@@ -1,13 +1,13 @@
 import { spawn } from "node:child_process";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { parse } from "yaml";
 
 // Runs one of the required browser suites (.github/workflows/native-browser.yml) with the API's native host in front of
-// the TypeScript API, and tells which routes the host left to it. The specs are those of the required job, read from its
-// own step, so the two cannot drift apart.
+// the TypeScript API, and tells how much of the API the host answered and which routes it left. The specs are those of
+// the required job, read from its own step, so the two cannot drift apart.
 
 const requiredChecks = fileURLToPath(new URL("../.github/workflows/platform-pr.yml", import.meta.url));
 export const suites = ["marketplace", "admin", "public"];
@@ -37,22 +37,83 @@ export function handoverIn(line) {
   return method && route && reason ? { kind, method, route, reason } : undefined;
 }
 
-/** A Markdown table of the routes, by reason. Refused ones are logged each time, so they are counted. */
-export function handoverTable(suite, handovers) {
+/** A request that one of the two completed, by the pattern of its route. Probes of their health are not for the API. */
+export function answerIn(line) {
+  const text = stripVTControlCharacters(line);
+  const of = text.includes("[platform-api-native] ")
+    ? "native"
+    : text.includes("[platform-api] ")
+      ? "typescript"
+      : undefined;
+  if (!of) return undefined;
+  const field = (name) => new RegExp(`\\b${name}"?[=:]"?([^",\\s]+)"?`, "u").exec(text)?.[1];
+  if (field("type") !== "http.request.completed") return undefined;
+  const [method, route] = ["method", "route"].map(field);
+  return method && route && !/^(?:\/api)?\/health(?:\/|$)/u.test(route) ? { of, method, route } : undefined;
+}
+
+const percent = (part, whole) => `${((100 * part) / whole).toFixed(1)} %`;
+
+/**
+ * What the host answered itself and what it left, as Markdown. The TypeScript API's own log says how often it was asked.
+ * The host names each route it leaves once, with the reason, and each request it refuses. Where no rule of the host has
+ * the route, only the TypeScript API knows its pattern.
+ */
+export function handoverReport(suite, { handovers, answers, minutes, memory }) {
   const counts = new Map();
-  for (const { kind, method, route, reason } of handovers) {
-    const key = [reason, route, method, kind].join("\u0000");
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  const title = `### Routes the native host left to the TypeScript API: ${suite}`;
-  if (counts.size === 0) return `${title}\n\nNone.\n`;
+  const add = (reason, { method, route }, by, label) => {
+    const key = [route, method, label].join("\u0000");
+    const row = counts.get(key) ?? { reasons: new Set(), count: 0 };
+    if (reason) row.reasons.add(reason);
+    row.count += by;
+    counts.set(key, row);
+  };
+  for (const handover of handovers)
+    if (handover.kind === "refused") add(handover.reason, handover, 1, "refused");
+    else if (handover.reason !== "no-rule") add(handover.reason, handover, 0, "relayed");
+  const left = answers.filter(({ of }) => of === "typescript");
+  for (const answer of left) add(undefined, answer, 1, "relayed");
+  const refused = handovers.filter(({ kind }) => kind === "refused").length;
+  const all = answers.length + refused;
+  const own = answers.length - left.length;
+  const lines = [
+    `### The API through its native host: ${suite}`,
+    "",
+    `The native host answered ${own} of ${all} requests itself${all ? ` (${percent(own, all)})` : ""}, ` +
+      `left ${left.length} to the TypeScript API and refused ${refused}.`,
+    `The suite took ${minutes.toFixed(1)} minutes. The host's memory was ${memory ? `${memory} MiB at most` : "not measured"}.`,
+  ];
+  if (counts.size === 0) return [...lines, ""].join("\n");
   const rows = [...counts]
-    .sort(([left], [right]) => (left < right ? -1 : 1))
-    .map(([key, count]) => {
-      const [reason, route, method, kind] = key.split("\u0000");
-      return `| ${reason} | ${method} | \`${route}\` | ${kind === "refused" ? `refused ${count}` : "relayed"} |`;
+    .sort(([one, { count: first }], [other, { count: second }]) => second - first || (one < other ? -1 : 1))
+    .map(([key, { reasons, count }]) => {
+      const [route, method, label] = key.split("\u0000");
+      const reason = [...reasons].sort().join(", ") || "no-rule";
+      return `| ${count} | ${label} | ${reason} | ${method} | \`${route}\` |`;
     });
-  return [title, "", "| Reason | Method | Route | |", "| --- | --- | --- | --- |", ...rows, ""].join("\n");
+  return [
+    ...lines,
+    "",
+    "| Requests | | Reason | Method | Route |",
+    "| ---: | --- | --- | --- | --- |",
+    ...rows,
+    "",
+  ].join("\n");
+}
+
+/** The most memory a running program has had so far, in MiB. Only Linux tells it. */
+function peakMemory(binary) {
+  if (process.platform !== "linux" || !binary) return 0;
+  let most = 0;
+  for (const id of readdirSync("/proc").filter((name) => /^\d+$/u.test(name)))
+    try {
+      if (readlinkSync(`/proc/${id}/exe`) !== binary) continue;
+      const peak = /^VmHWM:\s+(\d+) kB$/mu.exec(readFileSync(`/proc/${id}/status`, "utf8"))?.[1];
+      most = Math.max(most, Math.round(Number(peak ?? 0) / 1024));
+    } catch {
+      // It ended meanwhile, or is somebody else's.
+    }
+  return most;
 }
 
 async function main(suite) {
@@ -62,6 +123,12 @@ async function main(suite) {
     stdio: ["ignore", "pipe", "inherit"],
   });
   const handovers = [];
+  const answers = [];
+  const started = performance.now();
+  let memory = 0;
+  const watch = setInterval(() => {
+    memory = Math.max(memory, peakMemory(process.env.PLATFORM_API_NATIVE_BINARY));
+  }, 5_000);
   let wasInFront = false;
   const ended = new Promise((resolve, reject) => {
     child.once("error", reject);
@@ -72,12 +139,16 @@ async function main(suite) {
     wasInFront ||= line.includes("platform-api answers through its native host:");
     const handover = handoverIn(line);
     if (handover) handovers.push(handover);
+    const answer = answerIn(line);
+    if (answer) answers.push(answer);
   }
   const code = await ended;
-  const table = handoverTable(suite, handovers);
-  console.log(table);
-  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${table}\n`);
-  if (!wasInFront) throw new Error("the native host was not in front of the API, so the table says nothing");
+  clearInterval(watch);
+  const minutes = (performance.now() - started) / 60_000;
+  const report = handoverReport(suite, { handovers, answers, minutes, memory });
+  console.log(report);
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${report}\n`);
+  if (!wasInFront) throw new Error("the native host was not in front of the API, so the report says nothing");
   return code;
 }
 

@@ -1,11 +1,17 @@
 name: Native Browser
 
 # Runs a required browser suite with the API's native host in front of the TypeScript API, as every deployed
-# environment has it, and lists the routes the host left to the TypeScript API. With relays refused the host answers
-# alone: what it would have handed over fails there, and is listed too. The required jobs have the TypeScript API
-# alone. Everything here is synthetic: the sandbox's database ends with the job, and no secret, environment or
-# provider is reachable. Logs of this repository are public, so a branch that must stay private is tried elsewhere.
+# environment has it. It tells how much of the API the host answered itself and lists the routes it left to the
+# TypeScript API, by their patterns. With relays refused the host answers alone: what it would have handed over fails
+# there, and is listed too. Everything here is synthetic: the sandbox's database ends with the job, and no secret,
+# environment or provider is reachable. Logs of this repository are public, so a branch that must stay private is
+# tried elsewhere.
+#
+# The required jobs still have the TypeScript API alone. Once this has passed for some days they are to run this way
+# themselves, and this workflow ends. It is not meant to stand beside them for good.
 on:
+  schedule:
+    - cron: "3 3 * * *"
   workflow_dispatch:
     inputs:
       suite:
@@ -34,14 +40,44 @@ on:
 
 permissions: {}
 
-# One dispatch at a time in the whole repository. The next one waits; GitHub keeps only the latest waiting.
+# One run at a time in the whole repository. The next one waits; GitHub keeps only the latest waiting.
 concurrency:
   group: native-browser
   cancel-in-progress: false
 
 jobs:
+  due:
+    name: Look For Something New
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      due: ${{ steps.due.outputs.due }}
+    steps:
+      # A day without a change of main has nothing to find. What is asked for by hand always runs.
+      - name: Compare main with the last scheduled run that passed
+        id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          due=true
+          if [ "$EVENT" = schedule ]; then
+            passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/native-browser.yml/runs?branch=main&event=schedule&status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // ""')"
+            if [ "$passed" = "$GITHUB_SHA" ]; then
+              due=false
+              echo "Main is still $GITHUB_SHA, which passed." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "due=$due" >> "$GITHUB_OUTPUT"
+
   host:
     name: Build The Native Host
+    needs: due
+    if: needs.due.outputs.due == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -81,7 +117,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(inputs.suite == 'all' && '["marketplace","admin","public"]' || format('["{0}"]', inputs.suite)) }}
+        suite: ${{ fromJSON((inputs.suite || 'all') == 'all' && '["marketplace","admin","public"]' || format('["{0}"]', inputs.suite || 'all')) }}
     env:
       SUITE: ${{ matrix.suite }}
     steps:
@@ -167,8 +203,8 @@ jobs:
         timeout-minutes: 40
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
-          CHASE_SETS_DEV_NATIVE_API: ${{ inputs.contexts }}
-          RELAYS: ${{ inputs.relays }}
+          CHASE_SETS_DEV_NATIVE_API: ${{ inputs.contexts || 'preview' }}
+          RELAYS: ${{ inputs.relays || 'counted' }}
         run: |
           set -euo pipefail
           export PLATFORM_API_NATIVE_BINARY="$RUNNER_TEMP/native-host/chase-sets-platform-api"
@@ -189,3 +225,26 @@ jobs:
               echo
               echo "::endgroup::"
             done
+
+  # As every scheduled workflow: one issue while it fails, closed by the run that passes again. First attempts only, since
+  # a run that is repeated can end after a newer one.
+  report:
+    name: Report The Scheduled Run
+    needs: [due, host, browser]
+    if: always() && github.event_name == 'schedule' && github.run_attempt == 1 && needs.due.outputs.due != 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/report-scheduled-workflow-alert
+        with:
+          github-token: ${{ github.token }}
+          workflow-name: Native Browser
+          alert-status: ${{ needs.browser.result == 'success' && 'success' || 'failure' }}
+          alert-summary: The browser suites with the API's native host in front. See this run's jobs and their summaries.

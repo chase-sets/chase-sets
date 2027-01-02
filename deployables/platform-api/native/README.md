@@ -778,9 +778,11 @@ contexts it names; `preview` stands for all that a preview's host answers. Unset
 TypeScript API alone. Build the host first with `cargo build` here, or name another build with
 `PLATFORM_API_NATIVE_BINARY`. `PLATFORM_API_RELAYS=refused` is passed on to it.
 
-The required browser tests have the TypeScript API alone. The workflow "Native Browser"
-(`gh workflow run native-browser.yml --ref <branch> -f suite=admin -f relays=refused`) runs the same specs
-through this host and lists the routes it left to the TypeScript API, or refused.
+The required browser tests have the TypeScript API alone. The workflow "Native Browser" runs the same specs
+through this host each day on main, and by hand
+(`gh workflow run native-browser.yml --ref <branch> -f suite=admin -f relays=refused`). Its summary tells the
+share of requests this host answered itself, the routes it left to the TypeScript API or refused, how long the
+suite took and the most memory the host had.
 
 ## Database access
 

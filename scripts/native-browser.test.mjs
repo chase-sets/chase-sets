@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { handoverIn, handoverTable, suiteCommand, suites } from "./native-browser.mjs";
+import { parse } from "yaml";
+import { answerIn, handoverIn, handoverReport, suiteCommand, suites } from "./native-browser.mjs";
 
 const workflow = readFileSync(new URL("../.github/workflows/platform-pr.yml", import.meta.url), "utf8");
 const line = (type, rest) =>
@@ -36,14 +37,60 @@ describe("browser suites with the API's native host in front", () => {
     expect(handoverIn("[platform-api] GET /api/lists 200")).toBeUndefined();
   });
 
-  it("tells each route once, and how often one was refused", () => {
+  it("knows which of the two completed a request, by its route's pattern", () => {
+    const completed = "http.request.completed";
+    const said = 'method="GET" route="/api/lists/:id" status=200 statusClass="2xx" durationMs=3';
+    expect(answerIn(line(completed, said))).toEqual({ of: "native", method: "GET", route: "/api/lists/:id" });
+    const json = (route, type = completed) =>
+      `[WebServer] [platform-api] ${JSON.stringify({ level: "info", message: "Words.", type, method: "POST", route, status: 200 })}`;
+    expect(answerIn(json("/api/lists"))).toEqual({ of: "typescript", method: "POST", route: "/api/lists" });
+    expect(answerIn(json("/api/health/ready"))).toBeUndefined();
+    expect(answerIn(json("/api/healthy"))).toBeDefined();
+    expect(answerIn(json("/api/lists", "http.request.error"))).toBeUndefined();
+    expect(answerIn(json("/api/lists").replace("platform-api", "platform-worker"))).toBeUndefined();
+    expect(answerIn(line(relayed, said))).toBeUndefined();
+  });
+
+  it("tells the share the host answered, and every route it left with how often and why", () => {
     const refused = { kind: "refused", method: "POST", route: "/api/lists", reason: "setting" };
-    const left = { kind: "relayed", method: "GET", route: "none", reason: "no-rule" };
-    const table = handoverTable("admin", [refused, left, refused]);
-    expect(table.split("\n").slice(4, -1)).toEqual([
-      "| no-rule | GET | `none` | relayed |",
-      "| setting | POST | `/api/lists` | refused 2 |",
+    const named = { kind: "relayed", method: "GET", route: "/api/lists/:id", reason: "not-enabled" };
+    const unknown = { kind: "relayed", method: "GET", route: "none", reason: "no-rule" };
+    const answer = (of, route) => ({ of, method: "GET", route });
+    const answers = [
+      ...Array.from({ length: 5 }, () => answer("native", "/api/carts")),
+      answer("typescript", "/api/lists/:id"),
+      answer("typescript", "/api/lists/:id"),
+      answer("typescript", "/api/odd"),
+    ];
+    const handovers = [refused, named, unknown, refused];
+    const report = handoverReport("admin", { handovers, answers, minutes: 9.26, memory: 140 });
+    expect(report).toContain("answered 5 of 10 requests itself (50.0 %), left 3 to the TypeScript API and refused 2.");
+    expect(report).toContain("took 9.3 minutes. The host's memory was 140 MiB at most.");
+    expect(report.split("\n").slice(7, -1)).toEqual([
+      "| 2 | refused | setting | POST | `/api/lists` |",
+      "| 2 | relayed | not-enabled | GET | `/api/lists/:id` |",
+      "| 1 | relayed | no-rule | GET | `/api/odd` |",
     ]);
-    expect(handoverTable("admin", [])).toContain("None.");
+    const nothing = handoverReport("admin", { handovers: [], answers: [], minutes: 1, memory: 0 });
+    expect(nothing).toContain("answered 0 of 0 requests itself, left 0");
+    expect(nothing).toContain("not measured");
+    expect(nothing).not.toContain("| Requests |");
+  });
+
+  it("runs all suites against main each day, unless main is the one that passed last", () => {
+    const { on, jobs } = parse(
+      readFileSync(new URL("../.github/workflows/native-browser.yml", import.meta.url), "utf8"),
+    );
+    expect(on.schedule).toEqual([{ cron: "3 3 * * *" }]);
+    // A schedule has no inputs.
+    const text = JSON.stringify(jobs);
+    for (const [input, otherwise] of [
+      ["suite", "all"],
+      ["contexts", "preview"],
+      ["relays", "counted"],
+    ])
+      expect(text.split(`inputs.${input}`).length, input).toBe(text.split(`inputs.${input} || '${otherwise}'`).length);
+    expect(jobs.host.if).toBe("needs.due.outputs.due == 'true'");
+    expect(jobs.report.if).toContain("github.event_name == 'schedule'");
   });
 });
