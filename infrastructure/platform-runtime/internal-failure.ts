@@ -1,4 +1,5 @@
-import { isPgCommitOutcomeUnknown, isPgConnectionLevelError } from "@chase-sets/event-core-postgres";
+import { isPgConnectionLevelError } from "@chase-sets/event-core-postgres";
+import { isCommitOutcomeUnknown } from "./commit-outcome";
 import { databaseFailureCode, isConnectTimeout } from "./database-failure";
 import { isDomainError } from "./error-handler";
 
@@ -7,16 +8,6 @@ const PROGRAM_ERRORS = [TypeError, SyntaxError, RangeError, ReferenceError, URIE
 
 const isUnhandledVariant = (error: unknown): error is Error =>
   error instanceof Error && error.message.startsWith("Unhandled variant: ");
-
-/** Whether a COMMIT behind this error got no answer, also when the error was wrapped. The change may be stored. */
-function isCommitOutcomeUnknown(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  for (let at = error; typeof at === "object" && at !== null && !seen.has(at); at = (at as { cause?: unknown }).cause) {
-    if (isPgCommitOutcomeUnknown(at)) return true;
-    seen.add(at);
-  }
-  return false;
-}
 
 /**
  * Whether an error is certainly a failure of ours and not a refusal written for the caller. It says no

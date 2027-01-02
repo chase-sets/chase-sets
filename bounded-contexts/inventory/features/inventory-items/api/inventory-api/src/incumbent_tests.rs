@@ -130,6 +130,7 @@ const FENCE: &str = include_str!("../../stock-reservations.ts");
 const COLLISIONS: &str = include_str!("../../../../hold-collisions/api/runtime.ts");
 const COLLISION: &str = include_str!("../../../../hold-collisions/domain/domain.ts");
 const HOLDS: &str = include_str!("../../../../holds/domain/domain.ts");
+const BATCHES: &str = include_str!("../../../../holds/api/checkout-reservation-batch.ts");
 const HOLD_RUNTIME: &str = include_str!("../../../../holds/api/runtime.ts");
 const HOLD_QUERIES: &str = include_str!("../../../../holds/read-model/queries.ts");
 const BUYERS: &str = include_str!(
@@ -699,7 +700,7 @@ fn the_typescript_is_the_one_this_follows() {
             IMPORT_RUNTIME,
             "  function rowForManualResolution(",
             "\n  }\n",
-            0x455b_869a_a422_118c,
+            0x878c_522e_1c3b_8b15,
         ),
         (
             IMPORT_RUNTIME,
@@ -711,7 +712,7 @@ fn the_typescript_is_the_one_this_follows() {
             IMPORT_ROUTES,
             "function ebayProblem(",
             "\nfunction errorMessage(",
-            0xaed3_6ef4_6937_0490,
+            0x2b56_e9e8_9d16_d5f1,
         ),
         (
             IMPORT_ROUTES,
@@ -907,9 +908,9 @@ fn the_typescript_is_the_one_this_follows() {
             CSV,
             "export function parseImportCsvWithHeaders(",
             "\nfunction nativeInventoryExportOptionColumns(",
-            0x7fc8_df57_6489_e384,
+            0x0f23_c2ae_e3e5_633a,
         ),
-        (CSV, "function parseRecords(", "", 0x0bc6_a864_dadb_d39a),
+        (CSV, "function parseRecords(", "", 0x524f_9492_abcc_57d7),
         (
             LIVE_EXPORT,
             "export const tcgplayerLiveExportHeader",
@@ -1767,7 +1768,7 @@ fn the_typescript_is_the_one_this_follows() {
             LISTED_SLABS,
             "export function createListedSlabServices(",
             "",
-            0xfc13_f9e4_4923_86a8,
+            0xdab7_3e25_1681_01fd,
         ),
         (
             DRAFT_DELIVERY,
@@ -2256,9 +2257,6 @@ fn every_read_is_here() {
     assert_eq!(paths, offered(&["get"]));
 }
 
-/// What the host relays.
-const LEFT: [&str; 1] = ["POST /api/inventory/checkout-reservations/batch"];
-
 /// The same of what changes something, which needs the permission the TypeScript asks for whatever
 /// is no read.
 #[test]
@@ -2275,9 +2273,27 @@ fn every_change_is_here() {
         assert_eq!(rule.access, needed);
         format!("{} {}", rule.method, rule.path)
     });
-    let mut named: Vec<String> = named.chain(LEFT.map(str::to_owned)).collect();
+    let mut named: Vec<String> = named.collect();
     named.sort_unstable();
     assert_eq!(named, offered(&["post", "put", "patch", "delete"]));
+}
+
+#[test]
+fn a_batch_has_as_many_lines_and_as_long_as_there() {
+    let digits = |name: &str| {
+        let line = part(BATCHES, &format!("export const {name} = "), ";");
+        line.chars()
+            .filter(char::is_ascii_digit)
+            .collect::<String>()
+    };
+    let lines = digits("CHECKOUT_RESERVATIONS_PER_REQUEST");
+    assert_eq!(lines, checkouts::MOST_LINES.to_string());
+    let long = digits("CHECKOUT_RESERVATION_BATCH_BUDGET_MS");
+    assert_eq!(long, checkouts::LONGEST.as_millis().to_string());
+    for outcome in ["held", "refused", "unconfirmed", "not-tried"] {
+        let told = format!("| {{ outcome: \"{outcome}\"");
+        assert_eq!(BATCHES.matches(&told).count(), 1, "{outcome}");
+    }
 }
 
 /// Whether a path is one a pattern stands for, whose parameters begin with a brace or a colon.
@@ -2410,6 +2426,7 @@ fn an_agent_is_told_the_same_of_a_file() {
         (ADAPTERS, agent_changes::NO_SOURCE),
         (EBAY_CONFLICTS, agent_changes::CONFLICTS),
         (IMPORT_CSV, agent_changes::ENCODING),
+        (IMPORT_CSV, agent_changes::LARGE),
         (IMPORT_CSV, agent_changes::HEADERS),
         (IMPORT_CSV, agent_changes::COLUMNS),
         (IMPORT_CSV, agent_changes::WITHIN),
@@ -2569,6 +2586,7 @@ fn a_caller_reads_the_same_words() {
         (ROUTES, offline_sales::NOT_SURE),
         (IMPORT_ROUTES, import_rows::NOT_A_FIX),
         (IMPORT_RUNTIME, import_rows::CUSTOM),
+        (IMPORT_RUNTIME, import_rows::LEFT_OUT),
         (IMPORT_RUNTIME, imports::NOT_FOUND),
         (IMPORT_RUNTIME, import_commits::EXPIRED),
         (IMPORT_RUNTIME, import_commits::UNCHECKED),
@@ -2658,7 +2676,9 @@ fn work_is_left_as_the_typescript_leaves_it() {
     assert_eq!(flat(columns), flat(listed));
     assert!(jobs.contains(&flat(jobs::SAY)));
     assert!(units.contains(&flat(jobs::SHARE)));
-    assert!(flat(IMPORT_RUNTIME).contains(&flat(import_commits::KEEP)));
+    // The database copies the rows itself. What is stored beside them, and where, is the same.
+    let (table, _) = import_commits::KEEP.split_once(" SELECT ").unwrap();
+    assert!(flat(IMPORT_RUNTIME).contains(&flat(&format!("{table} VALUES ($1, $2"))));
     let shadow = "CASE WHEN ${isConnectorShadowSql(\"$1\")} THEN '${CONNECTOR_SHADOW_STORED_STATUS}' ELSE 'uploaded' END";
     let runtime = flat(IMPORT_RUNTIME).replace(&flat(shadow), "'uploaded'");
     assert!(runtime.contains(&flat(import_creates::OPEN)));
@@ -2711,6 +2731,7 @@ fn a_file_is_refused_in_the_incumbent_words() {
     for (name, told) in [
         ("import.source.not.accepted", import_creates::UNREAD.into()),
         ("csv.encoding", unread(Unread::Encoding)),
+        ("csv.size", unread(Unread::Large(7))),
         ("csv.headers", unread(Unread::Headers(7))),
         ("csv.columns", unread(Unread::Columns(7))),
         ("csv.quotes", unread(Unread::Quotes(7, Quote::Open))),

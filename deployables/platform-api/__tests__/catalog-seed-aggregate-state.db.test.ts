@@ -2,6 +2,7 @@ import { countEventsWithPrefix } from "@chase-sets/bounded-context-runtime";
 import { module as catalogModule } from "@chase-sets/catalog";
 import { catalogIntegrationSeedRequirements, inspectCatalogIntegrationSeedState } from "@chase-sets/catalog/server";
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
+import { EVENT_STORE_LARGE_EVENT_MAX_PAYLOAD_BYTES } from "@chase-sets/event-core-postgres";
 import type { ApiHostSeedOptions } from "@chase-sets/platform-runtime/api";
 import { describe, expect, it } from "vitest";
 import { createPlatformApiBootstrapTestHarness } from "./bootstrap-db-test-support";
@@ -67,9 +68,12 @@ describe("Catalog integration aggregate-state seed", () => {
     expect(
       publications.rows.every(({ event_type }) => event_type === "catalog.catalog-item.product-measures-resolved"),
     ).toBe(true);
-    expect(publications.rows.every(({ payload }) => Buffer.byteLength(JSON.stringify(payload), "utf8") <= 64_512)).toBe(
-      true,
-    );
+    expect(
+      publications.rows.every(
+        ({ payload }) =>
+          Buffer.byteLength(JSON.stringify(payload), "utf8") <= EVENT_STORE_LARGE_EVENT_MAX_PAYLOAD_BYTES,
+      ),
+    ).toBe(true);
 
     await ordinaryBoot(runtime, profile);
     const afterCompletedStateBoot = {

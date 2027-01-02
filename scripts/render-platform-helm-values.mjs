@@ -501,8 +501,17 @@ export const doksProductionNativeProjectionGroups = [
   // What buyers, sellers and operators are told of eight other contexts' facts. It opens ten sessions, the most of all.
   "notice-facts",
 ];
+// The groups without TypeScript handlers (`standalone` in native-shared-groups.ts). Nothing but the host runs them,
+// so a list that leaves one out is refused here, and a release waits until its new worker runs each of them
+// (native-only-groups-check.mjs).
+export const doksStandaloneNativeProjectionGroups = [];
+export function listedNativeGroups(groups, standalone = doksStandaloneNativeProjectionGroups) {
+  const missing = standalone.filter((name) => !groups.includes(name));
+  if (missing.length > 0) throw new Error(`Only the native host runs ${missing.join(", ")}: list them for it.`);
+  return groups.join(",");
+}
 export const doksProductionWorkerNativeGroupsEnv = [
-  { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
+  { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: listedNativeGroups(doksProductionNativeProjectionGroups) },
   // The databases the listed groups read or write that no earlier host entry binds, and Notifications', which the
   // notification dispatchers, `case-delivery`, `notice-facts` and `notice-disputes` work on. The host opens only what is listed.
   ...[
@@ -645,7 +654,7 @@ export const doksStagingWorkerNativeTelemetryEnv = [{ name: "WORKER_NATIVE_TELEM
 export const doksStagingWorkerNativeGroupsEnv = [
   ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
     entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
-      ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") }
+      ? { ...entry, value: listedNativeGroups(doksStagingNativeProjectionGroups) }
       : entry,
   ),
   { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
@@ -723,8 +732,13 @@ export const nativeApiContexts = {
     "marketplace",
     "identity",
     "fulfillment",
-    "settlement",
     "pricing",
+    "channels",
+    "settlement",
+    "payments",
+    "control",
+    "auth",
+    "catalog",
   ],
   collections: ["catalog", "pricing"],
   "commercial-terms": [],
@@ -733,7 +747,7 @@ export const nativeApiContexts = {
   fulfillment: ["catalog", "channels", "identity", "inventory", "ordering", "payments", "settlement"],
   identity: ["marketplace", "settlement"],
   inventory: ["marketplace", "pricing", "checkout"],
-  marketplace: ["commercial-terms", "identity", "pricing", "inventory", "ordering", "control"],
+  marketplace: ["commercial-terms", "identity", "pricing", "inventory", "ordering", "channels", "control"],
   notifications: [
     ...["pricing", "ordering", "fulfillment", "inventory"],
     ...["settlement", "marketplace", "customer-feedback", "payments"],
@@ -773,7 +787,8 @@ export const nativeApiMounts = {
 
 // Of these, the databases that only the changes of a context read (`READ_BY_CHANGES` in its crate).
 export const nativeApiReadByChanges = {
-  checkout: ["pricing"],
+  checkout: ["channels", "pricing", "control"],
+  marketplace: ["channels"],
 };
 
 /** What a host reads that answers these contexts. A single excepted route leaves the others their databases. */
@@ -844,10 +859,14 @@ export const nativeApiStagingExcept = [
   "POST /api/channels/connections/{id}/activate",
   // Ends a connection for good, with its extension's grant in Auth. Tried in previews first.
   "POST /api/channels/connections/{id}/disconnect",
+  // Orders and pays for a checkout. Tried in previews first.
+  "POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm",
   // Keeps stock for a checkout. It stays with the TypeScript API for now; extending and releasing it are native.
   "POST /api/inventory/checkout-reservations",
-  "payments:writes",
-  "settlement:writes",
+  "POST /api/inventory/checkout-reservations/batch",
+  // Asking for a payout, and what it would pay. They stay with the TypeScript API, also where the host has Stripe's key.
+  "POST /api/settlement/payouts",
+  "POST /api/settlement/payouts/preview",
 ];
 
 // Those production's host answers. Every change a context has or gains stays with the TypeScript API. Five
@@ -919,13 +938,16 @@ const nativeApiContextSettings = {
     "CATALOG_INTEGRATION_REAPPLY_DISABLED",
     "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE",
   ],
-  // What an order would cost is worked out by Ordering's code, and Marketplace counts by address the offers a
-  // confirmed Sell List accepts.
+  // What an order would cost is worked out by Ordering's code, and a confirmation asks Inventory, Ordering,
+  // Marketplace and Payments. Marketplace counts by address the offers a confirmed Sell List accepts.
   checkout: [
     "CHASE_SETS_CHECKOUT_CLOSED",
+    "CHASE_SETS_MARKETPLACE_ORIGIN",
+    "CHASE_SETS_OFFER_LIFECYCLE_OPEN",
     "CHASE_SETS_TRUST_FORWARDED_HEADERS",
     "STRIPE_PUBLISHABLE_KEY",
     "TAX_PROVIDER_BACKED_QUOTES_REQUIRED",
+    ...listingPhotoSettings,
   ],
   // A search asks Voyage what its words mean, with the same key and limits.
   discovery: [
@@ -983,6 +1005,11 @@ const nativeApiFundingSettings = (...lists) => {
   const runtimeValues = readPlatformRuntimeValues(repoRoot);
   return lists.flatMap((list) => runtimeValues[list].map(({ name }) => name));
 };
+
+// The digest of the connector drill's secret, for the host that makes Auth's changes in staging. No other environment
+// has it, and no host starts with it elsewhere. Until then the sign-in stays with the TypeScript API.
+export const nativeApiDrillSettings = (contexts, except) =>
+  "auth" in contexts && !except.includes("auth:writes") ? ["CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256"] : [];
 
 // The connections the host keeps to each database in staging and production, instead of as many as the TypeScript
 // API. The limit of PgBouncer's clients is not known, so what production's host can open in all does not grow
@@ -1066,7 +1093,10 @@ export function nativeApiHostOf(contexts, { except = [], more = [], connections 
 export const nativeApiPreviewHost = nativeApiHostOf(nativeApiPreviewContexts, { except: nativeApiPreviewExcept });
 export const nativeApiStagingHost = nativeApiHostOf(nativeApiContexts, {
   except: nativeApiStagingExcept,
-  more: nativeApiFundingSettings("stagingPrepaidBalanceEnv"),
+  more: [
+    ...nativeApiFundingSettings("stagingPrepaidBalanceEnv"),
+    ...nativeApiDrillSettings(nativeApiContexts, nativeApiStagingExcept),
+  ],
   connections: nativeApiStagingConnections,
 });
 export const nativeApiProductionHost = nativeApiHostOf(nativeApiProductionContexts, {
@@ -1494,22 +1524,24 @@ export function buildPlatformHelmStagingValues(options = {}) {
 // on runtime-37p95u: public-web and platform-worker never reached Ready and
 // cert-manager-webhook and ingress-nginx were restarted under the pressure
 // (Platform Deploy 35559759563). These requests reserve a real share of a
-// node -- 950m and 1792Mi summed, half that node's CPU and under two thirds
-// of its memory -- so all five still fit on one node beside ingress-nginx,
-// cert-manager and the observability collector, while the limits stay above
-// them (Burstable) so a traffic burst can still take a whole vCPU. Requests
-// are the only number the scheduler reads; the API's limits keep the same
-// 1 vCPU / 1 GiB envelope the staging API started on.
+// node, and the limits stay above them (Burstable) so a traffic burst can
+// still take a whole vCPU. The memory requests are what each of the two uses
+// when it is busy: a pod above its request is the first to go when its node
+// runs out. The API and the three Corten apps still fit on one node beside
+// ingress-nginx, cert-manager and the observability collectors; the worker
+// then waits for the second node. Requests are the only number the scheduler
+// reads; the API's limits keep the same 1 vCPU / 1 GiB envelope the staging
+// API started on.
 // platform-bootstrap is a short pre-rollout hook and deliberately has none.
 const productionAppComponentRequests = {
-  "platform-api": { cpu: "250m", memory: "512Mi" },
-  "platform-worker": { cpu: "200m", memory: "512Mi" },
+  "platform-api": { cpu: "250m", memory: "768Mi" },
+  "platform-worker": { cpu: "200m", memory: "1Gi" },
 };
 
 // The worker used 853 MiB, with a peak of 898 MiB, while a bulk promotion ran on 2026-12-30, so 1 GiB left it too
 // little room. Node sizes its heap by the limit: 560 MiB at 1 GiB and 864 MiB here.
-// The API's node had 1120 MiB available beside that worker, so one that grows to this limit still leaves it some; at
-// 2 GiB it would not. The request stays: a larger one would keep the Corten apps from fitting on one remaining node.
+// A node has about 1900 MiB available beside everything but the API and the worker, so one that grows to this limit
+// still leaves it some; at 2 GiB it would not.
 // At a limit of 1 CPU the worker was throttled in 108 of 200 periods during a promotion on 2026-12-31, while 0.85 of its
 // node's 2 CPUs were idle. The API requests more than the worker, so it still gets its share when both are busy.
 const productionAppComponentLimits = {
@@ -1528,14 +1560,23 @@ const productionApiEnvOverrides = {
   SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: supportPhotoAccessAuthority("production"),
 };
 
-// Soft hostname spread: the scheduler prefers the node holding fewer of this
-// component's pods, so a rolling cutover places the replacement pod away from
-// the outgoing one instead of doubling up. ScheduleAnyway keeps it a
-// preference, so a single schedulable node never blocks the rollout. The
-// chart supplies labelSelector from the component's own selectorLabels.
-const productionHostnameSpread = [
-  { maxSkew: 1, topologyKey: "kubernetes.io/hostname", whenUnsatisfiable: "ScheduleAnyway" },
-];
+// The API and the worker take most of a node's memory when both are busy, so they never share one. The worker gives way:
+// with the lower priority it leaves, or waits, whenever the API has no other place, and its work goes on later. It
+// never pushes out anything itself. A new API pod prefers the node of the one it replaces, so that the other node
+// stays free for the worker during a release.
+const productionNodePlacement = {
+  "platform-api": { nodePlacement: { near: ["platform-api"] } },
+  "platform-worker": {
+    nodePlacement: { neverBeside: ["platform-api"] },
+    priorityClass: {
+      value: -10,
+      preemptionPolicy: "Never",
+      description: "Gives way to the platform's pods that answer requests.",
+    },
+    // A second worker beside the first would need the API's node, so the old one ends first.
+    strategy: { type: "Recreate" },
+  },
+};
 
 export function buildPlatformHelmProductionValues(options = {}) {
   const rootDir = path.resolve(options.repoRoot ?? repoRoot);
@@ -1576,7 +1617,7 @@ export function buildPlatformHelmProductionValues(options = {}) {
           name,
           {
             resources: { requests, limits: productionAppComponentLimits[name] },
-            topologySpreadConstraints: productionHostnameSpread,
+            ...productionNodePlacement[name],
             ...(name === "platform-api" ? productionApi : {}),
             ...(name === "platform-worker" ? productionWorker : {}),
           },
@@ -1604,6 +1645,9 @@ export function buildPlatformHelmPreviewValues(options = {}) {
       "platform-worker"
     ].env,
   };
+  // A preview's worker would refuse to start without them too.
+  const previewGroups = previewWorker.env.find(({ name }) => name === "WORKER_NATIVE_PROJECTION_GROUPS")?.value ?? "";
+  listedNativeGroups(previewGroups.split(",").filter(Boolean));
   return {
     global: {
       previewStackColocation: true,

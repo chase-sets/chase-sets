@@ -25,6 +25,8 @@ components:
     enabled: true
     kind: "service"
     replicas: 1
+    terminationGracePeriodSeconds: 45
+    preStopSleepSeconds: 5
     image: ""
     command: "exec /usr/local/bin/corten-pilot-admin"
     env:
@@ -70,6 +72,8 @@ components:
     enabled: true
     kind: "service"
     replicas: 1
+    terminationGracePeriodSeconds: 45
+    preStopSleepSeconds: 5
     image: ""
     command: "exec /usr/local/bin/corten-pilot-marketplace"
     env:
@@ -135,6 +139,8 @@ components:
     enabled: true
     kind: "service"
     replicas: 1
+    terminationGracePeriodSeconds: 45
+    preStopSleepSeconds: 5
     image: ""
     command: "exec /usr/local/bin/corten-pilot-public"
     env:
@@ -198,14 +204,13 @@ components:
     resources:
       requests:
         cpu: "250m"
-        memory: "512Mi"
+        memory: "768Mi"
       limits:
         cpu: "1"
         memory: "1Gi"
-    topologySpreadConstraints:
-      - maxSkew: 1
-        topologyKey: "kubernetes.io/hostname"
-        whenUnsatisfiable: "ScheduleAnyway"
+    nodePlacement:
+      near:
+        - "platform-api"
     env:
       - name: "MALLOC_ARENA_MAX"
         value: "2"
@@ -472,10 +477,6 @@ components:
         value: "false"
       - name: "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED"
         value: "true"
-      - name: "READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED"
-        value: "false"
-      - name: "READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED"
-        value: "false"
       - name: "REALTIME_BACKGROUND_MAINTENANCE_ENABLED"
         value: "false"
       - name: "REALTIME_STREAM_LIMITER"
@@ -591,6 +592,7 @@ components:
         - "CHASE_SETS_DEPLOYMENT_INSTANCE"
         - "CHASE_SETS_IMPLEMENTATION_SHA"
         - "CHASE_SETS_MARKETPLACE_ORIGIN"
+        - "CHASE_SETS_OFFER_LIFECYCLE_OPEN"
         - "CHASE_SETS_RUNTIME_PROFILE"
         - "CHASE_SETS_TRUST_FORWARDED_HEADERS"
         - "PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST"
@@ -622,14 +624,19 @@ components:
     resources:
       requests:
         cpu: "200m"
-        memory: "512Mi"
+        memory: "1Gi"
       limits:
         cpu: "1500m"
         memory: "1536Mi"
-    topologySpreadConstraints:
-      - maxSkew: 1
-        topologyKey: "kubernetes.io/hostname"
-        whenUnsatisfiable: "ScheduleAnyway"
+    nodePlacement:
+      neverBeside:
+        - "platform-api"
+    priorityClass:
+      value: -10
+      preemptionPolicy: "Never"
+      description: "Gives way to the platform's pods that answer requests."
+    strategy:
+      type: "Recreate"
     terminationGracePeriodSeconds: 180
     env:
       - name: "CHASE_SETS_DEPLOYMENT_INSTANCE"

@@ -29,7 +29,10 @@ export type IdentityMutationTransaction = Readonly<{
   read: (streamId: string) => Promise<readonly StoredEvent[]>;
   append: (inputs: readonly AppendToStreamInput[]) => ReturnType<PostgresEventStore["appendToStreamsInTransaction"]>;
   projectionPredicate: (
-    projectionName: "identity-membership-projection" | "identity-consent-current-state-projection",
+    projectionName:
+      | "identity-membership-projection"
+      | "identity-consent-current-state-projection"
+      | "identity-consent-projection",
     parameters: readonly unknown[],
   ) => Promise<readonly Readonly<{ count?: string; consent_id?: string }>[]>;
 }>;
@@ -195,7 +198,9 @@ export function createIdentityMutationPersistence(
           const predicate =
             projectionName === "identity-membership-projection"
               ? "SELECT count(*)::text AS count FROM identity_memberships WHERE account_id = $5 AND role_key = 'owner' AND status = 'active'"
-              : "SELECT consent_id FROM identity_consent_current_states WHERE subject_type = $5 AND subject_id = $6 AND policy_key = $7";
+              : projectionName === "identity-consent-projection"
+                ? "SELECT consent_id FROM identity_consents WHERE subject_type = 'user' AND user_id = $5 AND account_id = $6 AND policy_key = $7 ORDER BY recorded_at DESC, consent_id DESC LIMIT 1"
+                : "SELECT consent_id FROM identity_consent_current_states WHERE subject_type = $5 AND subject_id = $6 AND policy_key = $7";
           const health = await client.query<{
             healthy: boolean;
             authority: readonly Readonly<{ count?: string; consent_id?: string }>[];
@@ -367,11 +372,18 @@ async function enforceLegacyEligibility(
     if (!record) throw new Error("INDETERMINATE");
     validateOwnerHistory("consent", history, input.context.tenantId);
     const payload = record.payload;
-    const current = await tx.projectionPredicate("identity-consent-current-state-projection", [
-      payload.subjectType,
-      payload.subjectType === "user" ? payload.userId : payload.accountId,
-      payload.policyKey,
-    ]);
+    const current =
+      payload.subjectType === "user"
+        ? await tx.projectionPredicate("identity-consent-projection", [
+            payload.userId,
+            payload.accountId,
+            payload.policyKey,
+          ])
+        : await tx.projectionPredicate("identity-consent-current-state-projection", [
+            payload.subjectType,
+            payload.accountId,
+            payload.policyKey,
+          ]);
     if (current[0]?.consent_id !== payload.consentId)
       throw createEventStoreError("concurrency_conflict", "current-consent");
   }

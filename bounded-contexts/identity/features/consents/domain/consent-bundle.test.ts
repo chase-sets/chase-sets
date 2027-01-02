@@ -10,6 +10,7 @@ import { IDENTITY_BOOTSTRAP_ACCOUNT_ID, IDENTITY_BOOTSTRAP_USER_ID } from "../..
 import {
   activeSnapshot,
   deactivatedSnapshot,
+  inactiveAuthorityReader,
   neverActivatedUnregisteredSnapshot,
   recordingAuthorityReader,
   registeredNeverActivatedSnapshot,
@@ -46,6 +47,7 @@ function publication(
 ): PublicPolicyPublicationRecord {
   return {
     ...identityConsentPolicyPublications[policyKey],
+    consentActivatable: false,
     ...overrides,
   } as PublicPolicyPublicationRecord;
 }
@@ -566,9 +568,9 @@ describe("consent bundle resolution", () => {
 
 describe("consent bundle resolution against the real compiled corpus", () => {
   it.each(CONSENT_BUNDLE_KEYS)(
-    "resolves %s to an empty ordered requirement set with zero authority reads",
+    "resolves %s with an authority guard per member even before activation",
     async (bundleKey: ConsentBundleKey) => {
-      const authority = recordingAuthorityReader({});
+      const authority = inactiveAuthorityReader();
 
       const resolution = await resolveConsentBundle(authority, bundleKey);
 
@@ -579,28 +581,30 @@ describe("consent bundle resolution against the real compiled corpus", () => {
       // disabled mode.
       expect(resolution.resolved).toBe(true);
       expect(resolution.requirements).toEqual([]);
-      expect(resolution.guards).toEqual([]);
-      expect(resolution.outcomes).toHaveLength(consentBundleDeclarationFor(bundleKey).members.length);
-      expect(resolution.outcomes.every((outcome) => outcome.kind === "publication-ineligible")).toBe(true);
-      expect(authority.reads).toEqual([]);
+      const members = consentBundleDeclarationFor(bundleKey).members;
+      expect(resolution.guards.map(({ policyKey }) => policyKey)).toEqual(members);
+      expect(resolution.outcomes.map(({ kind }) => kind)).toEqual(members.map(() => "omitted-inactive"));
+      expect(authority.reads).toEqual(members.map(activeVersionKeyFor));
     },
   );
 
-  it("keeps every shipped consent policy publication ineligible, so no member is required today", () => {
+  it("publishes all four consent texts without activating them", () => {
     for (const policyKey of IDENTITY_CONSENT_POLICY_KEYS) {
-      expect(isConsentActivatablePublication(identityConsentPolicyPublications[policyKey])).toBe(false);
+      expect(isConsentActivatablePublication(identityConsentPolicyPublications[policyKey])).toBe(true);
     }
   });
 
   it.each(IDENTITY_CONSENT_POLICY_KEYS)(
-    "omits the newly declared member %s from the real per-policy entry point without an authority read",
+    "requires the exact published version of %s once activated",
     async (policyKey: IdentityConsentPolicyKey) => {
-      const authority = recordingAuthorityReader({});
+      const key = activeVersionKeyFor(policyKey);
+      const { version } = identityConsentPolicyPublications[policyKey];
+      const authority = recordingAuthorityReader({ [key]: () => activeSnapshot(key, version) });
 
       const outcome = await resolveConsentPolicyMember(authority, policyKey);
 
-      expect(outcome).toEqual({ kind: "publication-ineligible", policyKey });
-      expect(authority.reads).toEqual([]);
+      expect(outcome).toMatchObject({ kind: "required", policyKey, requirement: { policyKey, version } });
+      expect(authority.reads).toEqual([key]);
     },
   );
 

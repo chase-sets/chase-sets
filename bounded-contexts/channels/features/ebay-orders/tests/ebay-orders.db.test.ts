@@ -17,6 +17,8 @@ import {
 import { createSaleEarnings } from "../../sale-earnings/api/runtime";
 import { buildTrackingWriteBackProjectionHandlers } from "../../outbound-sync/read-model/tracking-writeback-projection";
 import { createEbayOrderRuntime } from "../api/runtime";
+import { createEbayCardOrigins } from "../../ebay-card-origins/api/runtime";
+import { cardMayGoOnSale, confirmCardStillHere, readMissingCards } from "../../ebay-card-origins/read-model/store";
 import { openEbayListingChangesSql } from "../../ebay-publication/read-model/outside-changes";
 import { ebayOrderSaleKey } from "../domain/orders";
 import { endEbayListingSales, readEbaySalesStatus, startEbayListingSales } from "../read-model/store";
@@ -121,6 +123,7 @@ async function seller(orders: Order[], transport: typeof fetch = ebay(orders)) {
   return {
     db,
     feed: r.feed,
+    connection: r.service,
     link,
     recorder,
     canceller,
@@ -302,6 +305,26 @@ describe("eBay sales", () => {
     });
     const kept = await shop.db.query("SELECT to_jsonb(line)::text AS line FROM channels_ebay_order_lines line");
     expect(JSON.stringify(kept.rows)).not.toMatch(/buyer|Synthetic|Austin|y\.test/u);
+  });
+
+  it("says at once that an unmanaged card sold that was added from a listing, and keeps nothing else of its order", async () => {
+    const line = { legacyItemId: "999" };
+    const shop = await seller([
+      sold("elsewhere", 30, { line }),
+      sold("called-off", 20, { line: { legacyItemId: "998" }, cancelStatus: { cancelState: "CANCELED" } }),
+    ]);
+    await shop.db.query(
+      `INSERT INTO channels_ebay_card_origins(account_id,item_id,binding_id,external_listing_id,added_at)
+       SELECT account_id,'item-'||listing,binding_id,listing,now() FROM channels_ebay_seller_bindings,
+         unnest(ARRAY['999','998','997']) listing`,
+    );
+    expect(await shop.service.readDueOrders()).toBe(1);
+    const { rows } = await shop.db.query(
+      "SELECT external_listing_id AS listing FROM channels_ebay_card_origins WHERE missing_at IS NOT NULL",
+    );
+    expect(rows).toEqual([{ listing: "999" }]);
+    expect(await shop.lines()).toEqual([]);
+    expect(shop.recorder).not.toHaveBeenCalled();
   });
 
   it("keeps what each order came to, and shows what it earned until it is cancelled", async () => {
@@ -785,6 +808,32 @@ describe("eBay sales", () => {
       expect(shop.recorder).not.toHaveBeenCalled();
     });
 
+    it.each([1, 2])(
+      "is not managed because of its order, which is asked about first, with %i in stock",
+      async (stock) => {
+        const shop = await seller([card("card", 10)]);
+        await addCard(shop, minutesAgo(20), stock);
+        await shop.db.query(
+          `INSERT INTO channels_ebay_card_origins(account_id,item_id,binding_id,external_listing_id,added_at)
+         SELECT account_id,'item-b',binding_id,'456',now()-interval '20 minutes' FROM channels_ebay_seller_bindings`,
+        );
+        const missing = async () => (await readMissingCards(shop.db, owner)).cards.map(({ itemId }) => itemId);
+        // The seller's page is open from when a check missed the listing, after the sale and before its order was read.
+        await shop.db.query("UPDATE channels_ebay_card_origins SET missing_at=now()");
+        const [shown] = (await readMissingCards(shop.db, owner)).cards;
+        await shop.service.readDueOrders();
+        expect(shop.recorder).toHaveBeenCalledTimes(stock === 1 ? 1 : 0);
+        expect(await cardMayGoOnSale(shop.db, owner, "item-b")).toBe(false);
+        if (stock === 1) return;
+        expect(await missing()).toEqual([]);
+        expect(await confirmCardStillHere(shop.db, owner, shown!)).toBe(false);
+        // The seller counted the sale, so what became of the copy that is left is the next question.
+        await shop.service.answerOrder(shop.target, answer("card", "handled"));
+        expect(await missing()).toEqual(["item-b"]);
+        expect(await confirmCardStillHere(shop.db, owner, shown!)).toBe(true);
+      },
+    );
+
     it("never says that its eBay listing ended", async () => {
       const shop = await seller([card("card", 10)]);
       await addCard(shop, minutesAgo(20));
@@ -810,6 +859,38 @@ describe("eBay sales", () => {
       // The new orders and the ones to ship, without the last month.
       expect(transport).toHaveBeenCalledTimes(2);
       expect(await shop.ready()).toEqual(["card"]);
+    });
+
+    it("reads orders for a seller who never had a listing managed here, once they let Chase Sets", async () => {
+      const shop = await seller([card("card", 10)]);
+      // Nothing but the added card ties this seller to eBay.
+      await shop.db.query("DELETE FROM channels_ebay_sale_links");
+      await shop.db.query("DELETE FROM channels_ebay_order_reads");
+      await addCard(shop, minutesAgo(20));
+      const permission = (change: string) =>
+        shop.db.query(`UPDATE channels_ebay_seller_bindings SET capabilities=capabilities${change}`);
+      const work = async () => {
+        await createEbayCardOrigins({
+          db: shop.db,
+          ebayConnection: shop.connection,
+          marketplaceClamp: { kind: "not-mounted" },
+          context,
+        }).processCardOrigins();
+        return shop.service.readDueOrders();
+      };
+      await permission("-'orders'");
+      expect(await work()).toBe(0);
+      await permission(` || '["orders"]'::jsonb`);
+      expect(await work()).toBeGreaterThan(0);
+      expect(shop.recorder).toHaveBeenCalledOnce();
+      expect(shop.recorder.mock.calls[0]![0]).toMatchObject({ inventoryItemId: "item-b" });
+      expect((await readMissingCards(shop.db, owner)).total).toBe(1);
+
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      await shop.feed.disconnectChannelConnection(shop.target, context());
+      warn.mockRestore();
+      expect(await work()).toBe(0);
+      expect((await shop.db.query("SELECT 1 FROM channels_ebay_order_reads")).rows).toEqual([]);
     });
 
     it("goes by the SKU once the listing is managed", async () => {

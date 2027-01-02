@@ -266,6 +266,7 @@ describe("cluster preview across workflow changes", () => {
       [["Dockerfile"], true, false],
       [["infrastructure/helm/platform/values.yaml"], true, false],
       [["scripts/preview-native-discovery-host.mjs"], true, false],
+      [["scripts/native-only-groups-check.mjs"], true, false],
     ]) {
       const { resolved, full } = resolve(candidate, files, { baseWorkflow, firstParent: true });
       expect(full.clusterPreviewRequired).toBe(true);

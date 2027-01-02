@@ -2,10 +2,12 @@ import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
+import { isPgCommitOutcomeUnknown } from "@chase-sets/event-core-postgres";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import type { ObjectStorage } from "@chase-sets/object-storage";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { initialMarketplaceListingState, type MarketplaceListingPhoto } from "../domain/domain";
+import { storeThatLosesAnswers } from "../tests/lost-commit-test-support";
 import { createMarketplaceDraftPhotoPort } from "./draft-photos";
 import { createMarketplaceListingRuntime } from "./runtime";
 
@@ -48,8 +50,9 @@ function fixture() {
     },
     deleteObjects: async (keys) => keys.forEach((key) => files.delete(key)),
   };
+  const { eventStore: store, loseNextAnswer } = storeThatLosesAnswers(eventStore);
   const listings = createMarketplaceListingRuntime({
-    eventStore,
+    eventStore: store,
     checkpointStore: { loadCheckpoint: async () => ZERO_GLOBAL_POSITION, saveCheckpoint: async () => {} },
     db: { query: async () => ({ rows: [], rowCount: 0 }) } as never,
     commercialTermsResolver: {} as never,
@@ -82,6 +85,7 @@ function fixture() {
     (await eventStore.readStream({ streamId: `marketplace.listing-${listingId}` })).map(({ eventType }) => eventType);
   return {
     listings,
+    loseNextAnswer,
     files,
     append,
     draft,
@@ -150,6 +154,46 @@ describe("photos brought into a draft", () => {
     t.whileStoring(() => t.append(listingId, "marketplace.listing.withdrawn", {}));
     expect(await t.add(listingId, await picture(10))).toEqual({ outcome: "closed" });
     expect(t.files.size).toBe(0);
+  });
+
+  it("keeps the files of a photo that was recorded although the answer was lost", async () => {
+    const listingId = await t.draft();
+    const body = await picture(10);
+    t.loseNextAnswer("stored");
+    await expect(t.add(listingId, body)).rejects.toSatisfy(isPgCommitOutcomeUnknown);
+    expect(t.files.size).toBe(7);
+    expect(await t.add(listingId, body)).toMatchObject({ outcome: "known" });
+    expect(t.files.size).toBe(7);
+  });
+
+  it("stores no photo of another card, also when the seller changes the number while it is stored", async () => {
+    const gradedCard = {
+      gradingCompany: "CGC",
+      grade: "10",
+      certificationNumber: "1001",
+      population: null,
+      conditionDescriptors: [],
+    };
+    const listingId = await t.draft({ gradedCard });
+    const body = await picture(10);
+    const add = (number: string) =>
+      t.listings.draftPhotos.addDraftPhoto(
+        {
+          accountId,
+          listingId,
+          body,
+          contentType: "image/jpeg",
+          isCard: (card) => card?.certificationNumber === number,
+        },
+        context,
+      );
+    expect(await add("1002")).toEqual({ outcome: "other-card" });
+    t.whileStoring(() =>
+      t.append(listingId, "marketplace.listing.certification-number-set", { certificationNumber: "1002" }),
+    );
+    expect(await add("1001")).toEqual({ outcome: "other-card" });
+    expect(t.files.size).toBe(0);
+    expect(await add("1002")).toMatchObject({ outcome: "added" });
   });
 
   it("touches only the seller's own listing that was never on sale", async () => {

@@ -1,7 +1,11 @@
 //! The HTTP count, duration and log line the TypeScript API writes for each request, for the ones
-//! this process answers. A relayed request is counted there, once. Beside them the event store's.
+//! this process answers. A relayed request is counted there, once, and here by why it was relayed. Beside them
+//! the event store's.
 
-use crate::native::{HandedOver, Matched};
+use crate::{
+    native::{HandedOver, Matched},
+    ownership::Left,
+};
 use chase_sets_api_mounts::Rule;
 use chase_sets_event_store::Operation;
 use corten::http::{Method, Request, Response, StatusCode};
@@ -10,9 +14,10 @@ use opentelemetry::{
     metrics::{Counter, Histogram, Meter},
 };
 use std::{
+    collections::HashSet,
     future::Future,
     pin::Pin,
-    sync::LazyLock,
+    sync::{LazyLock, Mutex, PoisonError},
     task::{Context, Poll},
     time::{Duration, Instant},
 };
@@ -120,6 +125,87 @@ where
     }
 }
 
+/// `recordPlatformPolicyStaleServed`: a request was limited by rules this old, because they could not be read again.
+pub fn stale_limits(age: Duration) {
+    static AGE: LazyLock<Histogram<f64>> = LazyLock::new(|| {
+        let name = "chase_sets_platform_policy_stale_served_age_ms";
+        global::meter(SCOPE)
+            .f64_histogram(name)
+            .with_unit("ms")
+            .build()
+    });
+    let policy = [
+        KeyValue::new("policy_key", "platform-operations.rate-limits"),
+        KeyValue::new("context", "platform-operations"),
+    ];
+    AGE.record((age.as_secs_f64() * 1_000.0).round(), &policy);
+}
+
+/// The requests this process leaves to the TypeScript API, by the route they ask for and why. With the requests it
+/// answers they are all that reached it, but for its own health.
+pub struct Handovers {
+    requests: Counter<u64>,
+    /// Those the log has named.
+    told: Mutex<HashSet<(&'static str, Left)>>,
+    is_refused: bool,
+}
+
+impl Handovers {
+    /// With `is_refused` the TypeScript API is asked nothing, and the log names each of them.
+    pub fn for_service(is_refused: bool) -> Self {
+        let meter = global::meter(SCOPE);
+        Self {
+            requests: meter
+                .u64_counter("chase_sets_api_relayed_requests_total")
+                .build(),
+            told: Mutex::default(),
+            is_refused,
+        }
+    }
+
+    /// Counts a request. False where it is not to be relayed.
+    pub fn count(&self, method: &Method, left: Left) -> bool {
+        let (method, reason) = (named(method), left.why.name());
+        let route = left.route.map_or_else(|| "none".to_owned(), label);
+        self.requests.add(
+            1,
+            &[
+                KeyValue::new("method", method),
+                KeyValue::new("route", route.clone()),
+                KeyValue::new("reason", reason),
+            ],
+        );
+        if self.is_refused {
+            tracing::warn!(
+                r#type = "platform-api.native.relay-refused",
+                method,
+                route,
+                reason,
+                "A request that only the TypeScript API answers was refused."
+            );
+            return false;
+        }
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        if told.insert((method, left)) {
+            tracing::info!(
+                r#type = "platform-api.native.relayed",
+                method,
+                route,
+                reason,
+                "Requests like this one go to the TypeScript API. Only the first is logged."
+            );
+        }
+        true
+    }
+}
+
+/// A caller may make up a method, so only those a route can have are named.
+fn named(method: &Method) -> &'static str {
+    const NAMED: [&str; 7] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+    let named = NAMED.into_iter().find(|name| method.as_str() == *name);
+    named.unwrap_or("other")
+}
+
 /// The metrics of `observeEventStoreOperation`, with the operation's name as a label. How many events there were
 /// and of which type is left out.
 pub fn stored(operation: Operation) {
@@ -167,5 +253,13 @@ mod tests {
             label("/api/collections/saved-lists/{listId}/valuation"),
             "/api/collections/saved-lists/:id/valuation"
         );
+    }
+
+    #[test]
+    fn a_method_somebody_made_up_is_no_label() {
+        assert_eq!(named(&Method::DELETE), "DELETE");
+        for odd in ["get", "TRACE", "CARD-4111"] {
+            assert_eq!(named(&odd.parse().unwrap()), "other");
+        }
     }
 }

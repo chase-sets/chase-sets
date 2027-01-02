@@ -72,7 +72,7 @@ const PROVIDER: &str = "An outside provider couldn't complete this request. Try 
 const PROVIDER_REASON: &str = "provider-error";
 /// What is said instead, whatever words the tool has, where the provider may have made the change.
 const UNCONFIRMED: &str = "An outside provider didn't confirm this request.";
-/// All that is kept of a change that its context did not make, which tells its caller more.
+/// All that is kept of a change that its context refused, which tells its caller more.
 const NOT_MADE: &str = "owner-command-failed";
 const NO_KEY: &str = "Owner-authoritative tools require a canonical UUIDv4 idempotency key.";
 
@@ -658,10 +658,12 @@ async fn ended(
             // What was done is left open by a failure here and by a provider that gave no clear answer.
             let is_known = !stopped.is_unknown();
             let is_providers = matches!(stopped, Stopped::Provider { .. });
+            let is_refused = matches!(stopped, Stopped::Told(_));
             let (words, reason) = described(stopped);
             let (words, reason) = match keeper {
                 None => (words, reason),
-                Some(Keeper::Owner) => (words, NOT_MADE.into()),
+                Some(Keeper::Owner) if is_refused => (words, NOT_MADE.into()),
+                Some(Keeper::Owner) => (words, reason),
                 Some(Keeper::Platform) if is_known => (words, reason),
                 Some(Keeper::Platform) => {
                     let words = if is_providers {
@@ -778,9 +780,14 @@ mod tests {
             let why = if of_provider { UNCONFIRMED } else { words };
             let unsure = format!("{why} {}", kept::UNKNOWN);
             let of_platform = if is_known { words } else { &unsure };
+            let of_owner = if let Stopped::Told(_) = stopped {
+                NOT_MADE
+            } else {
+                reason
+            };
             for (keeper, words, reason) in [
                 (None, words, reason),
-                (Some(Keeper::Owner), words, NOT_MADE),
+                (Some(Keeper::Owner), words, of_owner),
                 (Some(Keeper::Platform), of_platform, reason),
             ] {
                 let ran = ended(Err(again()), called, Told::refusal, keeper).await;
@@ -855,7 +862,7 @@ mod tests {
                 ran.reason.unwrap()
             });
             let is_left = !has_sent && keeper.is_none();
-            let expected = (!is_left).then(|| keeper.map_or(INTERNAL_REASON, |_| NOT_MADE));
+            let expected = (!is_left).then_some(INTERNAL_REASON);
             assert_eq!(reason.as_deref(), expected);
         }
     }

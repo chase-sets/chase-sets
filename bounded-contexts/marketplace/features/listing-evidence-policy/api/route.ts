@@ -1,5 +1,6 @@
 import { t } from "@chase-sets/localization";
 import { PlatformPolicyDomainError } from "@chase-sets/platform-policy/domain";
+import { isCommitOutcomeUnknown } from "@chase-sets/platform-runtime/commit-outcome";
 import { Hono } from "hono";
 import type { MarketplaceApiEnv } from "../../../api";
 import { ListingEvidencePolicyError, type ListingEvidencePolicyValue } from "../domain/policy";
@@ -84,6 +85,7 @@ export function createListingEvidencePolicyRoutes(runtime: ListingEvidencePolicy
       );
       return c.json({ policyId: result.documentId, version: result.version, lifecycle: "draft" }, 201);
     } catch (error) {
+      if (isCommitOutcomeUnknown(error)) throw error;
       return c.json({ error: { code: "validation_failed", message: message(error) } }, 400);
     }
   });
@@ -107,6 +109,7 @@ export function createListingEvidencePolicyRoutes(runtime: ListingEvidencePolicy
     try {
       return c.json(await runtime.rejectDraft(c.req.param("id"), access.actor.userId, commandContext(c)));
     } catch (error) {
+      if (isCommitOutcomeUnknown(error)) throw error;
       return c.json({ error: { code: "validation_failed", message: message(error) } }, 400);
     }
   });
@@ -129,6 +132,7 @@ export function createListingEvidencePolicyRoutes(runtime: ListingEvidencePolicy
       );
       return c.json(result, 201);
     } catch (error) {
+      if (isCommitOutcomeUnknown(error)) throw error;
       return c.json({ error: { code: "activation_rejected", message: message(error) } }, 400);
     }
   });
@@ -140,6 +144,7 @@ export function createListingEvidencePolicyRoutes(runtime: ListingEvidencePolicy
       const result = await runtime.createRollbackDraft(c.req.param("id"), access.actor.userId, commandContext(c));
       return c.json({ policyId: result.documentId, version: result.version, lifecycle: "draft" }, 201);
     } catch (error) {
+      if (isCommitOutcomeUnknown(error)) throw error;
       return c.json({ error: { code: "validation_failed", message: message(error) } }, 400);
     }
   });

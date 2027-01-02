@@ -21,6 +21,7 @@
     "./durable-job-work-units": "./durable-job-work-units.ts",
     "./durable-job-web": "./durable-job-web.ts",
     "./error-handler": "./error-handler.ts",
+    "./commit-outcome": "./commit-outcome.ts",
     "./evidence-window-provider-write-executor": "./evidence-window-provider-write-executor.ts",
     "./feature-flags/contract": "./feature-flags/contract.ts",
     "./health": "./health.ts",

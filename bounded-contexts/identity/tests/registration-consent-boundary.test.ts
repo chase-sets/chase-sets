@@ -26,6 +26,7 @@ import {
 } from "../features/consents/domain/consent-bundle";
 import {
   activeSnapshot,
+  inactiveAuthorityReader,
   activeRegistrationConsentFixture,
   registrationConsentBundlesFixture,
 } from "./consent-activation-authority-fixtures";
@@ -292,7 +293,7 @@ describe("registration consent resolution boundary", () => {
   );
 
   it.each(["userId", "accountId"] as const)("rejects genuine POST issuance for another %s", async (field) => {
-    const declaration = await resolveConsentBundle({ read: vi.fn() }, "registration");
+    const declaration = await resolveConsentBundle(inactiveAuthorityReader(), "registration");
     assertRegistrationConsentDeclaration(declaration);
     const forRegistration = vi.fn<RegistrationConsentBundles["forRegistration"]>(async (subject) =>
       bindRegistrationConsentSubject(declaration, {
@@ -313,7 +314,7 @@ describe("registration consent resolution boundary", () => {
   });
 
   it("rejects an unclaimed submitted list superseded by the canonical empty bundle", async () => {
-    const declaration = await resolveConsentBundle({ read: vi.fn() }, "registration");
+    const declaration = await resolveConsentBundle(inactiveAuthorityReader(), "registration");
     assertRegistrationConsentDeclaration(declaration);
     const services = {
       ...createServices(),

@@ -25,17 +25,25 @@ pub struct Authority {
     pub is_open: bool,
 }
 
-/// None where the checkout is not the caller's, or never said that it wants this of one seller.
-pub async fn authority(
-    db: &Pool,
-    caller: &Caller,
-    session: &str,
-    line: Line<'_>,
-) -> Result<Option<Authority>, Failed> {
-    let mut db = db.session().await?;
-    let stream = format!("checkout.session-{session}");
-    let events = read_to_head(&mut db, &stream, MOST).await?;
-    decided(&events, caller, session, line)
+/// What a checkout said so far, read once for all the lines it is asked about.
+pub struct Checkout<'a> {
+    id: &'a str,
+    caller: &'a Caller,
+    events: Vec<Recorded>,
+}
+
+impl<'a> Checkout<'a> {
+    pub async fn read(db: &Pool, caller: &'a Caller, id: &'a str) -> Result<Self, Failed> {
+        let mut db = db.session().await?;
+        let stream = format!("checkout.session-{id}");
+        let events = read_to_head(&mut db, &stream, MOST).await?;
+        Ok(Self { id, caller, events })
+    }
+
+    /// None where the checkout is not the caller's, or never said that it wants this of one seller.
+    pub fn authority(&self, line: Line<'_>) -> Result<Option<Authority>, Failed> {
+        decided(&self.events, self.caller, self.id, line)
+    }
 }
 
 fn decided(

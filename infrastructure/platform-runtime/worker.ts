@@ -45,6 +45,7 @@ import {
   type PassFailure,
   type ProjectionDispatch,
 } from "./projection-dispatch";
+import { isDeclaredNativeHostGroup } from "./native-host-projections";
 import type { ProjectionIdleCheck, ProjectionRest } from "./projection-idle-check";
 import type { RecoveryRequest, RetryReply } from "./projection-socket";
 export { createProjectionIdleCheck, type ProjectionIdleCheck } from "./projection-idle-check";
@@ -61,6 +62,7 @@ export {
 } from "./projection-dispatch";
 export {
   createNativeProjectionSchedule,
+  type LateAttestation,
   type NativeProjectionSchedule,
   type NativeScheduleRun,
 } from "./projection-schedule";
@@ -545,7 +547,10 @@ export function collectWorkerRunners(
     : undefined;
 
   assertDispatchesBound(options.dispatches, runtime.projectionGroups);
-  const scheduled = runtime.projectionGroups.filter((group) => !dispatchFor(options.dispatches, group));
+  // A group only the native host can apply gets no polling runner, which could do nothing but fail.
+  const scheduled = runtime.projectionGroups.filter(
+    (group) => !dispatchFor(options.dispatches, group) && !isDeclaredNativeHostGroup(group),
+  );
   return [
     ...scheduled.map((group) =>
       createProjectionGroupWorkerRunner(group, {
@@ -655,6 +660,8 @@ export function createNativeProjectionDispatchRecovery(
     workSignalStore?: Pick<PostgresWorkSignalStore, "recordCheckpointReady" | "clearCheckpointReadiness">;
     /** Best-effort: a failure never changes the recovery's outcome. */
     publishBlocked?: (status: ContextProjectionGroupStatus, signal: AbortSignal) => Promise<void>;
+    /** The host has done a step of the recovery. */
+    onStep?: () => void;
   }> = {},
 ) {
   if (!dispatch.recoversNatively) throw new Error("Projection host does not recover its group.");
@@ -722,6 +729,7 @@ export function createNativeProjectionDispatchRecovery(
       }
       if (next === "rebuild" && reply.step === "current")
         throw new Error("Native projection group rebuild did not reset the group; handback required.");
+      options.onStep?.();
       // Later steps replay the rebuild that the first one started or continued.
       if (next === "rebuild") progress.started = true;
       next = "recover";
@@ -873,6 +881,11 @@ export function startProjectionDispatchPump(
      * `positions`: where the group's subscriptions are, when it is not this worker that reads them.
      */
     onPass?: (step: "completed" | "failed", positions?: ContextProjectionGroupStatus["subscriptions"]) => void;
+    /**
+     * This worker's own host has applied a pass of the group, or is at its recovery, or waits there for a blocked
+     * stream. `completed` also tells of what another worker did.
+     */
+    onServed?: () => void;
     /** The group's status as last read here, for the blocked-stream alert; repeated while a pass takes long. */
     onStatus?: (status: ContextProjectionGroupStatus) => void;
     /** The native host's idle check, asked about a caught-up group before anything else reads it. */
@@ -946,6 +959,13 @@ export function startProjectionDispatchPump(
       // Telemetry must not stop the pump.
     }
   }
+  function served() {
+    try {
+      options.onServed?.();
+    } catch {
+      // Telemetry must not stop the pump.
+    }
+  }
   let observed: Readonly<{ status: ContextProjectionGroupStatus; until: number }> | undefined;
   function repeatStatus() {
     if (!observed || clock() >= observed.until) return;
@@ -995,6 +1015,7 @@ export function startProjectionDispatchPump(
       // Even a satisfied or contended pass read the group's status.
       observe(result.after.snapshot);
       const waiting = result.kind === "applied" && "waits" in result && result.waits && result.processed === 0;
+      if (result.kind === "applied") served();
       if (result.kind !== "contended") report(waiting ? "failed" : "completed");
       if (blocked && result.kind !== "contended") {
         // The rebuild completed on another worker, so no recovery here reported it.
@@ -1043,6 +1064,7 @@ export function startProjectionDispatchPump(
         // A rebuild that a blocked stream holds open has neither completed nor failed.
         if (outcome === "recovered") report("completed");
         else if (outcome === "failed") report("failed");
+        else if (outcome === "blocked") served();
         // Another worker applying the other streams leaves the rebuild as blocked as it was.
         const still = blocked && (outcome === "blocked" || outcome === "contended");
         blocked = still || outcome === "blocked";

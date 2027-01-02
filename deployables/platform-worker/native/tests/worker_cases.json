@@ -353,6 +353,7 @@
       "channels.connector-liveness-sweep",
       "channels.ebay-account-deletion-consumer",
       "channels.ebay-account-deletion-receipt-expiry",
+      "channels.ebay-card-origins",
       "channels.ebay-credential-refresh",
       "channels.ebay-listing-comparison",
       "channels.ebay-seller-setup-reconciliation",
@@ -2042,6 +2043,7 @@
       },
       "begins": [],
       "ends": [
+        "channels.ebay-card-origins",
         "channels.ebay-credential-refresh",
         "channels.ebay-listing-comparison",
         "discovery.google-shopping-diagnostics",
@@ -3149,6 +3151,7 @@
       },
       "begins": [],
       "ends": [
+        "channels.ebay-card-origins",
         "channels.ebay-credential-refresh",
         "channels.ebay-listing-comparison",
         "job:channels.ebay-listing-labels.lane-1",
@@ -3502,6 +3505,7 @@
         ["observe-retry", "binding"],
         ["desired-state", "binding"],
         ["seller-evidence", "binding"],
+        ["marketplace.unlisted-stock-work", "binding"],
         ["channels.connector-liveness-sweep", "binding"],
         ["channels.ebay-account-deletion-receipt-expiry", "binding"],
         ["channels-order-fulfillment-observations", "binding"],

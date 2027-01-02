@@ -560,6 +560,21 @@ describe("#5695 counsel review packet: deterministic bytes and lifecycle-stable 
   });
 
   it("keeps every reviewed-content and corpus identity fixed across a publication-only lifecycle transition", () => {
+    // Roll back publication only. Policies still in review retain their own
+    // lifecycle state and the same reviewed content as the live registry.
+    const unpublished = expectCorpus(
+      withPolicyRegistry((entry) => {
+        const { artifact } = entry;
+        if (artifact.metadata.publicationStatus !== "published") return entry;
+        return {
+          ...entry,
+          artifact: {
+            ...artifact,
+            metadata: { ...artifact.metadata, publicationStatus: "approved-not-in-effect", effectiveAt: null },
+          },
+        };
+      }),
+    );
     const published = expectCorpus(
       withPolicyRegistry((entry) => ({
         ...entry,
@@ -577,15 +592,17 @@ describe("#5695 counsel review packet: deterministic bytes and lifecycle-stable 
       })),
     );
 
-    expect(digestsByPolicy(published)).toEqual(digestsByPolicy(baseline));
-    expect(digestsByArticle(published)).toEqual(digestsByArticle(baseline));
-    expect(published.identity.sha256).toBe(baseline.identity.sha256);
+    for (const corpus of [unpublished, published]) {
+      expect(digestsByPolicy(corpus)).toEqual(digestsByPolicy(baseline));
+      expect(digestsByArticle(corpus)).toEqual(digestsByArticle(baseline));
+      expect(corpus.identity.sha256).toBe(baseline.identity.sha256);
+    }
     // The retained packet bytes still name what counsel actually read, so a
     // publication-only transition is visible in the packet even though the
     // reviewed-content identity is stable.
-    expect(packetBytes(published).equals(packetBytes(baseline))).toBe(false);
+    expect(packetBytes(published).equals(packetBytes(unpublished))).toBe(false);
     expect(published.policies.every((policy) => policy.publicationReadinessErrors.length === 0)).toBe(true);
-    expect(baseline.policies.every((policy) => policy.publicationReadinessErrors.length > 0)).toBe(true);
+    expect(unpublished.policies.every((policy) => policy.publicationReadinessErrors.length > 0)).toBe(true);
   });
 
   it("normalizes compliance Markdown line endings without moving a source digest", () => {

@@ -21,7 +21,7 @@ if (!databaseBaseUrl && process.env.CI) {
 }
 const describeDb = databaseBaseUrl ? describe : describe.skip;
 
-describeDb("registration Consent constructor against canonical dormant publications", () => {
+describeDb("registration Consent constructor before activation of the published texts", () => {
   let pools: Readonly<Record<"identity", PgTransactionalPool>>;
   let services: IdentityServices;
 
@@ -54,13 +54,13 @@ describeDb("registration Consent constructor against canonical dormant publicati
       subjectScope: "user",
       resolved: true,
       requirements: [],
-      guards: [],
+      guards: [{ policyKey: "terms-of-service" }, { policyKey: "privacy-policy" }],
     });
     expect(declaration.outcomes).toEqual([
-      { kind: "publication-ineligible", policyKey: "terms-of-service" },
-      { kind: "publication-ineligible", policyKey: "privacy-policy" },
+      { kind: "omitted-inactive", policyKey: "terms-of-service", authorityStatus: "never-activated" },
+      { kind: "omitted-inactive", policyKey: "privacy-policy", authorityStatus: "never-activated" },
     ]);
-    expect(authorityRead).not.toHaveBeenCalled();
+    expect(authorityRead).toHaveBeenCalledTimes(2);
 
     const bound = await services.registrationConsentBundles.forRegistration({
       userId: "usr_constructor_dormant",
@@ -72,6 +72,7 @@ describeDb("registration Consent constructor against canonical dormant publicati
     });
     expect(bound.declaration.requirements).toEqual([]);
     expect(bound.declaration).not.toBe(declaration);
+    expect(authorityRead).toHaveBeenCalledTimes(4);
   });
 
   it("uses the constructor seam for the endpoint instead of invoking a resolver directly", async () => {

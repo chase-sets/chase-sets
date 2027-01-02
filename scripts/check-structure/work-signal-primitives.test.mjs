@@ -99,18 +99,15 @@ describe("platform work-signal primitive guardrail", () => {
     ).toEqual([`${relayFile}: issues LISTEN without checking isTransactionPooledPgPool`]);
   });
 
-  it("keeps the API's work-signal queries pooled and its direct pool for its two LISTEN waiters only", () => {
+  it("keeps the API's work-signal queries pooled and its direct pool for its LISTEN waiter only", () => {
     const file = "deployables/platform-api/src/main.ts";
     const content = readFileSync(path.resolve(file), "utf8");
     expect(content, file).toMatch(
       /createPostgresPlatformControlPlane\(\s*pools\.control,\s*\{[^}]*notificationWaiterPool:\s*pools\.workSignal\b/,
     );
-    expect(content, file).toMatch(/createPostgresWorkSignalStore\(\s*pools\.control,/);
-    expect(content.match(/\w+:\s*pools\.workSignal\b/g), file).toEqual([
-      "notificationWaiterPool: pools.workSignal",
-      "readinessListenerPool: pools.workSignal",
-    ]);
-    expect(content.match(/pools\.workSignal\b/g), file).toHaveLength(2);
+    expect(content, file).toMatch(/createPostgresWorkSignalStore\(\s*pools\.control\s*\)/);
+    expect(content.match(/\w+:\s*pools\.workSignal\b/g), file).toEqual(["notificationWaiterPool: pools.workSignal"]);
+    expect(content.match(/pools\.workSignal\b/g), file).toHaveLength(1);
   });
 
   // The API caps each context's direct waiter pool at the listeners it can hold at once

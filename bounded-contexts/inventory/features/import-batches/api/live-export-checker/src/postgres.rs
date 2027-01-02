@@ -137,12 +137,12 @@ pub async fn check(
 ) -> Result<Outcome, Error> {
     let ids = [export.account, export.connection, export.snapshot];
     let named = ids.iter().all(|id| !id.is_empty() && js::trim(id) == *id);
-    if !named || export.sequence < 1 || export.rows.is_empty() {
+    if !named || export.sequence < 1 || export.count == 0 {
         return Err(Error::Handler);
     }
     let until = Instant::now() + until.saturating_sub(steps.elapsed());
     let identity = export.identity();
-    let ahead = if export.rows.len() > PART {
+    let ahead = if export.count > PART {
         stage_ahead(steps, export, &identity, until).await?
     } else {
         Ahead::Nothing
@@ -229,7 +229,7 @@ async fn stage_ahead(
             // It was all there, so this pass has done nothing yet.
             Some(part) if part.is_empty() => return Ok(Ahead::All(staged)),
             Some(_) if Instant::now() >= until => return Ok(Ahead::Begun),
-            Some(part) if part.end == export.rows.len() => return Ok(Ahead::All(staged)),
+            Some(part) if part.end == export.count => return Ok(Ahead::All(staged)),
             Some(_) => {}
         }
     }
@@ -255,7 +255,7 @@ async fn stage_part(
     let reached = rows(handler, REACHED, &[&identity.input]).await?;
     let reached: i32 = get(reached.first().ok_or(Error::State)?, 0)?;
     let reached = usize::try_from(reached).map_err(|_| Error::State)?;
-    let part = reached..export.rows.len().min(reached + PART);
+    let part = reached..export.count.min(reached + PART);
     stage(handler, export, identity, staged, part.clone(), None).await?;
     Ok(Some(part))
 }
@@ -359,7 +359,7 @@ async fn queue(
     if !head(handler, export, identity, &staged).await? {
         return Ok(Err(INVALID.into()));
     }
-    let all = 0..export.rows.len();
+    let all = 0..export.count;
     if is_ahead {
         let counted = rows(handler, COUNTED, &[&identity.input]).await?;
         let counted: i64 = get(counted.first().ok_or(Error::State)?, 0)?;
@@ -390,7 +390,7 @@ async fn head(
     identity: &Identity,
     staged: &Staged,
 ) -> Result<bool, Error> {
-    let count = i32::try_from(export.rows.len()).map_err(|_| Error::Handler)?;
+    let count = i32::try_from(export.count).map_err(|_| Error::Handler)?;
     let header: [&(dyn ToSql + Sync); 8] = [
         &identity.input,
         &export.account,
@@ -420,7 +420,7 @@ async fn stage(
         }
         let page = from..these.end.min(from + PAGE);
         let kept = page.map(|at| {
-            let mut row = export.rows[at].row(staged.location.as_deref())?;
+            let mut row = (export.row)(at)?.row(staged.location.as_deref())?;
             row["rowIndex"] = at.into();
             row["proof"] = staged.tree.proof(at);
             Some(row)
@@ -439,7 +439,7 @@ async fn enqueue(
     identity: &Identity,
     hash: &str,
 ) -> Result<(), Error> {
-    let (job, count) = (&identity.job, export.rows.len());
+    let (job, count) = (&identity.job, export.count);
     let payload = js::stringify(&json!({
         "batchId": identity.batch,
         "accountId": export.account,
@@ -473,15 +473,19 @@ async fn units(
     export: &Export<'_>,
     identity: &Identity,
 ) -> Result<(), Error> {
-    let unit = |number: i64| {
-        json!({
+    let mut units = String::from("[");
+    for at in 0..export.count {
+        let number = (export.row)(at).ok_or(Error::State)?.number;
+        if at > 0 {
+            units.push(',');
+        }
+        units.push_str(&js::stringify(&json!({
             "unit_id": number.to_string(),
             "unit_kind": UNIT_KIND,
             "payload": { "rowNumber": number },
-        })
-    };
-    let units: Value = export.rows.iter().map(|row| unit(row.number)).collect();
-    let units = js::stringify(&units);
+        })));
+    }
+    units.push(']');
     execute(handler, UNITS, &[&identity.job, &units])
         .await
         .map(drop)

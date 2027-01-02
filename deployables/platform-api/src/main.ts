@@ -71,7 +71,6 @@ import {
   recordCheckoutObservabilityEvent,
   recordMcpAuditRecord,
   recordPublicPresenceWaitlistAnalytics,
-  recordProjectionFreshnessWakeEnqueue,
   recordPostWriteConsistencyEvent,
   recordProviderWebhookIngestion,
   recordRealtimeAuthorizationRejected,
@@ -133,17 +132,7 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
     lifecycle: runtimeLifecycle,
     notificationWaiterPool: pools.workSignal,
   });
-  const workSignalStore = createPostgresWorkSignalStore(pools.control, {
-    ...(config.readConsistency?.wakeBeforeWaitEnabled || config.readConsistency?.readinessNotificationsEnabled
-      ? {
-          readConsistencyGateway: {
-            observer: { wakeEnqueueCompleted: recordProjectionFreshnessWakeEnqueue },
-            waitForReadinessNotifications: config.readConsistency?.readinessNotificationsEnabled,
-            readinessListenerPool: pools.workSignal,
-          },
-        }
-      : {}),
-  });
+  const workSignalStore = createPostgresWorkSignalStore(pools.control);
   const evidenceWindowCorrelation = createNullEvidenceWindowCorrelation();
   const evidenceWindowProviderWrite = createPostgresEvidenceWindowProviderWrite(pools.control);
   const paymentProcessorGateway = createPaymentProcessorGateway(config.paymentProcessor, {
@@ -361,7 +350,6 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
       registrationAdmission: config.registrationAdmission,
       stagingPersonaMagicLinkVerifierSha256: config.stagingPersonaMagicLinkVerifierSha256,
       ...(pendingRegistrationLocks ? { pendingRegistrationLocks } : {}),
-      readConsistencyWorkSignalGateway: workSignalStore.readConsistencyGateway,
       evidenceWindowCorrelation,
       evidenceWindowProviderWrite,
       securityLifetimes: config.authSecurityLifetimes,
@@ -654,10 +642,7 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
     getProjectionReplay: () => refreshProjectionReplaySummary(runtime),
     readConsistencyAuditLogger: logger,
     projectionInlineApplyEnabled: config.projectionInlineApplyEnabled,
-    readConsistency: {
-      ...config.readConsistency,
-      workSignalGateway: workSignalStore.readConsistencyGateway,
-    },
+    readConsistency: config.readConsistency,
     readinessChecks: [
       {
         name: "control.database",

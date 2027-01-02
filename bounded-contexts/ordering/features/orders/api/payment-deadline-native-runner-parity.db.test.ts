@@ -787,7 +787,7 @@ it.skipIf(!config)(
           paymentMethodCategory: "card",
           requestedBalanceCreditAmount: credit,
         } as const;
-        const quote = await theirs.paying.payments.getCheckoutStatus(wanted);
+        const quote = await theirs.paying.payments.getCheckoutStatus({ ...wanted, buyerUserId: "usr_1" });
         const paying = theirs.paying.payments.createAccountPayment(
           {
             ...wanted,

@@ -1,7 +1,7 @@
 //! One check a seller asked for: what they have on eBay, beside their stock here
 //! (`processListingCheck`).
 use super::{
-    Pass, Stop, budget, by, context, get, now,
+    Pass, Stop, budget, by, context, get, now, origins,
     sales::{self, Since},
     state::{self, State, commit, record},
     stock::{Identity, matching},
@@ -14,6 +14,7 @@ use crate::{
     matching::{Action, Facts, matched},
     moves::{self, Chosen, Move},
     offers::{self, Before, Checkpoint, Observed},
+    origins::Reading,
 };
 use chase_sets_projection_runner::postgres::{
     Error, Handler,
@@ -434,7 +435,10 @@ async fn compare(
     if let Some(asked) = asked {
         screen["adoption"] = asked.result();
     }
+    let reading = Reading::of(&read.offers, &read.census, &read.unseen);
+    let (account, binding) = (&job.account, &state.scope.binding_id);
     if !state.scope.writable {
+        origins::found(handler, account, binding, reading.as_ref(), job.started).await?;
         job.finish(handler, &job.fence, screen, None).await?;
         return Ok(job.announce(handler, context).await?);
     }
@@ -454,6 +458,7 @@ async fn compare(
         };
         sales::start(handler, &job.account, link, &since).await?;
     }
+    origins::found(handler, account, binding, reading.as_ref(), job.started).await?;
     let scan = found.scan;
     // A move is recorded before it is asked for: its answer may never come, and a listing
     // that eBay did move could not be linked without this.

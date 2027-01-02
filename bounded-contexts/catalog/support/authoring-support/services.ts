@@ -254,7 +254,6 @@ export function createCatalogServices(
       },
       {
         requestSource: ports.catalogMarketObservationRequests,
-        store: eventStore,
         databaseNow: async () => {
           const result = await pool.query<{ now: Date }>("SELECT clock_timestamp() AS now");
           return result.rows[0]!.now.toISOString();
