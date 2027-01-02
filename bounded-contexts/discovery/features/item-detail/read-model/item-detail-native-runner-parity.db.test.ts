@@ -967,6 +967,157 @@ it.skipIf(!config)(
         }
         await parity();
         console.info("r: one refresh for a run of an item's facts, and the incumbent's rows, claims and quarantines");
+
+        // Options. The native runner writes the product schema alone, only for items whose
+        // Blueprint allows the option, and leaves it to a later event of the Dimension that
+        // covers the same Blueprints. The incumbent writes every page of the Dimension for each.
+        const drainNative = async () => {
+          for (let i = 0; i < 40; i++) if ((await probe({})).endsWith(" 0")) return;
+          throw new Error("the native runner did not finish");
+        };
+        const drainIncumbent = async (db = inc, c = otherControl) => {
+          for (let i = 0; i < 60; i++) if ((await ts(db, c)).processed === 0) return;
+          throw new Error("the incumbent did not finish");
+        };
+        const settle = async () => {
+          await drainNative();
+          await drainIncumbent();
+          await parity();
+          expect(await cursors(native)).toEqual([]);
+        };
+        const option = (type: "added" | "revised", id: string, label: string, more: JsonObject = {}) =>
+          append("catalog.dimension-dim_run", "dimension.option-" + type, {
+            optionId: id,
+            code: id,
+            label,
+            displayOrder: Number(id.slice(1)),
+            ...more,
+          });
+        const allow = (blueprint: string, ...allowedOptionIds: string[]) =>
+          append("catalog.blueprint-" + blueprint, "blueprint.dimensions-set", {
+            dimensionRules: [{ dimensionId: "dim_run", allowedOptionIds }],
+          });
+        const fill = async (blueprint: string, count: number) => {
+          await drainNative();
+          await drainIncumbent();
+          for (const db of [native, inc])
+            await db.query(
+              `INSERT INTO discovery_item_detail_catalog_items(catalog_item_id,slug,title,blueprint_id,updated_at)
+                SELECT $1::text||'-'||lpad(n::text,4,'0'),$1::text||'-'||lpad(n::text,4,'0'),'Option',$1,'2025-01-01T00:00:00Z'
+                FROM generate_series($2::int,1,-1) n`,
+              [blueprint, count],
+            );
+          await append("catalog.blueprint-" + blueprint, "blueprint.revised", { name: "Filled" });
+        };
+        const showing = async (label: string) =>
+          (
+            await native.query<{ n: number }>(
+              "SELECT count(*)::int AS n FROM discovery_item_detail_pages WHERE product_schema::text LIKE $1",
+              [`%"label": "${label}"%`],
+            )
+          ).rows[0]!.n;
+        const written = async () => {
+          for (const db of [native, inc]) await db.query("UPDATE refreshes SET n=0");
+          await settle();
+          const [natives, incumbents] = await Promise.all(
+            [native, inc].map(async (db) => (await db.query<{ n: number }>("SELECT n FROM refreshes")).rows[0]!.n),
+          );
+          return { incumbents, natives };
+        };
+        await append("catalog.dimension-dim_run", "dimension.created", { dimensionId: "dim_run", name: "Run" });
+        for (const id of ["g1", "g2", "g3"]) await option("added", id, "First " + id);
+        for (const id of ["bp_a", "bp_b"])
+          await append("catalog.blueprint-" + id, "blueprint.created", { blueprintId: id, name: id });
+        await allow("bp_a", "g1", "g2");
+        await allow("bp_b", "g1");
+        await fill("bp_a", 301);
+        await fill("bp_b", 300);
+        await settle();
+        expect([await showing("First g1"), await showing("First g2")]).toEqual([601, 301]);
+        for (const db of [native, inc])
+          await db.query(
+            "CREATE TRIGGER count_refresh AFTER UPDATE ON discovery_item_detail_pages FOR EACH ROW EXECUTE FUNCTION count_refresh()",
+          );
+
+        const clauses = { appliesWhen: [{ dimensionId: "dim_finish", optionIds: ["opt_foil"] }] };
+        // No Blueprint allows them.
+        await option("added", "g4", "First g4");
+        await option("revised", "g3", "Second g3", clauses);
+        expect(await written()).toEqual({ incumbents: 1202, natives: 0 });
+        // The second covers the first, and then not: one Blueprint allows only g1.
+        await option("revised", "g2", "First g2", clauses);
+        await option("revised", "g1", "First g1", clauses);
+        expect(await written()).toEqual({ incumbents: 1202, natives: 601 });
+        await option("revised", "g1", "Second g1");
+        await option("revised", "g2", "Second g2");
+        expect(await written()).toEqual({ incumbents: 1202, natives: 902 });
+        expect([await showing("Second g1"), await showing("Second g2")]).toEqual([601, 301]);
+        // Nothing new to show.
+        await option("revised", "g1", "Second g1", clauses);
+        expect(await written()).toEqual({ incumbents: 601, natives: 0 });
+        // A reorder between them takes no refresh over, and does its own.
+        await option("revised", "g2", "Third g2");
+        await append("catalog.dimension-dim_run", "dimension.options-reordered", { optionIds: ["g2", "g1"] });
+        await option("revised", "g1", "Third g1");
+        expect(await written()).toEqual({ incumbents: 1803, natives: 1503 });
+        // The Blueprint stops to allow the later option before its event: it refreshes its own items.
+        await option("revised", "g2", "Fourth g2");
+        await allow("bp_a", "g2");
+        await option("revised", "g1", "Fourth g1");
+        expect(await written()).toEqual({ incumbents: 1503, natives: 601 });
+        expect([await showing("Fourth g1"), await showing("Fourth g2")]).toEqual([300, 301]);
+        await allow("bp_a", "g1", "g2");
+        // And one that no Blueprint allowed is shown once one does.
+        await allow("bp_b", "g1", "g4");
+        await settle();
+        expect([await showing("Fourth g1"), await showing("First g4")]).toEqual([601, 300]);
+        console.info("o: an option's event writes the schemas that show it, once for several");
+
+        // The page ends between an event that left its refresh and the one that has it. Each
+        // runtime can go on from there, and so can a rebuild.
+        for (const [n, goOn] of [
+          [5, () => drainIncumbent(native, control)],
+          [6, drainNative],
+          [
+            7,
+            async () => {
+              await native.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
+              let step = "";
+              for (let i = 0; i < 40 && step !== "completed"; i++) step = await probe({ step: "recover" });
+              expect(step).toBe("completed");
+            },
+          ],
+        ] as const) {
+          for (let i = 0; i < 99; i++) await item("run_a", "tags-set", { tags: [`${n} ${i}`] });
+          const last = await option("revised", "g2", `Time ${n} g2`);
+          await option("revised", "g1", `Time ${n} g1`);
+          await probe({});
+          expect((await checkpoint(native))!.pos).toBe(String(last.globalPosition));
+          expect(await showing(`Time ${n} g2`)).toBe(0);
+          await goOn();
+          expect([await showing(`Time ${n} g1`), await showing(`Time ${n} g2`)]).toEqual([601, 301]);
+          await settle();
+        }
+        console.info("o: the other runtime, a later pass or a rebuild does what was left");
+
+        // An open cursor of an option no Blueprint allows, as the incumbent left it.
+        await option("added", "g8", "First g8");
+        await ts(native, control);
+        expect(await cursors(native)).toMatchObject([{ cursor_id: "bp_b-0199", completed: false }]);
+        expect((await written()).natives).toBe(0);
+        // The native runner takes more than the budget's items of product schemas, and the
+        // incumbent goes on from its cursor.
+        await append("catalog.blueprint-bp_c", "blueprint.created", { blueprintId: "bp_c", name: "bp_c" });
+        await allow("bp_c", "g3");
+        await fill("bp_c", 5100);
+        await settle();
+        await option("revised", "g3", "Many");
+        await probe({});
+        expect(await cursors(native)).toMatchObject([{ cursor_id: "bp_c-5000", completed: false }]);
+        await drainIncumbent(native, control);
+        expect(await showing("Many")).toBe(5100);
+        await settle();
+        console.info("o: open cursors of either runtime");
       });
       console.info("receipts", JSON.stringify(receipts), head);
       expect(receipts).toEqual([

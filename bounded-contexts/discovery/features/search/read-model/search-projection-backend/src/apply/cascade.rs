@@ -22,17 +22,6 @@ named_row! {
     }
 }
 
-named_row! {
-    pub struct Allowing {
-        pub blueprint_id: String,
-    }
-}
-named_row! {
-    pub struct StoredOption {
-        pub option_id: String,
-    }
-}
-
 /// What an event changes of what items show, as far as their refresh goes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Shown {
@@ -77,8 +66,8 @@ impl<T: Transaction> Pass<'_, T> {
                 status,
                 ..
             } => {
-                let allowing: Vec<Allowing> = self.rows(sql::ALLOWING, json!(option_id))?;
-                if allowing.is_empty() {
+                let allowing = self.query(sql::ALLOWING, &[json!(option_id)])?;
+                if allowing.rows.is_empty() {
                     return Ok(Shown::Nowhere);
                 }
                 let shown = [
