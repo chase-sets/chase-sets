@@ -166,6 +166,17 @@ export function resolveDevDiscoveryHost(environment = process.env, platform = pr
 // the native Discovery host's CA path. Its value must be the sandbox CA file, nothing else.
 const devPostgresCaName = "CHASE_SETS_DEV_POSTGRES_CA";
 
+/** One of the sandbox's own databases over verified TLS, as a native program asks for it. */
+export function verifiedSandboxDatabaseUrl(databaseUrl, ca) {
+  const url = new URL(databaseUrl);
+  if (url.hostname !== "localhost" || url.search !== "")
+    throw new Error("Sandbox database URLs must be plain localhost URLs.");
+  url.searchParams.set("sslmode", "verify-full");
+  url.searchParams.set("sslrootcert", ca);
+  url.searchParams.set("uselibpqcompat", "true");
+  return url.toString();
+}
+
 /**
  * Points the worker at the host it built and at the sandbox's own databases over verified TLS: the
  * control owner and those of the contexts it works on, each with its own role, as a deployed host binds
@@ -174,15 +185,7 @@ const devPostgresCaName = "CHASE_SETS_DEV_POSTGRES_CA";
 export function devDiscoveryHostWorkerEnv({ binary, ca, sandbox }) {
   if (!path.isAbsolute(binary) || !path.isAbsolute(ca))
     throw new Error("The Discovery host binary and CA must be absolute.");
-  const verified = (databaseUrl) => {
-    const url = new URL(databaseUrl);
-    if (url.hostname !== "localhost" || url.search !== "")
-      throw new Error("Sandbox database URLs must be plain localhost URLs.");
-    url.searchParams.set("sslmode", "verify-full");
-    url.searchParams.set("sslrootcert", ca);
-    url.searchParams.set("uselibpqcompat", "true");
-    return url.toString();
-  };
+  const verified = (databaseUrl) => verifiedSandboxDatabaseUrl(databaseUrl, ca);
   // The owners of the groups and jobs named below.
   const owners = [
     "auth",

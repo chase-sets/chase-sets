@@ -771,6 +771,17 @@ Besides the routes that are left to it, this host needs first:
 1. The rest of `/mcp`, as [above](#what-agents-find).
 2. The turning on of agents' revocations, which a release does with the TypeScript command.
 
+## In the development stack
+
+`CHASE_SETS_DEV_NATIVE_API` puts this host in front of the TypeScript API of `pnpm run dev`, with the
+contexts it names; `preview` stands for all that a preview's host answers. Unset, the stack has the
+TypeScript API alone. Build the host first with `cargo build` here, or name another build with
+`PLATFORM_API_NATIVE_BINARY`. `PLATFORM_API_RELAYS=refused` is passed on to it.
+
+The required browser tests have the TypeScript API alone. The workflow "Native Browser"
+(`gh workflow run native-browser.yml --ref <branch> -f suite=admin -f relays=refused`) runs the same specs
+through this host and lists the routes it left to the TypeScript API, or refused.
+
 ## Database access
 
 What the host's login needs whichever context it answers. A context's own README adds to it.
