@@ -6,6 +6,16 @@ pub mod linked_run;
 pub mod public_run;
 
 const OPERATOR_CANCELLED: &str = "Operator cancelled provider import job.";
+/// Of a unit that a run has linked to the job of another one.
+const NOT_ASKED: &str = "This unit was not asked for. Sync it again.";
+
+/// What JavaScript's `trim` leaves.
+fn trimmed(text: &str) -> &str {
+    text.trim_matches(|ch: char| {
+        matches!(ch, '\u{0009}'..='\u{000d}' | '\u{0020}' | '\u{00a0}' | '\u{1680}'
+            | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
+    })
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DurableStatus {

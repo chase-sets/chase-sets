@@ -78,7 +78,10 @@ only a write that has to wait may take some of those. A small answer therefore d
    `platform-api.native.no-room` is logged.
 3. A write may hold up to 32 MiB. Up to 2 MiB are of the first part, and what it needs beyond is taken
    from the second as long as 24 MiB stay free there. If not, it waits while it keeps its connection: for
-   the little it lacks as long as it holds no more than 2 MiB, or else until it has 24 MiB. What an append
+   the little it lacks as long as it holds no more than 2 MiB, or else until it has 24 MiB, and then for what it
+   needs beyond those. Each of these waits has the whole time of point 2, and the write keeps its connection and its locks meanwhile. Who waits for the second part and has none of it, a read or a write, takes nothing before all it
+   waits for is free. So the room a large request still needs is not held by others that wait and have none.
+   A body that counts for more than 24 MiB can be kept out by writes that grow until its time ends, and so can those behind it. What an append
    itself is told is not counted, so nobody waits for room with the lock of the event store unless the
    handler reads more in the same transaction. Rows that are read once and dropped, such as the journal
    of a repricing policy, count only until then (`Session::query_into`): a write that waits with a lock
@@ -103,7 +106,7 @@ only a write that has to wait may take some of those. A small answer therefore d
    while the host looks up who asks or waits for a projection, that goes for any request.
 6. A body counts before it is read, by its `Content-Length`, and once more before it is parsed, by its
    objects, lists and members: a small one of JSON costs many times its text. Without room for it in time,
-   or at once if 24 MiB were not enough for it, the answer is 503 `unavailable` and it was not parsed. One of
+   the answer is 503 `unavailable` and it was not parsed. One of
    JSON that would need more than 32 MiB is left to the TypeScript API if the handler said as in 3 that it changes only its
    databases before it asked for the body. Otherwise it is 413 `payload_too_large`, where the TypeScript API would take it.
    A body of more than 10.6 MiB never has room. A route of the TypeScript API that takes larger ones leaves those to it
@@ -201,7 +204,7 @@ a context taken out takes its exceptions with it.
 and `reason`. What this host answers itself is counted by `chase_sets_http_server_requests_total`, so the two together are
 all requests but those for its own health. The list `api-relays` of the
 [Prometheus Questions](../../../docs/runbooks/observability.md) workflow asks an environment for both. The log names a
-route once for each method and reason (`platform-api.native.relayed`).
+route once for each method and reason (`platform-api.native.relayed`). Neither holds the path that was asked for.
 
 | `reason`       | Why                                                                                      |
 | -------------- | ---------------------------------------------------------------------------------------- |
@@ -214,8 +217,9 @@ route once for each method and reason (`platform-api.native.relayed`).
 | `no-room`      | It needs more memory than one request may have here                                      |
 | `unclear-path` | Its path could be read in two ways                                                       |
 
-`route` is the template this build lists, with `:id` for each parameter, and never the path that was asked for. Where the
-build lists none it is `none`. The TypeScript API's own count then has the route.
+`route` is the template this build lists, with `:id` for each parameter. Some routes that only the TypeScript API answers
+are listed in `src/unported.rs`, to be named here. Any other request is named by how its path begins, `/api/identity/*`
+for example, if a listed route begins so, and by `none` if not. The TypeScript API's own count then has the route.
 
 The two counts differ from what callers saw in three ways:
 
@@ -652,8 +656,7 @@ inclusion policies and the password) does not count as missing. Whatever becomes
 1. It makes the policies that Commercial Terms (2), Settlement (3) and Public Presence (1) begin with, each where no
    event of that policy is stored. What its pages show does not count: they can be behind. One that was taken out of
    force, or was only drafted, stays out. It does not ask `PLATFORM_DATA_PROFILES`, by which the TypeScript bootstrap
-   leaves the policies out of some environments. Commercial Terms' three schedules of an earlier release stay as they
-   are: the TypeScript bootstrap takes them out of force.
+   leaves the policies out of some environments.
 2. It stores the Catalog's provider profile versions of this release over those that are there, as each release does.
    What an operator wrote stays as it is. Where an operator's version is active, the one of the release is stored as
    deprecated, and the run tells it with the line the
@@ -683,7 +686,7 @@ changes nothing when one is missing. A run that is cut off is finished by the ne
 
 `chase-sets-platform-api workers-stopped -- <command>` is no host. It does for the Job that prepares a
 release what [`bootstrap-quiesce.mjs`](../../../infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs) does in the mode
-`helm-hook`, with the same settings. The chart still runs the script.
+`helm-hook`, with the same settings. The chart runs it in previews, and the script elsewhere.
 
 1. It notes how many replicas each deployment of `CHASE_SETS_QUIESCE_DEPLOYMENTS` runs. One that is not there has no worker,
    unless `CHASE_SETS_QUIESCE_IGNORE_MISSING_DEPLOYMENTS` is `false`.
@@ -712,14 +715,14 @@ It differs from the script in these points:
 It needs no more rights than the script: of KEDA's objects it may only change one, so it reads none. The scenario seed on
 staging runs the script, in a mode that this refuses.
 
-Before the chart runs it, the Job has to give a pod more time to end than the usual 30 seconds: the tries to let the worker
-come back can take longer where Kubernetes is slow to answer.
+The Job gives its pod more time to end than the usual 30 seconds: the tries to let the worker come back can take longer where
+Kubernetes is slow to answer.
 
 ## What a release does first
 
 `chase-sets-platform-api release-start` is no host. It works in the platform's own database, at
 `PLATFORM_CONTROL_DATABASE_URL`, once the [schema](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md)
-is there, and ends, with 1 when a step fails. Nothing runs it yet.
+is there, and ends, with 1 when a step fails. [`bootstrap`](#all-that-a-release-does-in-the-databases) does it too.
 
 1. A projection operation that a worker had in hand waits again once that worker's claim has run out, and one that was to be
    cancelled is. One whose worker stopped a moment ago still has its claim and is left alone: the next worker takes it up. The
@@ -737,11 +740,37 @@ is there, and ends, with 1 when a step fails. Nothing runs it yet.
 `PLATFORM_PREVIEW_POSTGRES_ADMIN_URL`, and gives Discovery's the extensions that its login may not install. Where they are
 there already, the login gets the password of the setting and its database. It waits two minutes for that PostgreSQL to
 start. Without that address it does nothing. With it, it refuses every `DEPLOYMENT_ENVIRONMENT` but `preview`, and `test` for its
-spec. Nothing runs it yet. Unlike the TypeScript it connects with a verified certificate alone, as everything here does. In a
-preview that is the authority in `/var/run/secrets/chase-sets/preview-postgres`, which the chart does not give this Job yet.
-The other commands that open a database need it there too.
+spec. Unlike the TypeScript it connects with a verified certificate alone, as everything here does. In a preview that is the
+authority in `/var/run/secrets/chase-sets/preview-postgres`, which the chart gives the Job with its native command.
 
 `native-preview-databases-parity.test.ts` compares it with TypeScript.
+
+## All that a release does in the databases
+
+`chase-sets-platform-api bootstrap <file>` is no host. It does these in one process, one after another, and ends, with 1 when
+one is not done. What was done stays, and a further run does the rest. The file is the one `schema-apply` takes.
+
+1. [The databases of a preview](#the-databases-of-a-preview), where the settings name its PostgreSQL.
+2. Every database's [schema](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md), with the time the
+   TypeScript bootstrap gives it, and under the same lock. It keeps that lock until the end.
+3. [What a release does first](#what-a-release-does-first).
+4. [What every bootstrap makes sure of](#what-every-bootstrap-makes-sure-of).
+
+From step 2 on it takes `BOOTSTRAP_<name of the setting>` before the setting itself, as the TypeScript does: the lock belongs to
+a session, which a transaction pool does not keep. It refuses port 25061, and in staging and production every port but 25060.
+
+It is not all that `bootstrap.ts` does:
+
+1. It stops, before it changes a schema, where a database is not empty and lacks a migration that runs TypeScript. Such a release needs
+   the TypeScript bootstrap.
+2. It brings no projection forward. The worker does that as soon as it runs, so the first sign-in of a new environment can have
+   to wait for it.
+3. It knows no data profile. The data of `scenario-seed` and `representative-catalog` stays with the TypeScript.
+
+The chart runs it where `job.nativeCommand` is set, behind
+[`workers-stopped`](#running-a-command-while-no-worker-does). That is so in previews. Without the value the Job runs the
+TypeScript bootstrap again. `native-bootstrap-parity.test.ts` runs it on empty databases and looks for anything left to
+the TypeScript.
 
 ## What a release asks of agents' revocations
 
@@ -772,6 +801,20 @@ Besides the routes that are left to it, this host needs first:
 
 1. The rest of `/mcp`, as [above](#what-agents-find).
 2. The turning on of agents' revocations, which a release does with the TypeScript command.
+
+## In the development stack
+
+`CHASE_SETS_DEV_NATIVE_API` puts this host in front of the TypeScript API of `pnpm run dev`, with the
+contexts it names; `preview` stands for all that a preview's host answers. Unset, the stack has the
+TypeScript API alone. Build the host first with `cargo build` here, or name another build with
+`PLATFORM_API_NATIVE_BINARY`. `PLATFORM_API_RELAYS=refused` is passed on to it, and then it also answers
+`platform-health`: the browser tests wait until the API says that it is ready.
+
+The required browser tests have the TypeScript API alone. The workflow "Native Browser" runs the same specs
+through this host each day on main, and by hand
+(`gh workflow run native-browser.yml --ref <branch> -f suite=admin -f relays=refused`). Its summary tells the
+share of requests this host answered itself, the routes it left to the TypeScript API or refused, how long the
+suite took and the most memory the host had.
 
 ## Database access
 

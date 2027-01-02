@@ -22,7 +22,10 @@ import {
   catalogOperatorSessionGrantSchemaSql,
   catalogOperatorSessionGrantSchemaMigrations,
 } from "../../features/operator-session/read-model/grant-schema";
-import { catalogSetNameRequestSchemaSql } from "../../features/operator-session/read-model/set-name-request-schema";
+import {
+  catalogSetNameRequestSchemaMigrations,
+  catalogSetNameRequestSchemaSql,
+} from "../../features/operator-session/read-model/set-name-request-schema";
 import { catalogProductContentsSchemaSql } from "../../features/product-contents/read-model/schema";
 import {
   catalogProductMeasureSchemaMigrations,
@@ -122,6 +125,7 @@ export const catalogAuthoringSchemaMigrations = [
   ...catalogProviderScopeDiscoverySchemaMigrations,
   ...catalogProviderScopeMappingSchemaMigrations,
   ...catalogScopeSyncStateSchemaMigrations,
+  ...catalogSetNameRequestSchemaMigrations,
   ...catalogPromotionReferenceAccessPathMigrations,
   ...catalogDimensionSchemaMigrations,
 ] as const;
