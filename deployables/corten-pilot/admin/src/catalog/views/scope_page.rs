@@ -344,13 +344,9 @@ fn JourneyPart<'a>(t: Cat, p: Pilot, screen: &'a ScopeScreen) -> impl Render {
     let importing = journey.importing && open.is_none();
     let import_leads = importing && matches!(journey.condition, Condition::Empty | Condition::ProjectionLag | Condition::Ready);
     let (status, tone, banner, title, description) = match journey.condition {
-        _ if import_leads => (
-            t.scope_detail_journey_status_importing(),
-            Tone::Info,
-            Callout::INFO,
-            t.wb_merge_bulk_promotion_importing(),
-            "",
-        ),
+        _ if import_leads => {
+            (t.scope_detail_journey_status_importing(), Tone::Info, Callout::INFO, t.wb_merge_bulk_promotion_importing(), "")
+        }
         Condition::Empty => (
             t.scope_detail_journey_status_empty(),
             Tone::Neutral,
