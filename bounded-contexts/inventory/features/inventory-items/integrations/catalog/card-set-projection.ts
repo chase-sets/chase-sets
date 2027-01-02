@@ -1,10 +1,13 @@
 import { extractIdFromStreamId } from "@chase-sets/event-core";
-import { defineProjectorHandlers, type ProjectorHandlerMap } from "@chase-sets/event-core/projector";
+import {
+  createProjectionHandlerSet,
+  defineProjectorHandlers,
+  type ProjectionHandlerSet,
+  type ProjectorHandlerMap,
+} from "@chase-sets/event-core/projector";
 import type { ChaseSetsEventPayloads } from "@chase-sets/event-core/public-event-payloads";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { coerceLocalizedTextMap, resolveLocalizedTextMap } from "@chase-sets/localization";
-
-export const INVENTORY_CATALOG_CARD_SET_PROJECTION = "inventory-catalog-card-set-projection";
 
 const REFERENCE_RECORD_STREAM_PREFIX = "catalog.reference-record-";
 /** Catalog keeps a set of cards under either type, by product line. */
@@ -73,5 +76,12 @@ export function buildInventoryCatalogCardSetProjectionHandlers(db: PgQueryable):
     "catalog.reference-record.published": settle("active"),
     "catalog.reference-record.deprecated": settle("deprecated"),
     "catalog.reference-record.archived": settle("archived"),
+  });
+}
+
+export function createInventoryCatalogCardSetProjector(db: PgQueryable): ProjectionHandlerSet {
+  return createProjectionHandlerSet({
+    projectionName: "inventory-catalog-card-set-projection",
+    handlers: buildInventoryCatalogCardSetProjectionHandlers(db),
   });
 }

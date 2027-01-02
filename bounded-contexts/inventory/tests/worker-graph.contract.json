@@ -118,7 +118,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": ["inventory.channel-stock-allocation.set"],
       "streamPrefixes": ["inventory."],
-      "order": 7
+      "order": 6
     },
     {
       "subscriptionName": "inventory.fulfillment-recovered-item-workflow",
@@ -182,7 +182,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": ["inventory.hold-collision-recorded"],
       "streamPrefixes": ["inventory."],
-      "order": 6
+      "order": 5
     },
     {
       "subscriptionName": "inventory.inventory-hold-projection",
@@ -215,7 +215,7 @@
         "inventory.hold.released"
       ],
       "streamPrefixes": ["inventory."],
-      "order": 5
+      "order": 4
     },
     {
       "subscriptionName": "inventory.inventory-item-ledger-projection",
@@ -254,7 +254,7 @@
         "inventory.restock-decision.recorded"
       ],
       "streamPrefixes": ["inventory."],
-      "order": 3
+      "order": 2
     },
     {
       "subscriptionName": "inventory.inventory-item-projection",
@@ -277,7 +277,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": ["inventory.item.adjusted", "inventory.item.created", "inventory.item.stock-authority-claimed"],
       "streamPrefixes": ["inventory."],
-      "order": 4
+      "order": 3
     },
     {
       "subscriptionName": "inventory.order-dispatch-workflow",
@@ -375,7 +375,7 @@
         "inventory.recovered-item.value-reported.v1"
       ],
       "streamPrefixes": ["inventory."],
-      "order": 10
+      "order": 9
     },
     {
       "subscriptionName": "inventory.inventory-reservation-projection",
@@ -402,7 +402,7 @@
         "inventory.reservation.released"
       ],
       "streamPrefixes": ["inventory."],
-      "order": 8
+      "order": 7
     },
     {
       "subscriptionName": "inventory.inventory-restock-decision-projection",
@@ -424,7 +424,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": ["inventory.restock-decision.pending", "inventory.restock-decision.recorded"],
       "streamPrefixes": ["inventory."],
-      "order": 9
+      "order": 8
     },
     {
       "subscriptionName": "inventory.inventory-storage-location-projection",
@@ -451,7 +451,7 @@
         "inventory.storage-location.updated"
       ],
       "streamPrefixes": ["inventory."],
-      "order": 2
+      "order": 1
     },
     {
       "subscriptionName": "inventory.inventory-turnaround-projection",
@@ -480,7 +480,7 @@
         "inventory.receipt.cost-corrected"
       ],
       "streamPrefixes": ["inventory."],
-      "order": 11
+      "order": 10
     },
     {
       "subscriptionName": "inventory.turnaround-publication-projection",

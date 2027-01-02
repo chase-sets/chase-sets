@@ -1,9 +1,5 @@
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { InventoryRuntimeDeps } from "../../../../support/runtime-support";
-import {
-  INVENTORY_CATALOG_CARD_SET_PROJECTION,
-  buildInventoryCatalogCardSetProjectionHandlers,
-} from "./card-set-projection";
 import { buildInventoryCatalogItemProjectionHandlers } from "./projection";
 import {
   getInventoryCatalogItem,
@@ -38,10 +34,6 @@ export function createInventoryCatalogItemRuntime(deps: InventoryRuntimeDeps): I
       createProjectionHandlerSet({
         projectionName: "inventory-catalog-item-projection",
         handlers: buildInventoryCatalogItemProjectionHandlers(deps.db),
-      }),
-      createProjectionHandlerSet({
-        projectionName: INVENTORY_CATALOG_CARD_SET_PROJECTION,
-        handlers: buildInventoryCatalogCardSetProjectionHandlers(deps.db),
       }),
     ],
   };
