@@ -137,6 +137,22 @@ describe("credential health classifier (AC2)", () => {
     expect(report.groups[0]).toMatchObject({ level, reasons });
   });
 
+  it("fails on day 14 for the automatic DigitalOcean targets, using the oldest copy", () => {
+    const name = "DIGITALOCEAN_ACCESS_TOKEN";
+    const automatic = entry(name, {
+      scope: ["production", "staging"],
+      valueGroups: [["production", "staging"]],
+      rotation: "automatic",
+      maxAgeDays: 14,
+      providerExpiryDays: 30,
+    });
+    const report = classify(
+      inventoryOf([automatic]),
+      metadataOf({ production: [[name, daysAgo(12)]], staging: [[name, daysAgo(14)]] }),
+    );
+    expect(report.groups[0]).toMatchObject({ level: "failure", reasons: ["digitalocean-swap-overdue"] });
+  });
+
   it("fails on age past maxAgeDays and warns within 30 days of it for assisted and external-owner entries", () => {
     const inventory = inventoryOf([entry("COOKIE", { rotation: "external-owner", owner: 8447 }), entry("OLD_KEY")]);
     const report = classify(

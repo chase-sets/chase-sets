@@ -801,7 +801,12 @@ async fn only_the_routes_listed_are_answered_here() {
 async fn a_host_that_answers_alone_asks_nobody_else() {
     let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let except = "GET /api/lists/handed-back";
-    let mut config = owning(upstream.local_addr().unwrap(), &[&LISTS], "lists", except);
+    // As every build, this one knows of the host's own health, which nobody turned on here.
+    let health = CONTEXTS
+        .iter()
+        .find(|context| context.mount.name == "platform-health");
+    let known = [&LISTS, *health.unwrap()];
+    let mut config = owning(upstream.local_addr().unwrap(), &known, "lists", except);
     config.is_alone = true;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let host = listener.local_addr().unwrap();

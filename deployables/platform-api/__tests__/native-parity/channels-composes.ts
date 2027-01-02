@@ -3,7 +3,7 @@ import type { Bench } from "./bench";
 import { accounts, id, insert, type CallerName } from "./callers";
 import { desired, wanted } from "./channels-answers";
 import { inForce, withdrawn } from "./channels-closures";
-import { alike as runsAlike, idsOf, wished } from "./channels-endings";
+import { alike as runsAlike, besides, idsOf, repaired, wished } from "./channels-endings";
 import * as paused from "./channels-held";
 import * as sync from "./channels-manual";
 import { connections, failsAlike, listing, named, onChannel, print, type Row } from "./channels-words";
@@ -236,6 +236,20 @@ export async function runs(bench: Bench) {
     const run = await composes(bench, "a run of what is due", connection, { door });
     const taken = waiting.flatMap(([isTaken], at) => (isTaken ? [[at, "composed"]] : []));
     is(bench, "a run of what is due", became(run, listings), taken);
+
+    // Of a listing that has two, the first one alone. At the same moment that is its own. The repair here asks for
+    // what the file says already.
+    const twice = await ready(bench, [{}, {}, {}, { own: far }]);
+    for (const [at, [, after]] of besides.entries())
+      await repaired(bench, twice.listings[at]!, 3, after, { price: 150 });
+    // The first change of the last one is not due, and the second does not go before it.
+    await repaired(bench, twice.listings[3]!, 3, 100, { change: { next_attempt_at: ago(minute) } });
+    const one = await composes(bench, "a run of one of two changes", twice.connection, { door });
+    is(bench, "a run of one of two changes", became(one, twice.listings), [
+      [0, "already-satisfied"],
+      [1, "composed"],
+      [2, "composed"],
+    ]);
   }
   await alike(bench, "after what was due");
 }
@@ -327,7 +341,9 @@ export async function ways(bench: Bench) {
   await inForce(bench, leases, { leaseMs: 300_000 });
   await forgotten();
   for (const door of doors) {
-    const { connection, listings } = await ready(bench);
+    // The last of them has waited longest.
+    const waited = [1, 2, 3].map((days) => ({ own: { enqueued_at: ago(days * day) } }));
+    const { connection, listings } = await ready(bench, waited);
     const run = await composes(bench, "a run by policy", connection, { door, leaseMs: 300_000 });
     is(bench, "a run by policy", became(run, listings), [
       [1, "composed"],
