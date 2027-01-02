@@ -43,19 +43,22 @@ const LEASE_SECONDS: f64 = 300.0;
 /// How often a listing that waits for a working eBay setup is looked at.
 const SETUP_SECONDS: f64 = 600.0;
 
-/// A worker that dies gives them back when the lease ends.
+/// The one that waited longest comes first, since a pass may not get to all of them. A worker
+/// that dies gives them back when the lease ends.
 pub(crate) const CLAIM: &str = "WITH claim AS (SELECT gen_random_uuid() AS lease),
      next AS (SELECT queued.connection_id FROM channels_ebay_new_listings queued
        JOIN channels_connection_facts connection ON connection.connection_id=queued.connection_id
          AND connection.environment=$1 AND connection.status='active'
        WHERE queued.due_at<=now() ORDER BY queued.due_at,queued.connection_id LIMIT 1),
-     due AS (SELECT queued.connection_id,queued.listing_id FROM channels_ebay_new_listings queued JOIN next USING(connection_id)
-       WHERE queued.due_at<=now() ORDER BY queued.due_at,queued.listing_id LIMIT $2 FOR UPDATE OF queued SKIP LOCKED)
-     UPDATE channels_ebay_new_listings queued SET lease_id=claim.lease,attempts=queued.attempts+1,
+     due AS (SELECT queued.connection_id,queued.listing_id,queued.due_at FROM channels_ebay_new_listings queued JOIN next USING(connection_id)
+       WHERE queued.due_at<=now() ORDER BY queued.due_at,queued.listing_id LIMIT $2 FOR UPDATE OF queued SKIP LOCKED),
+     taken AS (UPDATE channels_ebay_new_listings queued SET lease_id=claim.lease,attempts=queued.attempts+1,
        due_at=now()+make_interval(secs=>$3)
      FROM due,claim WHERE queued.connection_id=due.connection_id AND queued.listing_id=due.listing_id
      RETURNING queued.connection_id AS \"connectionId\",queued.account_id AS \"accountId\",queued.listing_id AS \"listingId\",
-       queued.photos,queued.context,queued.attempts,queued.publishing_at AS \"publishingAt\",claim.lease::text AS lease";
+       queued.photos,queued.context,queued.attempts,queued.publishing_at AS \"publishingAt\",claim.lease::text AS lease,
+       due.due_at AS \"waitedSince\")
+     SELECT * FROM taken ORDER BY \"waitedSince\",\"listingId\"";
 /// The moment from which a sale on eBay counts. Kept from the first try, whose answer may
 /// have been lost.
 pub(crate) const START: &str = "UPDATE channels_ebay_new_listings SET publishing_at=coalesce(publishing_at,clock_timestamp())
