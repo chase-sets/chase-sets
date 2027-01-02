@@ -65,5 +65,6 @@ describe("the API's native host in the development stack", () => {
       expect(new URL(told[name]).searchParams.get("sslrootcert"), name).toBe(ca);
     expect(told.CHASE_SETS_DEV_POSTGRES_CA).toBe(ca);
     expect(told.DEPLOYMENT_ENVIRONMENT).toBe("local");
+    expect(told.STRIPE_PUBLISHABLE_KEY).toMatch(/^pk_/u);
   });
 });

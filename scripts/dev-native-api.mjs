@@ -58,14 +58,15 @@ export function putNativeApiInFront(definitions, { host, ca, sandbox, settings }
       `DATABASE_URL_${context.toUpperCase().replaceAll("-", "_")}`,
       verifiedSandboxDatabaseUrl(url, ca),
     ]);
+    const given = { ...settings, ...definition.env };
     const native = {
       name: "platform-api-native",
       command: host.binary,
       args: [],
       env: {
-        STRIPE_PUBLISHABLE_KEY: offlinePublishableKey,
-        ...settings,
-        ...definition.env,
+        ...given,
+        // The settings file names it without a value.
+        STRIPE_PUBLISHABLE_KEY: given.STRIPE_PUBLISHABLE_KEY?.trim() || offlinePublishableKey,
         ...Object.fromEntries(databases),
         PLATFORM_CONTROL_DATABASE_URL: verifiedSandboxDatabaseUrl(sandbox.controlDatabaseUrl, ca),
         CHASE_SETS_DEV_POSTGRES_CA: ca,
