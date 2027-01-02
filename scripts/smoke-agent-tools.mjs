@@ -87,12 +87,12 @@ export async function runAgentToolProbe(baseUrl, { env, fetchImpl, headers, regi
     if (itemSlug) await all(by(named), agentsReads(accountId, itemSlug));
     if (product) await step(() => addToCart(by(named), accountId, product, line, retryMs));
   }
-  const ending = AbortSignal.timeout(ENDING_MS);
-  const agent = by(named, ending);
+  const agent = by(named, AbortSignal.timeout(ENDING_MS));
   if (line.id) await step(() => again(retryMs, () => takeOut(agent, accountId, line)));
   if (token) await step(() => again(retryMs, () => end(agent, token)));
-  await step(() => again(retryMs, () => endAll(by(headers, ending))));
-  if (token) await step(() => isEnded(agent, accountId));
+  const asOwner = by(headers, AbortSignal.timeout(ENDING_MS));
+  await step(() => again(retryMs, () => endAll(asOwner)));
+  if (token) await step(() => isEnded(by(named, AbortSignal.timeout(ENDING_MS)), accountId));
   return outcome(mode, "Staging agent tools", { reads });
 }
 
@@ -222,11 +222,11 @@ async function end({ send }, token) {
 
 /** Ends as the account's owner what is left, which the agent's own request may not have reached. */
 async function endAll({ ask }) {
-  const { authorizations } = (await ask("the account's links", `${OAUTH}/authorizations`)) ?? {};
-  assert(Array.isArray(authorizations), "Expected the account's links to be a list.");
+  const label = "ending what is left of the link";
+  const { authorizations } = (await ask(label, `${OAUTH}/authorizations`)) ?? {};
+  assert(Array.isArray(authorizations), `Expected ${label} to find the account's links.`);
   for (const { id, status } of authorizations) {
     if (status === "revoked") continue;
-    const label = "ending what is left of the link";
     const told = await ask(label, `${OAUTH}/authorizations/${encodeURIComponent(id)}/revoke`, { body: {} });
     assert(told?.revoked === true, `Expected ${label} to end it.`);
   }
