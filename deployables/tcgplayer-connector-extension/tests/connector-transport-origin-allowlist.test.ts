@@ -197,7 +197,16 @@ describe("connector-transport-origin-allowlist", () => {
     );
     expect(network).toHaveBeenCalledTimes(3);
     network.mockClear();
+    // Each may see that it was redirected, but none follows it.
+    await request(post(sales + "/v2/product/101/latestsales", { ...signedIn, redirect: "manual" }));
+    await request(post(shared + "/v1/product/101/listings", { redirect: "manual" }));
+    await request(
+      new Request(shared + "/account/auth-detail?api-version=1.0", { redirect: "manual", credentials: "include" }),
+    );
+    expect(network).toHaveBeenCalledTimes(3);
+    network.mockClear();
     for (const refused of [
+      post(sales + "/v2/product/101/latestsales", { ...signedIn, redirect: "follow" }),
       post(sales + "/v2/product/101/latestsales"),
       post(sales + "/v2/product/101/latestsales?mpfev=1", signedIn),
       post(sales + "/v2/product/0/latestsales", signedIn),
@@ -240,6 +249,7 @@ describe("connector-transport-origin-allowlist", () => {
     network.mockClear();
     for (const refused of [
       new Request(portalOrigin + "/v2/product/101/details", { redirect: "error", credentials: "include" }),
+      new Request(portalOrigin + "/v2/product/101/details", { redirect: "manual", credentials: "omit" }),
       new Request(portalOrigin + "/v2/product/101/details", { method: "POST", redirect: "error", credentials: "omit" }),
       listings({ method: "GET", body: null }),
       listings({ credentials: "include" }),

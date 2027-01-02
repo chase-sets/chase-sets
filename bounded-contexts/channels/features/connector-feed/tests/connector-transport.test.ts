@@ -112,6 +112,7 @@ function http() {
     report: vi.fn<ConnectorTransportServices["report"]>().mockResolvedValue(undefined),
     ingest: vi.fn<ConnectorTransportServices["ingest"]>().mockResolvedValue(undefined),
     readAdmittedConnectorInboundEvents: vi.fn<ConnectorTransportServices["readAdmittedConnectorInboundEvents"]>(),
+    readMarketCoverage: vi.fn<ConnectorTransportServices["readMarketCoverage"]>(),
   };
   const app = createConnectorTransportRoutes(services, { query });
   return {

@@ -69,7 +69,12 @@ function harness(
   permitted = async () => true,
   cooling: readonly string[] = [],
 ) {
-  const reads: { url: string; credentials: RequestCredentials; body: Record<string, unknown> | null }[] = [];
+  const reads: {
+    url: string;
+    credentials: RequestCredentials;
+    redirect: RequestRedirect;
+    body: Record<string, unknown> | null;
+  }[] = [];
   const slots: string[] = [];
   let clock = Date.parse(issuedAt) + 5_000;
   const ports = {
@@ -86,7 +91,7 @@ function harness(
     async request(input: Request) {
       const text = input.method === "POST" ? await input.text() : "";
       const body = text ? (JSON.parse(text) as Record<string, unknown>) : null;
-      reads.push({ url: input.url, credentials: input.credentials, body });
+      reads.push({ url: input.url, credentials: input.credentials, redirect: input.redirect, body });
       const route = input.url.includes("auth-detail")
         ? (routes.session ?? (() => json({ seller: { sellerKey: "own-key" } })))
         : input.url.includes("latestsales")
@@ -195,6 +200,36 @@ describe("seller market evidence reader", () => {
       kind: "sign-in",
     });
     expect([...h.reads, ...signedOut.reads]).toHaveLength(2);
+  });
+
+  it("takes a redirect as a page to sign in on, without following it", async () => {
+    const redirect = () => new Response(null, { status: 302, headers: { location: "https://login.example/" } });
+    const signedIn = vi.fn(async () => {});
+    const session = harness({ session: redirect });
+    expect(
+      await readSellerMarketEvidence({ request, seller: null }, connectionId, { ...session.ports, signedIn }),
+    ).toEqual({ kind: "sign-in" });
+    expect(signedIn.mock.calls).toEqual([[false]]);
+    signedIn.mockClear();
+    const sales = harness({ sales: redirect });
+    expect(
+      await readSellerMarketEvidence({ request, seller: null }, connectionId, { ...sales.ports, signedIn }),
+    ).toEqual({ kind: "sign-in" });
+    // The seller check had just answered, and nothing more is read.
+    expect(signedIn.mock.calls).toEqual([[true]]);
+    expect(sales.slots).toEqual(["session", "sales"]);
+    expect([...session.reads, ...sales.reads].map(({ redirect: mode }) => mode)).toEqual([
+      "manual",
+      "manual",
+      "manual",
+    ]);
+
+    // Asks are read without a sign-in, so there it is only a missing answer.
+    const listings = harness({ listings: redirect });
+    const result = await readSellerMarketEvidence({ request, seller: null }, connectionId, listings.ports);
+    if (result.kind !== "submission") throw new Error(result.kind);
+    const batch = parseSellerMarketEvidenceBatch(result.submission, request, listings.at());
+    expect(batch.products[0]).toMatchObject({ sales: { status: "observed" }, listings: { status: "unavailable" } });
   });
 
   it("reports an endpoint that failed as unavailable and still answers with what was observed", async () => {
