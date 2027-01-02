@@ -2040,6 +2040,7 @@ jobs:
           # Only a smoke that repeats a failed try reads this, so one of an older commit goes on warning.
           SMOKE_SELLER_CHANGES_STOP: "true"
           SMOKE_ACCOUNT_CHANGES: warn
+          SMOKE_LISTING_CHANGES: warn
           SMOKE_ORDER_IDS: ${{ vars.STAGING_SMOKE_ORDER_IDS || '' }}
           SMOKE_BALANCE_CREDIT_AMOUNT: ${{ vars.STAGING_SMOKE_BALANCE_CREDIT_AMOUNT || '' }}
           SMOKE_PAYMENT_METHOD_CATEGORY: ${{ vars.STAGING_SMOKE_PAYMENT_METHOD_CATEGORY || '' }}
@@ -2061,8 +2062,8 @@ jobs:
             pnpm run stripe:money-smoke -- --edge-check --seller-flow
 
       # Only the host that answers a request logs it. The smoke's seller sets the open order limit once and clears it
-      # once. Where that failed a second seller does the same. scripts/smoke-account-changes.mjs makes the other changes
-      # counted here.
+      # once. Where that failed a second seller does the same. scripts/smoke-account-changes.mjs and
+      # scripts/smoke-listing-changes.mjs make the other changes counted here.
       - name: Say which API host answered the staging seller changes
         if: ${{ !cancelled() && steps.staging_money_smoke.outputs.started_at != '' }}
         continue-on-error: true
@@ -2076,7 +2077,7 @@ jobs:
               -c "$1" --since-time="$SMOKE_STARTED_AT" --tail=-1 |
               { grep -F 'http.request.completed' || true; } |
               { grep -F "$2" || true; } |
-              { grep -cE 'method=(POST|DELETE)|"method":"(POST|DELETE)"' || true; }
+              { grep -cE 'method=(POST|PUT|DELETE)|"method":"(POST|PUT|DELETE)"' || true; }
           }
           tell() {
             native="$(answered platform-api-native "$3")"
@@ -2088,7 +2089,11 @@ jobs:
           tell "the open order limit" "2, or up to 4 after a second try," /api/marketplace/account/order-capacity
           tell "notification settings" 3 /api/notifications/preferences/
           tell "which notifications were read" 2 /api/notifications/center/
+          tell "the language and time zone" 3 /api/identity/preferences
           tell "saved lists" 6 /api/collections/
+          tell "whether the shop is away" 1 /api/marketplace/account/listing-availability/
+          tell "the listing" "8, or more where one was asked for again," /api/marketplace/account/listings
+          tell "its stock" "2, or more where one was asked for again," /api/inventory/items/
 
       - name: Promote staging Argo Rollouts
         if: env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'

@@ -53,6 +53,7 @@ export const catalogSourceObservationsScopeDetailEnglishTranslations = {
   "catalog.features.sourceObservations.ui.scopeDetail.journey.status.noCandidates": "No candidates yet",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.status.promotionQueued": "Promotion queued",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.status.promotionRunning": "Promoting",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.status.importing": "Importing",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.empty.title": "No coverage yet",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.empty.description":
     "This scope has no language editions recorded yet. Run a sync to observe its first coverage.",

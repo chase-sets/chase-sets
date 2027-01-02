@@ -1,19 +1,10 @@
 //! Reads a seller's listings back to see which of the sent labels they show (`look`).
 use super::{
-    Halt, READ, on,
-    read::settled,
-    reading::{Spending, came, complete},
-    reserve, settle, standing,
-    store::Look,
+    Halt, READ, on, read::settled, reading::listings, reserve, settle, standing, store::Look,
 };
 use crate::Reason;
-use chase_sets_channels_ebay_listing_check_runner::{
-    census,
-    offers::Checkpoint,
-    postgres::{Pass, budget, by},
-};
+use chase_sets_channels_ebay_listing_check_runner::postgres::{Pass, budget};
 use chase_sets_projection_runner::postgres::{Error, Handler};
-use std::cell::Cell;
 
 /// Takes the look that is due.
 pub(super) async fn work(pass: &Pass<'_, '_>) -> Result<(), Error> {
@@ -45,7 +36,7 @@ async fn look(pass: &Pass<'_, '_>, due: &Look) -> Result<(), Halt> {
     });
     let (halt, reservation) = match began.await {
         Ok((token, reservation)) => {
-            let read = read(pass, &token, &reservation).await;
+            let read = listings(pass, &token, &reservation, pass.at(READ)).await;
             let counted = match read {
                 Ok(listings) => {
                     on(pass, async |handler: &mut Handler<'_>| {
@@ -79,28 +70,4 @@ async fn look(pass: &Pass<'_, '_>, due: &Look) -> Result<(), Halt> {
     match (halt, given.await) {
         (Halt::For(_), Err(halt)) | (halt, _) => Err(halt),
     }
-}
-
-async fn read(
-    pass: &Pass<'_, '_>,
-    token: &str,
-    reservation: &str,
-) -> Result<Vec<census::Listing>, Halt> {
-    let open = Cell::new(false);
-    let mut spending = Spending {
-        pass,
-        reservation,
-        open: &open,
-        halted: None,
-    };
-    let nothing = Checkpoint {
-        census: String::new(),
-        checked: 0,
-        total: 0,
-        offers: Vec::new(),
-        legacy: None,
-    };
-    let reading = census::discover(pass.ebay, token, nothing, &mut spending);
-    let read = by(pass.at(READ), &open, reading).await;
-    complete(came(read, spending.halted.take())?)
 }

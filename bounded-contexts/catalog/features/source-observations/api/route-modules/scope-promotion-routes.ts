@@ -11,6 +11,7 @@ export function scopePromotionRoutes(services: CatalogScopePromotionServices) {
 
   // Whether a scope is being promoted, and how far that is, whoever started it. It names no one and gives no
   // outcome: those stay with the job, which only its own operator reads. `promotion` is null before the first one.
+  // `importing` says that an import of the scope has to end before a new promotion is taken.
   app.get("/scopes/:scopeRecordId/promotion", async (c) => {
     const permissionError = requireCatalogIntegrationControlPlanePermission(c, "integration-job-read");
     if (permissionError) {
@@ -18,11 +19,12 @@ export function scopePromotionRoutes(services: CatalogScopePromotionServices) {
     }
 
     const scopeRecordId = c.req.param("scopeRecordId");
-    const [promotion, newerCards] = await Promise.all([
+    const [promotion, newerCards, importing] = await Promise.all([
       services.getCatalogScopePromotion({ scopeRecordId, context: c.get("context") }),
       services.countNewerPromotedCards(scopeRecordId),
+      services.isCatalogSetBeingImported(scopeRecordId),
     ]);
-    return c.json<CatalogScopePromotionResponse>({ promotion, newerCards });
+    return c.json<CatalogScopePromotionResponse>({ promotion, newerCards, importing });
   });
 
   return app;

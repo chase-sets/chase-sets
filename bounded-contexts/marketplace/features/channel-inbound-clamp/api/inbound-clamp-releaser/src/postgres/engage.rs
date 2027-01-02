@@ -1,7 +1,7 @@
-//! Takes the listings of a run off sale while its channel's orders cannot be seen: the parts of `engage`. Its caller
-//! gives each a transaction of its own and does them in this order: `unconfirmed` with `Unconfirmed::settle`,
+//! Takes the listings of a run off sale while its channel's orders cannot be seen: `engage` for a job, and its parts for
+//! a caller with transactions of its own, which gives each one and does them in this order: `unconfirmed` with `Unconfirmed::settle`,
 //! `moved` with `follow`, `sale` with `take`, `moved` with `follow` again, and `leaves_any`.
-use super::{ENGAGED, FOLLOWED, RECOVERY, execute, get, mark, rows, stopped};
+use super::{ENGAGED, FOLLOWED, MARKETPLACE, RECOVERY, execute, get, mark, rows, stopped};
 use crate::{Act, DARK, Receipt, Run, last};
 use chase_sets_marketplace_inventory_supply_runner::listing::{PAUSED, STREAM, Status};
 use chase_sets_projection_runner::{
@@ -9,10 +9,14 @@ use chase_sets_projection_runner::{
     postgres::{
         Error, Handler,
         append::{Attempt, Context, Decided},
+        steps::{Fault, Steps},
     },
 };
 use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    time::{Duration, Instant},
+};
 use tokio_postgres::{Row, types::ToSql};
 
 /// `MARKETPLACE_CHANNEL_INBOUND_CLAMP_PAGE_SIZE`
@@ -193,6 +197,113 @@ impl Found {
     /// `affectedListingCount`
     pub fn affected(&self) -> usize {
         self.takes.len() + self.settled + self.unsettled
+    }
+}
+
+/// `engage`: takes every listing of the run's items off sale that is on sale, and holds it. Whether the run holds them
+/// all now. It begins no further listing after `until` of the pass, and asked again it goes on with the rest.
+pub async fn engage(
+    steps: &mut Steps<'_>,
+    context: &Context,
+    run: &Run<'_>,
+    listings: &[String],
+    until: Duration,
+) -> Result<bool, Fault> {
+    if !run.takes(listings) {
+        return Err(Fault::Failed("invalid-input".into()));
+    }
+    let (began, left) = (Instant::now(), until.saturating_sub(steps.elapsed()));
+    let is_over = move || began.elapsed() >= left;
+    let others = steps
+        .on(MARKETPLACE, async |handler: &mut Handler<'_>| {
+            unconfirmed(handler, run, listings).await
+        })
+        .await?;
+    for other in &others {
+        if is_over() {
+            break;
+        }
+        // Whether it was settled is seen when the listings are read.
+        let settled = steps
+            .on_settling(
+                MARKETPLACE,
+                MARKETPLACE,
+                async |handler: &mut Handler<'_>| other.settle(handler, context, run.account).await,
+            )
+            .await;
+        reached(settled)?;
+    }
+    follow_moved(steps, run, listings, &is_over).await?;
+
+    let found = steps
+        .on(MARKETPLACE, async |handler: &mut Handler<'_>| {
+            sale(handler, run, listings, &is_over).await
+        })
+        .await?;
+    let Some(found) = found else {
+        return Err(Fault::Failed("listing-membership-incomplete".into()));
+    };
+    let mut holds_all = !found.in_recovery && found.unsettled == 0;
+    for one in &found.takes {
+        if is_over() {
+            holds_all = false;
+            break;
+        }
+        let held = steps
+            .on_settling(
+                MARKETPLACE,
+                MARKETPLACE,
+                async |handler: &mut Handler<'_>| take(handler, context, run, one).await,
+            )
+            .await;
+        holds_all &= reached(held)? == Some(true);
+    }
+
+    // An order may have taken units from a listing since it was paused.
+    follow_moved(steps, run, listings, &is_over).await?;
+    if !holds_all {
+        return Ok(false);
+    }
+    let left_any = steps
+        .on(MARKETPLACE, async |handler: &mut Handler<'_>| {
+            leaves_any(handler, run, listings, &found, &is_over).await
+        })
+        .await?;
+    Ok(!left_any)
+}
+
+/// `followHeldPauses`
+async fn follow_moved(
+    steps: &mut Steps<'_>,
+    run: &Run<'_>,
+    listings: &[String],
+    is_over: &(dyn Fn() -> bool + Sync),
+) -> Result<(), Fault> {
+    let found = steps
+        .on(MARKETPLACE, async |handler: &mut Handler<'_>| {
+            moved(handler, run, listings).await
+        })
+        .await?;
+    for listing in &found {
+        if is_over() {
+            break;
+        }
+        let followed = steps
+            .on(MARKETPLACE, async |handler: &mut Handler<'_>| {
+                follow(handler, run, listing).await
+            })
+            .await;
+        reached(followed)?;
+    }
+    Ok(())
+}
+
+/// None for a listing that could not be decided on, which the run then does not hold.
+fn reached<T>(done: Result<T, Error>) -> Result<Option<T>, Fault> {
+    match done.map_err(Fault::from) {
+        Ok(done) => Ok(Some(done)),
+        Err(Fault::Failed(_)) => Ok(None),
+        Err(ends) => Err(ends),
     }
 }
 

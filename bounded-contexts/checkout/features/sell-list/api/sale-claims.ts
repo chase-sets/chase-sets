@@ -3,6 +3,7 @@ import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
+import { isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import { CheckoutDomainError } from "../../../support/runtime-support/common";
 
 const CLAIMED = "checkout.sell-list.sale-claimed";
@@ -17,8 +18,6 @@ export const sellListSaleOpenError = () =>
     "Another sale from this Sell List isn't finished. Go back to it and confirm it again. If you can't, remove what it already sold or listed from your Sell List, then start a new sale.",
     "checkout_sell_list_sale_open",
   );
-
-const conflicted = (error: unknown) => (error as { code?: unknown } | null)?.code === "concurrency_conflict";
 
 /**
  * Lets one confirmation at a time sell from each version of a Sell List. Every request adds its own claim before
@@ -87,7 +86,7 @@ export function createSellListSaleClaims(eventStore: EventStore) {
         await append(sale, CLAIMED, version, context);
         return "claimed" as const;
       } catch (error) {
-        if (!conflicted(error)) throw error;
+        if (!isStoreConflict(error)) throw error;
         if ((await listVersion()) !== sale.sellListVersion) return "changed" as const;
         if (attempt === MAX_ATTEMPTS) throw error;
       }
@@ -101,7 +100,7 @@ export function createSellListSaleClaims(eventStore: EventStore) {
       try {
         return await append(sale, RELEASED, version, context);
       } catch (error) {
-        if (!conflicted(error) || attempt === MAX_ATTEMPTS) throw error;
+        if (!isStoreConflict(error) || attempt === MAX_ATTEMPTS) throw error;
       }
     }
   }

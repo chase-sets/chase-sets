@@ -1507,6 +1507,8 @@ pub struct DailyScreen {
     pub cards: Vec<CardMatches>,
     /// How far the promotion of the surface's scope is; none without a scope or a promotion, or when it does not read.
     pub promotion: Option<super::api::PromotionRun>,
+    /// Whether that scope is being imported, so that it can't be promoted yet.
+    pub importing: bool,
     /// The provider's populated source options; none when that read fails, and the bar draws the
     /// surface's skeleton.
     pub options: Option<SourceOptions>,
@@ -1593,6 +1595,7 @@ pub(crate) async fn workspace(caller: &Caller<'_>, context: &str, manage: bool) 
         units,
         cards,
         promotion: None,
+        importing: false,
         options: None,
         aliases: None,
         evidence: None,
@@ -1747,9 +1750,11 @@ async fn alias_review(caller: &Caller<'_>, route: &RouteContext) -> Option<super
 }
 
 /// How far the promotion of the scope the surface is for is, which its review actions need.
-async fn scope_promotion(caller: &Caller<'_>, route: &RouteContext) -> Option<super::api::PromotionRun> {
-    let scope = route.scope_record_id.as_deref().filter(|id| !id.is_empty())?;
-    super::api::scope_promotion(caller, scope).await.promotion
+async fn scope_promotion(caller: &Caller<'_>, route: &RouteContext) -> super::api::ScopePromotion {
+    match route.scope_record_id.as_deref().filter(|id| !id.is_empty()) {
+        Some(scope) => super::api::scope_promotion(caller, scope).await,
+        None => Default::default(),
+    }
 }
 
 #[expect(
@@ -1788,6 +1793,7 @@ async fn render(
     };
     let ((units, cards), aliases, promotion) =
         tokio::join!(states, alias_review(&caller, route), scope_promotion(&caller, route));
+    let super::api::ScopePromotion { promotion, importing, .. } = promotion;
     let mut screen = DailyScreen {
         read,
         manage: manages(viewer),
@@ -1795,6 +1801,7 @@ async fn render(
         units,
         cards,
         promotion,
+        importing,
         options,
         aliases,
         evidence: None,

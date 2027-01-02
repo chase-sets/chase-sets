@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
+import { storeThatLosesAnswers } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import { createInventoryChannelStockAllocationRuntime } from "../api/runtime";
 import {
   absentChannelStockAllocation,
@@ -168,5 +170,35 @@ describe("channel-stock-allocation-contract", () => {
         payload: { ...event.data, partitions: [{ ...event.data.partitions[0], unknown: true }] } as never,
       }),
     ).toThrow(/recursively closed/);
+  });
+
+  it("does not report another revision when its own change may be stored", async () => {
+    const store = storeThatLosesAnswers(createInMemoryEventStore().eventStore);
+    await store.eventStore.appendToStream({
+      streamId: "inventory.item-item-synthetic",
+      expectedVersion: "no_stream",
+      context,
+      events: [
+        {
+          eventType: "inventory.item.created",
+          payload: {
+            itemId: "item-synthetic",
+            accountId: "account-synthetic",
+            catalogItemId: "cat_synthetic",
+            productId: "cat_synthetic",
+            selectedOptions: [],
+            storageLocationId: "loc_synthetic",
+            totalQuantity: 2,
+          },
+        },
+      ],
+    });
+    const runtime = createInventoryChannelStockAllocationRuntime({
+      eventStore: store.eventStore,
+      checkpointStore: { loadCheckpoint: async () => "0" as never, saveCheckpoint: async () => undefined },
+      db: { query: async () => ({ rows: [] }) },
+    });
+    store.loseNextAnswer("under way");
+    await expect(runtime.set(command() as never, context)).rejects.toThrow("Retryable Postgres conflict.");
   });
 });

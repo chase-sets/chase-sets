@@ -6,6 +6,7 @@ import type {
   ChannelFulfillmentRecordSnapshot,
   ChannelOrderFulfillmentAcceptedPayload,
 } from "@chase-sets/event-core/public-event-payloads";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import type { FulfillmentApiEnv } from "../../../api";
 import type { ChannelPickList, ChannelPickPorts } from "../api/pick-contract";
 import { createChannelPickRoutes } from "../api/pick-route";
@@ -1059,5 +1060,19 @@ describe("seller channel picks", () => {
     });
     const list = await reader.select(actor, { recordIds: [id] });
     expect(list).toMatchObject({ quantity: 1000 });
+  });
+
+  it("does not say that the counts changed when this save may be stored", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { accept, session, store } = setup();
+      const recordIds = [await accept()];
+      const list = (await (await session({ recordIds })).json()) as ChannelPickList & { revision: string };
+      const counts = list.rows.map(({ rowId, quantity }) => ({ rowId, pickedQuantity: quantity, shortageQuantity: 0 }));
+      vi.spyOn(store, "appendToStreams").mockRejectedValueOnce(await lostCommitAnswer());
+      expect((await session({ recordIds, counts, revision: list.revision })).status).toBe(500);
+    } finally {
+      logged.mockRestore();
+    }
   });
 });

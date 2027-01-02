@@ -594,7 +594,9 @@ impl Connector {
     ) -> Result<(), Refusal> {
         let live = self.live(held, which).await?;
         let live = live.ok_or(Refusal::InvalidCredential)?;
-        if live.id()? != grant.id()? {
+        // Another exchange may have used the same token up since it was looked at. Then this one is refused before it
+        // releases what was held after that.
+        if live.id()? != grant.id()? || live.revision()? != grant.revision()? {
             return Err(Refusal::InvalidCredential);
         }
         let reasons = ["staged-session", "staged-signIn"];

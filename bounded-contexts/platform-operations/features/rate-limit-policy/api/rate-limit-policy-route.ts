@@ -1,6 +1,7 @@
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
+import { isCommitOutcomeUnknown } from "@chase-sets/platform-runtime/commit-outcome";
 import type { PlatformOperationsApiEnv } from "../../../api";
 import { rateLimitPolicy, type RateLimitPolicyValue } from "../domain/rate-limit-policy";
 
@@ -159,6 +160,7 @@ export function createRateLimitPolicyRoutes(policies: PolicyRuntime) {
       );
       return c.json({ id: result.documentId, version: result.version }, 201);
     } catch (error) {
+      if (isCommitOutcomeUnknown(error)) throw error;
       return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
     }
   });
@@ -192,6 +194,7 @@ export function createRateLimitPolicyRoutes(policies: PolicyRuntime) {
       );
       return c.json({ id: result.documentId, version: result.version });
     } catch (error) {
+      if (isCommitOutcomeUnknown(error)) throw error;
       return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
     }
   });
