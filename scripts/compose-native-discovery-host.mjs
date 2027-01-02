@@ -2,11 +2,34 @@
 // Fails a Compose boot smoke whose worker fell back to the TypeScript Discovery projections.
 // A host that refuses at boot leaves the worker live, so only its status shows it.
 import { pathToFileURL } from "node:url";
+import { buildComposeSmokeValues } from "./platform-compose-smoke.mjs";
+import { assessNativeOnlyGroups } from "./native-only-groups-check.mjs";
 import { assessNativeDiscoveryHost } from "./preview-native-discovery-host.mjs";
 
-/** Polls the worker's /internal/workers/status until both groups run on a live native host. */
+/** The projection groups that the Compose worker without Node is told to run. */
+export const composeWorkerGroups = () =>
+  buildComposeSmokeValues({ worker: "native" })
+    .components["platform-worker"].env.find(({ name }) => name === "WORKER_NATIVE_PROJECTION_GROUPS")
+    .value.split(",");
+
+/** The worker without Node has nothing to fall back to: each group it was given has to have had a turn. */
+export function assessWorkerWithoutNode(status, given = composeWorkerGroups()) {
+  const host = assessNativeDiscoveryHost(status);
+  if (!host.done) return host;
+  if (status.runtime !== "native") return { failed: "the worker runs on Node" };
+  const groups = ["category", "search", ...given];
+  const { waiting } = assessNativeOnlyGroups([status], groups);
+  if (waiting.length === 0) return { done: true };
+  return {
+    done: false,
+    reason: `${waiting.length} of ${groups.length} groups had no turn yet, first ${waiting.slice(0, 5).join(", ")}`,
+  };
+}
+
+/** Polls the worker's /internal/workers/status until `assess` finds what it looks for. */
 export async function verifyComposeNativeDiscoveryHost({
   statusUrl,
+  assess = assessNativeDiscoveryHost,
   attempts = 36,
   delayMs = 5000,
   fetchImpl = fetch,
@@ -24,7 +47,7 @@ export async function verifyComposeNativeDiscoveryHost({
       last = `worker status ${error instanceof SyntaxError ? "unreadable JSON" : "unavailable"}`;
     }
     if (status) {
-      const verdict = assessNativeDiscoveryHost(status);
+      const verdict = assess(status);
       if (verdict.failed) throw new Error(verdict.failed);
       if (verdict.done) return;
       last = verdict.reason;
@@ -41,8 +64,16 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     return index === -1 ? undefined : argv[index + 1];
   };
   const statusUrl = option("--status-url") ?? "http://localhost:18191/internal/workers/status";
-  verifyComposeNativeDiscoveryHost({ statusUrl }).then(
-    () => console.log("The Compose worker runs the Discovery category and search projections on the native host."),
+  const isWithoutNode = option("--worker") === "native";
+  // Each of some two hundred groups takes its first turn.
+  const patience = isWithoutNode ? { assess: assessWorkerWithoutNode, attempts: 120 } : {};
+  verifyComposeNativeDiscoveryHost({ statusUrl, ...patience }).then(
+    () =>
+      console.log(
+        isWithoutNode
+          ? "The Compose worker runs without Node, and each projection group had its turn."
+          : "The Compose worker runs the Discovery category and search projections on the native host.",
+      ),
     (error) => {
       console.error(`::error::${error.message}`);
       process.exit(1);

@@ -23,8 +23,6 @@ keeps the lane to itself, logs why, and its host starts with all its other group
 - where the worker has an account at Scrydex (`SCRYDEX_API_KEY` and `SCRYDEX_TEAM_ID`) and runs elsewhere
   than in staging (`catalog-imports`), because the checks of that account are kept from staging alone; see
   [Scrydex](#scrydex)
-- where it has more than one lane (`SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT`), because each sees
-  to the batches and only one runtime may (`catalog-imports`)
 
 ## One pass
 

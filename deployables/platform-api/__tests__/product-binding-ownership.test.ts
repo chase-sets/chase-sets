@@ -81,6 +81,7 @@ const hostBindings = {
     "public-presence": ["createPublicPresencePolicyConsoleSource"],
     discovery: ["createDiscoveryPolicyConsoleSource"],
     ordering: ["createOrderingPolicyConsoleSource"],
+    channels: ["createChannelsPolicyConsoleSource"],
     "platform-operations": ["readPolicyConsoleWritePort", "createPlatformOperationsPublicPolicySources"],
   },
   "Operator view of orders held past their payment deadline": {

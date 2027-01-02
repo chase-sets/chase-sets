@@ -289,7 +289,6 @@ export async function startTypeScriptApi(
   hasMarketplace: boolean,
   /** The context in whose database the control tables are, for a test that has them. */
   control?: PlatformApiContextName,
-  projectionInlineApplyEnabled = false,
   checkoutClosed = false,
   realtimeStreamLimiter?: RealtimeStreamLimiter,
   embeddingKey?: string,
@@ -326,7 +325,6 @@ export async function startTypeScriptApi(
     callsKept && realtimeStreamLimiter ? createMcpToolCallLimiterFromRealtime(realtimeStreamLimiter) : undefined;
   const app = buildPlatformApiApp(runtime, {
     controlPlane,
-    projectionInlineApplyEnabled,
     realtimeStreamLimiter,
     // Without one a stream does not wait between two of its reads.
     realtimeObserver: { wakeWaitEnded: () => undefined },

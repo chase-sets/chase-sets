@@ -35,11 +35,7 @@ A host that calls `watch` is told of each page read and each append: its name, w
 took. The native API counts them under the names `observeEventStoreOperation` has, with the operation as a label.
 
 Not here, because no native API route needs it yet: a time of occurrence for one of several streams, owner
-predicates, configuration grants, request terminals, snapshots and projections applied inside the
-request.
-
-The last of these is a property of a context, so look for it before its writes move: one of its
-handler sets has `inlineApply`. Today only Checkout's cart has it.
+predicates, configuration grants, request terminals and snapshots.
 
 ## Several streams
 

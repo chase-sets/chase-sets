@@ -724,7 +724,7 @@ fn the_rules_are_the_incumbent_text() {
             CSV_TS,
             "function validateRow(",
             "\n}\n",
-            0x4b9b_e447_4622_185d,
+            0xf53a_b5f6_d235_c9c1,
         ),
         (POLICY_TS, "export ", "\n});\n", 0x7403_842d_5e04_de36),
         (
@@ -779,7 +779,7 @@ fn the_rules_are_the_incumbent_text() {
             JOBS_TS,
             "export function createBulkRepriceIngestionJobRunners(",
             "\n}\n",
-            0x4b54_dbd6_331a_f36c,
+            0xeb8c_fef6_f1e5_7fc7,
         ),
     ];
     for (source, from, to, pin) in pins {

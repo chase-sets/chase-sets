@@ -155,7 +155,6 @@ export type PlatformApiBaseConfig = Readonly<{
   agentGrantRateLimit?: RateLimitRule;
   agentGrantSpendCap?: AgentGrantSpendCapPolicyOptions;
   readConsistency?: PlatformApiReadConsistencyConfig;
-  projectionInlineApplyEnabled?: boolean;
   deploymentEnvironment?: DeploymentEnvironment;
   capabilityAdministrationAuthority?: CapabilityAdministrationAuthority;
   dataProfiles?: readonly EnvironmentDataProfile[];
@@ -653,7 +652,6 @@ function loadBaseConfig(): PlatformApiBaseConfig {
       routeTuning: loadReadConsistencyRouteTuning(),
       handledEventsOnly: getBooleanEnv("READ_CONSISTENCY_HANDLED_EVENTS_ENABLED", false),
     },
-    projectionInlineApplyEnabled: getBooleanEnv("PROJECTION_INLINE_APPLY_ENABLED", false),
     deploymentEnvironment,
     capabilityAdministrationAuthority: parseCapabilityAdministrationAuthority(
       process.env.SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON,

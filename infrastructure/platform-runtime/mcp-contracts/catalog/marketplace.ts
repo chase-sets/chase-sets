@@ -1084,9 +1084,16 @@ export const marketplaceService = {
         "marketplace",
         "get-listing-evidence-policy-selectors",
         "Get Listing Evidence Policy Selectors",
-        "Read the projected Catalog selector values accepted by Listing Evidence Policy rules.",
+        "Read the values that Listing Evidence Policy rules can name. Cards and products are listed at most 50 at a time, so either list can be incomplete: hasMoreCatalogItems and hasMoreProducts say so, and search narrows both.",
         "listing-evidence-policy.view",
-        objectSchema({}, []),
+        objectSchema(
+          {
+            search: stringProperty(
+              "Words to find cards and products by: a card's title, set or number, in any order. Every word has to match.",
+            ),
+          },
+          [],
+        ),
         "listing-evidence-policy-selector",
         ["Use before authoring a Listing Evidence Policy draft."],
         "operator",
