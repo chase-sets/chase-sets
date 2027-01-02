@@ -269,10 +269,10 @@ that already hold something else. To let go, save the lists without the entry.
 Use status Active and a start that is not in the future: a future start only
 schedules the change. Work the extension has already begun is not called back.
 
-`readChannelOutboundHold` fails closed: if the policy value cannot be
-decoded (`killSwitch === null`), outbound work for every connection is held,
-not released. A malformed policy write is safe; a missing or corrupt policy
-read is not silently permissive.
+With no document in force, or an inactive one, both lists are empty and nothing
+is held. If a process cannot read the policy, it goes on with what it last read;
+if it never read it, or the value cannot be decoded, outbound work for every
+connection is held. The page refuses a malformed value.
 
 ### The Pace Of Automatic TCGplayer Uploads
 
@@ -293,8 +293,11 @@ check first that this group is running and has nothing blocked.
 2. To check it, open the policy again. Under Effective now it must show the
    value with status Active.
 3. To stop every automatic upload, save it again with status Inactive, starting
-   now. The extension then starts no further request. One it has already sent is
-   not called back, so look at Staged on TCGplayer before you start again.
+   now. Then check that Effective now no longer shows it, and that nothing is
+   listed under Scheduled revisions: an active one there would start uploads
+   again. The extension stops at its next read of the pace. A request that had
+   already been given the pace may still go out, and a sent one is not called
+   back, so look at Staged on TCGplayer before you start again.
 
 This is for every seller at once. To stop one connection, use the kill switch.
 
