@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { posix } from "node:path";
 import process from "node:process";
+import { publicSigningKeys, publicSigningKeysName } from "./lib/ucp-public-signing-keys.mjs";
 import {
   buildPlatformHelmValues,
   managedPostgresCaDigestAnnotation,
@@ -61,14 +62,15 @@ export function collectPlatformSecretKeys(values, options = {}) {
       if (!entry.secret) continue;
       const key = entry.secretKey ?? entry.name;
       // The production deploy owns the Payments overlap key only while rotating, and the staging deploy always
-      // writes the digest of the connector drill's secret, empty where there is none.
+      // writes the digest of the connector drill's secret, empty where there is none, and the public signing keys.
       // Any other optional key is not the deploy's to write.
       if (
         !entry.optional ||
         (key === "STRIPE_WEBHOOK_SECRET_PREVIOUS" &&
           options.deploymentEnvironment === "production" &&
           env[key]?.trim()) ||
-        (key === "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256" && options.deploymentEnvironment === "staging")
+        (["CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256", publicSigningKeysName].includes(key) &&
+          options.deploymentEnvironment === "staging")
       ) {
         keys.add(key);
       }
@@ -267,7 +269,11 @@ export function buildPlatformSecretBundle(options = {}) {
     collectorTokenKey && secretKeys.includes(collectorTokenKey) && !Object.hasOwn(env, collectorTokenKey)
       ? { [collectorTokenKey]: deriveOtlpWriteToken(env.OTEL_EXPORTER_OTLP_HEADERS) }
       : {};
-  const resolvedEnv = { ...env, ...(previewPostgres?.runtimeEnv ?? {}), ...collectorRuntimeEnv };
+  // Always worked out here, so nobody has to keep them in step with the private key.
+  const signingKeysEnv = secretKeys.includes(publicSigningKeysName)
+    ? { [publicSigningKeysName]: publicSigningKeys(env) }
+    : {};
+  const resolvedEnv = { ...env, ...(previewPostgres?.runtimeEnv ?? {}), ...collectorRuntimeEnv, ...signingKeysEnv };
   const requiredMissing = secretKeys.filter((key) => !Object.hasOwn(resolvedEnv, key));
 
   if (!secretName) {
