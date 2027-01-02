@@ -270,7 +270,8 @@ async fn an_edition_is_a_page_of_its_items_and_an_unknown_one_is_none() {
             total: Some(102),
             printings: vec![
                 row("1st Edition", 102),
-                row("Standard Set", 86),
+                row("Unlimited", 80),
+                row("Standard Set", 6),
                 row("Standard Set Foil", 16),
             ],
             ..Fixture::default()

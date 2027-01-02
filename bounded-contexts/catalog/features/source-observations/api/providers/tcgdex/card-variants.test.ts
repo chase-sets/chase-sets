@@ -108,7 +108,7 @@ describe("the variants of a TCGdex card", () => {
       pricing: { tcgplayer: { holofoil: { productId: 42382 } }, cardmarket: { idProduct: 273699 } },
     };
     const prints = [
-      ["Standard Set Foil*", "tcgplayer product:42382", "cardmarket product:273699"],
+      ["Unlimited*", "tcgplayer product:42382", "cardmarket product:273699"],
       ["Shadowless", "tcgplayer product:106999"],
       ["1st Edition", "tcgplayer product:106999:1st-edition"],
     ];
@@ -124,7 +124,7 @@ describe("the variants of a TCGdex card", () => {
     const variantRules = mapping.variantRules.filter((rule) => rule.variantKey !== "1999-2000-print");
     const older = { ...profile, normalizedObservationMapping: { ...mapping, variantRules } };
     const names = tcgdexCardVariants(older, corrected).map((variant) => variant.displayName);
-    expect(names).toEqual(["Standard Set Foil", "Shadowless", "1st Edition"]);
+    expect(names).toEqual(["Unlimited", "Shadowless", "1st Edition"]);
   });
 
   describe("prints that did not come in a booster pack", () => {
@@ -310,7 +310,7 @@ describe("the variants of a TCGdex card", () => {
       ],
     };
     expect(read(pikachu)).toEqual([
-      ["Standard Set*", "tcgplayer product:42402"],
+      ["Unlimited*", "tcgplayer product:42402"],
       ["Shadowless", "tcgplayer product:107055"],
       ["Shadowless - Red Cheeks", "tcgplayer product:147229"],
       ["1st Edition", "tcgplayer product:107055:1st-edition"],
@@ -328,7 +328,7 @@ describe("the variants of a TCGdex card", () => {
       ],
       pricing: { tcgplayer: { shadowless: { productId: 42425 } }, cardmarket: { idProduct: 273703 } },
     };
-    expect(read(machamp).slice(0, 2)).toEqual([["Standard Set Foil*", "tcgplayer product:42425"], ["Shadowless"]]);
+    expect(read(machamp).slice(0, 2)).toEqual([["Unlimited*", "tcgplayer product:42425"], ["Shadowless"]]);
   });
 
   it("links neither card when one product is named for two that TCGplayer does not tell apart", () => {
@@ -336,7 +336,7 @@ describe("the variants of a TCGdex card", () => {
       variants: { normal: true },
       variants_detailed: [version("normal", 7), version("normal", 7, { subtype: "shadowless" })],
     };
-    expect(read(card)).toEqual([["Standard Set*"], ["Shadowless"]]);
+    expect(read(card)).toEqual([["Unlimited*"], ["Shadowless"]]);
   });
 
   it("gives both editions of a card sold as one product a key", () => {
@@ -351,7 +351,7 @@ describe("the variants of a TCGdex card", () => {
       ],
     };
     const editions = [
-      ["Standard Set Foil*", "tcgplayer product:45120"],
+      ["Unlimited*", "tcgplayer product:45120"],
       ["1st Edition", "tcgplayer product:45120:1st-edition"],
     ];
     expect(read(clefable)).toEqual(editions);
@@ -360,7 +360,7 @@ describe("the variants of a TCGdex card", () => {
     expect(read({ variants: clefable.variants, pricing: { tcgplayer: prices } })).toEqual(editions);
     const plainPrices = { "1st-edition": { productId: 45148 }, unlimited: { productId: 45148 } };
     expect(read({ variants: { firstEdition: true, normal: true }, pricing: { tcgplayer: plainPrices } })).toEqual([
-      ["Standard Set*", "tcgplayer product:45148"],
+      ["Unlimited*", "tcgplayer product:45148"],
       ["1st Edition", "tcgplayer product:45148:1st-edition"],
     ]);
   });
@@ -563,7 +563,9 @@ describe("the variants of a TCGdex card", () => {
       variants: { firstEdition: true, holo: true, normal: true },
       variants_detailed: [version("holo", 1), version("normal", 2, firstEdition)],
     };
-    expect(read(card).map(([label]) => label)).toEqual(["Standard Set*", "Standard Set Foil", "1st Edition"]);
+    // Printed with and without foil, its two ordinary prints keep names of their own.
+    expect(read(card).map(([label]) => label)).toEqual(["Unlimited*", "Unlimited Foil", "1st Edition"]);
+    expect(tcgdexCardVariants(profile, card).map(({ key }) => key)).toEqual(["standard", "holofoil", "1st-edition"]);
   });
 
   it("keeps one Item for a card TCGdex marks no variant on", () => {

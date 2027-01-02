@@ -142,6 +142,7 @@ Known TCGdex variant keys are translated into official Pokemon set-bucket langua
 
 - `normal` -> `Standard Set`
 - `holo` -> `Standard Set Foil`
+- either of them, on a card that was also printed as `1st Edition`, `Shadowless` or `1999-2000 Print` -> `Unlimited`; when such a card has both, the foil is `Unlimited Foil`
 - `reverse` -> `Parallel Set - Reverse Foil`
 - `firstEdition` / `1stEdition` -> `1st Edition`
 - `shadowless` -> `Shadowless`

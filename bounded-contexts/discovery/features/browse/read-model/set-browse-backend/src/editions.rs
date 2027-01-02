@@ -23,7 +23,8 @@ const EDITIONS: [(&str, &str, &[&str]); 4] = [
     (
         "unlimited",
         "Unlimited",
-        &["Standard Set", "Standard Set Foil"],
+        // Cards not imported since they are called Unlimited have the name of their finish.
+        &["Unlimited", "Unlimited Foil", "Standard Set", "Standard Set Foil"],
     ),
     ("1999-2000", "1999-2000 Print", &["1999-2000 Print"]),
 ];
@@ -69,8 +70,8 @@ pub struct SetEdition {
     pub field_values: Vec<String>,
 }
 
-/// Catalog calls an unlimited card by its finish alone, so a release without another edition has none. Its
-/// special prints come last, with or without editions before them.
+/// Catalog calls a card Unlimited only beside another edition of it, so a release without another edition has
+/// none. Its special prints come last, with or without editions before them.
 pub(crate) fn of(rows: &[PrintingCount]) -> Vec<SetEdition> {
     let editions = EDITIONS.iter().filter_map(|(key, name, printings)| {
         edition(rows, key, name, |label| printings.contains(&label))

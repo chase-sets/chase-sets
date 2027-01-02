@@ -814,7 +814,7 @@ pub fn printed(profile: &Value, card: &Value) -> Vec<Variant> {
             is_parallel: false,
         };
         let others = detailed.into_iter().map(|name| rules.variant(name, false));
-        return std::iter::once(card).chain(others).collect();
+        return by_edition(std::iter::once(card).chain(others).collect());
     };
     let mut unprinted = rules.special_copies(card);
     if has_only_balls(card, &versions) {
@@ -845,7 +845,28 @@ pub fn printed(profile: &Value, card: &Value) -> Vec<Variant> {
             },
         }
     };
-    names.into_iter().map(variant).collect()
+    by_edition(names.into_iter().map(variant).collect())
+}
+
+/// `namedByEdition`: the ordinary print of a card that has another edition is its Unlimited one.
+fn by_edition(mut variants: Vec<Variant>) -> Vec<Variant> {
+    let editions = [
+        "1st-edition",
+        "shadowless",
+        "shadowless-red-cheeks",
+        "1999-2000-print",
+    ];
+    if variants.iter().any(|of| editions.contains(&&*of.key)) {
+        let has_plain = variants.iter().any(|of| of.name == "Standard Set");
+        for variant in &mut variants {
+            variant.name = match &*variant.name {
+                "Standard Set Foil" if has_plain => "Unlimited Foil".into(),
+                "Standard Set" | "Standard Set Foil" => "Unlimited".into(),
+                _ => continue,
+            };
+        }
+    }
+    variants
 }
 
 /// The foils of a card's reverse foils that are no special copy: `isOrdinaryReverseFoil`.
