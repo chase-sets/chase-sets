@@ -164,7 +164,9 @@ describe("platform control plane", () => {
     // The wait is set before the statement that needs the lock, and a table that is already gone is no error.
     expect(drop.indexOf("EXECUTE $statement$SET LOCAL lock_timeout = '5s'$statement$;")).toBeGreaterThan(-1);
     expect(drop.indexOf("SET LOCAL lock_timeout")).toBeLessThan(drop.indexOf("DROP TABLE"));
-    expect(drop).toContain("EXECUTE $statement$DROP TABLE IF EXISTS platform_projection_checkpoint_waiters$statement$;");
+    expect(drop).toContain(
+      "EXECUTE $statement$DROP TABLE IF EXISTS platform_projection_checkpoint_waiters$statement$;",
+    );
   });
 
   it("refuses a migration id or statement it cannot quote", () => {
