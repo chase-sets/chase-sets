@@ -15,7 +15,7 @@ describe("extension-scaffold-manifest-and-scripts", () => {
       "test:watch": "vitest --config ./vitest.config.ts",
       "test:chromium":
         "vite build --mode connector-local --configLoader runner && playwright test --config ./playwright.config.ts",
-      "staging-pass": "node --import tsx ./scripts/staging-pass.ts",
+      "staging-pass": "node --import tsx ./tests/staging-pass.ts",
     });
   });
   it("retains workspace aliases and both restart and product selectors", () => {
