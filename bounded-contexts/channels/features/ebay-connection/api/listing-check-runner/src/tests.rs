@@ -36,7 +36,7 @@ const RULES: [(&str, &str, &str); 11] = [
     (
         "listing-matches.ts",
         include_str!("../../../domain/listing-matches.ts"),
-        "acd3532ae438436014d8bf9838287af95cb1780db5675bb0ff5701927aa5a9b6",
+        "b48e1f1fff388ae4c99ada766d923cd9fbd27d717ead481184ea19c12eca54f9",
     ),
     (
         "offer-details.ts",
