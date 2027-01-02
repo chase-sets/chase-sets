@@ -96,6 +96,8 @@ export async function setsInOneFile(bench: Bench) {
     "null-cards": file(null),
     nameless: file([card("1"), card("2", { name: null }), card("3")]),
     "a-number": file([card("1"), 5]),
+    "finishes-text": file([card("1", { finishes: "foil" }), card("2", { finishes: "nonfoil" })]),
+    "odd-members": file([card("1", { finishes: [5, "foil", null], identifiers: 5, artist: 5, layout: null })]),
     "set-nameless": file([card("1")], { name: null }),
   };
   for (const [what, world] of Object.entries(wrong)) {
@@ -116,6 +118,7 @@ export async function setsInOneFile(bench: Bench) {
     null: { [TSP]: { body: "null" } },
     "cards-object": file({ a: card("1") }),
     "null-card": file([card("1"), null, card("3")]),
+    "finishes-number": file([card("1"), card("2", { finishes: 5 })]),
   };
   for (const [what, world] of Object.entries(unreadable)) {
     provider.says(world);

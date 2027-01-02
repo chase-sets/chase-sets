@@ -1,5 +1,6 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { parseTcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
+import { readListingsInPlace } from "../../outbound-sync/api/listings-in-place";
 import { tcgplayerLocalSnapshotRowCeiling } from "../../tcgplayer-csv/domain/contracts";
 import {
   readAppliedListingMembership,
@@ -37,13 +38,26 @@ export async function readPersistedClaimedState(
     maxRows: input.maxAppliedRows ?? tcgplayerLocalSnapshotRowCeiling,
   };
   const imported = await readAppliedListingMembership(db, membership);
-  const changes = await readExtensionLiveChanges(db, membership);
-  const sent = new Set(changes?.map((change) => change.channelListingId));
+  const moved = await readExtensionLiveChanges(db, membership);
+  const inPlace = await readListingsInPlace(db, membership);
+  const found = new Map(inPlace?.map((listing) => [listing.channelListingId, listing]));
+  // An export that later showed the listing in place says which values count now. When Chase Sets last changed it
+  // stays as it was: finding a listing in place changes nothing, so it explains no drop.
+  const changes =
+    moved?.map((change) => {
+      const listing = found.get(change.channelListingId);
+      if (listing?.materialIdentity !== change.materialIdentity) return change;
+      const { priceAmountMinor, quantity, writtenAt } = listing;
+      return { ...change, provenAt: change.provenAt ?? writtenAt, priceAmountMinor, quantity };
+    }) ?? null;
+  const sent = new Set([...(changes ?? []), ...(inPlace ?? [])].map((change) => change.channelListingId));
   const applied =
-    imported && changes
+    imported && changes && inPlace
       ? [
           ...imported.filter((member) => !sent.has(member.channelListingId)),
-          ...changes.map(({ channelListingId, materialIdentity }) => ({ channelListingId, materialIdentity })),
+          ...[...new Map([...changes, ...inPlace].map((change) => [change.channelListingId, change])).values()].map(
+            ({ channelListingId, materialIdentity }) => ({ channelListingId, materialIdentity }),
+          ),
         ]
       : null;
   const externalKeys = managedExternalKeys([
@@ -72,7 +86,7 @@ export async function readPersistedClaimedState(
     )
   )
     return unavailable();
-  if (!applied || !changes) return unavailable(APPLIED_MEMBERSHIP_UNAVAILABLE);
+  if (!applied || !changes || !inPlace) return unavailable(APPLIED_MEMBERSHIP_UNAVAILABLE);
   const current = materials[0]!;
   return {
     sourceAuthority: {
@@ -86,6 +100,7 @@ export async function readPersistedClaimedState(
     appliedChannelListingIds: applied.map((member) => member.channelListingId),
     appliedMaterialIdentities: applied,
     extensionChanges: { capturedAt: current.snapshot.capturedAt, changes },
+    inPlace,
     pair: materials[1]
       ? { previousRows: materials[1].rows, from: materials[1].snapshot.capturedAt, to: current.snapshot.capturedAt }
       : null,

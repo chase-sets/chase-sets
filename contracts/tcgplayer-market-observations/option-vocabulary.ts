@@ -99,6 +99,18 @@ export const catalogCardVariantPrintings = [
   { label: "Foil", printingKeys: ["foil"] },
   { label: "Etched Foil", printingKeys: ["foil"] },
 ] as const satisfies readonly Readonly<{ label: string; printingKeys: readonly string[] }>[];
+/**
+ * Catalog labels a print that did not come in a booster pack, such as a stamped promo, with this prefix. Each is a
+ * TCGplayer product of its own, so the product tells the print and its SKU only the finish.
+ */
+export const catalogSpecialPrintCardVariantPrefix = "Special Print - ";
+const specialPrintPrintingKeys = [
+  "normal",
+  "holofoil",
+  "reverse-holofoil",
+  "unlimited",
+  "unlimited-holofoil",
+] as const satisfies readonly string[];
 /** Catalog labels an unrecognized TCGdex variant with this prefix: a variant whose printing is unknown. */
 export const catalogUnclassifiedCardVariantPrefix = "Unclassified Variant";
 
@@ -111,6 +123,9 @@ export function catalogCardVariantPrintingKeys(cardVariant: string | null): read
   if (cardVariant === null) return null;
   const value = normalizeTcgplayerOptionName(cardVariant);
   if (!value) return null;
+  if (value.startsWith(normalizeTcgplayerOptionName(catalogSpecialPrintCardVariantPrefix))) {
+    return specialPrintPrintingKeys;
+  }
   const known = catalogCardVariantPrintings.find((entry) => normalizeTcgplayerOptionName(entry.label) === value);
   return known ? known.printingKeys : null;
 }

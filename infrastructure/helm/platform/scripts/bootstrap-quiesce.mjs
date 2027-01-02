@@ -5,10 +5,7 @@ import process from "node:process";
 
 const serviceAccountPath = "/var/run/secrets/kubernetes.io/serviceaccount";
 const kedaPausedReplicasAnnotation = "autoscaling.keda.sh/paused-replicas";
-export const QUIESCE_PROTOCOL_VERSION = "owner-fenced-seed-yield/v1";
 export const quiesceOwnerAnnotation = "chase-sets.com/quiesce-owner";
-export const SEED_REFUSED_EXIT_CODE = 75;
-export const SEED_PREEMPTED_EXIT_CODE = 76;
 
 export function parseQuiesceOptions(argv, env = process.env) {
   const separatorIndex = argv.indexOf("--");
@@ -39,7 +36,6 @@ export function parseDeploymentList(value) {
 
 export async function runQuiescedBootstrap(options) {
   validateOptions(options);
-  if (options.mode === "scenario-seed") return runQuiescedSeed(options);
 
   const originals = new Map();
   const kedaManagedDeployments = new Set();
@@ -162,146 +158,6 @@ export async function runQuiescedBootstrap(options) {
   }
 }
 
-// Both acquisition and release re-read authority after a conflict. A stale resourceVersion
-// must never turn a seed's finally into a resume of a newer hook's pause.
-export async function changeSeedOwnership(kubernetes, name, owner, action, authorize = async () => true) {
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const resource = await kubernetes.readScaledObject(name);
-    const { resourceVersion, annotations = {} } = resource.metadata ?? {};
-    if (!resourceVersion) return false;
-    if (action === "acquire") {
-      if (kedaPausedReplicasAnnotation in annotations || quiesceOwnerAnnotation in annotations) return false;
-    } else if (annotations[quiesceOwnerAnnotation] !== owner) {
-      return false;
-    }
-    if (!(await authorize(resource))) return false;
-    try {
-      await kubernetes.patchScaledObject(name, {
-        metadata: {
-          resourceVersion,
-          annotations: {
-            [kedaPausedReplicasAnnotation]: action === "acquire" ? "0" : null,
-            [quiesceOwnerAnnotation]: action === "acquire" ? owner : null,
-          },
-        },
-      });
-      return true;
-    } catch (error) {
-      if (error.statusCode !== 409) throw error;
-    }
-  }
-  return false;
-}
-
-async function runQuiescedSeed(options) {
-  const name = options.deployments[0];
-  const result = async (status, exitCode) => {
-    await options.log(`scenario-seed result=${status}`);
-    return exitCode;
-  };
-  try {
-    if (!(await changeSeedOwnership(options.kubernetes, name, options.owner, "acquire"))) {
-      return result("refused", SEED_REFUSED_EXIT_CODE);
-    }
-  } catch {
-    return result("refused", SEED_REFUSED_EXIT_CODE);
-  }
-
-  const controller = new AbortController();
-  let stopped = false;
-  let timer;
-  let unreadableTimer;
-  let wake;
-  const preempt = () => controller.abort();
-  const readable = () => {
-    clearTimeout(unreadableTimer);
-    unreadableTimer = setTimeout(preempt, 6000);
-  };
-  readable();
-  const monitor = (async () => {
-    while (!stopped && !controller.signal.aborted) {
-      const pollStartedAt = Date.now();
-      try {
-        const resource = await options.kubernetes.readScaledObject(name);
-        if (stopped) return;
-        if (
-          typeof resource.metadata?.resourceVersion !== "string" ||
-          resource.metadata?.annotations?.[quiesceOwnerAnnotation] !== options.owner ||
-          resource.metadata?.annotations?.[kedaPausedReplicasAnnotation] !== "0"
-        ) {
-          preempt();
-          return;
-        }
-        readable();
-      } catch {
-        // The independent watchdog also fires during a stalled request.
-      }
-      if (stopped || controller.signal.aborted) return;
-      await new Promise((resolve) => {
-        wake = resolve;
-        timer = setTimeout(
-          resolve,
-          Math.max(0, Math.min(options.pollIntervalMs ?? 2000, 2000) - (Date.now() - pollStartedAt)),
-        );
-      });
-    }
-  })();
-
-  let exitCode;
-  let commandError;
-  try {
-    // KEDA applies paused-replicas=0. Seeds never restore Deployment replicas or
-    // perform a late scale PATCH that could race a hook's finally.
-    const drainDeadline = Date.now() + options.timeoutMs;
-    await options.kubernetes.waitForReplicas(name, 0, {
-      timeoutMs: options.timeoutMs,
-      pollIntervalMs: Math.min(options.pollIntervalMs ?? 2000, 2000),
-      signal: controller.signal,
-    });
-    let gone = false;
-    if (!controller.signal.aborted) {
-      try {
-        gone = await options.kubernetes.waitForNoPods(name, {
-          timeoutMs: Math.max(0, drainDeadline - Date.now()),
-          pollIntervalMs: Math.min(options.pollIntervalMs ?? 2000, 2000),
-        });
-      } catch (error) {
-        await options.log(`Could not list pods of ${name}: ${error.message}`);
-      }
-      if (!gone) {
-        await options.log(`Pods of ${name} may still be running; the bootstrap will not record a worker quiesce.`);
-      }
-    }
-    exitCode = controller.signal.aborted
-      ? SEED_PREEMPTED_EXIT_CODE
-      : await options.spawnCommand(options.command, {
-          timeoutMs: options.commandTimeoutMs,
-          log: options.log,
-          signal: controller.signal,
-          env: { CHASE_SETS_QUIESCED_DEPLOYMENTS: gone ? name : "" },
-        });
-  } catch (error) {
-    commandError = error;
-  } finally {
-    stopped = true;
-    clearTimeout(timer);
-    wake?.();
-    await monitor;
-    clearTimeout(unreadableTimer);
-    if (!controller.signal.aborted) {
-      try {
-        if (!(await changeSeedOwnership(options.kubernetes, name, options.owner, "release"))) preempt();
-      } catch {
-        preempt();
-      }
-    }
-  }
-  if (commandError && !controller.signal.aborted) throw commandError;
-  return controller.signal.aborted
-    ? result("preempted", SEED_PREEMPTED_EXIT_CODE)
-    : result(exitCode === 0 ? "success" : "failure", exitCode);
-}
-
 export function createKubernetesClient(options = {}) {
   const namespace = options.namespace ?? readFileSync(`${serviceAccountPath}/namespace`, "utf8").trim();
   const host = options.host ?? process.env.KUBERNETES_SERVICE_HOST;
@@ -356,10 +212,6 @@ export function createKubernetesClient(options = {}) {
         },
       );
 
-      if (options.mode === "scenario-seed") {
-        const deadline = setTimeout(() => req.destroy(new Error("Kubernetes request timed out after 2000ms.")), 2000);
-        req.on("close", () => clearTimeout(deadline));
-      }
       req.on("error", reject);
       if (payload != null) {
         req.write(payload);
@@ -419,8 +271,6 @@ export function createKubernetesClient(options = {}) {
   }
 
   return {
-    readScaledObject: (name) => request("GET", scaledObjectPath(name)),
-    patchScaledObject: (name, body) => request("PATCH", scaledObjectPath(name), body),
     async readScale(name) {
       const response = await request("GET", scalePath(name));
       return { specReplicas: Number(response.spec?.replicas ?? 0) };
@@ -436,47 +286,21 @@ export function createKubernetesClient(options = {}) {
     },
     async waitForReplicas(name, replicas, waitOptions) {
       const deadline = Date.now() + waitOptions.timeoutMs;
-      let lastDeployment;
       while (Date.now() <= deadline) {
-        if (waitOptions.signal?.aborted) return;
-        lastDeployment = await request("GET", deploymentPath(name));
-        const status = lastDeployment.status ?? {};
-        const generation = lastDeployment.metadata?.generation;
-        // The seed asks KEDA to scale asynchronously. An empty status from before
-        // the scale-down cannot authorize it to start work.
-        const seedScaleObserved =
-          options.mode !== "scenario-seed" ||
-          (lastDeployment.spec?.replicas === 0 &&
-            Number.isSafeInteger(generation) &&
-            generation > 0 &&
-            status.observedGeneration === generation);
+        const deployment = await request("GET", deploymentPath(name));
+        const status = deployment.status ?? {};
         const ready =
           replicas === 0
-            ? seedScaleObserved && Number(status.replicas ?? 0) === 0 && Number(status.availableReplicas ?? 0) === 0
+            ? Number(status.replicas ?? 0) === 0 && Number(status.availableReplicas ?? 0) === 0
             : Number(status.readyReplicas ?? 0) >= replicas;
 
         if (ready) {
-          // A seed must not start on an observation that arrived after its drain budget.
-          if (options.mode === "scenario-seed" && replicas === 0 && Date.now() > deadline) break;
           return;
         }
 
         await sleep(waitOptions.pollIntervalMs);
       }
-      const timeout = `Timed out waiting for ${name} to reach ${replicas} replicas.`;
-      if (options.mode !== "scenario-seed" || replicas !== 0 || waitOptions.signal?.aborted) {
-        throw new Error(timeout);
-      }
-      const count = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : "unknown");
-      const status = lastDeployment?.status;
-      const observation = [
-        `desired=${count(lastDeployment?.spec?.replicas)}`,
-        `reported=${count(status?.replicas)}`,
-        `available=${count(status?.availableReplicas)}`,
-        `generation=${count(lastDeployment?.metadata?.generation)}`,
-        `observedGeneration=${count(status?.observedGeneration)}`,
-      ].join(", ");
-      throw new Error(`${timeout} Last Deployment observation: ${observation}.`);
+      throw new Error(`Timed out waiting for ${name} to reach ${replicas} replicas.`);
     },
     // A Deployment's status stops counting a pod once it is terminating, so only an empty pod list
     // proves that every process of the deployment has exited.
@@ -498,10 +322,6 @@ export function createKubernetesClient(options = {}) {
 
 export function spawnShellCommand(command, options = {}) {
   return new Promise((resolve, reject) => {
-    if (options.signal?.aborted) {
-      resolve(SEED_PREEMPTED_EXIT_CODE);
-      return;
-    }
     const child = spawn("sh", ["-lc", command.join(" ")], {
       stdio: "inherit",
       detached: true,
@@ -516,7 +336,6 @@ export function spawnShellCommand(command, options = {}) {
         if (error.code !== "ESRCH") throw error;
       }
     };
-    options.signal?.addEventListener("abort", killGroup, { once: true });
     const commandTimeout =
       options.timeoutMs && options.timeoutMs > 0
         ? setTimeout(() => {
@@ -531,15 +350,13 @@ export function spawnShellCommand(command, options = {}) {
       if (commandTimeout) {
         clearTimeout(commandTimeout);
       }
-      options.signal?.removeEventListener("abort", killGroup);
       reject(error);
     });
     child.on("exit", (code) => {
       if (commandTimeout) {
         clearTimeout(commandTimeout);
       }
-      options.signal?.removeEventListener("abort", killGroup);
-      resolve(options.signal?.aborted ? SEED_PREEMPTED_EXIT_CODE : timedOut ? 124 : (code ?? 1));
+      resolve(timedOut ? 124 : (code ?? 1));
     });
   });
 }
@@ -551,13 +368,7 @@ function validateOptions(options) {
   if (!Array.isArray(options.command) || options.command.length === 0) {
     throw new Error("Bootstrap command is required after '--'.");
   }
-  if (
-    options.mode === "scenario-seed" &&
-    (options.deployments.length !== 1 || !/^scenario-seed:[a-z0-9][a-z0-9.-]*$/.test(options.owner ?? ""))
-  ) {
-    throw new Error("Scenario seed requires one worker and a scenario-seed:<jobName> owner.");
-  }
-  if (options.mode && !["helm-hook", "scenario-seed"].includes(options.mode)) throw new Error("Unknown quiesce mode.");
+  if (options.mode && options.mode !== "helm-hook") throw new Error("Unknown quiesce mode.");
 }
 
 function sleep(ms) {
@@ -579,10 +390,6 @@ export async function main({
     process.exitCode = code;
   },
 } = {}) {
-  if (argv[2] === "--protocol-version") {
-    console.log(QUIESCE_PROTOCOL_VERSION);
-    return;
-  }
   const parsed = parseQuiesceOptions(argv.slice(2), env);
   if (parsed.mode === "helm-hook" && !/^helm-hook:.+/.test(parsed.owner ?? "")) {
     throw new Error("Helm hook requires a helm-hook:<pod> owner.");

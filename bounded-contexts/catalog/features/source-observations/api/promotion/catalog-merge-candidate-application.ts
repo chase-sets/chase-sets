@@ -1341,7 +1341,7 @@ async function backfillAppliedCandidateItem(
   const finish = accepted.find(({ fieldId }) => fieldId === finishFieldId);
   const correctionEvents = [
     ...correctionCommands.flatMap((command) => decideCatalogItem(target, command)),
-    ...(finish ? finishReferenceEvents(target, members, finish.value) : []),
+    ...(finish ? finishReferenceEvents(target, members, finish) : []),
   ];
   if (events.length === 0 && correctionEvents.length === 0) return { changed: false, ...diagnostic };
   // Both projections advance from one fenced Item append. If another writer
@@ -1591,6 +1591,10 @@ function correctableFinishFieldId(
  * describe this Item: the card has no print in the approved finish any more, and no other candidate
  * holds the new one. A finish nobody knows says nothing of the Item's own, but the card's other facts
  * still count. An Item whose finish was corrected before can also go back to the approved one.
+ *
+ * So does a card in the approved finish that has another name by now, such as the stamp a set's reverse foils
+ * have: the variant key tells products apart, and its label only says what to call it. All of the candidate's
+ * TCGdex records that describe the Item have to agree on the name.
  */
 async function refinishedMembers(
   ports: CatalogMergeCandidateApplicationPorts,
@@ -1600,6 +1604,13 @@ async function refinishedMembers(
   correctedBefore: boolean,
 ): Promise<readonly MemberRevisions[]> {
   const refinished: MemberRevisions[] = [];
+  const names = new Set(
+    members.flatMap(({ approved: { normalized: approved }, current: { providerKey, normalized: current } }) =>
+      sameKey(providerKey, "tcgdex") && identifiesSameProduct(approved, current)
+        ? (statedFinishName(current) ?? [])
+        : [],
+    ),
+  );
   for (const member of members) {
     const approved = member.approved.normalized;
     const current = member.current.normalized;
@@ -1609,7 +1620,8 @@ async function refinishedMembers(
       current?.kind !== "pokemon-card"
     )
       continue;
-    if (correctedBefore && identifiesSameProduct(approved, current)) {
+    const isRenamed = names.size === 1 && !names.has(statedFinishName(approved) ?? "");
+    if ((correctedBefore || isRenamed) && identifiesSameProduct(approved, current)) {
       refinished.push(member);
       continue;
     }
@@ -1637,8 +1649,13 @@ async function refinishedMembers(
   return refinished;
 }
 
+/** What a record calls a Pokemon card's finish, if it says so. */
+function statedFinishName(normalized: SourceObservationState["normalized"] | ItemAuthor["normalized"]): string | null {
+  return (normalized?.kind === "pokemon-card" && normalized.cardVariantLabel?.trim()) || null;
+}
+
 function correctedFinish(fieldId: string | null, authors: readonly ItemAuthor[]): readonly FieldCorrection[] {
-  const [value, ...others] = new Set(authors.flatMap((author) => cardVariantLabel(author) ?? []));
+  const [value, ...others] = new Set(authors.flatMap(({ normalized }) => statedFinishName(normalized) ?? []));
   return fieldId && value && others.length === 0 ? [{ fieldId, value }] : [];
 }
 
@@ -1650,24 +1667,29 @@ const itemReferenceKey = ({ providerKey, externalKey }: Readonly<{ providerKey: 
 /**
  * A marketplace product is sold in one finish, so a corrected Item gives up the products TCGdex named for
  * another finish of this card. The next import links those of the finish it has now: only an import can
- * tell a product that several cards share.
+ * tell a product that several cards share. It keeps those of the finish it has, also ones its record
+ * no longer names: someone can have linked them. An Item whose finish only gets another name keeps all.
  */
 function finishReferenceEvents(
   item: CatalogItemState,
   members: readonly MemberRevisions[],
-  finish: JsonValue,
+  { fieldId, value: finish }: FieldCorrection,
 ): readonly CatalogItemEvent[] {
   const cards = members.filter(({ current }) => sameKey(current.providerKey, "tcgdex"));
-  const labelOf = ({ normalized }: SourceObservationState) =>
-    normalized?.kind === "pokemon-card" ? normalized.cardVariantLabel.trim() : null;
+  const variantOf = ({ normalized }: SourceObservationState) =>
+    normalized?.kind === "pokemon-card" ? normalized.cardVariantKey : null;
+  const named = cards.filter((card) => statedFinishName(card.current.normalized) === finish);
+  const ownVariants = new Set(named.map((card) => variantOf(card.current)));
   const keysOf = ({ normalized }: SourceObservationState) =>
     (normalized?.externalCatalogItemReferences ?? []).map(itemReferenceKey);
-  const current = new Set(cards.flatMap((card) => keysOf(card.current)));
-  const otherFinish = new Set(
-    cards.flatMap(({ recorded }) => recorded.filter((revision) => labelOf(revision) !== finish).flatMap(keysOf)),
-  );
+  const recorded = cards.flatMap((card) => card.recorded);
+  const isOwn = (revision: SourceObservationState) => ownVariants.has(variantOf(revision));
+  const held = item.fieldValues.find((field) => String(field.fieldId) === fieldId)?.value;
+  if (recorded.some((revision) => isOwn(revision) && statedFinishName(revision.normalized) === held)) return [];
+  const kept = new Set([...cards.map((card) => card.current), ...recorded.filter(isOwn)].flatMap(keysOf));
+  const otherFinish = new Set(recorded.filter((revision) => !isOwn(revision)).flatMap(keysOf));
   const isStale = (reference: ItemReference) =>
-    otherFinish.has(itemReferenceKey(reference)) && !current.has(itemReferenceKey(reference));
+    otherFinish.has(itemReferenceKey(reference)) && !kept.has(itemReferenceKey(reference));
   return item.externalCatalogItemReferences
     .filter(isStale)
     .flatMap((reference) => decideCatalogItem(item, { type: "UnlinkExternalCatalogItemReference", ...reference }));

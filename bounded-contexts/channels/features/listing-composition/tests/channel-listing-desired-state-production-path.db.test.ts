@@ -593,6 +593,32 @@ describeDb("channel-listing-desired-state-production-path", () => {
     ]);
   });
 
+  it("queues no take-down for a pause, and only what changed meanwhile goes out on resume", async () => {
+    const harness = await createClampPauseHarness();
+    await harness.applyFirstRun();
+    const sent = operationRow("publish", "succeeded", 2, { amountMinor: 27, quantity: 1 }, "applied");
+    const before = await harness.linkEvents();
+
+    await harness.changeConnection("pauseChannelConnection");
+    expect(await harness.linkEvents()).toEqual(before);
+    expect(await harness.operations()).toEqual([sent]);
+    await harness.changeConnection("resumeChannelConnection");
+    expect(await harness.linkEvents()).toEqual(before);
+    expect(await harness.operations()).toEqual([sent]);
+
+    // The seller takes the listing off sale during the next pause, which is a reason of its own.
+    await harness.changeConnection("pauseChannelConnection");
+    await harness.applyListingEvent("marketplace.listing.paused", { reason: "seller" }, 3);
+    const takenDown = {
+      event_type: "channels.channel-listing.desired-state-changed",
+      payload: { intent: "delist", delist: { delistReasons: ["listing-not-active"] } },
+    };
+    expect((await harness.linkEvents()).slice(before.length)).toMatchObject([takenDown]);
+    await harness.changeConnection("resumeChannelConnection");
+    expect((await harness.linkEvents()).slice(before.length)).toMatchObject([takenDown]);
+    expect((await harness.operations()).slice(1)).toMatchObject([{ operation_kind: "delist", status: "pending" }]);
+  });
+
   it("takes a listing an operator removed off the channel and keeps it off", async () => {
     const harness = await createClampPauseHarness();
     await harness.applyFirstRun();
@@ -782,6 +808,15 @@ async function createClampPauseHarness() {
       const signal = listingEvent(type, data, streamVersion);
       await marketplace[type]!(signal);
       await marketplaceReactions[type]!(signal);
+      await enqueueDesiredStates();
+    },
+    changeConnection: async (change: "pauseChannelConnection" | "resumeChannelConnection") => {
+      await rootServices.connections[change]({ accountId, connectionId }, testContext);
+      await projectConnectionEvents(connectionId);
+      await rootServices.listingComposition.recordChannelListingDesiredState(
+        { connectionId, listingId },
+        accountContext,
+      );
       await enqueueDesiredStates();
     },
     applyFirstRun: async ({ beforeClaim }: Readonly<{ beforeClaim?: () => Promise<void> }> = {}) => {
