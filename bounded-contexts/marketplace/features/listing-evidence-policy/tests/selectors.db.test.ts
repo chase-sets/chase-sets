@@ -89,7 +89,7 @@ describeDb("What a Listing Evidence Policy rule can name", () => {
   it("tells a product's options, and one whose card is not known by its id", async () => {
     await pools.marketplace.query(
       `INSERT INTO marketplace_catalog_dimension_options (option_id, dimension_id, code, label)
-       VALUES ('opt_mint', 'dim_condition', 'mint', 'Mint'), ('opt_first', 'dim_edition', 'first', NULL)`,
+       VALUES ('opt_mint', 'dim_condition', 'mint', 'Mint'), ('opt_first', 'dim_edition', 'first', '')`,
     );
     await pools.marketplace.query(
       `INSERT INTO marketplace_supply_items
