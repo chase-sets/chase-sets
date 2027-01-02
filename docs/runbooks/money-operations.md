@@ -1006,6 +1006,10 @@ uses, only three times within a few hours. So don't wait for it:
 The alert ends by itself after six hours. That does not mean that the report was
 recorded.
 
+Alert rules do not deploy with a release. This one is live only after the manual
+[Shared Host Reconciliation](./observability.md#shared-host-reconciliation).
+Until then, look at the metric.
+
 To give back all that the host asks Stripe, take `asksStripe` away from
 `nativeApiStagingHost`. The tests that hold what staging does then change too:
 `CHANGES` and `only_staging_asks_stripe` in `environments.rs`, and
