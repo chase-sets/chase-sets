@@ -19,7 +19,6 @@ pub struct Snapshot {
     #[serde(deserialize_with = "readiness_document")]
     readiness: ReadinessDocument,
     count_spend: Option<Box<RawValue>>,
-    provider_send_window: Box<RawValue>,
     #[serde(flatten)]
     activity: activity::Activity,
     #[serde(flatten)]
@@ -54,7 +53,6 @@ pub struct Projection<'a> {
     activity: activity::Projection<'a>,
     provider_readiness: Providers<'a>,
     audit_lifecycle: audit_lifecycle::Projection<'a>,
-    provider_send_window: &'a RawValue,
 }
 
 #[derive(Serialize)]
@@ -98,6 +96,5 @@ pub fn project(input: &Snapshot) -> Result<Projection<'_>, OverviewError> {
             &input.activity,
             &input.audit,
         ),
-        provider_send_window: &input.provider_send_window,
     })
 }

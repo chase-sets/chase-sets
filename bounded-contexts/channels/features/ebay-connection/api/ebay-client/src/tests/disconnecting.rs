@@ -129,6 +129,10 @@ fn it_removes_a_connection_with_the_incumbent_statements() {
         assert!(flat(incumbent).contains(rule), "{rule}");
     }
 
+    assert!(
+        flat(ORDERS_TS)
+            .contains("await rememberCardsOfConnection(db, connectionId); for (const table of [")
+    );
     for sql in [DROP_CHECKS, FORGET_SUBJECT] {
         assert!(flat(BINDING_TS).contains(&flat(sql)), "{sql}");
     }

@@ -287,7 +287,7 @@ describe("public policy corpus compiler", () => {
     expect(terms?.content).toContain('policyKey: "terms-of-service"');
     expect(terms?.content).toContain("as const satisfies PublicTermsOfServicePublicationMetadata");
     expect(terms?.content).toMatch(/contentFingerprint: "sha256:[a-f0-9]{64}"/);
-    expect(terms?.content).toContain("consentActivatable: false");
+    expect(terms?.content).toContain("consentActivatable: true");
 
     const index = modules.find((module) => module.relativePath === "index.ts");
     expect(index?.content).toContain("publicPolicyPublicationRecords");
@@ -299,10 +299,10 @@ describe("public policy corpus compiler", () => {
 
     expect(paymentsTerms?.content).toContain('policyKey: "payments-terms"');
     expect(paymentsTerms?.content).toContain('version: "v3"');
-    expect(paymentsTerms?.content).toContain('publicationStatus: "approved-not-in-effect"');
-    expect(paymentsTerms?.content).toContain("effectiveAt: null");
+    expect(paymentsTerms?.content).toContain('publicationStatus: "published"');
+    expect(paymentsTerms?.content).toContain('effectiveAt: "2027-01-03T06:00:00.000Z"');
     expect(paymentsTerms?.content).toContain("counselApprovalReference: null");
-    expect(paymentsTerms?.content).toContain("consentActivatable: false");
+    expect(paymentsTerms?.content).toContain("consentActivatable: true");
   });
 
   it("changes only the owned document module for a content-only edit with no metadata bump", async () => {
@@ -372,7 +372,7 @@ describe("public policy corpus compiler", () => {
         const stripFingerprint = (content: string) =>
           content.replace(/contentFingerprint: "sha256:[a-f0-9]{64}"/, 'contentFingerprint: "<CONTENT-FINGERPRINT>"');
         expect(stripFingerprint(module.content)).toBe(stripFingerprint(before));
-        expect(module.content).toContain("consentActivatable: false");
+        expect(module.content).toContain("consentActivatable: true");
       }
       expect(regenerated).toHaveLength(8);
       expect(computePrivacyCitedSourceDigest(repoRoot, privacyProductTruthBindings)).toBe(digestBefore);
@@ -412,7 +412,9 @@ describe("public policy corpus compiler", () => {
         before?.match(/contentFingerprint: "sha256:[a-f0-9]{64}"/)?.[0],
       );
       expect(withoutFingerprint(after), relativePath).toBe(withoutFingerprint(before));
-      expect(after, relativePath).toContain("consentActivatable: false");
+      expect(after, relativePath).toContain(
+        `consentActivatable: ${relativePath !== "authenticity-service-terms-publication.ts"}`,
+      );
     }
 
     for (const relativePath of [
@@ -562,12 +564,12 @@ describe("public policy corpus compiler", () => {
     }
 
     // A content edit moves the fingerprint and nothing else: the artifact
-    // stays approved by the owner, non-effective, and non-activatable.
+    // stays approved by the owner and eligible for activation.
     const terms = regenerated.find((module) => module.relativePath === "terms-of-service-publication.ts");
-    expect(terms?.content).toContain('publicationStatus: "approved-not-in-effect"');
-    expect(terms?.content).toContain("effectiveAt: null");
+    expect(terms?.content).toContain('publicationStatus: "published"');
+    expect(terms?.content).toContain('effectiveAt: "2027-01-03T06:00:00.000Z"');
     expect(terms?.content).toContain("counselApprovalReference: null");
-    expect(terms?.content).toContain("consentActivatable: false");
+    expect(terms?.content).toContain("consentActivatable: true");
   });
 
   it("isolates the completed Agent draft and Terms citation re-pin to exactly their two generated records", async () => {
@@ -634,17 +636,24 @@ describe("public policy corpus compiler", () => {
     // in place of the line that imports its type.
     // Re-derived for Terms v2: the text says what the product does, and the owner approved it.
     // Re-derived for Terms v3: the rewritten text the owner approved, in numbered clauses.
+    // Re-derived for the review note that US bank debits need a policy change. The clauses are unchanged.
+    // Re-derived after recording the active copyright agent registration and the effective date.
     expect(
       fingerprint(baseline.find(({ relativePath }) => relativePath === "terms-of-service-publication.ts")?.content),
-    ).toBe("sha256:28b9b4d0fc1414c45eee4e47879860bb9e99ec0f362a9d309ed4b89c22fcdf8e");
+    ).toBe("sha256:5c29112521d6eca3c14a15b57b92e719acfc84ef13824ee1baf409513677fdf3");
 
     for (const module of changed) {
       const before = baseline.find((candidate) => candidate.relativePath === module.relativePath)?.content;
       expect(fingerprint(module.content), module.relativePath).not.toBe(fingerprint(before));
-      expect(module.content, module.relativePath).toContain('publicationStatus: "approved-not-in-effect"');
-      expect(module.content, module.relativePath).toContain("effectiveAt: null");
+      const terms = module.relativePath === "terms-of-service-publication.ts";
+      expect(module.content, module.relativePath).toContain(
+        terms ? 'publicationStatus: "published"' : 'publicationStatus: "approved-not-in-effect"',
+      );
+      expect(module.content, module.relativePath).toContain(
+        terms ? 'effectiveAt: "2027-01-03T06:00:00.000Z"' : "effectiveAt: null",
+      );
       expect(module.content, module.relativePath).toContain("counselApprovalReference: null");
-      expect(module.content, module.relativePath).toContain("consentActivatable: false");
+      expect(module.content, module.relativePath).toContain(`consentActivatable: ${terms}`);
     }
 
     for (const module of modules) {

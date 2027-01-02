@@ -31,6 +31,8 @@ pub struct Guard<'a, L: Leases, D> {
     /// schedule asks for. Where the worker asks for such a job, it has taken them.
     pub long: Admission<'a, L>,
     pub deliveries: Admission<'a, L>,
+    /// One for each lane that promotes sets (`jobs::PROMOTIONS`).
+    pub promotions: [Admission<'a, L>; 2],
     pub reach: Reach<D>,
     pub told: Told,
 }
@@ -79,7 +81,9 @@ pub enum Admits {
     Long,
     /// One at a time beside both: a job that delivers what somebody waits for.
     Deliveries,
-    /// The worker, which holds one of the last two for it.
+    /// Beside everything else, the other lane that promotes sets too: that lane by its place.
+    Promotion(usize),
+    /// The worker, which holds the second or third for it.
     Worker,
 }
 
@@ -172,6 +176,7 @@ impl<L: Leases, D: Database> Guarded<'_, '_, L, D> {
             Admits::Turns => &guard.admission,
             Admits::Long => &guard.long,
             Admits::Deliveries => &guard.deliveries,
+            Admits::Promotion(lane) => &guard.promotions[lane],
             Admits::Worker => return work.await,
         };
         match admission.pass(&self.asker, work).await {

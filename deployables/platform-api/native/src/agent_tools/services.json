@@ -6557,7 +6557,7 @@
         {
           "name": "catalog.propose-scope-mapping",
           "title": "Propose Scope Mapping",
-          "description": "Propose a Provider Scope Mapping. The mapping projection may lag; poll catalog.get-scope-coverage before previewing the Scope Sync Batch.",
+          "description": "Propose a Provider Scope Mapping. With autoAccept it also replaces a mapping that was already decided; the answer says whether anything changed (changed, replaced) and how many Items of the scope hold a product id from the provider (itemsWithProductId). Syncing does not change those ids. If the old mapping named the wrong set, unlink the wrong ids before syncing again. The mapping projection may lag; poll catalog.get-scope-coverage before previewing the Scope Sync Batch.",
           "availability": "available",
           "serviceId": "catalog",
           "risk": "sensitive",
@@ -11862,11 +11862,21 @@
         {
           "name": "marketplace.get-listing-evidence-policy-selectors",
           "title": "Get Listing Evidence Policy Selectors",
-          "description": "Read the projected Catalog selector values accepted by Listing Evidence Policy rules.",
+          "description": "Read the values that Listing Evidence Policy rules can name. Cards and products are listed at most 50 at a time, so either list can be incomplete: hasMoreCatalogItems and hasMoreProducts say so, and search narrows both.",
           "availability": "available",
           "serviceId": "marketplace",
           "risk": "read",
-          "inputSchema": { "type": "object", "additionalProperties": false, "required": [], "properties": {} },
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "search": {
+                "type": "string",
+                "description": "Words to find cards and products by: a card's title, set or number, in any order. Every word has to match."
+              }
+            }
+          },
           "permissionBoundary": {
             "scope": "operator",
             "requiredPermissions": ["listing-evidence-policy.view"],

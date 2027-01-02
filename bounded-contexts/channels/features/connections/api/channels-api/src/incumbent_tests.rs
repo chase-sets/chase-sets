@@ -706,7 +706,7 @@ fn the_typescript_is_the_one_this_follows() {
             COMPOSITION,
             "async function applyConfigurationDecision(",
             "\n  }\n",
-            0x07e6_f7ac_3cd1_c225,
+            0x6dae_428c_5da5_9f27,
         ),
         (
             COMPOSITION,
@@ -978,7 +978,7 @@ fn the_typescript_is_the_one_this_follows() {
             STOCK_COSTS,
             "const stockPrefix =",
             "",
-            0x752e_2f1c_21b2_dc9d,
+            0x7a2b_22b9_e992_e85a,
         ),
         (STOCK_COST, "function layersOf(", "", 0x52c9_43af_1fa4_1f94),
         (
@@ -2378,7 +2378,7 @@ const BASE: &str = "/api/channels";
 
 /// What tells how a connection to eBay stands, uses a credential, takes part in signing in, or
 /// writes. README.md says which is which.
-const LEFT: [&str; 9] = [
+const LEFT: [&str; 10] = [
     "/api/channels/ebay/connections/{id}",
     "/api/channels/ebay/connections/{id}/listing-labels",
     "/api/channels/ebay/connections/{id}/listing-matches",
@@ -2387,6 +2387,7 @@ const LEFT: [&str; 9] = [
     "/api/channels/ebay/connections/{id}/new-listings",
     "/api/channels/ebay/connections/{id}/setup",
     "/api/channels/ebay/consent",
+    "/api/channels/ebay/missing-cards",
     "/api/channels/staff/ebay-account-deletion/subject-data-count",
 ];
 

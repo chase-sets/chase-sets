@@ -2,6 +2,7 @@ import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PostagePolicy } from "@chase-sets/product-measures";
+import { isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import {
   overLimit,
   parseShippingPreferences,
@@ -105,7 +106,7 @@ export function createChannelShippingPreferences({
         });
         return view(rules, { preferences, version: stored!.streamVersion });
       } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "concurrency_conflict")) throw error;
+        if (!isStoreConflict(error)) throw error;
         // Another request saved first. If it saved the same choice, this one is done too.
         const after = await saved(accountId);
         return after && samePreferences(after.preferences, preferences)

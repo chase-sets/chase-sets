@@ -22,6 +22,7 @@ const workerPoolsPath = "deployables/platform-worker/src/database-pools.ts";
 const contextPoolsPath = "infrastructure/platform-runtime/context-pools.ts";
 const runtimeLifecyclePath = "infrastructure/platform-runtime/runtime-lifecycle.ts";
 const nativeApiPoolsPath = "deployables/platform-api/native/src/native.rs";
+const nativeApiPlacesPath = "deployables/platform-api/native/src/streams.rs";
 const nativeHostSessionsPath = "infrastructure/bounded-context-runtime/native-projection-runner/src/postgres/lease.rs";
 const recoveryPoolsPath = "bounded-contexts/channels/support/seed-support/manual-sync-browser.ts";
 const constructorRoots = [
@@ -379,12 +380,12 @@ export function browserE2ePostgresDemand({ readSource = defaultReadSource } = {}
   const pgPoolSource = readFileSync(createRequire(require.resolve("pg")).resolve("pg-pool"), "utf8");
   const defaultMaximum = positiveInteger(Number(/this\.options\.max\s*=.*?\|\|\s*(\d+)/.exec(pgPoolSource)?.[1]));
   // The native host a worker runs admits one pass at a time, and a dev stack gives it production's
-  // groups: the most one pass opens is the eight nativeHostPassSessions counts for them.
+  // groups: the most one pass opens is the ten nativeHostPassSessions counts for them.
   add(
     "platform-worker",
     "runtime/test/teardown",
     "native Discovery host sessions",
-    8,
+    10,
     1,
     "infrastructure/bounded-context-runtime/native-projection-runner/src/postgres/lease.rs",
   );
@@ -608,13 +609,20 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
         Object.assign(pendingRegistrationLocks, { source: lockPoolAt, reason: "Pending Registration lock pool" });
       }
       // The native host beside it keeps a pool of the same size for each database it opens.
-      for (const setting of nativeApiPreviewHost.nativeHost.componentEnv.filter((key) =>
-        key.startsWith("DATABASE_URL_"),
+      const control = "PLATFORM_CONTROL_DATABASE_URL";
+      for (const setting of nativeApiPreviewHost.nativeHost.componentEnv.filter(
+        (key) => key === control || key.startsWith("DATABASE_URL_"),
       )) {
         if (!env[setting]) throw new Error(`Preview native API host has no ${setting}.`);
+        const max = Number(env.DATABASE_POOL_MAX);
         hold(`${name}-native`, "runtime", nativeApiPoolsPath, "native API host pools", () =>
-          createPgPool(env[setting], { max: Number(env.DATABASE_POOL_MAX) }),
+          createPgPool(env[setting], { max }),
         );
+        // Open streams and calls of agents' tools have a pool of their own there, of a third.
+        if (setting === control)
+          hold(`${name}-native`, "runtime", nativeApiPlacesPath, "places of streams and agents' calls", () =>
+            createPgPool(env[setting], { max: Math.max(1, Math.floor(max / 3)) }),
+          );
       }
     } else if (kind === "worker") {
       const config = configFor(env, workerContexts);

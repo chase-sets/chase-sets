@@ -1,0 +1,39 @@
+[package]
+name = "chase-sets-channels-ebay-card-origins-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-channels-ebay/native-postgres",
+  "chase-sets-channels-ebay-listing-check-runner/native-postgres",
+  "chase-sets-channels-ebay-listing-label-runner/native-postgres",
+  "chase-sets-marketplace-inbound-clamp-releaser/native-postgres",
+  "chase-sets-projection-runner/native-postgres",
+  "dep:chrono",
+  "dep:tokio",
+  "dep:tokio-postgres",
+]
+
+[dependencies]
+# What is kept of the eBay listing a card was added from, and the worker's eBay application.
+chase-sets-channels-ebay = { path = "../../../ebay-connection/api/ebay-client" }
+# What a seller has on eBay, and what reading it takes.
+chase-sets-channels-ebay-listing-check-runner = { path = "../../../ebay-connection/api/listing-check-runner" }
+chase-sets-channels-ebay-listing-label-runner = { path = "../../../ebay-listing-labels/api/listing-label-runner" }
+# Takes a card's listings off sale, and puts them back.
+chase-sets-marketplace-inbound-clamp-releaser = { path = "../../../../../marketplace/features/channel-inbound-clamp/api/inbound-clamp-releaser" }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+chrono = { version = "0.4", default-features = false, optional = true }
+tokio = { version = "1", features = ["time"], optional = true }
+tokio-postgres = { version = "0.7", features = ["with-chrono-0_4"], optional = true }
+
+[dev-dependencies]
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt"] }
+url = "2"
+
+[[example]]
+name = "channels_ebay_card_origins_parity"
+required-features = ["native-postgres"]

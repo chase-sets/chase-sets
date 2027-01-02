@@ -18,7 +18,8 @@ type EventRow = {
 /**
  * What the units of these stock reductions cost, by the reduction's event id. Read from the stock and
  * cost correction events in one statement, so a correction made a moment ago counts. A reduction that
- * is not one of the seller's own, or not known here, is left out.
+ * is not one of the seller's own, or not known here, is left out. A card whose details were corrected before
+ * its sale was read left the later item, so the reduction's own item counts.
  */
 export async function readSoldStockCosts(
   db: PgQueryable,
@@ -28,14 +29,16 @@ export async function readSoldStockCosts(
   const items = [...new Set(sales.map((sale) => sale.itemId))];
   if (!items.length) return new Map();
   const { rows } = await db.query<EventRow>(
-    `SELECT event_id, event_type, payload->>'itemId' AS item_id, payload->>'accountId' AS account_id,
+    `WITH item AS (SELECT unnest($1::text[]) AS id
+       UNION SELECT payload->>'itemId' FROM event_store_events WHERE event_id = ANY($2::text[]))
+     SELECT event_id, event_type, payload->>'itemId' AS item_id, payload->>'accountId' AS account_id,
             COALESCE(payload->>'quantityDelta', payload->>'totalQuantity')::int AS quantity,
             payload->>'receiptId' AS receipt_id, payload->'receipt' AS receipt
        FROM event_store_events
-      WHERE stream_id = ANY($1::text[])
+      WHERE stream_id = ANY(ARRAY(SELECT prefix || item.id FROM item CROSS JOIN unnest($3::text[]) AS prefix))
         AND event_type IN ('inventory.item.created', 'inventory.item.adjusted', 'inventory.receipt.cost-corrected')
       ORDER BY stream_id, stream_version`,
-    [items.flatMap((item) => [`${stockPrefix}${item}`, `${correctionPrefix}${item}`])],
+    [items, sales.map((sale) => sale.eventId), [stockPrefix, correctionPrefix]],
   );
   const owned = new Set(
     rows.flatMap((row) =>
@@ -61,7 +64,6 @@ export async function readSoldStockCosts(
     });
     movements.set(row.item_id, moved);
   }
-  const asked = new Map<string, Set<string>>();
-  for (const { itemId, eventId } of sales) asked.set(itemId, (asked.get(itemId) ?? new Set()).add(eventId));
-  return new Map([...movements].flatMap(([item, moved]) => [...soldStockCosts(moved, asked.get(item) ?? new Set())]));
+  const asked = new Set(sales.map((sale) => sale.eventId));
+  return new Map([...movements.values()].flatMap((moved) => [...soldStockCosts(moved, asked)]));
 }

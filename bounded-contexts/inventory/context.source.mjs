@@ -6,7 +6,7 @@ export const contextManifest = {
       id: "inventory.import-batch-jobs",
       schedule: {
         kind: "durable",
-        laneCount: "inventoryImportBatchJobLaneCount",
+        laneCount: 1,
       },
       runnerExport: "createInventoryJobRunners",
       group: "inventory-jobs",
@@ -303,6 +303,12 @@ export const contextManifest = {
       providedBy: "platform-api, platform-worker",
       purpose:
         "Delivers durable inventory-draft-listing/v1 outbox messages to Marketplace's receipt consumer; committed import rows never create Marketplace drafts directly.",
+    },
+    {
+      portName: "slabCorrection",
+      providedBy: "platform-api",
+      purpose:
+        "Checks a graded card's eBay listing before its details are corrected, withdraws its Marketplace listings and prepares the new draft. Without it a card cannot be corrected.",
     },
     {
       portName: "readStockMarketPrices",
@@ -607,6 +613,8 @@ export const contextManifest = {
         "api-route:bounded-contexts/inventory/features/inventory-items/api/route.ts:POST /:id/offline-sales",
         "api-route:bounded-contexts/inventory/features/inventory-items/api/route.ts:POST /:id/holds",
         "api-route:bounded-contexts/inventory/features/inventory-items/api/route.ts:POST /listing-stock/ensure",
+        "api-route:bounded-contexts/inventory/features/inventory-items/api/slab-correction-route.ts:POST /:id/slab-correction",
+        "api-route:bounded-contexts/inventory/features/inventory-items/api/slab-correction-route.ts:POST /:id/slab-correction/draft",
         "api-route:bounded-contexts/inventory/features/inventory-items/api/stock-intake-route.ts:POST /",
         ...storageLocations.apiCommandSurfaces,
       ],
@@ -673,18 +681,20 @@ export const contextManifest = {
       surfaces: [
         "api-route:bounded-contexts/inventory/features/channel-sku-links/api/route.ts:POST /tcgplayer/:skuId/answer",
         "api-route:bounded-contexts/inventory/features/channel-sku-links/api/route.ts:POST /tcgplayer/:skuId/ignore",
+        "api-route:bounded-contexts/inventory/features/channel-sku-links/api/route.ts:POST /tcgplayer/confirm-printings",
         "api-route:bounded-contexts/inventory/features/channel-sku-links/api/route.ts:POST /tcgplayer/form",
       ],
       visibleDestination: {
         description:
-          "A seller answers one channel SKU question, ignores a SKU, or gives or revokes the one account-level answer about the form of their TCGplayer listings; each command is revision-guarded and returns the committed revision and outcome so the review screen can act again or re-read the summary without trusting a stale list.",
+          "A seller answers one channel SKU question, confirms the printing of several at once, ignores a SKU, or gives or revokes the one account-level answer about the form of their TCGplayer listings; each command is revision-guarded and returns the committed revision and outcome so the review screen can act again or re-read the summary without trusting a stale list.",
       },
       proof: {
         authoritativeResponse:
-          "answer returns the resolved state and committed revision; ignore returns the saved flag and committed revision; the form answer returns the committed statement revision and how many links it moved; a stale revision is refused with reason changed instead of overwriting newer link or statement state.",
+          "answer returns the resolved state and committed revision; confirming printings returns what became of each SKU; ignore returns the saved flag and committed revision; the form answer returns the committed statement revision and how many links it moved; a stale revision is refused with reason changed instead of overwriting newer link or statement state.",
         tests: [
           "bounded-contexts/inventory/features/channel-sku-links/api/route.test.ts",
           "bounded-contexts/inventory/features/channel-sku-links/tests/channel-sku-links.db.test.ts",
+          "bounded-contexts/inventory/features/channel-sku-links/tests/channel-sku-printing-confirmations.db.test.ts",
         ],
       },
     },

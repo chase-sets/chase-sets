@@ -113,6 +113,15 @@ fn the_statements_are_the_incumbent_text() {
         rest = &after[end + 1..];
     }
     assert_eq!(found, all.map(str::to_owned));
+    // A page of it changes what the whole statement does, for those items.
+    let paged = SQL
+        .blueprint_schema
+        .replace("$2::jsonb", "$3::text::jsonb")
+        .replace(
+            "WHERE blueprint_id = $1",
+            "WHERE catalog_item_id = ANY($1)\n       AND blueprint_id = $2",
+        );
+    assert_eq!(SQL.page_schema, paged);
     for default in [
         "spec.itemStatusTransitions?.published ?? \"active\"",
         "spec.itemStatusTransitions?.retired ?? \"archived\"",

@@ -165,6 +165,11 @@ impl Pool {
         Arc::ptr_eq(&self.shared, &other.shared)
     }
 
+    /// How many connections there can be at once.
+    pub fn connections(&self) -> usize {
+        self.shared.limits.connections.max(1)
+    }
+
     /// A connection for one use, kept until it is dropped.
     pub async fn session(&self) -> Result<Session, DbError> {
         let shared = &self.shared;
@@ -254,10 +259,10 @@ impl Session {
         connection.client.client()
     }
 
-    /// Notes a statement that is stored as soon as it has run. One that begins with `SELECT` stores
-    /// nothing here, and one in a transaction only with its commit.
+    /// Notes a statement that is stored as soon as it has run. One that only reads stores nothing here,
+    /// and one in a transaction only with its commit.
     fn sends(&self, sql: &str) {
-        if self.state == State::Clear && !sql.trim_start().starts_with("SELECT") {
+        if self.state == State::Clear && !only_reads(sql) {
             room::sends();
         }
     }
@@ -510,6 +515,21 @@ impl Drop for Session {
     }
 }
 
+/// Whether a statement begins with `SELECT`, or with `WITH` and nowhere has a word that changes rows. Such a word
+/// counts wherever it stands, so a read that locks its rows is taken for a change. A function that stores something
+/// is not seen: a statement that calls one has to run in a transaction.
+fn only_reads(sql: &str) -> bool {
+    let sql = sql.trim_start();
+    let mut words = sql.split(|next: char| !next.is_ascii_alphanumeric() && next != '_');
+    let changes = |word: &str| {
+        let changes = ["INSERT", "UPDATE", "DELETE", "MERGE"];
+        changes
+            .iter()
+            .any(|change| word.eq_ignore_ascii_case(change))
+    };
+    sql.starts_with("SELECT") || words.next() == Some("WITH") && !words.any(changes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -524,6 +544,32 @@ mod tests {
         }
         for code in ["23505", "40001", "57014"] {
             assert_eq!(failure(Some(code)), DbError::Refused(code.into()));
+        }
+    }
+
+    #[test]
+    fn a_statement_only_reads_if_nothing_in_it_changes_rows() {
+        for sql in [
+            "SELECT 1",
+            "\n  SELECT updated_at FROM pages",
+            "WITH a AS (SELECT 1) SELECT * FROM a",
+            "\n WITH a AS (\n SELECT deleted, last_update FROM pages) SELECT inserted FROM a",
+        ] {
+            assert!(only_reads(sql), "{sql}");
+        }
+        for sql in [
+            "",
+            "INSERT INTO pages VALUES (1)",
+            "UPDATE pages SET a = 1",
+            "WITHIN",
+            "WITH a AS (DELETE FROM pages RETURNING *) SELECT * FROM a",
+            "WITH a AS (SELECT 1)\ninsert into pages SELECT * FROM a",
+            "WITH a AS (SELECT 1) UPDATE pages SET a = 1",
+            "WITH a AS (SELECT 1) MERGE INTO pages USING a ON true WHEN MATCHED THEN DO NOTHING",
+            "WITH a AS (SELECT 1 FROM pages FOR UPDATE) SELECT * FROM a",
+            "CALL something()",
+        ] {
+            assert!(!only_reads(sql), "{sql}");
         }
     }
 

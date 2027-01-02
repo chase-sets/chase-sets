@@ -43,7 +43,7 @@ is decided again, three times in all and not after 20 seconds. Any other failure
 such as a statement that ran out of time, is that item's.
 
 An item that cannot be published is counted and named on the Blueprint's row, and
-the sweep goes on behind it. A pass begins no page and no item after five
+the sweep goes on behind it. A pass begins no page and no item after ten
 seconds. The place it reached is saved after each page, so the next pass, on
 either runtime, goes on from there. Without a profile nothing is checked, or every
 item would lose its measures. A profile whose ids or options are stored in another

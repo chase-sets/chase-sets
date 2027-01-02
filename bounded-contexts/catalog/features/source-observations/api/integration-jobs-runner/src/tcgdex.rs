@@ -1,12 +1,13 @@
 //! What TCGdex is asked for, and the records its cards become: `providers/tcgdex-client.ts` and
 //! `providers/tcgdex/adapter.ts`.
 use crate::{json::ordered, mapping::plain, scryfall::encoded};
-use chase_sets_catalog_bulk_review_jobs_runner::promotion::text;
+use chase_sets_catalog_bulk_review_jobs_runner::promotion::{pictures, text};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json};
 use std::{cmp::Ordering, collections::BTreeMap};
 
 pub mod aliases;
+mod elsewhere;
 mod references;
 pub mod sets;
 #[cfg(test)]
@@ -172,8 +173,10 @@ impl Plan {
             Some(image) => Some(plain(&image)?).filter(|image| !image.is_empty()),
             None => None,
         };
-        let picture = named.or_else(|| {
-            let folder = variants::gallery(set_id)?;
+        let name = at(sent, &["name"]).and_then(Value::as_str);
+        let elsewhere = || elsewhere::picture(set_id, &number, name, &self.language);
+        let picture = named.or_else(elsewhere).or_else(|| {
+            let folder = pictures::folder_of_set(set_id)?;
             let language = &self.language;
             Some(format!(
                 "https://assets.tcgdex.net/{language}/{folder}/{number}"
@@ -181,7 +184,7 @@ impl Plan {
         });
         let urls = picture.iter();
         let urls: Vec<_> = urls
-            .map(|image| format!("{image}/{}", self.picture))
+            .map(|image| pictures::file(image, &self.picture))
             .collect();
         let released = of(&["releaseDate"]);
         let year = match &released {
@@ -207,9 +210,14 @@ impl Plan {
 
         let made = |(variant, references): (&variants::Variant, Vec<references::Reference>)| {
             let key = (!variant.is_primary).then_some(variant.key.as_str());
-            let disclaimer = key.filter(|_| !urls.is_empty()).map(|_| {
+            let pictured = picture.as_deref().filter(|_| key.is_some());
+            let disclaimer = pictured.map(|picture| {
                 let label = &variant.name;
-                format!("TCGDex provides one image for this card number. This Catalog Item represents the {label} variant, so the image may not show the exact foil or pattern.")
+                let of = match pictures::is_of_pokemon_tcg_data(picture) {
+                    true => "Pokemon TCG Data",
+                    false => "TCGDex",
+                };
+                format!("{of} provides one image for this card number. This Catalog Item represents the {label} variant, so the image may not show the exact foil or pattern.")
             });
             let references: Vec<_> = references
                 .iter()

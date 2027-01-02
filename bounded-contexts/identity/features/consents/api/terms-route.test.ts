@@ -8,8 +8,13 @@ import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { createActorEventStoreContext } from "@chase-sets/platform-runtime/auth";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
+import { lostCommitAnswer } from "@chase-sets/platform-runtime/commit-outcome-test-support";
 import type { IdentityApiEnv } from "../../../api";
-import { activeSnapshot, recordingAuthorityReader } from "../../../tests/consent-activation-authority-fixtures";
+import {
+  activeSnapshot,
+  inactiveAuthorityReader,
+  recordingAuthorityReader,
+} from "../../../tests/consent-activation-authority-fixtures";
 import { identityConsentPolicyPublications } from "../domain/consent-bundle";
 import { initialConsentState } from "../domain/domain";
 import type { ConsentActivationAuthorityReader } from "../domain/consent-bundle";
@@ -60,7 +65,7 @@ function buildApp(deps: TermsRouteDeps, currentActor: ResolvedActor | null = act
  */
 function buildDeps(
   consentRows: readonly Record<string, unknown>[],
-  authority: ConsentActivationAuthorityReader = recordingAuthorityReader({}),
+  authority: ConsentActivationAuthorityReader = inactiveAuthorityReader(),
 ) {
   const commandHandler = vi.fn<ConsentServices["recordTermsConsent"]>(async () => ({
     version: 1,
@@ -158,11 +163,7 @@ describe("terms of service consent route", () => {
     expect(deps.commandHandler).not.toHaveBeenCalled();
   });
 
-  it("is idempotent: accepting again when already current does not record a duplicate consent", async () => {
-    // Acceptance is decided against the required version the authority supplies.
-    // With no active authority nothing is accepted, so the replay guard is
-    // exercised through its adjacent arm: no duplicate Consent is recorded on a
-    // repeated POST either way.
+  it("refuses repeated acceptance of inactive Terms even with a previous consent on file", async () => {
     const deps = buildDeps([
       {
         consent_id: "cns_existing",
@@ -259,7 +260,10 @@ describe("terms of service consent route", () => {
     const conflict = createEventStoreError("concurrency_conflict", "authority moved");
     deps.commandHandler.mockRejectedValueOnce(conflict);
     if (exhaust) deps.commandHandler.mockRejectedValueOnce(conflict);
-    const response = await buildApp(deps).request("/consents/terms-of-service/accept", { method: "POST" });
+    const response = await buildApp(deps).request("/consents/terms-of-service/accept", {
+      method: "POST",
+      body: JSON.stringify({ version: "v1", contentFingerprint: deps.publication.contentFingerprint }),
+    });
     expect(response.status).toBe(exhaust ? 409 : 201);
     if (exhaust) await expect(response.json()).resolves.toMatchObject({ error: { code: "conflict" } });
     expect(deps.commandHandler).toHaveBeenCalledTimes(2);
@@ -270,6 +274,29 @@ describe("terms of service consent route", () => {
       expect(input).not.toHaveProperty("guards");
       expect(input).not.toHaveProperty("policyVersion");
     }
+  });
+
+  it("never signs a different document from an older payment form or an agent", async () => {
+    const key = "identity.terms-of-service-active-version";
+    const deps = {
+      ...buildDeps([], recordingAuthorityReader({ [key]: () => activeSnapshot(key, "v1") })),
+      publication: {
+        ...identityConsentPolicyPublications["terms-of-service"],
+        consentActivatable: true,
+        version: "v1" as const,
+      },
+    };
+    const endpoint = "/consents/terms-of-service/accept";
+    expect((await buildApp(deps).request(endpoint, { method: "POST" })).status).toBe(409);
+    expect(
+      (
+        await buildApp(deps, { ...actor, agentGrant: {} as NonNullable<ResolvedActor["agentGrant"]> }).request(
+          endpoint,
+          { method: "POST" },
+        )
+      ).status,
+    ).toBe(403);
+    expect(deps.commandHandler).not.toHaveBeenCalled();
   });
 
   it("returns 200 without recording an already-current active acceptance", async () => {
@@ -299,5 +326,29 @@ describe("terms of service consent route", () => {
     const response = await buildApp(deps).request("/consents/terms-of-service/accept", { method: "POST" });
     expect(response.status).toBe(200);
     expect(deps.commandHandler).not.toHaveBeenCalled();
+  });
+
+  it("does not record an acceptance again that may be stored", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const key = "identity.terms-of-service-active-version";
+      const deps = {
+        ...buildDeps([], recordingAuthorityReader({ [key]: () => activeSnapshot(key, "v1") })),
+        publication: {
+          ...identityConsentPolicyPublications["terms-of-service"],
+          consentActivatable: true,
+          version: "v1" as const,
+        },
+      };
+      deps.commandHandler.mockRejectedValue(await lostCommitAnswer());
+      const response = await buildApp(deps).request("/consents/terms-of-service/accept", {
+        method: "POST",
+        body: JSON.stringify({ version: "v1", contentFingerprint: deps.publication.contentFingerprint }),
+      });
+      expect(response.status).toBe(500);
+      expect(deps.commandHandler).toHaveBeenCalledOnce();
+    } finally {
+      logged.mockRestore();
+    }
   });
 });

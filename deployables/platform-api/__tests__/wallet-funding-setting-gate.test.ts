@@ -13,9 +13,10 @@ const fundingId = "wfp_01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const amount = { requestedAmount: "10.00", currencyCode: "usd", paymentMethodCategory: "card" };
 const accountId = "acc_synthetic_funder";
 
-// Payments Terms are not published yet. The same record, published, reaches the answers that follow.
+// Keep publication independent of activation, even after the shipped Terms are published.
 const { paymentsTerms } = vi.hoisted(() => ({ paymentsTerms: {} as Record<string, unknown> }));
 const published = { version: "v999", publicationStatus: "published", consentActivatable: true };
+const unpublished = { version: "v999", publicationStatus: "approved-not-in-effect", consentActivatable: false };
 vi.mock("@chase-sets/public-docs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@chase-sets/public-docs")>();
   Object.assign(paymentsTerms, actual.publicPolicyPublicationRecords["payments-terms"]);
@@ -163,13 +164,19 @@ describe("whether adding funds by card is offered", () => {
   const early = "funding_payments_terms_not_active";
   const required = "funding_payments_terms_required";
   it.each([
-    ["not published", {}, null, false, { staging: null, production: early }],
+    ["not published", unpublished, null, false, { staging: null, production: early }],
     ["published and not yet in effect", published, null, false, { staging: null, production: early }],
     ["in effect and not accepted", published, "v999", false, { staging: required, production: required }],
     ["in effect and accepted", published, "v999", true, { staging: null, production: null }],
-    ["said to be in effect without being published", {}, "v999", true, { staging: required, production: required }],
+    [
+      "said to be in effect without being published",
+      unpublished,
+      "v999",
+      true,
+      { staging: required, production: required },
+    ],
   ] as const)("follows Payments Terms that are %s", async (_name, publication, version, accepted, refusals) => {
-    expect(shipped.consentActivatable).toBe(false);
+    expect(shipped).toMatchObject({ publicationStatus: "published", consentActivatable: true });
     for (const environment of ["staging", "production"] as const) {
       Object.assign(paymentsTerms, shipped, publication);
       vi.mocked(readConsentActivationAuthority).mockResolvedValue(termsInEffect(version));
@@ -179,7 +186,14 @@ describe("whether adding funds by card is offered", () => {
         code ? { available: false, reason: code } : { available: true, minimumAmount: "5.00" },
       );
       if (!code) continue;
-      const refused = { status: 400, body: { error: { code } } };
+      const error =
+        code === required
+          ? {
+              code,
+              message: "An account owner must agree to the Payments Terms on Your agreements before adding money.",
+            }
+          : { code };
+      const refused = { status: 400, body: { error } };
       expect(await api.post(amount), environment).toEqual(refused);
       expect(await api.post({ ...amount, fundingId, quoteFingerprint: "synthetic" }), environment).toEqual(refused);
       expect(api.charge).not.toHaveBeenCalled();

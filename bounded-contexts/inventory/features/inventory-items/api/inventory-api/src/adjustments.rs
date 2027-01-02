@@ -6,7 +6,7 @@ use crate::{
     certificates,
     collisions::Mode,
     distinct,
-    mutations::{self, Adding, Making, Step, Stop, Work, event},
+    mutations::{self, Adding, Attempt, Making, Step, Stop, Work, event},
     receipt_cost::Cost,
     receipts,
     reductions::{
@@ -16,8 +16,8 @@ use crate::{
     refused,
     stock::{self, Stock},
 };
-use chase_sets_api_mounts::{Answer, Call, Failed, coerce};
-use chase_sets_event_store::Pool;
+use chase_sets_api_mounts::{Answer, Call, Caller, Commits, Failed, coerce};
+use chase_sets_event_store::{Pool, Trace};
 use chase_sets_inventory_order_reservation_runner::stock::whole;
 use chase_sets_projection_runner::js;
 use http::StatusCode;
@@ -50,13 +50,15 @@ pub const NOT_WHOLE: &str = "Inventory mutation quantity must be a safe integer.
 pub const NO_CORRECTION: &str =
     "A receipt correction requires a cost, a reason and no quantity change.";
 pub const NOT_CURRENT: &str = "Correction requires the current cost entry for this receipt.";
+pub const CARD_CORRECTED: &str =
+    "This card's details were corrected. Change its cost on the item it is now.";
 pub const NO_LOT: &str = "Invalid receipt quantity.";
 pub const ONLY_RECEIPTS: &str = "Only receipts can carry a cost.";
 pub const NO_CHANGE: &str = "Quantity adjustments must change inventory.";
 
 /// What is to become of the stock.
 #[derive(Debug)]
-enum What {
+pub enum What {
     /// The cost of a lot is another one. The stock stays as it is.
     Correction { entry: String, cost: Cost },
     More {
@@ -71,18 +73,29 @@ enum What {
     },
 }
 
+impl What {
+    /// How much more there is to be.
+    pub fn delta(&self) -> i64 {
+        match self {
+            Self::Correction { .. } => 0,
+            Self::More { quantity, .. } => *quantity,
+            Self::Less { quantity, .. } => -quantity,
+        }
+    }
+}
+
 #[derive(Debug)]
-struct Change {
-    account: String,
+pub struct Change {
+    pub account: String,
     /// As the address has it.
-    item: String,
-    reason: String,
-    code: Option<String>,
+    pub item: String,
+    pub reason: String,
+    pub code: Option<String>,
     /// None where nothing is said, and then the event says nothing either.
-    note: Option<Option<String>>,
+    pub note: Option<Option<String>>,
     /// The order whose stock came back, if any.
-    source: Value,
-    what: What,
+    pub source: Value,
+    pub what: What,
 }
 
 /// `inventoryMutationBoundary` asks no more than this of a body.
@@ -205,7 +218,7 @@ impl Change {
             "operation": "adjustment",
             "accountId": js::trim(&self.account),
             "itemId": js::trim(&self.item),
-            "quantityDelta": 0,
+            "quantityDelta": self.what.delta(),
             "sourceRef": self.source,
         });
         if let Some(source) = intent["sourceRef"].as_object_mut() {
@@ -224,7 +237,6 @@ impl Change {
                 cost,
                 acquired,
             } => {
-                intent["quantityDelta"] = (*quantity).into();
                 if let Some(cost) = cost {
                     intent["receiptCost"] = cost.intent();
                 }
@@ -232,13 +244,8 @@ impl Change {
                     intent["acquisitionOccurrence"] = acquired.intent();
                 }
             }
-            What::Less {
-                quantity,
-                mode,
-                role,
-            } => {
+            What::Less { mode, role, .. } => {
                 intent["operation"] = "reduction".into();
-                intent["quantityDelta"] = (-quantity).into();
                 intent["mode"] = mode.name().into();
                 intent["actorRole"] = role.as_deref().into();
             }
@@ -287,30 +294,32 @@ pub async fn adjust(
         Err(Unread::Told(answer)) => return Ok(*answer),
         Err(Unread::Stopped(stop)) => return stop.answer(),
     };
+    match made(dbs, &caller, call.trace, &call.commits, &attempt, &change).await {
+        Ok(result) => Ok(Answer::new(StatusCode::OK, answered(&result))),
+        Err(stop) => stop.answer(),
+    }
+}
+
+/// Makes a change under its name, and answers what it came to then or before.
+pub async fn made(
+    dbs: [&Pool; 2],
+    caller: &Caller,
+    trace: Option<Trace>,
+    commits: &Commits,
+    attempt: &Attempt,
+    change: &Change,
+) -> Result<Value, Stop> {
     let repeats = match change.what {
         What::Less { .. } => 2,
         _ => 0,
     };
-    let mut making = Making::new(
-        dbs,
-        &caller,
-        call.trace,
-        Some(&attempt),
-        &call.commits,
-        repeats,
-    );
-    let done = async {
-        loop {
-            let mut work = making.begin().await?;
-            let done = make(&mut work, &change, "").await;
-            if let Some(done) = making.finish(work, done).await? {
-                return Ok::<_, Stop>(done);
-            }
+    let mut making = Making::new(dbs, caller, trace, Some(attempt), commits, repeats);
+    loop {
+        let mut work = making.begin().await?;
+        let done = make(&mut work, change, "").await;
+        if let Some(done) = making.finish(work, done).await? {
+            return Ok(done);
         }
-    };
-    match done.await {
-        Ok(result) => Ok(Answer::new(StatusCode::OK, answered(&result))),
-        Err(stop) => stop.answer(),
     }
 }
 
@@ -428,6 +437,10 @@ async fn correct(
     let item = &change.item;
     let prior = receipts::prior(work, &change.account, item, entry).await?;
     let prior = prior.ok_or(Stop::refused(NOT_CURRENT))?;
+    let quantity = prior.quantity.as_ref().and_then(Value::as_f64);
+    if prior.is_corrected && quantity.is_none_or(|quantity| quantity <= 1.0) {
+        return Err(Stop::refused(CARD_CORRECTED));
+    }
     let quantity = prior.quantity.as_ref().and_then(whole);
     let quantity = quantity.filter(|quantity| *quantity > 0);
     let quantity = quantity.ok_or(Stop::refused(NO_LOT))?;

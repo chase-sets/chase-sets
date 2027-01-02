@@ -151,7 +151,8 @@ export async function policies(bench: Bench) {
 
 export const sku = (product: number, condition = "Near Mint") =>
   `tcgplayer:${`product:${product}`.length}:product:${product}:${condition.length}:${condition}`;
-const exported = (connection: number, generation: number, product: number, row: number, change: Row = {}) => ({
+/** A listing as a Live export has it, for 1.50 and four of it unless told otherwise. */
+export const exported = (connection: number, generation: number, product: number, row: number, change: Row = {}) => ({
   snapshot_id: `pace-${connection}-${generation}`,
   snapshot_generation: generation,
   connection_id: named(connection),

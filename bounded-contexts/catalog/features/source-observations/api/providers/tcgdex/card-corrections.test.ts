@@ -70,11 +70,102 @@ describe("the printings TCGdex leaves out", () => {
     };
     expect(read("ex13", { ...card, pricing: sold(84687, "normal", "reverse-holofoil") })).toEqual([
       ["Standard Set", "product:84687"],
-      ["Parallel Set - Reverse Foil", "product:84687:reverse-holofoil"],
+      ["Parallel Set - Set Logo Stamp", "product:84687:reverse-holofoil"],
     ]);
-    expect(read("ex13", card)).toEqual([["Standard Set"], ["Parallel Set - Reverse Foil"]]);
+    expect(read("ex13", card)).toEqual([["Standard Set"], ["Parallel Set - Set Logo Stamp"]]);
     // Elsewhere the logo marks a version of its own.
     expect(read("ex5", card)).toEqual([["Standard Set"]]);
+  });
+
+  const foilAnd = (detail: Record<string, unknown>) => ({
+    variants: { ...ordinaryOnly, normal: false, holo: true, reverse: true },
+    variants_detailed: [
+      { type: "holo", thirdParty: { tcgplayer: 7 } },
+      { type: "reverse", ...detail },
+    ],
+    pricing: sold(7, "holofoil", "reverse-holofoil"),
+  });
+  it.each<[string, string, Record<string, unknown>]>([
+    ["ex7", "Parallel Set - Set Logo Stamp", { stamp: ["set-logo"] }],
+    ["ex10", "Parallel Set - Set Logo Stamp", { stamp: ["set-logo"] }],
+    ["ex15", "Parallel Set - Set Logo Stamp", {}],
+    ["ex6", "Parallel Set - Energy Foil", { foil: "energy" }],
+    ["ex5", "Parallel Set - Energy Foil", { foil: "energy" }],
+    ["ex5", "Parallel Set - Reverse Foil", {}],
+    ["lc", "Parallel Set - Firework Foil", {}],
+    ["sv01", "Parallel Set - Reverse Foil", {}],
+  ])("names the reverse foil of %s %s, from %o", (setId, label, detail) => {
+    expect(read(setId, foilAnd({ thirdParty: { tcgplayer: 7 }, ...detail }))).toEqual([
+      ["Standard Set Foil", "product:7"],
+      [label, "product:7:reverse-holofoil"],
+    ]);
+  });
+
+  it.each(["ex7", "lc"])("names a reverse foil of %s without moving the card's own print or product", (setId) => {
+    // TCGplayer sells a holo that TCGdex marks as ordinary.
+    const stamp = setId === "ex7" ? { stamp: ["set-logo"] } : {};
+    const card = {
+      variants: { ...ordinaryOnly, reverse: true },
+      variants_detailed: [{ type: "normal" }, { type: "reverse", ...stamp }],
+      pricing: sold(12, "holofoil", "reverse-holofoil"),
+    };
+    const look = setId === "ex7" ? "Parallel Set - Set Logo Stamp" : "Parallel Set - Firework Foil";
+    expect(read(setId, card)).toEqual([
+      ["Standard Set Foil", "product:12"],
+      [look, "product:12:reverse-holofoil"],
+    ]);
+  });
+
+  it("leaves a jumbo of a logo set alone, and the Quick Ball cards of swsh1 their reverse foil", () => {
+    const jumbo = { type: "reverse", size: "jumbo" };
+    const card = { variants: ordinaryOnly, variants_detailed: [{ type: "normal" }, jumbo] };
+    expect(read("ex7", card)).toEqual([["Standard Set"]]);
+    // TCGdex swsh1-216.
+    const quickBall = {
+      variants: { ...ordinaryOnly, normal: false, holo: true, reverse: true },
+      variants_detailed: [{ type: "reverse", foil: "quickball", thirdParty: { tcgplayer: 208512 } }, { type: "holo" }],
+    };
+    expect(read("swsh1", quickBall)).toEqual([
+      ["Standard Set Foil"],
+      ["Parallel Set - Reverse Foil", "product:208512"],
+    ]);
+    // swsh1-179, which TCGdex lists with a plain reverse foil as well.
+    const both = {
+      variants: { ...ordinaryOnly, reverse: true },
+      variants_detailed: [
+        { type: "normal" },
+        { type: "reverse" },
+        { type: "reverse", foil: "quickball", thirdParty: { tcgplayer: 208511 } },
+      ],
+      pricing: sold(208511, "normal", "reverse-holofoil"),
+    };
+    expect(read("swsh1", both)).toEqual([
+      ["Standard Set", "product:208511"],
+      ["Parallel Set - Reverse Foil", "product:208511:reverse-holofoil"],
+    ]);
+  });
+
+  it.each([
+    ["swsh9tg", "TG12", "Trainer Gallery Holo Rare"],
+    ["swsh9tg", "TG13", "Trainer Gallery Holo Rare V or VMAX"],
+    ["swsh10tg", "TG23", "Trainer Gallery Holo Rare V or VMAX"],
+    ["swsh10tg", "TG24", "Trainer Gallery Ultra Rare"],
+    ["swsh11tg", "TG11", "Trainer Gallery Holo Rare"],
+    ["swsh11tg", "TG12", "Trainer Gallery Holo Rare V or VMAX"],
+    ["swsh12tg", "TG28", "Trainer Gallery Ultra Rare"],
+    ["swsh12tg", "TG29", "Trainer Gallery Secret Rare"],
+    ["swsh12.5gg", "GG01", "Galarian Gallery Holo Rare"],
+    ["swsh12.5gg", "GG34", "Galarian Gallery Holo Rare"],
+    ["swsh12.5gg", "GG35", "Galarian Gallery Ultra Rare"],
+    ["swsh12.5gg", "GG66", "Galarian Gallery Ultra Rare"],
+    ["swsh12.5gg", "GG67", "Galarian Gallery Secret Rare"],
+    ["swsh12.5gg", "GG70", "Galarian Gallery Secret Rare"],
+    ["swsh12.5gg", "GG71", "Rare"],
+    ["swsh12.5", "GG01", "Rare"],
+    ["swsh12.5", "1", "Rare"],
+  ])("gives %s-%s the rarity %s", (setId, localId, rarity) => {
+    expect(correctTcgdexCard({ localId, rarity: "Rare" }, setId, "en").rarity).toBe(rarity);
+    expect(correctTcgdexCard({ localId, rarity: "Rare" }, setId, "fr").rarity).toBe("Rare");
   });
 
   const filledIn = { variants: ordinaryOnly, variants_detailed: generated };
@@ -188,11 +279,9 @@ describe("the printings TCGdex leaves out", () => {
     ["S8b", "003", "ja", 184, foil],
     ["S8b", "154", "ja", 184, foil],
     ["S8b", "001", "ja", 184, standard],
-    ["SM12a", "006", "ja", 173, foil],
-    ["SM8b", "110", "ja", 150, foil],
     ["M2a", "010", "ja", 193, foil],
-    ["E1", "103", "ja", 128, foil],
-    ["E1", "71", "ja", 128, standard],
+    ["E1", "103", "ja", 128, [...foil, ["1st Edition"]]],
+    ["E1", "71", "ja", 128, [...standard, ["1st Edition"]]],
   ])(
     "reads the ordinary print of %s-%s in %s as TCGdex or the known holos say",
     (setId, localId, language, official, printings) => {
@@ -206,6 +295,55 @@ describe("the printings TCGdex leaves out", () => {
       ).toEqual(printings);
     },
   );
+
+  const mirrorToo = [foil[0]!, reverseToo[1]!];
+  it.each<[string, string, string, string, string, readonly (readonly string[])[]]>([
+    ["SM12a", "135", "ja", "None", "normal", reverseToo],
+    ["SM12a", "006", "ja", "None", "normal", mirrorToo],
+    ["SM8b", "001", "ja", "None", "normal", reverseToo],
+    ["SM8b", "110", "ja", "None", "normal", mirrorToo],
+    ["SM12a", "021", "ja", "Rare Holo", "holo", foil],
+    ["SM12a", "001", "ja", "Double rare", "holo", foil],
+    ["SM12a", "174", "ja", "Ultra Rare", "holo", foil],
+    ["SM12a", "011", "ja", "None", "normal", foil],
+    ["SM12a", "012", "ja", "Rare Holo", "holo", reverseToo],
+    ["SM12a", "135", "th", "None", "normal", standard],
+    ["SM12", "001", "ja", "None", "normal", standard],
+  ])(
+    "reads the prints of %s-%s in %s (%s, %s), with its mirror",
+    (setId, localId, language, rarity, type, printings) => {
+      const variants = { ...ordinaryOnly, normal: type === "normal", holo: type === "holo" };
+      const set = { cardCount: { official: setId === "SM8b" ? 150 : 173 } };
+      expect(read(setId, { localId, rarity, set, variants, variants_detailed: [{ type }] }, language)).toEqual(
+        printings,
+      );
+    },
+  );
+
+  it.each<[string, string, string, Partial<Card>]>([
+    ["135", "None", "Standard Set", {}],
+    ["135", "None", "Standard Set", { variants: { normal: false, holo: false, reverse: false } }],
+    ["135", "None", "Standard Set", { variants: ordinaryOnly, variants_detailed: generated }],
+    ["006", "None", "Standard Set Foil", { variants: ordinaryOnly, variants_detailed: generated }],
+    ["012", "Rare Holo", "Standard Set", { variants: { holo: true }, variants_detailed: generated }],
+    ["012", "Rare Holo", "Standard Set", { variants: { holo: true }, pricing: sold(7, "holofoil") }],
+  ])("keeps the ordinary print of SM12a-%s (%s) the card itself: %s, from %o", (localId, rarity, label, marks) => {
+    const source = { localId, rarity, set: { cardCount: { official: 173 } }, ...marks };
+    const variants = tcgdexCardVariants(profile, correctTcgdexCard(source, "SM12a", "ja"));
+    expect(variants.map(({ displayName, isPrimaryImage }) => [displayName, isPrimaryImage])).toEqual([
+      [label, true],
+      ["Parallel Set - Reverse Foil", false],
+    ]);
+  });
+
+  it("gives two cards of SM12a each other's rarity back", () => {
+    const set = { cardCount: { official: 173 } };
+    const rarityOf = (localId: string, rarity: string, language: string) =>
+      correctTcgdexCard({ localId, rarity, set }, "SM12a", language).rarity;
+    expect(rarityOf("011", "None", "ja")).toBe("Rare Holo");
+    expect(rarityOf("012", "Rare Holo", "ja")).toBe("No rarity mark");
+    expect(rarityOf("012", "Rare Holo", "th")).toBe("Rare Holo");
+  });
 
   it("keeps the reverse foils of a Japanese holo, and believes TCGplayer's prices first", () => {
     const card = {

@@ -22,7 +22,7 @@ import {
 
 const testDirectory = dirname(fileURLToPath(import.meta.url));
 // Pins one DB file's bytes.
-const seedCommandSourceSha256 = "b4a6b6fc3cf6b122d5ae9fe918e0e29cecd23cb96f4048984faefe937e1802b4";
+const seedCommandSourceSha256 = "9283acf9ba4ef39bfd3bcd4e2b49057ccfde78db120faccb20485bbad84ccb28";
 // Generate fixture code, not an environment read by this non-DB test module.
 const syntheticDatabaseUrlKey = ["TEST", "DATABASE", "URL"].join("_");
 const syntheticDatabaseUrlRead = `process.env.${syntheticDatabaseUrlKey}`;
@@ -504,7 +504,7 @@ describe("Platform API bootstrap DB enrollment", () => {
     const result = checkBootstrapDbEnrollment();
 
     expect(result.violations).toEqual([]);
-    expect(result.expectedCaseCount).toBe(82);
+    expect(result.expectedCaseCount).toBe(81);
     expect(result.caseCount).toBe(result.expectedCaseCount);
     expect(result.fileCount).toBe(13);
     expect(result.partitionUnitCount).toBe(2);
@@ -533,13 +533,12 @@ describe("Platform API bootstrap DB enrollment", () => {
     expect(checkBootstrapDbEnrollment().violations).toEqual([]);
   });
 
-  it("preserves the complete frozen seed-command file and both separate case identities", () => {
+  it("preserves the complete frozen seed-command file and its case identity", () => {
     const fileName = "seed-command-full-pools.db.test.ts";
     const source = readFileSync(join(testDirectory, fileName));
     expect(createHash("sha256").update(source).digest("hex")).toBe(seedCommandSourceSha256);
     expect(deriveBootstrapDbCaseIdentities(fileName, source.toString()).map((testCase) => testCase.identity)).toEqual([
       "461226b7d876abba",
-      "9e7b99abfd2756ab",
     ]);
   });
 
@@ -1300,7 +1299,7 @@ describe("Platform API bootstrap DB enrollment", () => {
       },
       {
         name: "does not re-author unchanged Product Measures facts on scenario-seed repeat",
-        identity: "119d53278b4453d7",
+        identity: "59b4ad33569ecf32",
       },
       {
         name: "NC-1 resumes an undrained Dimension seed without duplicate creation",

@@ -1234,8 +1234,9 @@ describe("Catalog primary workbench surface routes", () => {
       })),
     };
     const list = vi.fn(listCatalogSyncUnitsNeedingCreditLimit);
+    const previewCatalogSyncScope = vi.fn(async (_input: unknown) => preview);
     const services = surfaceServices({
-      previewCatalogSyncScope: vi.fn(async () => preview),
+      previewCatalogSyncScope,
       listCatalogSyncUnitsNeedingCreditLimit: list,
     });
     const body = await getJson(
@@ -1246,6 +1247,10 @@ describe("Catalog primary workbench surface routes", () => {
       ),
     );
 
+    expect(previewCatalogSyncScope.mock.calls[0]![0]).toMatchObject({
+      offerExtensionCards: true,
+      scope: { providerParticipation: { selectedUnitKeys: [TCGDEX_UNIT] } },
+    });
     expect(list).toHaveBeenCalledWith(preview);
     expect(
       body.readModel.catalogSync.preview.units.map((entry: CatalogSyncUnit) => [

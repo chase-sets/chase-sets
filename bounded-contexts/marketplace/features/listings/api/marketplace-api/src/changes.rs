@@ -15,7 +15,7 @@ pub const BEHIND: &str = "Expected stream version does not match current version
 /// What a seller is told of a change nobody can make: `command-rejected` of `listingErrorContract`.
 pub const REJECTED: &str =
     "This listing change is not available. Check the listing details and try again.";
-const TOO_LARGE: &str = "The request says more than can be kept.";
+pub const TOO_LARGE: &str = "The request says more than can be kept.";
 pub const UNREADABLE: &str =
     "We couldn't read this request, so nothing was changed. Check it and try again.";
 const LIMITED: &str = "Too many requests. Please retry after the rate-limit window.";

@@ -8,10 +8,11 @@ use crate::{
         CLOSED, CONFLICTING, FAILED, POISONED, are_of, attempt_stream, has_gap, hex, payload, said,
         seller_of, stored,
     },
+    setup::acting_for,
     shipments::NOT_FOUND,
 };
 use chase_sets_api_mounts::{
-    Answer, Call, Caller, Commits, Failed, coerce,
+    Answer, Call, Commits, Failed, coerce,
     rows::{Bind, all},
 };
 use chase_sets_event_store::{
@@ -196,22 +197,31 @@ pub async fn make(db: &Pool, call: Call, key: &str, step: Step) -> Result<Answer
     };
     let line = call.params.get("lineId");
     let command = body.and_then(|body| command(step, line, &body));
-    let maker = Maker::new(db, &caller, call.params.get("id"), key, call.commits);
-    let context = Context {
-        tenant_id: caller.tenant_id.clone(),
-        performed_by_user_id: caller.user_id.clone(),
-        for_account_id: caller.account_id.clone(),
-        trace: call.trace,
-    };
+    let shipment = call.params.get("id");
+    let context = acting_for(&caller, call.trace);
     let made = match &command {
         Some(command) => {
-            let version = maker.make(command, &context).await;
-            version.map(|version| told(maker.shipment, command, version))
+            let version = made(db, &context, shipment, key, call.commits, command).await;
+            version.map(|version| told(shipment, command, version))
         }
         None => Err(Failed("a body that could not be read".into()).into()),
     };
     Ok(made.unwrap_or_else(|stop| stop.answer("validation_failed")))
 }
+
+/// Makes a change under a key, for the account of the context. The version the shipment has with it.
+pub(crate) async fn made(
+    db: &Pool,
+    context: &Context,
+    shipment: &str,
+    key: &str,
+    commits: Commits,
+    command: &Command,
+) -> Result<Value, Stop> {
+    let maker = Maker::new(db, context, shipment, key, commits);
+    maker.make(command, context).await
+}
+
 fn told(shipment: &str, command: &Command, version: Value) -> Answer {
     let line = |line: &str, field: &str, value: Value| {
         let mut told = json!({ "id": shipment, "lineId": line, "version": version });
@@ -278,12 +288,13 @@ struct Maker<'a> {
 impl<'a> Maker<'a> {
     fn new(
         db: &'a Pool,
-        caller: &'a Caller,
+        context: &'a Context,
         shipment: &'a str,
         key: &str,
         commits: Commits,
     ) -> Self {
-        let (tenant, seller) = (caller.tenant_id.as_str(), caller.account_id.as_str());
+        let tenant = context.tenant_id.as_str();
+        let seller = context.for_account_id.as_str();
         Self {
             db,
             tenant,

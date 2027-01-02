@@ -4,7 +4,7 @@
 //! are told here, the daily one in `daily.rs`.
 
 use crate::{
-    daily, overview,
+    daily, overview, preflight,
     routes::{Asking, now},
 };
 use catalog_control_plane_readiness::overview::read;
@@ -30,6 +30,9 @@ pub const SURFACE: &str = "/api/catalog/source-observations/workbench-surfaces/{
 /// What is on the lists that a scope is chosen from on the daily page.
 pub const SOURCE_OPTIONS: &str =
     "/api/catalog/source-observations/workbench-surfaces/daily/source-options";
+/// What an import of the set that is chosen there would ask its provider for.
+pub const IMPORT_PREVIEW: &str =
+    "/api/catalog/source-observations/workbench-surfaces/daily/import-preview";
 pub const NO_SURFACE: &str = "The workbench surface must be daily, governance, or health.";
 pub const NO_LOCATION: &str = "The workbench location must be a Catalog admin path.";
 
@@ -113,6 +116,18 @@ pub async fn source_options(
     }
 }
 
+/// `GET ../daily/import-preview`
+pub async fn import_preview(
+    asking: &Asking,
+    caller: &Caller,
+    query: &Query,
+) -> Result<Answer, Failed> {
+    match query.get("location").and_then(page) {
+        Some(url) => preflight::told(asking, caller, url).await,
+        None => Ok(no_location()),
+    }
+}
+
 fn no_location() -> Answer {
     let code = "invalid_workbench_location";
     Answer::error(StatusCode::BAD_REQUEST, code, NO_LOCATION)
@@ -152,10 +167,7 @@ pub async fn baseline(
         failures.push(surface::SCOPES);
         Vec::new()
     });
-    let asked = read::Query {
-        audience,
-        provider_send_window: None,
-    };
+    let asked = read::Query { audience };
     let mut overview = match overview::document(asking, caller, asked).await {
         Ok(Some((_, overview))) => overview,
         Ok(None) => return Ok(None),

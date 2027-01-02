@@ -37,6 +37,11 @@ import {
   createListedSlabServices,
   type ListedSlabServices,
 } from "../../features/inventory-items/api/listed-slab-intake";
+import {
+  createSlabCorrectionServices,
+  type SlabCorrectionPorts,
+  type SlabCorrectionServices,
+} from "../../features/inventory-items/api/slab-correction";
 import type { StockMarketPriceReader } from "../../features/inventory-items/api/stock-intake";
 import { createInventoryStockAuthority } from "../../features/inventory-items/api/stock-authority";
 import type { RecordExternalChannelSaleCommand } from "../../features/channel-sales/api/contracts";
@@ -66,6 +71,8 @@ export type InventoryServices = Readonly<{
   items: ReturnType<typeof createInventoryItemRuntime>;
   /** Adds the graded cards a seller already sells on a channel, one item and draft listing each. */
   listedSlabs: ListedSlabServices;
+  /** Corrects the details of a graded card. Only where the host binds the card's listings and channels. */
+  slabCorrections?: SlabCorrectionServices;
   importBatches: ReturnType<typeof createInventoryImportBatchRuntime>;
   holds: ReturnType<typeof createInventoryHoldRuntime>;
   /**
@@ -97,6 +104,7 @@ export type InventoryHostPorts = Readonly<{
   importProductRollout?: Readonly<{ stockProgressionEnabled: boolean }>;
   /** Pricing's current market prices, for a cost worked out from market value; without it no card has one. */
   readStockMarketPrices?: StockMarketPriceReader;
+  slabCorrection?: SlabCorrectionPorts;
 }>;
 
 /** Typed cross-context read used by Channels' canonical outbound admission. */
@@ -200,6 +208,7 @@ export function createInventoryListedSlabPort(getInventoryServices: () => unknow
   return {
     readKnownSlabs: async (params: Parameters<ListedSlabServices["readKnownSlabs"]>[0]) =>
       slabs().readKnownSlabs(params),
+    listedSlabItemId: (slab: Parameters<ListedSlabServices["listedSlabItemId"]>[0]) => slabs().listedSlabItemId(slab),
     addListedSlab: async (...input: Parameters<ListedSlabServices["addListedSlab"]>) => slabs().addListedSlab(...input),
   };
 }
@@ -312,6 +321,15 @@ export function createInventoryServices(
     readItem: (itemId) => readCompleteStream(eventStore, { streamId: `inventory.item-${itemId}` }),
     transaction: mutations.transaction,
   });
+  const slabCorrections =
+    ports.slabCorrection &&
+    createSlabCorrectionServices({
+      db,
+      eventStore,
+      catalogItems,
+      transaction: mutations.transaction,
+      ports: ports.slabCorrection,
+    });
   const importBatches = recoverInventoryImportCreates(
     createInventoryImportBatchRuntime({
       db,
@@ -345,6 +363,7 @@ export function createInventoryServices(
     storageLocations,
     items,
     listedSlabs,
+    ...(slabCorrections ? { slabCorrections } : {}),
     importBatches,
     holds,
     holdCleanupAuthority,

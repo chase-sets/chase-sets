@@ -179,6 +179,21 @@ export function createChannelsEbayListingPhotoRunners({
   });
 }
 
+/** Keeps cards off sale here whose eBay listing sold or ended, and puts them back once that is settled. */
+export function createChannelsEbayCardOriginRunners({
+  services,
+  controlPlane,
+}: Pick<WorkerJobInput<Readonly<{}>>, "services" | "controlPlane">): readonly WorkerRunner[] {
+  const channels = services.channels;
+  if (!isChannelsServices(channels) || !channels.ebayConnection?.enabled) return [];
+  const { ebayCardOrigins } = channels;
+  return [
+    createScheduledJobRunner("channels.ebay-card-origins", 30_000, controlPlane, () =>
+      ebayCardOrigins.processCardOrigins(),
+    ),
+  ];
+}
+
 /** Notices what sellers changed on eBay itself. Off, no listing is looked at. */
 export function createChannelsEbayListingComparisonRunners({
   services,
@@ -214,7 +229,7 @@ export function createChannelsListingRecheckRunners({
   ];
 }
 
-type CreateChannelsOutboundRunnersConfig = Readonly<{ channelsOutboundOperationLaneCount: number; workerId: string }>;
+type CreateChannelsOutboundRunnersConfig = Readonly<{ workerId: string }>;
 export function createChannelsOutboundRunners({
   services,
   config: input,
@@ -225,7 +240,7 @@ export function createChannelsOutboundRunners({
 
   return createDurableJobLaneRunners({
     workflowName: "channels.outbound-operations",
-    laneCount: input.channelsOutboundOperationLaneCount,
+    laneCount: 1,
     runLane: async (lane) => {
       const recovery = await candidate.outboundSync.recoverExpiredClaimedOperations().then(
         (recovered) => ({ kind: "recovered" as const, recovered }),

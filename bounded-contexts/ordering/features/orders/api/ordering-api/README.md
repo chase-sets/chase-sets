@@ -35,9 +35,9 @@ asks another service.
 | `POST /admin/postage-policies/{id}/retire` | `postage_changes.rs` |
 
 All of Ordering's routes are here. The host relays every other request under `/api/marketplace`. A test reads
-the TypeScript routes and fails when one is missing. A confirm that names an evidence window, in
-`x-evidence-window-id` or `x-evidence-window-sub-invocation`, is relayed too, and the TypeScript refuses it.
-Fulfillment's `/account/sales/shipments` and
+the TypeScript routes and fails when one is missing. Nothing opens evidence windows any more, so a confirm that
+names one, in `x-evidence-window-id` or `x-evidence-window-sub-invocation`, is refused with 409
+`evidence-window-source-failed`, also where the header is empty. Fulfillment's `/account/sales/shipments` and
 `/account/sales/channel-shipping-preferences` are relayed by name, because `/account/sales/{id}`
 would take them. Where Fulfillment is enabled and has the route, it answers.
 
@@ -64,6 +64,24 @@ answers one only while each route it tells of is native.
 
 An order is told without `reviewOutcome`, and says on which `side` of it the account is. The preview takes the spaces
 around a text away, and refuses a blank name of an option or a flag. It stores nothing.
+
+## What agents change
+
+`agent_changes.rs` answers these tools for operators at `/mcp`. Each ends in the change of the route beside it. The
+host looks at who asks, at what they agreed to and at the key, and answers a tool only while its route is native.
+
+| Tool                               | Route under `/api/marketplace/admin/postage-policies` |
+| ---------------------------------- | ----------------------------------------------------- |
+| `ordering.create-postage-policy`   | `POST /`                                              |
+| `ordering.revise-postage-policy`   | `PUT /{id}`                                           |
+| `ordering.activate-postage-policy` | `POST /{id}/activate`                                 |
+| `ordering.retire-postage-policy`   | `POST /{id}/retire`                                   |
+| `ordering.clone-postage-policy`    | `POST /{id}/clone`                                    |
+
+1. An id starts with `opp_`. An activation and the end of a policy need a reason.
+2. The spaces around a label, a version and the names in a list are taken away, and a blank name in a list is refused.
+3. A change that another one came before is refused. The same call under a new key is made with what is there then.
+4. What cannot be stored, because it is too large or has the character NUL, is a failure.
 
 ## Who may do what
 
@@ -307,7 +325,8 @@ Of a checkout:
 `deployables/platform-api/__tests__/native-ordering-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases, and
 `native-ordering-writes-parity.test.ts` and `native-ordering-checkout-parity.test.ts` beside it do so for the
-changes and for checkouts, and compare all they store. `native-agent-ordering-parity.test.ts` does so for what agents
+changes and for checkouts, and compare all they store. `native-agent-ordering-changes-parity.test.ts`
+does so for what agents change, and `native-agent-ordering-parity.test.ts` for what they
 read, and compares what is kept of each call. Each
 compares the status, headers and body of each answer. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),

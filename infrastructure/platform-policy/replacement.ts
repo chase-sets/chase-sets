@@ -8,7 +8,7 @@ import {
   type EventStoreContext,
   type GlobalPosition,
 } from "@chase-sets/event-core/storage";
-import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { isPgCommitOutcomeUnknown, type PgQueryable } from "@chase-sets/event-core-postgres";
 import type { JsonValue } from "@chase-sets/primitives/json";
 import {
   buildCreatePolicyDocumentCommand,
@@ -49,8 +49,15 @@ export type ReplacePolicyDocumentDeps = Readonly<{
 export const POLICY_CHANGED_MESSAGE =
   "This policy was changed a moment ago. Look at it again, then repeat your change.";
 
+/** Whether the store refused the change. It gives a COMMIT without an answer the same code, and that may be stored. */
 export function isPolicyConcurrencyConflict(error: unknown): boolean {
-  return !!error && typeof error === "object" && "code" in error && error.code === "concurrency_conflict";
+  return (
+    !!error &&
+    typeof error === "object" &&
+    "code" in error &&
+    error.code === "concurrency_conflict" &&
+    !isPgCommitOutcomeUnknown(error)
+  );
 }
 
 /**
@@ -296,8 +303,9 @@ export async function createFirstPolicyDocument<Value>(
       streamInput(deps, context, deriveDocumentId(definition.policyKey, "inactive", 0), "no_stream", []),
     ]);
   } catch (error) {
-    if (!isPolicyConcurrencyConflict(error)) throw error;
+    if (!isPolicyConcurrencyConflict(error) && !isPgCommitOutcomeUnknown(error)) throw error;
     // The store reports a lock timeout or a cancelled statement the same way, and then nobody stored a document.
+    // After a COMMIT without an answer, the events tell whether it was stored.
     if (!(await hasStoredPolicyDocument(deps.eventStore, definition.policyKey))) throw error;
   }
 }

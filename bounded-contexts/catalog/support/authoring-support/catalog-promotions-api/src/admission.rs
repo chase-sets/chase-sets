@@ -16,33 +16,9 @@ use serde_json::Value;
 
 pub const STALE: &str = "Preview this promotion again: it is missing its preview, or the observations changed since that preview.";
 
-/// Every setting that may stop a promotion, bind its job to a send window or stop a profile version
-/// from being put in force. The host answers these routes only where none does, so it needs each as the
-/// TypeScript API has it.
-pub const SETTINGS: [&str; 14] = [
-    "CATALOG_INTEGRATION_CONTROL_PLANE_MODE",
-    "CATALOG_INTEGRATION_PROMOTION_DISABLED",
-    "CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED",
-    "CATALOG_INTEGRATION_REAPPLY_DISABLED",
-    "CATALOG_INTEGRATION_REAPPLY_UNITS_DISABLED",
-    "CATALOG_INTEGRATION_MAGIC_PRODUCTION_SIGNOFF_REFERENCE",
-    "CATALOG_INTEGRATION_ONE_PIECE_PRODUCTION_SIGNOFF_REFERENCE",
-    "CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE",
-    "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE",
-    "CATALOG_INTEGRATION_LORCANA_PRODUCTION_SIGNOFF_REFERENCE",
-    "DEPLOYMENT_ENVIRONMENT",
-    "NODE_ENV",
-    "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
-    "CATALOG_INTEGRATION_ACTIVATION_MODE",
-];
-
-/// Whether nothing stops any work of this kind, or binds its job to a send window. Where something
-/// does, the TypeScript API tells what.
+/// Whether nothing stops any work of this kind. Where something does, the TypeScript API tells what.
 pub fn is_open(work: Work, setting: impl Fn(&str) -> Option<String>) -> bool {
-    let binds = setting(SETTINGS[12]).is_some_and(|value| !["", "false"].contains(&value.as_str()));
-    // An activation sends nothing and queues nothing.
-    let binds = binds && work != Work::Activation;
-    !binds && Rollout::read(work, setting).is_ok_and(|rollout| rollout.is_open())
+    Rollout::read(work, setting).is_ok_and(|rollout| rollout.is_open())
 }
 
 pub async fn answer(
@@ -94,9 +70,16 @@ async fn queued(
         &found,
         asked.as_draft,
     );
-    let job = job.await?;
-    catalog.0.commit().await?;
-    Ok(Some(job))
+    match job.await {
+        Ok(job) => {
+            catalog.0.commit().await?;
+            Ok(Some(job))
+        }
+        Err(stop) => {
+            let _ = catalog.0.rollback().await;
+            Err(stop)
+        }
+    }
 }
 
 /// The observations that the filter finds, if there is one and the token still holds.
@@ -120,14 +103,30 @@ async fn checked(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_catalog_api::SEND_WINDOW;
     use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout;
+
+    /// Every setting that may stop a promotion or stop a profile version from being put in force.
+    const SETTINGS: [&str; 13] = [
+        "CATALOG_INTEGRATION_CONTROL_PLANE_MODE",
+        "CATALOG_INTEGRATION_PROMOTION_DISABLED",
+        "CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED",
+        "CATALOG_INTEGRATION_REAPPLY_DISABLED",
+        "CATALOG_INTEGRATION_REAPPLY_UNITS_DISABLED",
+        "CATALOG_INTEGRATION_MAGIC_PRODUCTION_SIGNOFF_REFERENCE",
+        "CATALOG_INTEGRATION_ONE_PIECE_PRODUCTION_SIGNOFF_REFERENCE",
+        "CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE",
+        "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE",
+        "CATALOG_INTEGRATION_LORCANA_PRODUCTION_SIGNOFF_REFERENCE",
+        "DEPLOYMENT_ENVIRONMENT",
+        "NODE_ENV",
+        "CATALOG_INTEGRATION_ACTIVATION_MODE",
+    ];
 
     #[test]
     fn every_setting_that_may_stop_a_promotion_is_named() {
         let mut all = rollout::SETTINGS.to_vec();
-        all.extend([rollout::ENVIRONMENT, "NODE_ENV", SEND_WINDOW]);
-        assert_eq!(SETTINGS[..13], all);
+        all.extend([rollout::ENVIRONMENT, "NODE_ENV"]);
+        assert_eq!(SETTINGS[..12], all);
         let mut of_activation = rollout::ACTIVATION_SETTINGS.iter();
         assert!(of_activation.all(|name| SETTINGS.contains(name)));
     }
@@ -144,15 +143,13 @@ mod tests {
             (SETTINGS[3], "tcgdex", false),
             (SETTINGS[4], "all", false),
             (SETTINGS[10], "production", false),
-            (SETTINGS[12], "true", false),
         ] {
             assert_eq!(work(Work::Reapply, name, value), open, "{name}={value}");
         }
         for (name, value, open) in [
             (SETTINGS[1], "all", true),
-            (SETTINGS[12], "true", true),
-            (SETTINGS[13], "none", true),
-            (SETTINGS[13], "test-profiles-only", false),
+            (SETTINGS[12], "none", true),
+            (SETTINGS[12], "test-profiles-only", false),
             (SETTINGS[10], "production", false),
         ] {
             assert_eq!(work(Work::Activation, name, value), open, "{name}={value}");
@@ -170,10 +167,6 @@ mod tests {
             // In production the games need their signoffs.
             (SETTINGS[10], "production", false),
             (SETTINGS[11], "production", false),
-            (SETTINGS[12], "", true),
-            (SETTINGS[12], "false", true),
-            (SETTINGS[12], "true", false),
-            (SETTINGS[12], "0", false),
         ] {
             assert_eq!(with(name, value), open, "{name}={value}");
         }

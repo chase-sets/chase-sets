@@ -17,6 +17,9 @@ import {
 import { createSaleEarnings } from "../../sale-earnings/api/runtime";
 import { buildTrackingWriteBackProjectionHandlers } from "../../outbound-sync/read-model/tracking-writeback-projection";
 import { createEbayOrderRuntime } from "../api/runtime";
+import { createEbayCardOrigins } from "../../ebay-card-origins/api/runtime";
+import { cardMayGoOnSale, confirmCardStillHere, readMissingCards } from "../../ebay-card-origins/read-model/store";
+import { openEbayListingChangesSql } from "../../ebay-publication/read-model/outside-changes";
 import { ebayOrderSaleKey } from "../domain/orders";
 import { endEbayListingSales, readEbaySalesStatus, startEbayListingSales } from "../read-model/store";
 import { ebayOrder } from "./ebay-order-fixtures";
@@ -120,6 +123,7 @@ async function seller(orders: Order[], transport: typeof fetch = ebay(orders)) {
   return {
     db,
     feed: r.feed,
+    connection: r.service,
     link,
     recorder,
     canceller,
@@ -301,6 +305,26 @@ describe("eBay sales", () => {
     });
     const kept = await shop.db.query("SELECT to_jsonb(line)::text AS line FROM channels_ebay_order_lines line");
     expect(JSON.stringify(kept.rows)).not.toMatch(/buyer|Synthetic|Austin|y\.test/u);
+  });
+
+  it("says at once that an unmanaged card sold that was added from a listing, and keeps nothing else of its order", async () => {
+    const line = { legacyItemId: "999" };
+    const shop = await seller([
+      sold("elsewhere", 30, { line }),
+      sold("called-off", 20, { line: { legacyItemId: "998" }, cancelStatus: { cancelState: "CANCELED" } }),
+    ]);
+    await shop.db.query(
+      `INSERT INTO channels_ebay_card_origins(account_id,item_id,binding_id,external_listing_id,added_at)
+       SELECT account_id,'item-'||listing,binding_id,listing,now() FROM channels_ebay_seller_bindings,
+         unnest(ARRAY['999','998','997']) listing`,
+    );
+    expect(await shop.service.readDueOrders()).toBe(1);
+    const { rows } = await shop.db.query(
+      "SELECT external_listing_id AS listing FROM channels_ebay_card_origins WHERE missing_at IS NOT NULL",
+    );
+    expect(rows).toEqual([{ listing: "999" }]);
+    expect(await shop.lines()).toEqual([]);
+    expect(shop.recorder).not.toHaveBeenCalled();
   });
 
   it("keeps what each order came to, and shows what it earned until it is cancelled", async () => {
@@ -578,6 +602,308 @@ describe("eBay sales", () => {
     await shop.service.readDueOrders();
     expect(shop.recorder).toHaveBeenCalledOnce();
     expect((await shop.service.salesStatus(shop.target))?.toCheck.count).toBe(0);
+  });
+
+  describe("for a card added from its eBay listing", () => {
+    const daysAgo = (days: number) => minutesAgo(days * 24 * 60);
+    /** Adds "Umbreon" from listing 456, which is not managed. Its draft here was never published. */
+    async function addCard(shop: Awaited<ReturnType<typeof seller>>, addedAt: Date, quantity = 1, listing = "456") {
+      const { connectionId } = shop.target;
+      await shop.db.query(
+        `INSERT INTO channels_ebay_listing_stock(connection_id,listing_id,account_id,listing,catalog_item_id,grade_id,
+         storage_location_id,status,item_id,draft_id,position,asked_at,updated_at)
+         VALUES($1,$2,$3,'{}','umbreon','psa-10','storage-1','added','item-b','listing-b',0,$4,$4)`,
+        [connectionId, listing, owner, addedAt],
+      );
+      await shop.db.query(
+        "INSERT INTO channel_fulfillment_item_facts(item_id,account_id,product_id) VALUES('item-b',$1,'product-b')",
+        [owner],
+      );
+      await shop.db.query(
+        `INSERT INTO channels_inventory_item_facts
+         (item_id,account_id,catalog_item_id,storage_location_id,total_quantity,updated_at,item_stream_version)
+         VALUES ('item-b',$1,'umbreon','storage-1',$2,now(),1)`,
+        [owner, quantity],
+      );
+      await shop.db.query(
+        `INSERT INTO channels_listing_publication_facts
+         (listing_id,account_id,inventory_item_id,catalog_item_id,quantity_cap,selected_options,selected_option_key,listing_status,item_title,updated_at,listing_stream_version)
+         VALUES ('listing-b',$1,'item-b','umbreon',1,'[]','','draft','Umbreon',now(),1)`,
+        [owner],
+      );
+    }
+    /** As if the seller's orders are read up to now, and today's re-read of the last month is over. */
+    const readUpToNow = (shop: Awaited<ReturnType<typeof seller>>) =>
+      shop.db.query(
+        `UPDATE channels_ebay_order_reads SET read_through=now()-interval '10 minutes',recheck_started_at=now()-interval '1 hour'
+         WHERE connection_id=$1`,
+        [shop.target.connectionId],
+      );
+    const card = (orderId: string, minutes: number, changes: Parameters<typeof ebayOrder>[1] = {}) =>
+      sold(orderId, minutes, { ...changes, line: { legacyItemId: "456", sku: undefined, ...changes.line } });
+    const answer = (orderId: string, outcome: string) => ({ orderId, lineItemId: `${orderId}-line`, outcome });
+
+    it("records its sale without a SKU and hands the order to shipping once, and manages nothing", async () => {
+      const orders = [card("card", 10)];
+      const shop = await seller(orders);
+      await addCard(shop, minutesAgo(20));
+      await shop.service.readDueOrders();
+      expect(shop.recorder).toHaveBeenCalledOnce();
+      expect(shop.recorder.mock.calls[0]![0]).toMatchObject({
+        inventoryItemId: "item-b",
+        listingId: "listing-b",
+        storageLocationId: "storage-1",
+        requestedQuantity: 1,
+        unitPriceAmount: "15.00",
+      });
+      expect(await shop.ready()).toEqual(["card"]);
+      expect(await shop.told()).toMatchObject([
+        { type: "accepted", payload: { lines: [{ inventoryItemId: "item-b", itemTitle: "Umbreon" }] } },
+      ]);
+      // Only Dragonite's listing is managed.
+      expect((await shop.service.salesStatus(shop.target))!.listings).toBe(1);
+      const { rows } = await shop.db.query(
+        "SELECT variation,ended_at IS NOT NULL AS ended FROM channels_ebay_sale_links WHERE external_listing_id='456'",
+      );
+      expect(rows).toEqual([{ variation: "added", ended: true }]);
+      // Sold out here and named by a SKU since: still the same sale.
+      await shop.db.query("UPDATE channels_inventory_item_facts SET total_quantity=0 WHERE item_id='item-b'");
+      orders[0] = { ...card("card", 10, { line: { sku: "label" } }), creationDate: orders[0]!.creationDate };
+      await shop.later();
+      await shop.service.readDueOrders();
+      expect(shop.recorder).toHaveBeenCalledOnce();
+      expect(await shop.lines()).toEqual([{ order_id: "card", state: "recorded", detail: null, cancelled: false }]);
+      expect(await shop.told()).toHaveLength(1);
+    });
+
+    it.each([
+      ["it is out of stock already", 0, 20],
+      ["more copies are in stock", 2, 20],
+      ["it sold shortly before it was added", 1, 5],
+    ])("asks first when %s, and ships the order if the seller says so", async (_, quantity, addedMinutes) => {
+      const shop = await seller([card("card", 10)]);
+      await addCard(shop, minutesAgo(addedMinutes), quantity);
+      await shop.service.readDueOrders();
+      expect(shop.recorder).not.toHaveBeenCalled();
+      expect((await shop.service.salesStatus(shop.target))!.toCheck.orders).toMatchObject([
+        { orderId: "card", title: "Umbreon", inventoryItemId: "item-b", reason: "in-check" },
+      ]);
+      expect(await shop.ready()).toEqual([]);
+      await shop.service.answerOrder(shop.target, answer("card", "record"));
+      await shop.later();
+      await shop.service.readDueOrders();
+      expect(shop.recorder).toHaveBeenCalledOnce();
+      expect(await shop.ready()).toEqual(["card"]);
+    });
+
+    it("leaves the order to eBay when the seller already counted it", async () => {
+      const shop = await seller([card("card", 10)]);
+      await addCard(shop, minutesAgo(20), 0);
+      await shop.service.readDueOrders();
+      await shop.service.answerOrder(shop.target, answer("card", "handled"));
+      await shop.later();
+      await shop.service.readDueOrders();
+      expect(shop.recorder).not.toHaveBeenCalled();
+      expect(await shop.ready()).toEqual([]);
+      expect(await shop.attention()).toEqual([]);
+    });
+
+    it("ignores a cancelled order and one from long before the card was added", async () => {
+      const shop = await seller([
+        card("cancelled", 10, { cancelStatus: { cancelState: "CANCELED" } }),
+        card("old", 60 * 30),
+      ]);
+      await addCard(shop, minutesAgo(20));
+      for (let read = 0; read < 3; read += 1) await shop.service.readDueOrders();
+      expect(await shop.lines()).toEqual([]);
+      expect(shop.recorder).not.toHaveBeenCalled();
+    });
+
+    it("waits for the card's stock to be known here", async () => {
+      const shop = await seller([card("card", 10)]);
+      await addCard(shop, minutesAgo(20));
+      await shop.db.query("UPDATE channels_inventory_item_facts SET item_id='item-c' WHERE item_id='item-b'");
+      await shop.service.readDueOrders();
+      expect(await shop.lines()).toEqual([]);
+      await shop.db.query("UPDATE channels_inventory_item_facts SET item_id='item-b' WHERE item_id='item-c'");
+      await shop.later();
+      await shop.service.readDueOrders();
+      expect(shop.recorder).toHaveBeenCalledOnce();
+    });
+
+    it("counts an order once that one re-read finds by both its dates", async () => {
+      const shop = await seller([card("card", 2.5 * 24 * 60)]);
+      await addCard(shop, daysAgo(4), 2);
+      await readUpToNow(shop);
+      await shop.service.readDueOrders();
+      // Two copies are here and one was sold, so the seller is asked.
+      expect(shop.recorder).not.toHaveBeenCalled();
+      expect(await shop.attention()).toEqual([["card", "ebay-order-in-check-interval"]]);
+    });
+
+    it.each([
+      ["long before", 5.5, ["card"]],
+      ["shortly before", 4.5, ["card", "earlier"]],
+    ])("does not count a sale from %s the card was added as one of its copies", async (_, earlier, asked) => {
+      const changed = { lastModifiedDate: daysAgo(2.5).toISOString() };
+      const shop = await seller([card("earlier", earlier * 24 * 60, changed), card("card", 2.5 * 24 * 60)]);
+      await addCard(shop, daysAgo(4), 2);
+      await readUpToNow(shop);
+      await shop.service.readDueOrders();
+      expect(shop.recorder).not.toHaveBeenCalled();
+      expect((await shop.attention()).map(([orderId]) => orderId).sort()).toEqual(asked);
+    });
+
+    it("decides about a later sale by the stock there is then", async () => {
+      const orders = [card("first", 50)];
+      const shop = await seller(orders);
+      await addCard(shop, minutesAgo(60));
+      const stock = (quantity: number) =>
+        shop.db.query("UPDATE channels_inventory_item_facts SET total_quantity=$1 WHERE item_id='item-b'", [quantity]);
+      const sell = async (order: Order, left: number) => {
+        orders.push(order);
+        await stock(left);
+        await shop.later();
+        await shop.service.readDueOrders();
+      };
+      await shop.service.readDueOrders();
+      expect(shop.recorder).toHaveBeenCalledTimes(1);
+      // None left. Then the stock fits, but the seller has not answered yet, and a new price does not answer for them.
+      await sell(card("second", 40), 0);
+      const line = { legacyItemId: "456", sku: undefined, lineItemCost: { value: "16.00", currency: "USD" } };
+      orders[1] = { ...card("second", 40, { line }), creationDate: orders[1]!.creationDate };
+      await sell(card("third", 30), 2);
+      expect(shop.recorder).toHaveBeenCalledTimes(1);
+      // Both are answered, and the last copy sells.
+      await shop.service.answerOrder(shop.target, answer("second", "handled"));
+      await shop.service.answerOrder(shop.target, answer("third", "handled"));
+      await sell(card("fourth", 20), 1);
+      expect(shop.recorder).toHaveBeenCalledTimes(2);
+      expect(await shop.lines()).toMatchObject([
+        { order_id: "first", state: "recorded" },
+        { order_id: "fourth", state: "recorded" },
+        { order_id: "second", state: "in-check" },
+        { order_id: "third", state: "in-check" },
+      ]);
+    });
+
+    it("drops an open sale once the seller manages the listing with a count that includes it", async () => {
+      const shop = await seller([card("card", 10)]);
+      await addCard(shop, minutesAgo(20), 0);
+      await shop.service.readDueOrders();
+      expect(await shop.attention()).toHaveLength(1);
+      const from = minutesAgo(5);
+      const link = { externalListingId: "456", variation, listingId: "listing-b", inventoryItemId: "item-b" };
+      await startEbayListingSales(
+        shop.db,
+        { ...shop.target, ...link, countedFrom: from, salesFrom: from, soldBefore: 1 },
+        new Date().toISOString(),
+      );
+      expect(await shop.lines()).toEqual([]);
+      expect(await shop.attention()).toEqual([]);
+      // The order still has no SKU when it is read again.
+      await shop.later();
+      await shop.service.readDueOrders();
+      expect(await shop.lines()).toEqual([]);
+      expect(shop.recorder).not.toHaveBeenCalled();
+    });
+
+    it.each([1, 2])(
+      "is not managed because of its order, which is asked about first, with %i in stock",
+      async (stock) => {
+        const shop = await seller([card("card", 10)]);
+        await addCard(shop, minutesAgo(20), stock);
+        await shop.db.query(
+          `INSERT INTO channels_ebay_card_origins(account_id,item_id,binding_id,external_listing_id,added_at)
+         SELECT account_id,'item-b',binding_id,'456',now()-interval '20 minutes' FROM channels_ebay_seller_bindings`,
+        );
+        const missing = async () => (await readMissingCards(shop.db, owner)).cards.map(({ itemId }) => itemId);
+        // The seller's page is open from when a check missed the listing, after the sale and before its order was read.
+        await shop.db.query("UPDATE channels_ebay_card_origins SET missing_at=now()");
+        const [shown] = (await readMissingCards(shop.db, owner)).cards;
+        await shop.service.readDueOrders();
+        expect(shop.recorder).toHaveBeenCalledTimes(stock === 1 ? 1 : 0);
+        expect(await cardMayGoOnSale(shop.db, owner, "item-b")).toBe(false);
+        if (stock === 1) return;
+        expect(await missing()).toEqual([]);
+        expect(await confirmCardStillHere(shop.db, owner, shown!)).toBe(false);
+        // The seller counted the sale, so what became of the copy that is left is the next question.
+        await shop.service.answerOrder(shop.target, answer("card", "handled"));
+        expect(await missing()).toEqual(["item-b"]);
+        expect(await confirmCardStillHere(shop.db, owner, shown!)).toBe(true);
+      },
+    );
+
+    it("never says that its eBay listing ended", async () => {
+      const shop = await seller([card("card", 10)]);
+      await addCard(shop, minutesAgo(20));
+      await shop.db.query(
+        "UPDATE channels_listing_publication_facts SET listing_status='active' WHERE listing_id='listing-b'",
+      );
+      await shop.service.readDueOrders();
+      expect(shop.recorder).toHaveBeenCalledOnce();
+      expect((await shop.db.query(openEbayListingChangesSql("$1"), [owner])).rows).toEqual([]);
+    });
+
+    it("finds an order from before this was known at once, and only once more", async () => {
+      const transport = ebay([card("card", 2.5 * 24 * 60)]);
+      const shop = await seller([], transport);
+      await addCard(shop, daysAgo(4));
+      await readUpToNow(shop);
+      await shop.service.readDueOrders();
+      expect(shop.recorder).toHaveBeenCalledOnce();
+      expect(await shop.service.readDueOrders()).toBe(0);
+      transport.mockClear();
+      await shop.later();
+      await shop.service.readDueOrders();
+      // The new orders and the ones to ship, without the last month.
+      expect(transport).toHaveBeenCalledTimes(2);
+      expect(await shop.ready()).toEqual(["card"]);
+    });
+
+    it("reads orders for a seller who never had a listing managed here, once they let Chase Sets", async () => {
+      const shop = await seller([card("card", 10)]);
+      // Nothing but the added card ties this seller to eBay.
+      await shop.db.query("DELETE FROM channels_ebay_sale_links");
+      await shop.db.query("DELETE FROM channels_ebay_order_reads");
+      await addCard(shop, minutesAgo(20));
+      const permission = (change: string) =>
+        shop.db.query(`UPDATE channels_ebay_seller_bindings SET capabilities=capabilities${change}`);
+      const work = async () => {
+        await createEbayCardOrigins({
+          db: shop.db,
+          ebayConnection: shop.connection,
+          marketplaceClamp: { kind: "not-mounted" },
+          context,
+        }).processCardOrigins();
+        return shop.service.readDueOrders();
+      };
+      await permission("-'orders'");
+      expect(await work()).toBe(0);
+      await permission(` || '["orders"]'::jsonb`);
+      expect(await work()).toBeGreaterThan(0);
+      expect(shop.recorder).toHaveBeenCalledOnce();
+      expect(shop.recorder.mock.calls[0]![0]).toMatchObject({ inventoryItemId: "item-b" });
+      expect((await readMissingCards(shop.db, owner)).total).toBe(1);
+
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      await shop.feed.disconnectChannelConnection(shop.target, context());
+      warn.mockRestore();
+      expect(await work()).toBe(0);
+      expect((await shop.db.query("SELECT 1 FROM channels_ebay_order_reads")).rows).toEqual([]);
+    });
+
+    it("goes by the SKU once the listing is managed", async () => {
+      const shop = await seller([sold("managed", 30), sold("unlabelled", 30, { line: { sku: undefined } })]);
+      await addCard(shop, minutesAgo(200), 1, "123");
+      await shop.service.readDueOrders();
+      expect(shop.recorder).toHaveBeenCalledOnce();
+      expect(shop.recorder.mock.calls[0]![0]).toMatchObject({ inventoryItemId: "item-a" });
+      expect(await shop.lines()).toMatchObject([
+        { order_id: "managed", state: "recorded" },
+        { order_id: "unlabelled", state: "unmapped", detail: "sku-missing" },
+      ]);
+    });
   });
 
   it("asks the seller when a recorded sale is cancelled, and forgets one cancelled before that", async () => {

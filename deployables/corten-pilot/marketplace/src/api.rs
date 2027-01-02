@@ -3879,7 +3879,7 @@ pub trait Search {
     /// The category with the slug; `None` when there is none.
     async fn category(&self, slug: &str) -> Result<Option<SearchCategory>, ApiError>;
     /// The set with the slug (or an old one) and its first items; `None` when there is none.
-    async fn set(&self, slug: &str) -> Result<Option<SetPage>, ApiError>;
+    async fn set(&self, slug: &str, edition: Option<&str>) -> Result<Option<SetPage>, ApiError>;
     /// What adding every result of `query` (a search's query string) to the buy cart would add
     /// (`previewBulkAddSearchResults`).
     async fn bulk_cart_preview(&self, query: &str) -> Result<BulkCartPreview, ApiError>;
@@ -3915,8 +3915,9 @@ impl Search for Caller<'_> {
         }
     }
 
-    async fn set(&self, slug: &str) -> Result<Option<SetPage>, ApiError> {
-        match self.read(&format!("/api/marketplace/sets/{}", segment(slug)), DISCOVERY).await {
+    async fn set(&self, slug: &str, edition: Option<&str>) -> Result<Option<SetPage>, ApiError> {
+        let edition = edition.map(|edition| format!("?edition={}", segment(edition))).unwrap_or_default();
+        match self.read(&format!("/api/marketplace/sets/{}{edition}", segment(slug)), DISCOVERY).await {
             Ok(set) => Ok(Some(set)),
             Err(error) if error.status() == Some(StatusCode::NOT_FOUND) => Ok(None),
             Err(error) => Err(error),
@@ -3938,8 +3939,46 @@ pub struct SetPage {
     #[serde(default)]
     pub reference_card_count: Option<u64>,
     pub item_count: u64,
+    /// The editions of the set, each complete in itself; none when it was printed in one alone.
+    #[serde(default)]
+    pub editions: Vec<SetEdition>,
+    /// The edition this page is of, or None when it is of the whole set.
+    #[serde(default)]
+    pub edition: Option<SetEdition>,
+    /// The release this set is a section of, as a gallery is; None when it is none.
+    #[serde(default)]
+    pub release: Option<SetRelease>,
+    /// The sections of the release, whose items its own page has too.
+    #[serde(default)]
+    pub sections: Vec<SetSection>,
     #[serde(default)]
     pub items: Vec<SearchItem>,
+}
+
+/// The release a section is part of (`DiscoverySetRelease`).
+#[derive(Clone, Debug, Deserialize)]
+pub struct SetRelease {
+    pub slug: String,
+    pub name: String,
+}
+
+/// A gallery or the like that was printed as part of a release (`DiscoverySetSection`).
+#[derive(Clone, Debug, Deserialize)]
+pub struct SetSection {
+    pub slug: String,
+    pub name: String,
+    pub item_count: u64,
+}
+
+/// One edition of a set (`DiscoverySetEdition`), and the Field values its cards are found by.
+#[derive(Clone, Debug, Deserialize)]
+pub struct SetEdition {
+    pub key: String,
+    pub name: String,
+    pub item_count: u64,
+    pub field_id: String,
+    #[serde(default)]
+    pub field_values: Vec<String>,
 }
 
 /// What the item page reads for a seller (`GET /api/marketplace/items/{id}/seller-overlay`,
@@ -6336,22 +6375,57 @@ pub struct Consent {
     pub is_current: bool,
 }
 
+/// An active document and the exact decision Identity will accept for this viewer.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Agreement {
+    pub policy_key: String,
+    pub version: String,
+    pub content_fingerprint: String,
+    pub revision: String,
+    pub accepted: bool,
+    pub can_accept: bool,
+    pub other_account: bool,
+}
+
 /// The user's consent history (Identity's `consents`), as the signed-in user. A withdrawal is an
 /// account-management attempt, as the address book's writes are.
 pub trait ConsentCalls {
+    async fn agreements(&self) -> Result<Vec<Agreement>, ApiError>;
+    async fn agree(&self, form: &crate::consents::ConsentInput) -> Result<Option<Receipt>, ApiError>;
     /// The user's consents, newest first, as marketplace's loader asks (the first 50). Identity
     /// lists only the signed-in user's own, whatever the query names.
     async fn consents(&self, user: &str, account: &str) -> Result<Vec<Consent>, ApiError>;
     /// Withdraw `consent` as `attempt`.
     async fn withdraw_consent(&self, consent: &str, attempt: &str) -> Result<AccountAnswer, ApiError>;
-    /// Accept the current Terms of Service (`POST /consents/terms-of-service/accept`, which reads the
-    /// version in effect itself), as marketplace's Start payment does. The receipt of Identity's
-    /// write, or `None` when the answer does not confirm one: Identity did not say the terms are
-    /// accepted, or wrote nothing (they already were).
-    async fn accept_terms(&self) -> Result<Option<Receipt>, ApiError>;
 }
 
 impl ConsentCalls for Caller<'_> {
+    async fn agreements(&self) -> Result<Vec<Agreement>, ApiError> {
+        #[derive(Deserialize)]
+        struct Active {
+            agreements: Vec<Agreement>,
+        }
+        let active: Active = self.read("/api/identity/consents/agreements", IDENTITY).await?;
+        Ok(active.agreements)
+    }
+
+    async fn agree(&self, form: &crate::consents::ConsentInput) -> Result<Option<Receipt>, ApiError> {
+        #[derive(Deserialize)]
+        struct Accepted {
+            accepted: bool,
+        }
+        let req = self
+            .request(Method::POST, "/api/identity/consents/agreements/accept", IDENTITY)
+            .json(&serde_json::json!({"policyKey":form.policy_key,"version":form.version,
+                "contentFingerprint":form.fingerprint,"revision":form.revision,"accepted":form.agree == "yes"}));
+        let (answer, receipt) = self.write::<Accepted>(req).await?;
+        if !answer.accepted || receipt.as_ref().is_some_and(|r| !r.has_source(IDENTITY)) {
+            return Err(ApiError::Status { status: StatusCode::BAD_GATEWAY, code: None, message: String::new() });
+        }
+        Ok(receipt)
+    }
+
     async fn consents(&self, user: &str, account: &str) -> Result<Vec<Consent>, ApiError> {
         let path = format!("/api/identity/consents?limit=50&offset=0&userId={}&accountId={}", segment(user), segment(account));
         let list: TeamList<Consent> = self.read(&path, IDENTITY).await?;
@@ -6369,16 +6443,6 @@ impl ConsentCalls for Caller<'_> {
         let (status, receipt) = (res.status().as_u16(), Receipt::from_response(res.headers()));
         let text = res.text().await?;
         AccountAnswer::read(status, &text, receipt)
-    }
-    async fn accept_terms(&self) -> Result<Option<Receipt>, ApiError> {
-        #[derive(Deserialize)]
-        struct Status {
-            #[serde(default)]
-            accepted: bool,
-        }
-        let req = self.request(Method::POST, "/api/identity/consents/terms-of-service/accept", IDENTITY);
-        let (status, receipt) = self.write::<Status>(req).await?;
-        Ok(receipt.filter(|receipt| status.accepted && receipt.has_source(IDENTITY)))
     }
 }
 
@@ -9646,7 +9710,7 @@ pub const PRICING_CONTEXT: &str = PRICING;
 const WALLET_FUNDINGS: &str = "/api/marketplace/account/wallet-fundings";
 /// Settlement's record of each payment the prepaid balance holds.
 const PREPAID_LOTS: &str = "/api/settlement/wallet/prepaid-funding-candidates";
-/// Starting a card payment, and asking the provider where one stands, can take longer than the
+/// Starting a payment, and asking the provider where one stands, can take longer than the
 /// client's 10 s.
 const FUNDING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -9656,6 +9720,8 @@ const FUNDING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 #[serde(rename_all = "camelCase", default)]
 pub struct FundingAvailability {
     pub available: bool,
+    /// Earlier versions of Payments only offered cards.
+    pub allowed_methods: Option<Vec<String>>,
     /// Why not, as Payments' code.
     pub reason: Option<String>,
     pub minimum_amount: String,
@@ -9684,9 +9750,17 @@ pub struct NewAccountLimits {
 #[serde(rename_all = "camelCase", default)]
 pub struct SpendWaitHours {
     pub card: u32,
+    #[serde(rename = "bank-account")]
+    pub bank: u32,
 }
 
-/// Payments' quote for adding an amount by card, and the id its payment is started under.
+impl FundingAvailability {
+    pub fn allows(&self, method: &str) -> bool {
+        self.allowed_methods.as_ref().map_or(method == "card", |methods| methods.iter().any(|m| m == method))
+    }
+}
+
+/// Payments' quote for adding an amount, and the id its payment is started under.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FundingQuote {
@@ -9694,18 +9768,22 @@ pub struct FundingQuote {
     pub quote: FeeQuote,
 }
 
-/// A card payment into the prepaid balance.
+/// A payment into the prepaid balance.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Funding {
     pub funding_id: String,
+    pub payment_method_category: Option<String>,
+    pub bank_failure: Option<String>,
+    pub bank_failed_at: Option<String>,
+    pub refund_before: Option<String>,
     pub requested_amount: String,
     pub fee_amount: String,
     pub gross_amount: String,
     pub refunded_amount: String,
     pub captured_at: Option<String>,
     pub status: Option<String>,
-    /// Whether a card payment was started. The status can still say `quoted` for one whose start got
+    /// Whether a payment was started. The status can still say `quoted` for one whose start got
     /// no answer.
     pub payment_started: Option<bool>,
     /// What the provider says now, only from a check: `ready`, `declined`, `processing`,
@@ -9719,7 +9797,7 @@ pub struct Funding {
     pub refunds: Vec<FundingRefund>,
 }
 
-/// A refund to the card a payment used, as Payments last recorded it. Whether its money is on hold or
+/// A refund to the original payment method, as Payments last recorded it. Whether its money is on hold or
 /// back in the balance is Settlement's to say (`PrepaidRefund`).
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -9743,7 +9821,7 @@ pub struct FundingConfirmation {
     pub publishable_key: String,
 }
 
-/// One card payment the prepaid balance holds (`SettlementPrepaidFundingCandidate`), and its refunds.
+/// One payment the prepaid balance holds (`SettlementPrepaidFundingCandidate`), and its refunds.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct PrepaidLot {
     pub funding_id: String,
@@ -9773,7 +9851,7 @@ pub struct AddedLot {
 pub struct PrepaidRefund {
     pub refund_id: String,
     pub amount: String,
-    /// `active` while the money is on hold, `committed` once it left for the card, and `released` or
+    /// `active` while the money is on hold, `committed` once it left the balance, and `released` or
     /// `credited` once it is back in the balance.
     pub status: String,
     pub reserved_at: String,
@@ -9789,7 +9867,7 @@ struct PrepaidLotPage {
     next_cursor: Option<String>,
 }
 
-/// Every card payment the prepaid balance holds, at one version of the wallet.
+/// Every payment the prepaid balance holds, at one version of the wallet.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PrepaidLots {
     /// What refunds of all of them could ask for together, in cents. Less than their own amounts added
@@ -9854,11 +9932,11 @@ pub trait FundingCalls {
     /// Whether the account can add funds now, asked for no longer than `wait`.
     async fn funding_availability(&self, wait: std::time::Duration) -> Result<FundingAvailability, ApiError>;
     /// The fee for adding `amount` by card, under `id` when the seller was already quoted. It starts nothing.
-    async fn quote_funding(&self, id: Option<&str>, amount: &str) -> Result<FundingQuote, ApiError>;
+    async fn quote_funding(&self, id: Option<&str>, amount: &str, method: &str) -> Result<FundingQuote, ApiError>;
     /// Start the payment `id` at the quote `fingerprint`. Sent again it is the same payment, and
     /// nothing is charged until the seller confirms with Stripe. A `409` is a fee that changed. A
     /// refusal does not say that `id` was never started: `funding` does.
-    async fn start_funding(&self, id: &str, amount: &str, fingerprint: &str) -> Result<(), ApiError>;
+    async fn start_funding(&self, id: &str, amount: &str, method: &str, fingerprint: &str) -> Result<(), ApiError>;
     /// Ask the provider where the payment stands; `None` when the account has none by `id`.
     async fn check_funding(&self, id: &str) -> Result<Option<Funding>, ApiError>;
     /// The payment as Payments last recorded it, the provider not asked.
@@ -9890,8 +9968,8 @@ impl FundingCalls for Caller<'_> {
         Ok(self.write(req).await?.0)
     }
 
-    async fn quote_funding(&self, id: Option<&str>, amount: &str) -> Result<FundingQuote, ApiError> {
-        let mut body = serde_json::json!({ "requestedAmount": amount, "currencyCode": "usd", "paymentMethodCategory": "card" });
+    async fn quote_funding(&self, id: Option<&str>, amount: &str, method: &str) -> Result<FundingQuote, ApiError> {
+        let mut body = serde_json::json!({ "requestedAmount": amount, "currencyCode": "usd", "paymentMethodCategory": method });
         if let Some(id) = id {
             body["fundingId"] = serde_json::json!(id);
         }
@@ -9899,12 +9977,12 @@ impl FundingCalls for Caller<'_> {
         Ok(quote)
     }
 
-    async fn start_funding(&self, id: &str, amount: &str, fingerprint: &str) -> Result<(), ApiError> {
+    async fn start_funding(&self, id: &str, amount: &str, method: &str, fingerprint: &str) -> Result<(), ApiError> {
         let body = serde_json::json!({
             "fundingId": id,
             "requestedAmount": amount,
             "currencyCode": "usd",
-            "paymentMethodCategory": "card",
+            "paymentMethodCategory": method,
             "quoteFingerprint": fingerprint,
         });
         let req = self.request(Method::POST, WALLET_FUNDINGS, PAYMENTS).timeout(FUNDING_TIMEOUT).json(&body);
@@ -11773,15 +11851,50 @@ pub enum ChannelSkuAnswer {
     Ignore { sku: String, ignored: bool, revision: u64 },
 }
 
+/// How long a page of printings may take to confirm: each is checked and written by itself.
+const PRINTINGS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// What became of the listings one answer confirmed the printing of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelSkuConfirmed {
+    pub confirmed: u64,
+    /// Answered or changed after the seller's page was drawn: left as they are.
+    pub changed: u64,
+    /// The card has, or may have, another printing of the seller's: each keeps its own question.
+    pub needs_look: u64,
+}
+
+/// What one answer did with each listing it confirmed the printing of.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct ChannelSkuPrintings {
+    #[serde(flatten)]
+    pub counts: ChannelSkuConfirmed,
+    #[serde(default)]
+    pub skus: Vec<ChannelSkuPrinting>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelSkuPrinting {
+    pub sku_id: String,
+    /// `confirmed`, `changed`, `another-printing`, `still-matching` or `other-stock`.
+    pub outcome: String,
+}
+
 /// The TCGplayer listing review's calls.
 pub trait ChannelSkuReviews {
     /// The summary: status, counts, the form answer and the first listings that need the seller.
     async fn channel_sku_review(&self) -> Result<ChannelSkuReview, ApiError>;
-    /// Fifty listings of `group`, after the listing `after` names; the awaiting list records the
-    /// page in the seller's look.
+    /// Fifty listings of `group` after the listing `after` names, or a hundred that need the seller, as
+    /// many as one answer confirms; the awaiting list records the page in the seller's look.
     async fn channel_sku_items(&self, group: ChannelSkuGroup, after: Option<&str>) -> Result<ChannelSkuItemPage, ApiError>;
-    /// Send an answer: the API's refusal is its status (400, or 409 when the revision is stale).
+    /// Send an answer: the API's refusal is its status (400, or 409 when the revision is stale, and
+    /// `channel_sku_another_printing` when the card holds the seller's SKUs of another printing).
     async fn answer_channel_sku(&self, answer: &ChannelSkuAnswer) -> Result<(), ApiError>;
+    /// Confirm the printing of several listings (SKU and revision) at once. Each is decided by
+    /// itself, and sending them again changes nothing.
+    async fn confirm_channel_sku_printings(&self, skus: &[(String, u64)]) -> Result<ChannelSkuPrintings, ApiError>;
 }
 
 impl ChannelSkuReviews for Caller<'_> {
@@ -11791,7 +11904,8 @@ impl ChannelSkuReviews for Caller<'_> {
     }
 
     async fn channel_sku_items(&self, group: ChannelSkuGroup, after: Option<&str>) -> Result<ChannelSkuItemPage, ApiError> {
-        let mut path = format!("{CHANNEL_SKUS}/items?group={}&limit=50", group.param());
+        let limit = if group == ChannelSkuGroup::NeedsYou { 100 } else { 50 };
+        let mut path = format!("{CHANNEL_SKUS}/items?group={}&limit={limit}", group.param());
         if let Some(after) = after.filter(|a| !a.is_empty()) {
             path.push_str(&format!("&cursor={}", segment(after)));
         }
@@ -11815,6 +11929,15 @@ impl ChannelSkuReviews for Caller<'_> {
         };
         let _: (serde_json::Value, _) = self.write(self.request(Method::POST, &path, INVENTORY).json(&body)).await?;
         Ok(())
+    }
+
+    async fn confirm_channel_sku_printings(&self, skus: &[(String, u64)]) -> Result<ChannelSkuPrintings, ApiError> {
+        let skus: Vec<_> = skus.iter().map(|(sku, revision)| serde_json::json!({ "skuId": sku, "revision": revision })).collect();
+        let path = format!("{CHANNEL_SKUS}/tcgplayer/confirm-printings");
+        let body = serde_json::json!({ "skus": skus });
+        let request = self.request(Method::POST, &path, INVENTORY).timeout(PRINTINGS_TIMEOUT).json(&body);
+        let (confirmed, _) = self.write(request).await?;
+        Ok(confirmed)
     }
 }
 

@@ -17,6 +17,7 @@ import {
   readHelmOperationCensus,
   selectStableDeployedHelmSource,
 } from "./platform-kubernetes-deployment.mjs";
+import { apiLimit } from "./github-api-limit.mjs";
 import { runReleaseLockCheck } from "./release-lock.mjs";
 import { assertRegistryWritable as assertDigitalOceanRegistryWritable } from "./digitalocean-registry-gc-gate.mjs";
 
@@ -510,7 +511,12 @@ async function discardBody(response) {
 
 export function githubApi(
   env,
-  { fetch: fetchImpl = globalThis.fetch, sleep = delay, log = (line) => console.error(line) } = {},
+  {
+    fetch: fetchImpl = globalThis.fetch,
+    sleep = delay,
+    log = (line) => console.error(line),
+    limit = async () => false,
+  } = {},
 ) {
   requireThat(
     env.GITHUB_TOKEN && /^[\w.-]+\/[\w.-]+$/.test(env.GITHUB_REPOSITORY),
@@ -526,14 +532,16 @@ export function githubApi(
       }
       let response;
       try {
-        response = await fetchImpl(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/${path}`, {
-          headers: {
-            Accept: "application/vnd.github+json",
-            Authorization: `Bearer ${env.GITHUB_TOKEN}`,
-            "X-GitHub-Api-Version": "2022-11-28",
-          },
-          signal: AbortSignal.timeout(30_000),
-        });
+        do {
+          response = await fetchImpl(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/${path}`, {
+            headers: {
+              Accept: "application/vnd.github+json",
+              Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+              "X-GitHub-Api-Version": "2022-11-28",
+            },
+            signal: AbortSignal.timeout(30_000),
+          });
+        } while (await limit(response));
       } catch (error) {
         failure = transientAuthorityFailure(error);
         requireThat(failure, `GitHub authority read failed: ${path} request error`);
@@ -865,8 +873,33 @@ export function assertExclusiveMarkerWriter(census, currentRunId) {
   );
 }
 
-async function assertWriters(env, options) {
-  assertExclusiveMarkerWriter(await readGitHubProductionWriterCensus({ env }), env.GITHUB_RUN_ID);
+// How long the pages of one census may take to read when GitHub's API limit holds them up.
+const writerCensusAgeMs = 5 * 60_000;
+
+/** The writer census, read again from the start when a wait for GitHub's API limit made its first pages old. */
+export async function readMarkerWriters(env, limit, { fetch: fetchImpl = globalThis.fetch, now = Date.now } = {}) {
+  for (;;) {
+    const startedAt = now();
+    let old = false;
+    const fetch = async (...request) => {
+      for (;;) {
+        const response = await fetchImpl(...request);
+        if (!(await limit(response))) return response;
+        old = now() - startedAt > writerCensusAgeMs;
+        // The census refuses this answer, which ends it.
+        if (old) return response;
+      }
+    };
+    try {
+      return await readGitHubProductionWriterCensus({ env, fetch });
+    } catch (error) {
+      if (!old) throw error;
+    }
+  }
+}
+
+async function assertWriters(env, options, limit) {
+  assertExclusiveMarkerWriter(await readMarkerWriters(env, limit), env.GITHUB_RUN_ID);
   assertNoActiveHelmOperation(await readHelmOperationCensus({ ...options, spawn: readOnlySpawn }));
 }
 
@@ -1117,12 +1150,14 @@ export function markerIo(identity, env, assertFresh, runCommand = command, publi
 }
 
 // The authority reader is the only injected boundary; every other effect stays the production adapter.
-export async function main(action, env, authorityRead = {}) {
+export async function main(action, env, { waitForApiLimit = false, ...authorityRead } = {}) {
   const publisherToken = takePublisherToken(env);
   let identity;
   let knownProduction = "unknown";
   try {
-    const api = githubApi(env, authorityRead);
+    // The push token is minted just before this step and lives for an hour, which covers this wait.
+    const limit = waitForApiLimit ? apiLimit(authorityRead) : async () => false;
+    const api = githubApi(env, { ...authorityRead, limit });
     const runId = Number(env.GITHUB_RUN_ID);
     const attempt = Number(env.GITHUB_RUN_ATTEMPT);
     requireThat(
@@ -1218,7 +1253,7 @@ export async function main(action, env, authorityRead = {}) {
       await rejectInterveningSourceDeployment(api, sourceIdentity);
       validateTransitionAuthority(retained.transition, retained.artifact, sourceJob, sourceIdentity);
       await admitMarkerOnlyPolicy(sourceIdentity, env);
-      const assertFresh = () => assertWriters(env, options);
+      const assertFresh = () => assertWriters(env, options, limit);
       const result = await reconcileMarkerOnly(sourceIdentity, {
         ...markerIo(sourceIdentity, env, assertFresh, command, publisherToken),
         readHistory: () => readHistory(options),
@@ -1267,7 +1302,7 @@ export async function main(action, env, authorityRead = {}) {
     const refs = await gitRefs(identity);
     knownProduction = refs.production;
     identity.productionCommit = refs.production;
-    const assertFresh = () => assertWriters(env, options);
+    const assertFresh = () => assertWriters(env, options, limit);
     if (action === "reconcile") {
       await reconcileReleaseMarker(identity, {
         ...markerIo(identity, env, assertFresh, command, publisherToken),
@@ -1337,7 +1372,8 @@ export async function output(fields, env) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  main(process.argv[2], process.env).catch(async (error) => {
+  const waitForApiLimit = process.argv.includes("--wait-for-api-limit");
+  main(process.argv[2], process.env, { waitForApiLimit }).catch(async (error) => {
     await output(
       error.marker ?? {
         marker_updated: "false",

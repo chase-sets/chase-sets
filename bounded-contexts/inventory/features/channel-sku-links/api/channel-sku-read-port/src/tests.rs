@@ -7,7 +7,7 @@ const NAMES: &str = include_str!(
 );
 
 fn listed(fields: [&str; 5]) -> Listed {
-    Listed::new("7", fields).unwrap()
+    Listed::new("7", fields, false).unwrap()
 }
 
 /// The digests are of the text the incumbent's own function reads.
@@ -37,8 +37,16 @@ fn what_an_export_says_of_a_sku_is_digested_as_the_incumbent_does() {
                 "productLine": "Magic", "setName": "Alpha", "productName": "Black Lotus",
                 "number": "232", "condition": "Near Mint",
             },
+            "in_stock": false,
         })
     );
+    // Stock is told beside the evidence and changes none of it.
+    let stocked = Listed {
+        in_stock: true,
+        ..plain.clone()
+    };
+    assert_eq!(stocked.row()["in_stock"], true);
+    assert_eq!(stocked.digest(), plain.digest());
     assert_eq!(odd.row()["listing"]["condition"], "Near Mint Holofoil");
 }
 
@@ -49,13 +57,13 @@ fn a_sku_and_its_fields_are_refused_as_the_incumbent_refuses_them() {
     }
     for sku in ["", "0", "01", "10000000000000000", "1a", " 1", "\u{661}"] {
         assert!(!is_sku(sku), "{sku:?}");
-        assert_eq!(Listed::new(sku, [""; 5]), None);
+        assert_eq!(Listed::new(sku, [""; 5], true), None);
     }
     // 256 UTF-16 units, of which each of these characters takes two.
     let most = "\u{1f600}".repeat(128);
-    assert!(Listed::new("1", ["", "", &most, "", ""]).is_some());
+    assert!(Listed::new("1", ["", "", &most, "", ""], true).is_some());
     let more = format!("{most} ");
-    assert_eq!(Listed::new("1", ["", "", &more, "", ""]), None);
+    assert_eq!(Listed::new("1", ["", "", &more, "", ""], true), None);
 }
 
 #[test]
@@ -140,6 +148,7 @@ fn a_printing_is_known_by_every_name_for_it() {
     }
     assert!(proves(Some("Standard Set Foil"), "Unlimited Holofoil"));
     assert!(proves(Some("shadowless - red cheeks"), "Unlimited"));
+    assert!(proves(Some("1999-2000 Print"), "Unlimited Holofoil"));
     assert!(!proves(Some("Standard Set Foil"), "Unlimited"));
     assert!(!proves(Some("Character"), "Holofoil"));
     assert!(!proves(None, "Normal"));
@@ -156,7 +165,23 @@ fn the_statements_are_the_incumbents() {
         words.join(" ").replace("::text::jsonb", "::jsonb")
     };
     let store = plain(STORE);
-    for sql in [MARK, FENCES, LOCK, OPEN, HELD, ADDED, REOPEN, DECIDED] {
+    // When a printing is settled is said once there, for each statement that asks.
+    let (_, settled) = store
+        .split_once(
+            "const settledPrintingSql = (link: string, selection: string, dimension: string) => `",
+        )
+        .unwrap();
+    let (settled, _) = settled.split_once("`;").unwrap();
+    let settled = settled
+        .replace("${link}", "other")
+        .replace("${selection}", "$3")
+        .replace("${dimension}", "$2");
+    let store = store.replace("${settledPrintingSql(\"other\", \"$3\", \"$2\")}", &settled);
+    let tries = format!("export const channelSkuTriesBeforeHeld = {TRIES};");
+    assert!(include_str!("../../../domain/seller-copy.ts").contains(&tries));
+    for sql in [
+        MARK, FENCES, LOCK, OPEN, AHEAD, HELD, ADDED, REOPEN, ASKED, SETTLED, DECIDED,
+    ] {
         assert!(store.contains(&plain(sql)), "{sql}");
     }
 }
@@ -187,12 +212,12 @@ fn the_decisions_are_the_incumbents() {
         (
             "noteListedSkus",
             between(RUNTIME, "async noteListedSkus(", "/** Due matching work"),
-            "bc7125c07d153a7328411a199f7564b8a7c4102c8412be8b16a4faabe5a2d804",
+            "d730bb3211c7b40b52cf754c5ea296105d56f5b26a2b7379932a12b9dd4a647c",
         ),
         (
             "openChannelSkuLinks",
             between(STORE, "export async function openChannelSkuLinks(", "\n}\n"),
-            "f976864492ddd722b0d0af2d55714f0c9ab42dc9b9afb20af883a4c542ae7ac0",
+            "e074ed02209455c97b0008d10fd0e6ef2a88cf6d6888778928dce2ff287b2664",
         ),
         (
             "lockChannelSkuFences",
@@ -207,6 +232,15 @@ fn the_decisions_are_the_incumbents() {
                 "\n}\n",
             ),
             "eb3e07b51740fbedac5474645bb0bf41793bf449b2464ed5498512fb2ac90fab",
+        ),
+        (
+            "reopenSettledChannelSkuPrintingQuestions",
+            between(
+                STORE,
+                "export async function reopenSettledChannelSkuPrintingQuestions(",
+                "\n}\n",
+            ),
+            "950137c5b292290a54c0122ff88fda7c1e529abe977f95225815d546cbb6fe08",
         ),
         (
             "readDecidedChannelSkuProducts",

@@ -37,20 +37,26 @@ struct Seen {
 }
 
 pub struct Account {
-    scrydex: Scrydex,
+    /// None where there is no key to ask with. Nobody is asked then, and nothing is kept.
+    scrydex: Option<Scrydex>,
     slot: CountAccountSlot,
     db: Pool,
     seen: Mutex<Seen>,
 }
 
 impl Account {
-    pub fn new(scrydex: Scrydex, slot: CountAccountSlot, db: Pool) -> Self {
+    pub fn new(scrydex: Option<Scrydex>, slot: CountAccountSlot, db: Pool) -> Self {
         Self {
             scrydex,
             slot,
             db,
             seen: Mutex::default(),
         }
+    }
+
+    /// Who is asked for it, and for the sets it pays for.
+    pub fn scrydex(&self) -> Option<&Scrydex> {
+        self.scrydex.as_ref()
     }
 
     /// Where its credits are counted.
@@ -66,6 +72,9 @@ impl Account {
     /// Asks Scrydex where the last check is older than its quarter of an hour, and joins a check that is
     /// under way. A check goes on when who asked for it has left.
     pub async fn usage(self: &Arc<Self>) -> Result<Arc<Usage>, Failed> {
+        if self.scrydex.is_none() {
+            return Ok(Arc::new(Usage::without_a_key()));
+        }
         let mut waiting = {
             let mut seen = self.seen();
             let now = time::iso(dates::now()).ok_or_else(ended)?;
@@ -107,8 +116,11 @@ impl Account {
     pub async fn live(self: &Arc<Self>) -> Result<Usage, Failed> {
         let account = Arc::clone(self);
         let check = tokio::spawn(async move {
+            let Some(scrydex) = &account.scrydex else {
+                return Ok(Usage::without_a_key());
+            };
             let attempted = time::iso(dates::now()).ok_or_else(ended)?;
-            let Outcome { usage, retry_after } = account.scrydex.check().await;
+            let Outcome { usage, retry_after } = scrydex.check().await;
             let seen = account.seen().cache.beside(attempted, usage);
             ledger::keep(&account.db, &account.slot, &seen).await?;
             Ok(Usage { seen, retry_after })
@@ -129,7 +141,10 @@ struct Check {
 
 impl Check {
     async fn run(self, tell: watch::Sender<Told>) {
-        let Outcome { usage, retry_after } = self.account.scrydex.check().await;
+        let Some(scrydex) = &self.account.scrydex else {
+            return;
+        };
+        let Outcome { usage, retry_after } = scrydex.check().await;
         let checked = {
             let mut seen = self.account.seen();
             seen.retry_after = retry_after;
@@ -182,6 +197,13 @@ impl Usage {
                 check: "checked",
                 credits: says,
                 degraded: Some(LAGS),
+            };
+        }
+        if self.has_no_key() {
+            return gates::Usage {
+                check: "unavailable",
+                credits: says,
+                degraded: None,
             };
         }
         gates::Usage {

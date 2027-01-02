@@ -3,7 +3,7 @@
 //! `deployables/platform-api/src/native-schema-look.ts` runs it and goes on whatever it says. The log can be public,
 //! so a line names databases, migrations and SQLSTATEs, and never an address.
 
-use crate::config::{PLATFORM_CONTROL, database_setting};
+use crate::config::{PLATFORM_CONTROL, database_address};
 use chase_sets_schema_bootstrap::{Failure, Found, Schema, look};
 use std::{
     fs,
@@ -99,16 +99,20 @@ pub(crate) fn schema_in(file: &str) -> Result<Schema, String> {
     Schema::read(&text).map_err(|error| format!("{error}."))
 }
 
+/// A database of the file, by the name the settings have for it.
+pub(crate) fn known_as(database: &str) -> &str {
+    match database {
+        CONTROL_IN_FILE => PLATFORM_CONTROL,
+        context => context,
+    }
+}
+
 /// The address of a database by the name the file has for it.
 pub(crate) fn address_of(
     setting: &impl Fn(&str) -> Option<String>,
     database: &str,
 ) -> Option<String> {
-    let name = match database {
-        CONTROL_IN_FILE => PLATFORM_CONTROL,
-        context => context,
-    };
-    setting(&database_setting(name)).filter(|url| !url.trim().is_empty())
+    database_address(setting, known_as(database))
 }
 
 /// Whether every database could be read and had nothing to complain of. `arguments` are those after [`COMMAND`].

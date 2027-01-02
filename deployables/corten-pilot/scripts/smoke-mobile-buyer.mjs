@@ -63,6 +63,7 @@ async function visit(page, path) {
   const response = await page.goto(path, { waitUntil: "domcontentloaded" });
   assert.equal(response?.status(), 200, path);
   await recordLoadingEvidence(page, path);
+  await page.waitForLoadState("load"); // without a script only this waits for the styles
   await page.evaluate(() => document.fonts.ready);
   await checkChoices(page);
   if (known) await timesAreTheReaders(page);
@@ -73,6 +74,7 @@ async function visitStatus(page, path, status) {
   const response = await page.goto(path, { waitUntil: "domcontentloaded" });
   assert.equal(response?.status(), status, `${path} (${response?.status()})`);
   await recordLoadingEvidence(page, path);
+  await page.waitForLoadState("load"); // without a script only this waits for the styles
   await page.evaluate(() => document.fonts.ready);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), path + " overflow");
 }
@@ -594,8 +596,12 @@ async function setPage(page) {
     const [first, second] = [await tiles.nth(0).boundingBox(), await tiles.nth(1).boundingBox()];
     assert(first.y === second.y && second.x >= first.x + first.width, "a set's tiles share a row at " + width);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "a set at " + width);
-    for (const link of await page.locator("main ol h3 a, main p > a").all())
+    for (const link of await page.locator("main ol h3 a, main p > a, main nav a").all())
       assert((await link.boundingBox()).height >= 40, "a set's links can be tapped at " + width);
+    await page.getByRole("link", { name: "Unlimited (2)" }).click();
+    await expect(page.locator("h1")).toHaveText("Base Set Unlimited");
+    await expect(tiles).toHaveCount(1);
+    await expect(page.getByRole("link", { name: "Unlimited (2)" })).toHaveAttribute("aria-current", "page");
   }
   await page.setViewportSize({ width: 390, height: 844 });
 }
@@ -2240,6 +2246,7 @@ async function focusStaysInSight(js) {
       await page.setViewportSize({ width, height });
       await visit(page, path);
       await opened[name]?.();
+      await page.waitForLoadState("load"); // a step may have loaded a page of its own
       const found = await coveredStops(page);
       assert(found.stops > 2, `${name} was tabbed through at ${width}: ${found.stops} controls`);
       const last = found.covered.at(-1) ?? "";

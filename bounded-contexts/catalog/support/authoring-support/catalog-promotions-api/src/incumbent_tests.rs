@@ -2,9 +2,16 @@
 //! TypeScript with this crate before the new value goes in. The rules themselves are pinned by the
 //! runner that has them, in `src/promotion/text.rs`.
 
-use crate::{admission::STALE, detach::tests::refusals, reapply::NONE};
+use crate::{
+    admission::STALE,
+    agents::tests::codes,
+    detach::tests::refusals,
+    reapply::NONE,
+    starts::{AGAIN, BUSY, NEEDS_LIMIT, SINCE},
+};
 
 const ROUTES: &str = include_str!("../../../../features/catalog-items/api/route.ts");
+const ITEM_AGENTS: &str = include_str!("../../../../features/catalog-items/api/mcp.ts");
 const RUNTIME: &str = include_str!("../../../../features/catalog-items/api/runtime.ts");
 macro_rules! observations {
     ($path:literal) => {
@@ -12,6 +19,8 @@ macro_rules! observations {
     };
 }
 const OBSERVED: &str = observations!("api/route.ts");
+const EXCLUSION: &str = observations!("api/promotion/promotion-target-exclusion.ts");
+const IDENTITY: &str = observations!("api/promotion/promotion-target-identity.ts");
 const PREVIEWS: &str = observations!("api/route-modules/promotion-review-routes.ts");
 const JOBS: &str = observations!("api/route-modules/bulk-review-job-routes.ts");
 const SENT: &str = observations!("api/route-modules/route-helpers.ts");
@@ -26,6 +35,7 @@ const WORDS: &str = observations!("ui/localization/locales/en/api-detail-mapping
 const PROFILES: &str = observations!("api/route-modules/provider-profile-routes.ts");
 const REVIEWS: &str = observations!("api/providers/provider-profile-review.ts");
 const HARNESS: &str = observations!("api/providers/provider-profile-contract-harness.ts");
+const STARTS: &str = observations!("api/route-modules/integration-job-routes.ts");
 const OFFERED: &str = observations!("api/route-modules/provider-options-routes.ts");
 const KEPT: &str = observations!("api/providers/provider-option-query-cache.ts");
 const ASKED: &str = observations!("api/providers/provider-option-queries.ts");
@@ -58,6 +68,18 @@ fn the_typescript_is_the_one_this_follows() {
             0x59a5_9c37_63e6_d4e0,
         ),
         (
+            ITEM_AGENTS,
+            "      \"catalog.detach-promotion-target-reference\": ",
+            "\n      // Publication hints",
+            0x6884_aaa3_9c1e_aa9b,
+        ),
+        (
+            ITEM_AGENTS,
+            "const promotionTargetReference = ",
+            "\nconst publish = ",
+            0xa530_3728_b2bc_bcb0,
+        ),
+        (
             RUNTIME,
             "  const detachPromotionTargetReferences = async (",
             "\n  };\n",
@@ -73,7 +95,7 @@ fn the_typescript_is_the_one_this_follows() {
             JOBS,
             "async function admitPromotion(",
             "\n}\n",
-            0x262f_1dea_06c8_e1c2,
+            0x1378_459c_8f61_b15f,
         ),
         (
             SENT,
@@ -145,7 +167,7 @@ fn the_typescript_is_the_one_this_follows() {
             QUEUES,
             "  async function enqueueBulkReviewJobIn(",
             "\n  }\n",
-            0xa3ef_9d6f_694f_5c3c,
+            0x895e_5687_c092_b0ed,
         ),
         (
             QUERIES,
@@ -184,6 +206,36 @@ fn the_typescript_is_the_one_this_follows() {
             0x66ef_ec6b_e5a9_0b84,
         ),
         (
+            STARTS,
+            "  app.post(\"/integration-jobs\",",
+            "\n  });\n",
+            0x85dc_188b_6f9b_e958,
+        ),
+        (
+            STARTS,
+            "  app.post(\"/catalog-sync-scope/runs\",",
+            "\n  });\n",
+            0x2c00_20f9_c72b_3974,
+        ),
+        (
+            STARTS,
+            "function isCatalogSyncScopeValidationError(",
+            "\n}\n",
+            0xa40f_96ad_99f9_311e,
+        ),
+        (
+            SENT,
+            "export function parseIntegrationJobScope(",
+            "\n}\n",
+            0x4967_b4cf_ead6_5fde,
+        ),
+        (
+            SENT,
+            "export function isIntegrationJobValidationError(",
+            "\n}\n",
+            0xeec2_01eb_cee4_be24,
+        ),
+        (
             SENT,
             "export function parseReapplyIntegrationScope(",
             "\n}\n",
@@ -217,7 +269,7 @@ fn the_typescript_is_the_one_this_follows() {
             IMPORTS,
             "  async function enqueueIntegrationJob(",
             "\n  }\n",
-            0xe541_9490_bcab_6589,
+            0x4b9c_19d5_94b6_1ba9,
         ),
         (
             VERSIONS,
@@ -411,13 +463,22 @@ fn a_caller_reads_the_same_words() {
     );
     let stale = part(WORDS, "api.route.bulk.promotion.stale.preview\":", "\n  \"");
     assert!(stale.contains(&format!("\"{STALE}\"")));
-    let none = part(
-        WORDS,
-        "api.route.reapply.requires.selection.or.scope\":",
-        "\n  \"",
-    );
-    assert!(none.contains(&format!("\"{NONE}\"")));
+    for (key, told) in [
+        ("reapply.requires.selection.or.scope", NONE),
+        ("import.again.invalid", AGAIN),
+        ("previewed.at.required", SINCE),
+        ("sync.run.busy", BUSY),
+        ("import.again.credit.limit.required", NEEDS_LIMIT),
+    ] {
+        let words = part(WORDS, &format!("api.route.{key}\":"), "\n  \"");
+        assert!(words.contains(&format!("\"{told}\"")), "{key}");
+    }
     for words in refusals() {
         assert!(ROUTES.contains(&format!("\"{words}\"")), "{words}");
     }
+    for code in codes() {
+        let thrown = format!("new Error(\"{code}\")");
+        assert!(EXCLUSION.contains(&thrown), "{code}");
+    }
+    assert!(IDENTITY.contains("const keyText = z.string().min(1).max(2048);"));
 }

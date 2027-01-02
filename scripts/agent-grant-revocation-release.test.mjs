@@ -116,6 +116,8 @@ describe("revocation release CLI decisions", () => {
     leftovers = [],
     floorDigests = [minimumDigest],
     servingDigest = imageDigest,
+    apiPods = [["platform-api"]],
+    worker = ["platform-worker"],
   } = {}) {
     let floor = absent
       ? null
@@ -130,22 +132,26 @@ describe("revocation release CLI decisions", () => {
     const writes = [];
     const calls = [];
     let statusIndex = 0;
+    const pod = (name, containers) => ({
+      metadata: { name: `synthetic-${name}`, namespace: "synthetic", uid: `synthetic-uid-${name}` },
+      spec: {
+        containers: containers.map((name) => ({ name, image: `registry.example/synthetic@${servingDigest}` })),
+      },
+      status: {
+        phase: "Running",
+        containerStatuses: containers.map((name) => ({
+          name,
+          ready: true,
+          state: { running: {} },
+          imageID: `registry.example/synthetic@${servingDigest}`,
+        })),
+      },
+    });
     const pods = {
-      items: ["platform-api", "platform-worker"].map((role) => ({
-        metadata: { name: `synthetic-${role}`, namespace: "synthetic", uid: `synthetic-uid-${role}` },
-        spec: { containers: [{ name: role, image: `registry.example/synthetic@${servingDigest}` }] },
-        status: {
-          phase: "Running",
-          containerStatuses: [
-            {
-              name: role,
-              ready: true,
-              state: { running: {} },
-              imageID: `registry.example/synthetic@${servingDigest}`,
-            },
-          ],
-        },
-      })),
+      items: [
+        ...apiPods.map((containers, index) => pod(`platform-api${index ? `-${index}` : ""}`, containers)),
+        pod("platform-worker", worker),
+      ],
     };
     const run = vi.fn((file, command, input) => {
       calls.push([file, ...command]);
@@ -536,6 +542,107 @@ describe("revocation release CLI decisions", () => {
       if (action === "prepare") expect(status()).toMatchObject({ result: "refused", refusal });
     });
   });
+  describe("where the native host stands beside the TypeScript API or in its place", () => {
+    const both = ["platform-api", "platform-api-native"];
+    const nativeOnly = ["platform-api-native"];
+    const asked = (f) => f.calls.filter((call) => call.at(-1) === "--status").map((call) => call.slice(4));
+
+    it.each(["prepare", "check-rollback"])("%s asks the native host once no pod has the other", async (action) => {
+      const f = fixture({ apiPods: [nativeOnly] });
+      await main(args(action), f);
+      const question = [
+        "synthetic-platform-api",
+        "-c",
+        "platform-api-native",
+        "--",
+        "/usr/local/bin/chase-sets-platform-api",
+        "activate-agent-grant-revocation",
+        "--status",
+      ];
+      expect(new Set(asked(f).map((call) => call.join(" ")))).toEqual(new Set([question.join(" ")]));
+      expect(f.calls).toContainEqual(["git", "merge-base", "--is-ancestor", minimumCommit, releaseCommit]);
+      expect(policies(f)).toHaveLength(action === "prepare" ? 1 : 0);
+      if (action === "prepare")
+        expect(f.calls).toContainEqual([
+          ...["kubectl", "logs", "-n", "synthetic", "synthetic-platform-api", "-c", "platform-api-native"],
+          ...["--since=5m", "--tail=200"],
+        ]);
+    });
+    it.each([
+      ["beside it", [both]],
+      ["in another pod", [nativeOnly, both]],
+    ])("the TypeScript command is asked while it is %s", async (_where, apiPods) => {
+      const f = fixture({ apiPods });
+      await main(args("prepare"), f);
+      const [name] = ["synthetic-platform-api-1", "synthetic-platform-api"].slice(2 - apiPods.length);
+      expect(asked(f).length).toBeGreaterThan(0);
+      for (const call of asked(f)) expect(call.slice(0, 5)).toEqual([name, "-c", "platform-api", "--", "sh"]);
+      const logs = f.calls.filter(([, verb]) => verb === "logs");
+      expect(logs.map((call) => call[6])).toEqual([...apiPods.map((containers) => containers[0]), "platform-worker"]);
+    });
+    it("a refusal of the native command is no sign that revocations are off", async () => {
+      const refusal = Object.assign(new Error("exit 1"), { stderr: `${permissionDenied}\n` });
+      const f = fixture({ apiPods: [nativeOnly], statuses: [refusal] });
+      await expect(main(args("check-rollback"), f)).rejects.toThrow(permissionDenied);
+      expect(f.applied).toEqual([]);
+      expect(f.deleted).toEqual([]);
+    });
+    it("activate fences nothing where a pod comes without the TypeScript command", async () => {
+      for (const apiPods of [[nativeOnly], [both, nativeOnly]]) {
+        const f = fixture({ absent: true, apiPods, statuses: [dormant] });
+        await expect(main(args("activate"), f)).rejects.toThrow("revocation_activation_command_missing");
+        expect(f.applied).toEqual([]);
+        expect(f.spawn).not.toHaveBeenCalled();
+        expect(f.calls.some((call) => call.at(-1) === "--support")).toBe(false);
+      }
+    });
+    it("activate still turns them on through the TypeScript command beside it", async () => {
+      const f = fixture({ absent: true, apiPods: [both], statuses: [dormant] });
+      await main(args("activate"), f);
+      expect(f.spawn.mock.calls[0][1].slice(0, 7)).toEqual([
+        "exec",
+        "-i",
+        "-n",
+        "synthetic",
+        "synthetic-platform-api",
+        "-c",
+        "platform-api",
+      ]);
+      expect(f.writes[0].replicas.map((replica) => replica.role)).toEqual(["platform-api", "platform-worker"]);
+    });
+    it.each([
+      ["in its place", ["platform-worker-native"], "/usr/local/bin/chase-sets-platform-api"],
+      ["beside it", ["platform-worker", "platform-worker-native"], "env"],
+    ])("activate asks what a worker supports with the native worker %s", async (_where, worker, program) => {
+      const f = fixture({ absent: true, worker, statuses: [dormant] });
+      await main(args("activate"), f);
+      const asked = f.calls.filter((call) => call.at(-1) === "--support" && call[4] === "synthetic-platform-worker");
+      expect(asked.map((call) => call.slice(5, 9))).toEqual([["-c", worker[0], "--", program]]);
+      if (worker.length === 1) expect(asked[0].slice(9)).toEqual(["activate-agent-grant-revocation", "--support"]);
+      expect(f.writes[0].replicas.map((replica) => replica.role)).toEqual(["platform-api", "platform-worker"]);
+    });
+    it("activate fences nothing where the native worker does not say that it supports them", async () => {
+      const f = fixture({ absent: true, worker: ["platform-worker-native"], statuses: [dormant], supportStdout: "{}" });
+      await expect(main(args("activate"), f)).rejects.toThrow("revocation_census_unsupported_member");
+      expect(f.applied).toEqual([]);
+      expect(f.spawn).not.toHaveBeenCalled();
+    });
+    it("the native commands are those of its program, at the chart's address", () => {
+      const read = (path) => readFileSync(fileURLToPath(new URL(`../${path}`, import.meta.url)), "utf8");
+      const release = read("scripts/agent-grant-revocation-release.mjs");
+      const host = "deployables/platform-api/native/src";
+      expect(read(`${host}/agent_grant_revocation.rs`)).toContain(
+        'pub const COMMAND: &str = "activate-agent-grant-revocation";',
+      );
+      expect(read(`${host}/main.rs`)).toContain("agent_grant_revocation::COMMAND");
+      expect(read(`${host}/session_capability.rs`)).toContain('"report-session-generation-capability"');
+      const program = "/usr/local/bin/chase-sets-platform-api";
+      const schema = "/usr/local/share/chase-sets/schema.json";
+      for (const path of [program, schema]) expect(release).toContain(`"${path}"`);
+      expect(read("infrastructure/helm/platform/values.preview.yaml")).toContain(`${program} bootstrap ${schema}`);
+      expect(read("infrastructure/helm/platform/values.production.yaml")).toContain(`command: "${program}"`);
+    });
+  });
   it.each(["prepare", "activate"])("%s passes over evicted pods that will never run again", async (action) => {
     const f = fixture({ statuses: [dormant], leftovers: [evictedWorker] });
     await main(args(action), f);
@@ -915,6 +1022,87 @@ describe("revocation CLI refusal boundary", () => {
 describe("revocation runtime log facts", () => {
   const recovery = (type, timestamp, extra = {}) =>
     JSON.stringify({ timestamp, level: type.endsWith("failed") ? "error" : "info", type, ...extra });
+  const runner = "auth.agent-grant-revocation-recovery";
+  const counted = (lines) => summarizeRuntimeLog(lines.join("\n"));
+
+  it("counts a native pass once, whether the worker's loop reports it again or not", () => {
+    const pass = (second, ran) =>
+      recovery(runner, `2026-10-20T00:00:0${second}.000Z`, { runtime: "native", due: 2, ran, acted: ran });
+    const twin = (second) =>
+      recovery("worker.runner.completed", `2026-10-20T00:00:0${second}.001Z`, { runnerName: runner, processed: 1 });
+    const item = recovery(runner, "2026-10-20T00:00:05.000Z", {
+      level: "error",
+      runtime: "native",
+      item: secretMarker,
+    });
+    const once = { completed: 2, failed: 0, firstAt: "2026-10-20T00:00:01.000Z", lastAt: "2026-10-20T00:00:03.000Z" };
+    expect(counted([pass(1, 1), pass(3, 2), item, pass(5, 0)]).recovery).toEqual(once);
+    const both = counted([pass(1, 1), twin(1), pass(3, 2), twin(3), item, pass(5, 0)]);
+    expect(both.recovery).toEqual(once);
+    expect(both).toMatchObject({ errors: 1, revocationErrors: 1 });
+    expect(JSON.stringify(both)).not.toContain(secretMarker);
+  });
+
+  it("counts the cycles in the text lines of a worker without Node", () => {
+    const line = (second, level, said) => `2026-10-20T00:00:0${second}.123456Z ${level.padStart(5)} ${said}`;
+    const pass = (second, ran, job = runner, level = "INFO") =>
+      line(
+        second,
+        level,
+        `Native scheduled job completed. type="${job}" runtime="native" due=2 ran=${ran} acted=1 runMs=12 amounts=""`,
+      );
+    const failed = (job) =>
+      line(
+        4,
+        "ERROR",
+        'Platform worker runner failed. type="platform-worker.runner.failed" runnerGroup="native-jobs" ' +
+          `runner="${job}" runnerKind="job" reason="${secretMarker}"`,
+      );
+    const item = line(
+      3,
+      "ERROR",
+      "Native scheduled job item failed; the job runs again when it is next due. " +
+        `type="${runner}" runtime="native" item="${secretMarker}" errorCode="closure-pending"`,
+    );
+    const summary = counted([
+      pass(2, 1),
+      pass(3, 0),
+      item,
+      failed(runner),
+      pass(5, 2),
+      pass(6, 1, "auth.agent-webhook-dispatcher"),
+      failed("auth.agent-webhook-dispatcher"),
+      line(7, "INFO", `The native host passed on a line of a runner. said="Native scheduled job completed. ${runner}"`),
+    ]);
+    expect(summary).toEqual({
+      lines: 8,
+      truncated: false,
+      unparsed: 3,
+      errors: 2,
+      revocationErrors: 2,
+      recovery: { completed: 2, failed: 1, firstAt: "2026-10-20T00:00:02.123Z", lastAt: "2026-10-20T00:00:05.123Z" },
+    });
+  });
+
+  it("reads the fields in the order the native worker writes them", () => {
+    const telemetry = readFileSync("deployables/platform-worker/native/src/projections/telemetry.rs", "utf8");
+    const fields = (from) => {
+      const at = telemetry.indexOf(from);
+      expect(at, from).toBeGreaterThan(0);
+      return telemetry.slice(at, at + 900).replace(/\s+/g, " ");
+    };
+    const ran = fields('const DONE: &str = "Native scheduled job completed.";');
+    expect(ran).toContain("let kind = job.as_str();");
+    expect(ran).toContain('r#type = kind, runtime = "native", due, ran, acted,');
+    expect(fields("Said::JobItemFailed {")).toContain('r#type = job.as_str(), runtime = "native", item,');
+    expect(fields("Said::JobItemFailed {")).toContain('"Native scheduled job item failed; ');
+    const failed = fields("Said::JobFailed {");
+    expect(failed).toContain(
+      'r#type = "platform-worker.runner.failed", runnerGroup = "native-jobs", runner = job, runnerKind = "job",',
+    );
+    expect(failed).toContain('"Platform worker runner failed."');
+  });
+
   it("counts recovery cycles and failures and keeps their boundaries", () => {
     const text = [
       recovery("worker.runner.completed", "2026-10-20T00:00:02.000Z", {
@@ -1012,6 +1200,61 @@ describe("revocation-floor serving membership and admission", () => {
       expect(() => captureServingSet({ ...options, pods: changed, support: supported })).toThrow();
     },
   );
+  describe("the native hosts", () => {
+    const withNative = (change = () => {}) => {
+      const changed = pods();
+      const [api] = changed.items;
+      const native = (entry) => ({ ...entry, name: "platform-api-native" });
+      api.spec.containers.push(native(api.spec.containers[0]));
+      api.status.containerStatuses.push(native(api.status.containerStatuses[0]));
+      change(api);
+      return { ...options, pods: changed, support };
+    };
+    it("of the API is the same member as the TypeScript one beside it, and a member in its place", () => {
+      const alone = withNative((api) => {
+        api.spec.containers.shift();
+        api.status.containerStatuses.shift();
+      });
+      const before = captureServingSet({ ...options, pods: pods(), support });
+      expect(captureServingSet(withNative())).toEqual(before);
+      expect(captureServingSet(alone)).toEqual(before);
+    });
+    it.each([
+      ["another image", (api) => (api.spec.containers[1].image = "registry.example/old@sha256:old")],
+      ["another running image", (api) => (api.status.containerStatuses[1].imageID = "registry.example/old@sha256:old")],
+      ["no readiness", (api) => (api.status.containerStatuses[1].ready = false)],
+      ["no status", (api) => api.status.containerStatuses.pop()],
+      ["a twin", (api) => api.spec.containers.push(api.spec.containers[1])],
+      [
+        "a worker beside it",
+        (api) => (api.spec.containers[0] = { ...api.spec.containers[0], name: "platform-worker" }),
+      ],
+    ])("is refused with %s", (_what, change) => {
+      expect(() => captureServingSet(withNative(change))).toThrow(/^revocation_census_(invalid|unsupported)_member$/);
+    });
+    it("of the worker is a member in its place, and none beside the API", () => {
+      const before = captureServingSet({ ...options, pods: pods(), support });
+      const named = (name, at) => {
+        const changed = pods();
+        const pod = at(changed.items);
+        pod.spec.containers[0].name = name;
+        pod.status.containerStatuses[0].name = name;
+        return { ...options, pods: changed, support };
+      };
+      const ofWorker = (items) => items.find((pod) => pod.spec.containers[0].name === "platform-worker");
+      expect(captureServingSet(named("platform-worker-native", ofWorker))).toEqual(before);
+      const mixed = (api) => (api.spec.containers[1] = { ...api.spec.containers[1], name: "platform-worker-native" });
+      expect(() => captureServingSet(withNative(mixed))).toThrow("revocation_census_invalid_member");
+    });
+    it("is held to the admitted images", () => {
+      const input = { namespace: "synthetic", minimumCommit: "a".repeat(40), imageDigests: [imageDigest] };
+      const [{ spec }] = admissionResources({ ...input, frozen: false });
+      const names = ["platform-api", "platform-worker", "platform-api-native", "platform-worker-native"];
+      const isServing = `c.name in [${names.map((name) => `'${name}'`).join(", ")}]`;
+      expect(spec.matchConditions[0].expression).toContain(`.spec.containers.exists(c, ${isServing})`);
+      expect(spec.validations[0].expression).toContain(`.spec.containers.filter(c, ${isServing}).all(c, `);
+    });
+  });
   it("fences membership changes during append and enforces immutable images on later replacement/rollback", () => {
     const input = { namespace: "synthetic", minimumCommit: "a".repeat(40), imageDigests: [imageDigest] };
     const [frozen, binding] = admissionResources({ ...input, frozen: true });
@@ -1351,6 +1594,29 @@ describe("session-generation-floor-receipt", () => {
       ).toBe(true);
     });
 
+    it.each([
+      ["API", "platform-api-b", "platform-api-native"],
+      ["worker", "platform-worker-a", "platform-worker-native"],
+    ])("asks the native host where the TypeScript %s is gone", async (_what, name, container) => {
+      const mixed = pods();
+      const at = mixed.items.findIndex((pod) => pod.metadata.name === name);
+      mixed.items[at] = member(name, container);
+      const f = cluster([mixed, mixed]);
+
+      await main(args(), { run: f.run, now: () => options.now });
+
+      expect(f.calls.find((call) => call[1] === "exec" && call[4] === name).slice(5)).toEqual([
+        "-c",
+        container,
+        "--",
+        "/usr/local/bin/chase-sets-platform-api",
+        "report-session-generation-capability",
+        "/usr/local/share/chase-sets/schema.json",
+      ]);
+      const { replicas } = JSON.parse(readFileSync(out, "utf8"));
+      expect(replicas.map((replica) => replica.role)).toEqual(["platform-api", "platform-api", "platform-worker"]);
+    });
+
     it("passes over a worker evicted between the reports and the census", async () => {
       const evicted = pods();
       evicted.items.push(evictedWorker);
@@ -1581,7 +1847,7 @@ function selectorViolations(document) {
 
 /**
  * Holds the run fixed and changes only the failing cause: an activation refusal
- * must keep the release, marker, handoff and terminal state; a real deploy
+ * must keep the release, marker and terminal state; a real deploy
  * failure must keep the floor-checked recovery.
  */
 function causeViolations(document) {
@@ -1595,7 +1861,7 @@ function causeViolations(document) {
       jobId: "deploy-production",
       cause: "refusal",
       failAt: [production],
-      expectRan: ["Mark production release", "Write promoted release handoff", production],
+      expectRan: ["Mark production release", production],
       expectSkipped: ["Abort production Argo Rollouts", "Roll back production Kubernetes release"],
       terminal: "promoted",
       rootCause: "agent-grant-revocation-activation-refused",

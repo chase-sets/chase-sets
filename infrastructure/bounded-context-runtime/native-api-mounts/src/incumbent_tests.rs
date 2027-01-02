@@ -188,7 +188,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "export function attachWriteConsistencyMiddleware(",
                 "\nasync function waitForNextFreshnessCheck(",
             ),
-            0x3bb6_0d8d_6b9a_f48b,
+            0x9a46_be89_4dca_427f,
         ),
         (
             part(
@@ -196,7 +196,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "async function findPendingProjectionFreshness(",
                 "\nfunction recordReadConsistencyAudit(",
             ),
-            0xadb9_40b4_410f_d6fb,
+            0x88d7_0fff_54dc_ae6c,
         ),
         (
             part(API_MOUNTS, "function createRouteTuningMatcher(", "\n}\n"),

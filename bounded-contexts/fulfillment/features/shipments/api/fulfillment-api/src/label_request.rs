@@ -65,12 +65,12 @@ pub const NEEDS_INSURANCE: &str =
 /// What a request's body says.
 #[derive(Debug, Default, PartialEq)]
 pub struct Asked {
-    service: Option<String>,
+    pub service: Option<String>,
     /// Addresses as a shipment keeps them, not looked at yet.
-    sender: Option<Value>,
-    recipient: Option<Value>,
-    reason: String,
-    package: Option<Value>,
+    pub sender: Option<Value>,
+    pub recipient: Option<Value>,
+    pub reason: String,
+    pub package: Option<Value>,
 }
 
 impl Asked {

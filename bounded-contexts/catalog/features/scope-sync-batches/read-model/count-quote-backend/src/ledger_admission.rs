@@ -488,13 +488,13 @@ async fn claim<E, T: CountLedgerAdmissionTransaction<E>>(
         return Err(QuoteRefused.into());
     }
     let latest = || CountClaimLatestKey([slot.binding(), target.query_key]);
-    if let Some(row) = tx.read_claim_latest(latest()).await.map_err(Storage)? {
-        if row.result.as_deref().is_some_and(|result| {
+    if let Some(row) = tx.read_claim_latest(latest()).await.map_err(Storage)?
+        && row.result.as_deref().is_some_and(|result| {
             complete_evidence(result).is_some()
                 && valid_result(result, target.query_key, &row.event_id, tx.now_unix_ms())
-        }) {
-            return Ok(CountDebitClaim::ReuseOnly);
-        }
+        })
+    {
+        return Ok(CountDebitClaim::ReuseOnly);
     }
     if tx
         .read_claim_latest(latest())
@@ -651,7 +651,8 @@ fn contains_target(raw: &RawValue, target: &CountDebitBinding<'_>) -> Result<boo
     Ok(false)
 }
 
-fn blocks_claim(row: &CountClaimLatestDebit, now: i64) -> bool {
+/// Whether a count was asked for lately, or it is not known what came of it.
+pub fn blocks_claim(row: &CountClaimLatestDebit, now: i64) -> bool {
     let Some(result) = row.result.as_deref() else {
         return true;
     };

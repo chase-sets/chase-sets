@@ -16,7 +16,7 @@ import { createEventStoreError, type EventStoreError } from "@chase-sets/event-c
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { createPostgresAggregateSnapshotStore } from "@chase-sets/event-core-postgres";
+import { createPostgresAggregateSnapshotStore, isPgCommitOutcomeUnknown } from "@chase-sets/event-core-postgres";
 import { inventoryItemIdForDraftRow } from "@chase-sets/inventory-draft-listing";
 import type { ProductKey } from "@chase-sets/primitives/catalog-identity";
 import {
@@ -38,6 +38,7 @@ import {
   type BulkAppendLaneItem,
 } from "@chase-sets/platform-runtime/bulk-append-lane";
 import type { CommercialTermsResolver } from "../../../api";
+import { isListedElsewhere } from "../../../support/request-support/outside-listing";
 import type { MarketplaceRuntimeDeps } from "../../../support/runtime-support";
 import {
   CommercialTermsDomainError,
@@ -115,6 +116,7 @@ import { evaluateEvidenceCoverage } from "../domain/evidence-coverage";
 import type { ListingPhotoView } from "../domain/photo-views";
 import { listingPhotoStorageBaseKey } from "../domain/listing-photo-urls";
 import { createDraftPhotoServices, type DraftPhotoServices } from "./draft-photos";
+import { createReplacementDraftServices, type ReplacementDraftServices } from "./replacement-draft";
 import { createListingPhotoLines, type ListingPhotoImageWork } from "./listing-photo-line";
 import { normalizeListingPhoto } from "./listing-photo-normalization";
 import { parseAcquisitionCostSnapshot, parseShipFromAddressSnapshot } from "./listing-snapshot-parsers";
@@ -537,6 +539,8 @@ type MarketplaceListingCoreServices = Readonly<{
     context: EventStoreContext,
   ) => Promise<{ listingId: string; version: number }>;
   draftPhotos: DraftPhotoServices;
+  /** Only where photos are stored and Inventory answers for its items. */
+  replacementDrafts: ReplacementDraftServices;
   /** Classify an existing active evidence entry into a configured slot/view kind. */
   classifyListingPhoto: (
     params: Readonly<{
@@ -1168,8 +1172,15 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     return resolved.value;
   }
 
+  /**
+   * Whether another change came first, so the command can be decided again. After a COMMIT without an answer it can't:
+   * the change may be stored, also a moment later, and deciding again could refuse what was done.
+   */
   function isConcurrencyConflict(error: unknown): error is EventStoreError {
-    return Boolean(error && typeof error === "object" && "code" in error && error.code === "concurrency_conflict");
+    return (
+      Boolean(error && typeof error === "object" && "code" in error && error.code === "concurrency_conflict") &&
+      !isPgCommitOutcomeUnknown(error)
+    );
   }
 
   /**
@@ -2435,9 +2446,14 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     return { listingId: params.listingId, version: result.version, state: result.state };
   }
 
-  const draftPhotos = createDraftPhotoServices({
-    load: (listingId) => repository.load(`marketplace.listing-${listingId}`),
-    commit: async (listingId, loaded, events, context) => {
+  const listingStore = {
+    load: (listingId: string) => repository.load(`marketplace.listing-${listingId}`),
+    commit: async (
+      listingId: string,
+      loaded: Awaited<ReturnType<typeof repository.load>>,
+      events: readonly MarketplaceListingEvent[],
+      context: EventStoreContext,
+    ) => {
       const streamId = `marketplace.listing-${listingId}`;
       const storedEvents = await deps.eventStore.appendToStream({
         streamId,
@@ -2450,6 +2466,9 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       repository.scheduleSnapshot?.({ streamId, loaded, storedEvents, state });
     },
     decidedAgainOnConflict,
+  };
+  const draftPhotos = createDraftPhotoServices({
+    ...listingStore,
     readPolicy: resolveListingGatePolicy,
     store: ({ body, contentType, ...listing }) =>
       normalizePhotoUploads({ ...listing, listingPhotoUploads: [{ body, contentType, originalFilename: null }] }),
@@ -2841,6 +2860,36 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     },
     addListingPhotos,
     draftPhotos,
+    replacementDrafts: createReplacementDraftServices({
+      ...listingStore,
+      db: deps.db,
+      findListingIdsByInventoryItem,
+      photoStorage: deps.listingPhotoStorage,
+      createDraft: async ({ accountId, itemId, listingId, source }, context) => {
+        const item = { accountId, inventoryItemId: itemId };
+        const { selectedOptions } = await resolveInventoryRecordedItem(item);
+        const { storageLocation, ...current } = await resolveInventoryCurrentItem(item, context);
+        return services.createListingFromInventorySnapshot(
+          {
+            ...item,
+            ...current,
+            selectedOptions,
+            storageLocationId: storageLocation.storageLocationId,
+            storageLocationName: storageLocation.name,
+            shipFromCode: storageLocation.shipFromCode,
+            shipFromAddress: storageLocation.shipFromAddress,
+            priceAmount: source.priceAmount!,
+            priceCurrencyCode: source.priceCurrencyCode!,
+            quantityCap: source.followsStock ? null : 1,
+            listingIdOverride: listingId,
+            idempotencyKey: createHash("sha256")
+              .update(JSON.stringify(["replacement-draft", accountId, listingId]))
+              .digest("hex"),
+          },
+          context,
+        );
+      },
+    }),
     getListingPhotoJpeg: async (params) => {
       let listing: MarketplaceListingState;
       try {
@@ -3249,6 +3298,10 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
             if (addedUnitCount > 0 && listing.status === "paused") {
               assertActiveListingCapacity([{ status: "active", quantityCap }], supply?.available_quantity ?? 0, true);
             }
+            // It goes back on sale by itself unless its seller had paused it, and publishing asks then.
+            if (soldOut && listing.pauseReasonBeforeSold !== "seller")
+              if (await isListedElsewhere(deps, params.accountId, listing.inventoryItemId))
+                throw new MarketplaceListingDomainError("listed-elsewhere", "The item may sell in an outside listing.");
 
             const command = {
               type: "UpdateListingQuantityCap",
@@ -3377,8 +3430,12 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
           const listing = await loadOwnedListingState(params.listingId, params.accountId);
           assertNativeListingCommand(listing);
           assertListingQuantityLeft(listing);
-          assertListingCertificationNumberForPublication(listing);
           assert(listing.inventoryItemId, "Listing inventory item is missing.");
+          // Only who decides to sell is asked. A system caller puts back what was on sale before.
+          if (!repricing && params.expectedVersion === undefined)
+            if (await isListedElsewhere(deps, params.accountId, listing.inventoryItemId))
+              throw new MarketplaceListingDomainError("listed-elsewhere", "The item may sell in an outside listing.");
+          assertListingCertificationNumberForPublication(listing);
           assert(listing.priceAmount, "Listing price is missing.");
           assert(listing.productMeasureSnapshot, "Listings require a resolved shipping measure before publication.");
           const evaluatedAt = new Date().toISOString();

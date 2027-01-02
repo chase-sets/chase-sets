@@ -33,6 +33,8 @@ Delivery is the gate. Release normally requires a recorded delivery for the orde
 
 The one exception is an order refunded in full at your cost. The refund comes out of your wallet, and that order's own pending proceeds are released to cover it, without waiting for delivery, the clearance window, or a hold.
 
+If only part of an order is refunded at your cost while its money is still pending, the refund comes out of that pending money first. Your available balance covers only what the order's pending money does not. The rest of the order's money still becomes available on the normal schedule.
+
 ## The clearance window
 
 Two windows exist today: a standard window of {{policy:settlement.clearance.base.days}} after delivery and an extended window of {{policy:settlement.clearance.extended.days}} after delivery.
@@ -76,6 +78,12 @@ For 24 hours after you change your payout destination, you can't request a payou
 ## Shipping allowance and Order Protection
 
 Every sale carries a seller-funded fulfillment allowance. The allowance funds the order's Order Protection contribution first and shipping second, and your order payout detail itemizes both. See [Marketplace sales and checkout fees](/sales-fees) for the published rates.
+
+## Money you add yourself
+
+Where Add funds is available, choose an amount in Money. Check the fee and total for each available payment method before continuing. A US bank payment can take up to four business days to clear, even when Stripe verifies your account right away. It counts toward your limits while you wait. Check Money instead of paying again. A new account may have to wait longer after the payment clears; the page shows the wait.
+
+This money pays for purchases and shipping labels, not payouts. Withdraw added money asks for the unspent amount back on the original card or bank account. For a bank payment, ask within 180 days. The processing fee is not refunded. Contact support if you can no longer request a refund. If your bank returns a payment after you spent it, your balance can go below zero.
 
 ## If your balance goes negative
 

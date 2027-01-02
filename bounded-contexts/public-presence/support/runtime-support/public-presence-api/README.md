@@ -1,8 +1,8 @@
 # Public Presence API
 
-Nine reads, nine changes and what a visitor did: what visitors see of the waitlist, the promo bar and the
+Nine reads, ten changes and what a visitor did: what visitors see of the waitlist, the promo bar and the
 policies the help pages cite, what the staff who look after the first two see, the messages they put up, who
-signs up, what a seller on the waitlist says they have, the waves that are let in, and the links creators bring
+signs up, what a seller on the waitlist says they have, who stops the waitlist's emails, the waves that are let in, and the links creators bring
 others with.
 They are for the [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `public-presence`. Both read and write the
@@ -25,11 +25,12 @@ as `PUT /api/public-presence/admin/promo-bar-messages/{messageId}`.
 | `POST /analytics/waitlist` | nothing | `analytics.rs` |
 | `POST /waitlist` | nothing | `joining.rs`, with `signup.rs` |
 | `POST /waitlist/{signupId}/cohort-quality` | nothing | `cohort.rs`, with `signup.rs` |
-| `POST /admin/waitlist/waves/{waveNumber}/admit` | `public-presence.manage` | `admission.rs`, with `signup.rs` |
+| `POST /waitlist/emails` | nothing | `emails.rs` |
+| `POST /admin/waitlist/waves/{waveNumber}/admit` | `public-presence.manage` | `admission.rs`, with `signup.rs` and `emails.rs` |
 | `POST /admin/waitlist/referral-link/provision` | `public-presence.view` | `referral.rs`, with `signup.rs` |
 
-`waves.rs` reads the policy of the waves, and `addresses.rs` counts who asks for a `/referral-summary` and who
-tells a `/cohort-quality`.
+`waves.rs` reads the policy of the waves, and `addresses.rs` counts who asks for a `/referral-summary`, who
+tells a `/cohort-quality` and who asks `/waitlist/emails`.
 
 ## What the host relays
 
@@ -49,10 +50,11 @@ It also reads `platform_policy_documents` at `DATABASE_URL_COMMERCIAL_TERMS`, `D
 `DATABASE_URL_PLATFORM_OPERATIONS`, whose policies the help pages tell, and does not start without these.
 
 For the changes of messages it needs `INSERT`, `UPDATE` and `DELETE` on `public_presence_promo_bar_messages`
-besides, and for the other four:
+besides, and for the other five:
 
 1. `INSERT` on `event_store_events`, and `USAGE` on `event_store_events_global_position_seq`.
 2. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`.
+3. `SELECT` and `UPDATE` on `public_presence_waitlist_email_choices` and `notification_outbox`.
 
 With `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED` it also needs what the host's README lists for that setting.
 The projection behind the waitlist's mail reads Identity too, so a read after a write of Identity's then
@@ -87,7 +89,8 @@ looks into Identity's `event_store_events`.
     failed read tells the last one it kept, where this host answers 500.
 11. A document in force that holds no such waves is 400 `validation_failed`, as in the TypeScript, and one
     with a value nobody can take for a number is 500. A day in a form that only JavaScript reads is taken
-    for one, and is not compared with the others. The TypeScript stores none.
+    for one, and is not compared with the others. None is set here: at the policy console `1 May 2027` is refused as
+    no ISO timestamp, where the TypeScript stores it.
 12. The numbers of the campaign come from one statement, and the channels from a second.
 13. A message whose time is infinite is 500, as in the TypeScript. One after the year 9999 is 500 too, where
     the TypeScript tells it. Nothing writes either.
@@ -176,6 +179,19 @@ Of `/cohort-quality` and `/admit`:
 9. The policy is read again for every request. A document that holds no such waves is 409
    `wave_admission_blocked`, and one with a day that only JavaScript reads is 500, where the TypeScript compares it.
 10. A history of more than 100,000 events is 500.
+
+Of `/waitlist/emails`:
+
+1. The body is `{ "key", "wanted" }`: the key of the unsubscribe link in a waitlist email, and whether its address
+   wants these emails. The answer is 200 `{ "status": "off" }` or `{ "status": "on" }`. A key nobody has and a text that
+   is no key are 404 `not_found` with the same words, and a body of another shape is 400 `validation_failed`.
+2. One event says what the address chose, in a stream of its own, and its row does. That and the end of what waited
+   are one transaction, so a request that is cut off has changed nothing. Asking twice stores one event.
+3. Once it is stopped, what waited for the address in `notification_outbox` is `failed` and no later news or
+   invitation is queued. What was ended does not come back when the address asks for emails again.
+4. An address may ask 300 times in 10 minutes, and each host counts for itself.
+5. `/admit` is 409 `wave_admission_blocked` while the policy `public-presence.waitlist-emails` has no postal address,
+   because the invitations would not be sent.
 
 Of `/referral-link/provision`:
 

@@ -154,7 +154,7 @@ export async function makers(bench: Bench) {
 }
 
 /** The native host turns a change from another site's page away before a route sees it, as everywhere. */
-async function turnedAway({ compare }: Bench, name: string, ask: Ask) {
+export async function turnedAway({ compare }: Bench, name: string, ask: Ask) {
   const { status, text } = await compare.alone(name, "native", ask);
   const isIt = status === 403 && text.includes("Cross-site request refused.");
   compare.note(name, isIt ? null : `is ${status} ${text.slice(0, 200)}`);
@@ -520,12 +520,7 @@ export async function relayed(bench: Bench) {
   const { compare } = bench;
   const grant = randomBytes(32).toString("base64url");
   const headers = { authorization: `Bearer ${grant}` };
-  const batch = "00000000-0000-4000-8000-000000000001";
-  for (const [method, path] of [
-    ["PUT", `/observation-batches/${batch}/parts/0`],
-    ["POST", `/observation-batches/${batch}/complete`],
-    ["POST", "/catalog-observations/tcgplayer-sealed-products"],
-  ] as const) {
+  for (const [method, path] of [["POST", "/catalog-observations/tcgplayer-sealed-products"]] as const) {
     const ask: Ask = { method, path: `${own}${path}`, headers, body: {} };
     const { typescript, native } = await compare.ask(ask);
     compare.note(

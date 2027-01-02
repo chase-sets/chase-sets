@@ -25,6 +25,8 @@ components:
     enabled: true
     kind: "service"
     replicas: 1
+    terminationGracePeriodSeconds: 45
+    preStopSleepSeconds: 5
     image: ""
     command: "exec /usr/local/bin/corten-pilot-admin"
     env:
@@ -70,6 +72,8 @@ components:
     enabled: true
     kind: "service"
     replicas: 1
+    terminationGracePeriodSeconds: 45
+    preStopSleepSeconds: 5
     image: ""
     command: "exec /usr/local/bin/corten-pilot-marketplace"
     env:
@@ -135,6 +139,8 @@ components:
     enabled: true
     kind: "service"
     replicas: 1
+    terminationGracePeriodSeconds: 45
+    preStopSleepSeconds: 5
     image: ""
     command: "exec /usr/local/bin/corten-pilot-public"
     env:
@@ -198,14 +204,13 @@ components:
     resources:
       requests:
         cpu: "250m"
-        memory: "512Mi"
+        memory: "768Mi"
       limits:
         cpu: "1"
         memory: "1Gi"
-    topologySpreadConstraints:
-      - maxSkew: 1
-        topologyKey: "kubernetes.io/hostname"
-        whenUnsatisfiable: "ScheduleAnyway"
+    nodePlacement:
+      near:
+        - "platform-api"
     env:
       - name: "MALLOC_ARENA_MAX"
         value: "2"
@@ -220,6 +225,8 @@ components:
       - name: "CHASE_SETS_CHECKOUT_CLOSED"
         value: "false"
       - name: "CHASE_SETS_OFFER_LIFECYCLE_OPEN"
+        value: "false"
+      - name: "CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED"
         value: "false"
       - name: "ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS"
         value: ""
@@ -269,8 +276,6 @@ components:
         value: ""
       - name: "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE"
         value: ""
-      - name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED"
-        value: "false"
       - name: "CHASE_SETS_INTERNAL_API_ORIGIN"
         value: "http://chase-sets-platform-chase-sets-platform-platform-api:8080"
       - name: "CHASE_SETS_RATE_LIMIT_AUTH_REGISTER_IP_MAX"
@@ -466,14 +471,8 @@ components:
         secretKey: "PLATFORM_WORK_SIGNAL_DATABASE_URL"
       - name: "PORT"
         value: "8080"
-      - name: "PROJECTION_INLINE_APPLY_ENABLED"
-        value: "false"
       - name: "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED"
         value: "true"
-      - name: "READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED"
-        value: "false"
-      - name: "READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED"
-        value: "false"
       - name: "REALTIME_BACKGROUND_MAINTENANCE_ENABLED"
         value: "false"
       - name: "REALTIME_STREAM_LIMITER"
@@ -542,8 +541,17 @@ components:
         value: "true"
       - name: "EBAY_LISTING_PHOTOS_ENABLED"
         value: "true"
+      - name: "SETTLEMENT_PREPAID_BALANCE_ENABLED"
+        value: "false"
+      - name: "PRODUCTION_WALLET_FUNDING_APPROVED"
+        value: "false"
+      - name: "PRODUCTION_WALLET_FUNDING_REFERENCE"
+        value: ""
+      - name: "PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST"
+        value: ""
     envOverrides:
       CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true"
+      CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED: "true"
       SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: "{\"version\":1,\"environment\":\"production\",\"deploymentInstance\":\"[\\\"support-deployment-instance/v1\\\",\\\"chase-sets-platform\\\",\\\"chase-sets-platform\\\"]\",\"authorityId\":\"support-photo-access\",\"revision\":1,\"adminUserIds\":[\"usr_platform_admin\"]}"
     command: "cd deployables/platform-api && exec node --enable-source-maps dist/main.js"
     nativeHost:
@@ -560,8 +568,8 @@ components:
           cpu: "1"
           memory: "128Mi"
       env:
-        PLATFORM_API_NATIVE_CONTEXTS: "checkout,collections,notifications,ordering,payments,platform-operations,settlement"
-        PLATFORM_API_NATIVE_EXCEPT: "checkout:writes,collections:writes,notifications:writes,ordering:writes,payments:writes,platform-operations:writes,settlement:writes"
+        PLATFORM_API_NATIVE_CONTEXTS: "checkout,collections,commercial-terms,customer-feedback,identity,inventory,notifications,ordering,payments,platform-operations,settlement"
+        PLATFORM_API_NATIVE_EXCEPT: "checkout:writes,collections:writes,commercial-terms:writes,customer-feedback:writes,identity:writes,inventory:writes,notifications:writes,ordering:writes,payments:writes,platform-operations:writes,settlement:writes"
         DATABASE_POOL_MAX: "3"
       componentEnv:
         - "DEPLOYMENT_ENVIRONMENT"
@@ -577,10 +585,19 @@ components:
         - "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED"
         - "CATALOG_ASSET_PUBLIC_BASE_URL"
         - "CHASE_SETS_CHECKOUT_CLOSED"
+        - "CHASE_SETS_DEPLOYMENT_INSTANCE"
+        - "CHASE_SETS_IMPLEMENTATION_SHA"
+        - "CHASE_SETS_MARKETPLACE_ORIGIN"
+        - "CHASE_SETS_OFFER_LIFECYCLE_OPEN"
         - "CHASE_SETS_RUNTIME_PROFILE"
         - "CHASE_SETS_TRUST_FORWARDED_HEADERS"
+        - "PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST"
+        - "PRODUCTION_WALLET_FUNDING_APPROVED"
+        - "PRODUCTION_WALLET_FUNDING_REFERENCE"
         - "SES_EVENT_TOPIC_ARN"
+        - "SETTLEMENT_PREPAID_BALANCE_ENABLED"
         - "STRIPE_PUBLISHABLE_KEY"
+        - "SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON"
         - "TAX_PROVIDER_BACKED_QUOTES_REQUIRED"
         - "DATABASE_URL_AUTH"
         - "DATABASE_URL_CATALOG"
@@ -603,19 +620,26 @@ components:
     resources:
       requests:
         cpu: "200m"
-        memory: "512Mi"
+        memory: "1Gi"
       limits:
         cpu: "1500m"
         memory: "1536Mi"
-    topologySpreadConstraints:
-      - maxSkew: 1
-        topologyKey: "kubernetes.io/hostname"
-        whenUnsatisfiable: "ScheduleAnyway"
+    nodePlacement:
+      neverBeside:
+        - "platform-api"
+    priorityClass:
+      value: -10
+      preemptionPolicy: "Never"
+      description: "Gives way to the platform's pods that answer requests."
+    strategy:
+      type: "Recreate"
     terminationGracePeriodSeconds: 180
     env:
       - name: "CHASE_SETS_DEPLOYMENT_INSTANCE"
         value: ""
       - name: "CHASE_SETS_IMPLEMENTATION_SHA"
+        value: ""
+      - name: "CHASE_SETS_PUBLIC_ORIGIN"
         value: ""
       - name: "SUPPORT_EVIDENCE_CLEANUP_BINDING_JSON"
         value: ""
@@ -640,13 +664,9 @@ components:
         secretKey: "CATALOG_ASSET_S3_SECRET_ACCESS_KEY"
       - name: "CATALOG_ASSET_STORAGE_KIND"
         value: "s3"
-      - name: "CATALOG_AUTHORING_BULK_JOB_LANE_COUNT"
-        value: "1"
       - name: "CATALOG_AUTHORING_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB"
         value: "1"
       - name: "CATALOG_AUTHORING_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS"
-        value: "1"
-      - name: "CHANNELS_OUTBOUND_OPERATION_LANE_COUNT"
         value: "1"
       - name: "CATALOG_INTEGRATION_ACTIVATION_MODE"
         value: "open"
@@ -676,8 +696,6 @@ components:
         value: ""
       - name: "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE"
         value: ""
-      - name: "CATALOG_PROVIDER_SEND_WINDOW_ENABLED"
-        value: "false"
       - name: "CHASE_SETS_MARKETPLACE_INDEXING"
         value: "false"
       - name: "CHASE_SETS_RUNTIME_PROFILE"
@@ -782,8 +800,6 @@ components:
       - name: "GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET"
         secret: true
         secretKey: "GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET"
-      - name: "INVENTORY_IMPORT_BATCH_JOB_LANE_COUNT"
-        value: "1"
       - name: "INVENTORY_IMPORT_BATCH_JOB_MAX_ACTIVE_CLAIMS_PER_JOB"
         value: "1"
       - name: "INVENTORY_IMPORT_BATCH_JOB_MAX_CONCURRENT_RUNNERS"
@@ -815,8 +831,6 @@ components:
         secretKey: "PLATFORM_WORK_SIGNAL_DATABASE_URL"
       - name: "PORT"
         value: "8080"
-      - name: "PRICING_RECOMMENDATION_JOB_LANE_COUNT"
-        value: "1"
       - name: "PRICING_RECOMMENDATION_JOB_MAX_ACTIVE_CLAIMS_PER_JOB"
         value: "1"
       - name: "PRICING_RECOMMENDATION_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS"
@@ -842,8 +856,6 @@ components:
       - name: "SES_SOURCE_ARN"
         secret: true
         secretKey: "SES_SOURCE_ARN"
-      - name: "SETTLEMENT_PAYOUT_RECONCILIATION_JOB_LANE_COUNT"
-        value: "1"
       - name: "SETTLEMENT_PAYOUT_RECONCILIATION_JOB_MAX_ACTIVE_CLAIMS_PER_JOB"
         value: "1"
       - name: "SETTLEMENT_PAYOUT_RECONCILIATION_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS"
@@ -853,8 +865,6 @@ components:
       - name: "SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB"
         value: "1"
       - name: "SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS"
-        value: "1"
-      - name: "SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT"
         value: "1"
       - name: "SOURCE_OBSERVATION_INTEGRATION_JOB_MAX_ACTIVE_CLAIMS_PER_JOB"
         value: "1"
@@ -951,7 +961,7 @@ components:
         secret: true
         secretKey: "BOOTSTRAP_DATABASE_URL_COLLECTIONS"
       - name: "WORKER_NATIVE_PROJECTION_GROUPS"
-        value: "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,policy-market,listing-catalog,account-page,review-account,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub,scope-registry,postage-policy,policy-ordering,ordering-supply,ordering-account,review-opp,money-timeline,payment-page,policy-payments,dispute-evidence,payment-orders,refunds,wallet-funding,payments-risk,payout-readiness,coverage,payouts,support-hold,policy-settle,settle-risk,fulfill-account,channel-record,shipment-page,return-shipment,policy-ops,account-appeal,terms-attention,support-orders,return-label,ops-feedback,evidence-locator,support-page,affected-line,doc-review,risk-alert,reported-content,appeal-interest,compliance-sales,item-facts,channel-connect,sync-run,policy-channels,waitlist,policy-presence,wallets,cart-picture,listing-picture,policy-terms,seller-evidence,channel-catalog,channel-stock,channel-listing,channel-state,support-return,order-email,payout-email,payment-email,refund-email,shipment-email,support-email,waitlist-email,alert-notify,hold-reaction,scoring-reaction,moderate-review,moderate-listing,moderate-profile,founder-number,founders-window,payout-hold,order-page,ship-cancel,listing-supply,support-cancel,reserve-outcome,payment-capture,review-orders,review-ships,review-support,review-notice,case-opening,hold-facts,evidence-erasure,ebay-setup,order-source,fraud-hold,group-admission,shipment-source,collision-case,returned-stock,recovered-intake,channel-order,channel-shipped,shipped-outcome,balance-pause,buyer-instrument,instrument-check,offer-work,measure-publish,inventory-supply,repricing-signal,card-variant,listing-stock,observe-retry,order-webhook,account-closure,refund-basis,sold-quantity,quantity-claims,policy-pricing,hold-release,funding-source,order-dispatch,cancel-refund,support-refund"
+        value: "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,policy-market,listing-catalog,account-page,review-account,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub,scope-registry,postage-policy,policy-ordering,ordering-supply,ordering-account,review-opp,money-timeline,payment-page,policy-payments,dispute-evidence,payment-orders,refunds,wallet-funding,payments-risk,payout-readiness,coverage,payouts,support-hold,policy-settle,settle-risk,fulfill-account,channel-record,shipment-page,return-shipment,policy-ops,account-appeal,terms-attention,support-orders,return-label,ops-feedback,evidence-locator,support-page,affected-line,doc-review,risk-alert,reported-content,appeal-interest,compliance-sales,item-facts,channel-connect,sync-run,policy-channels,waitlist,policy-presence,wallets,cart-picture,listing-picture,policy-terms,seller-evidence,channel-catalog,channel-stock,channel-listing,channel-state,support-return,order-email,payout-email,payment-email,refund-email,shipment-email,support-email,waitlist-email,alert-notify,hold-reaction,scoring-reaction,moderate-review,moderate-listing,moderate-profile,founder-number,founders-window,payout-hold,order-page,ship-cancel,listing-supply,support-cancel,reserve-outcome,payment-capture,review-orders,review-ships,review-support,review-notice,case-opening,hold-facts,evidence-erasure,ebay-setup,order-source,fraud-hold,group-admission,shipment-source,collision-case,returned-stock,recovered-intake,channel-order,channel-shipped,shipped-outcome,balance-pause,buyer-instrument,instrument-check,offer-work,measure-publish,inventory-supply,repricing-signal,card-variant,listing-stock,observe-retry,order-webhook,account-closure,refund-basis,sold-quantity,quantity-claims,policy-pricing,hold-release,funding-source,order-dispatch,cancel-refund,support-refund,notice-facts"
       - name: "BOOTSTRAP_DATABASE_URL_INVENTORY"
         secret: true
         secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY"
@@ -1021,6 +1031,8 @@ components:
         value: "true"
       - name: "EBAY_LISTING_PHOTOS_ENABLED"
         value: "true"
+      - name: "SETTLEMENT_PREPAID_BALANCE_ENABLED"
+        value: "false"
     envOverrides:
       WORKER_JOB_MAX_CONCURRENT_RUNNERS: "3"
       SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT: "2"

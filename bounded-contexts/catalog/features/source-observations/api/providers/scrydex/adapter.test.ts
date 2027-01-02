@@ -22,7 +22,6 @@ import {
   catalogSyncAcceptedScopeMappingFromRow,
   previewCatalogSyncProviderParticipation,
 } from "../catalog-sync-scope-planner";
-import { createProviderSendAdmission, runCatalogProviderWork } from "../provider-send-admission";
 
 // Every credential, identifier, URL, and usage value below is synthetic. The usage
 // body follows the real Scrydex `data` envelope captured by the host on 2026-10-09.
@@ -291,7 +290,7 @@ describe("Scrydex usage snapshot boundary", () => {
     expect(JSON.stringify(snapshot)).not.toContain("synthetic-maintenance");
   });
 
-  it("reports a redirect as unavailable after one usage GET with the send window disabled", async () => {
+  it("reports a redirect as unavailable after one usage GET", async () => {
     const requests: string[] = [];
     const server = createServer((request, response) => {
       requests.push(`${request.method} ${request.url}`);
@@ -311,20 +310,7 @@ describe("Scrydex usage snapshot boundary", () => {
         baseUrl: `http://127.0.0.1:${address.port}/onepiece/v1`,
         now: () => observedAt,
       });
-      const unexpectedLedgerCall = () => {
-        throw new Error("Disabled send admission must not contact the ledger.");
-      };
-      const admission = createProviderSendAdmission({
-        enabled: false,
-        ledger: {
-          debit: unexpectedLedgerCall,
-          settle: unexpectedLedgerCall,
-          stop: unexpectedLedgerCall,
-          bind: unexpectedLedgerCall,
-        },
-      });
-
-      const snapshot = await runCatalogProviderWork(admission, () => adapter.getUsageSnapshot());
+      const snapshot = await adapter.getUsageSnapshot();
 
       expect(requests).toEqual(["GET /account/v1/usage"]);
       expect(snapshot).toMatchObject({ attemptState: "unavailable", observedAt: null });
@@ -365,6 +351,31 @@ describe("Scrydex usage snapshot boundary", () => {
     await first.adapter.planImport(scope);
     await first.adapter.planImport(scope);
     expect(first.fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("reads usage once for the units of one plan, and again for the next plan", async () => {
+    const { adapter, fetch } = usageAdapter({});
+    const units = [
+      SCRYDEX_ONE_PIECE_SET_REFERENCE_DATA_UNIT_KEY,
+      SCRYDEX_ONE_PIECE_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
+      SCRYDEX_ONE_PIECE_SEALED_PRODUCT_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
+    ];
+    const plan = async (round: object) =>
+      Promise.all(
+        units.map((unitKey) =>
+          adapter.planImport(
+            { unitKey, scopeKey: "synthetic", values: { expansionId: "synthetic-op-01", setId: "synthetic-op-01" } },
+            round,
+          ),
+        ),
+      );
+
+    const plans = await plan({});
+    expect(plans.map(({ usageEstimate }) => usageEstimate?.usageCheckState)).toEqual(["checked", "checked", "checked"]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    await plan({});
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -525,7 +536,8 @@ describe("accepted set-name coordinates", () => {
     );
     expect(plans.map((plan) => plan.planKey)).toEqual(scenario.planKeys);
     expect(calls.slice(planningStart).every((url) => new URL(url).pathname === "/account/v1/usage")).toBe(true);
-    expect(calls.slice(planningStart)).toHaveLength(scenario.unitKeys.length * 2);
+    // One read for the whole plan above, and one for each unit planned on its own.
+    expect(calls.slice(planningStart)).toHaveLength(1 + scenario.unitKeys.length);
   });
 
   it.each(["one-piece", "lorcana"] as const)(
@@ -953,6 +965,39 @@ describe("#9424 exact sealed expansion estimates", () => {
     await expect(run()).rejects.toThrow("This import was cancelled.");
     expect(asked).toEqual(["check", "page 1", "check"]);
   });
+
+  it.each([1, 2])(
+    "fails a sealed import that page %s redirects, also where the set is on the list",
+    async (redirected) => {
+      const write = vi.fn(async () => {});
+      const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith("/usage")) return Response.json(syntheticUsageBody());
+        if (url.pathname.endsWith("/expansions"))
+          return Response.json({ data: [{ id: "OP01", code: "OP01", name: "Synthetic" }] });
+        const page = Number(url.searchParams.get("page"));
+        if (page === redirected)
+          return new Response(null, { status: 302, headers: { location: "https://synthetic-other.invalid/" } });
+        return Response.json({ data: [{ id: "synthetic-1", name: "Synthetic sealed" }], total_pages: 2 });
+      });
+      const subject = createScrydexOnePieceProviderAdapter({
+        fetch,
+        credentials: syntheticCredentials,
+        baseUrl: syntheticBaseUrl,
+        now: () => observedAt,
+        cacheStore: { read: async () => null, write },
+      });
+      const plan = await subject.planImport(scope);
+      const run = async () => {
+        for await (const _payload of subject.fetchPayloads(plan)) {
+          /* nothing is observed */
+        }
+      };
+      await expect(run()).rejects.toThrow("Scrydex request failed with HTTP 302; provider response body is redacted.");
+      expect(write).not.toHaveBeenCalled();
+      expect(fetch.mock.calls.some(([url]) => String(url).includes("synthetic-other"))).toBe(false);
+    },
+  );
 });
 
 describe("AC3 Scrydex page-1 count authority", () => {

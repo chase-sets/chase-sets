@@ -114,7 +114,7 @@ export async function wakes(bench: Bench) {
   await everywhere("DELETE FROM platform_control_leases");
   await everywhere("DELETE FROM platform_projection_wake_intents WHERE state IN ('failed', 'expired')");
   await sameButForAges(bench, "without a relay", ask);
-  await everywhere(`TRUNCATE platform_projection_wake_intents, platform_projection_checkpoint_waiters,
+  await everywhere(`TRUNCATE platform_projection_wake_intents,
     platform_projection_checkpoint_readiness, platform_projection_wake_relay_cursors, platform_worker_heartbeats`);
   await sameButForAges(bench, "with nothing at all", ask);
   for (const [value, says] of [

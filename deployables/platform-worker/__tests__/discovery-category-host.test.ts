@@ -67,6 +67,7 @@ import {
   loadNativeSchedulerMode,
   loadNativeJobSchedule,
   loadNativeTurns,
+  loadNativeWake,
 } from "../src/config";
 import { NATIVE_JOBS, nativeJobDelivers, nativeJobRunsApart, type NativeJobName } from "../src/native-jobs";
 import {
@@ -74,10 +75,13 @@ import {
   hostContexts,
   isMultiSourceGroup,
   loadNativeProjectionGroups,
+  requireStandaloneGroups,
+  standaloneGroups,
   NATIVE_HOST_CONTEXTS,
   NATIVE_SHARED_GROUPS,
   projectionContexts,
   sharedGroupCascadeBudget,
+  sharedGroupCascadesNatively,
   sharedGroupIndexingVariable,
   sharedGroupMemberCascadeBudget,
   sharedGroupAppends,
@@ -291,6 +295,30 @@ describe("Discovery category host configuration", () => {
     expect(() =>
       categoryHostEnvironment("/tmp/x/host.sock", off, {}, undefined, undefined, { socket: "/tmp/x/picker.sock" }),
     ).toThrow("refused");
+  });
+
+  it("gives the host the public site's origin only with the group that links to it", () => {
+    const waitlist = { ...urls, "public-presence": url("cs_production_public", "chase_sets_production_public") };
+    const env = (groups: Readonly<Record<string, string>>, inherited: Readonly<Record<string, string>>) =>
+      categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        categoryHostTargets(
+          Object.keys(groups).length > 0
+            ? { ...waitlist, identity: url("cs_production_identity", "chase_sets_production_identity") }
+            : urls,
+          false,
+          Object.keys(groups) as never,
+        ),
+        inherited,
+        undefined,
+        undefined,
+        undefined,
+        groups,
+      ).CHASE_SETS_PUBLIC_ORIGIN;
+    const origin = { CHASE_SETS_PUBLIC_ORIGIN: "https://staging.chasesets.com" };
+    expect(env({ "waitlist-email": "/tmp/x/mail.sock" }, origin)).toBe("https://staging.chasesets.com");
+    expect(env({ "waitlist-email": "/tmp/x/mail.sock" }, {})).toBeUndefined();
+    expect(env({}, origin)).toBeUndefined();
   });
 
   it("binds the picker dispatcher to the picker group the Discovery manifest declares", async () => {
@@ -529,7 +557,9 @@ describe("Discovery category host configuration", () => {
         expect(runner.projectionCascadeChunkSize, name).toBe(
           (isMultiSourceGroup(registered)
             ? sharedGroupMemberCascadeBudget(registered, runner.sourceContextName as string)
-            : sharedGroupCascadeBudget(registered)) ?? "<undefined>",
+            : sharedGroupCascadesNatively(registered)
+              ? undefined
+              : sharedGroupCascadeBudget(registered)) ?? "<undefined>",
         );
     }
   });
@@ -1103,10 +1133,10 @@ describe("Discovery category host configuration", () => {
       "utf8",
     );
     expect(runnerSource).toContain(`pub const BUDGET: u32 = ${budget};`);
-    // Only it and the feed-row group declare a budget.
+    // Only it and the feed-row group declare a budget that their subscriptions share.
     expect(
       (Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[]).filter(
-        (name) => sharedGroupCascadeBudget(name) !== undefined,
+        (name) => sharedGroupCascadeBudget(name) !== undefined && !sharedGroupCascadesNatively(name),
       ),
     ).toEqual(["item-detail", "feed-row"]);
     const b: ProjectionBinding = Object.freeze({
@@ -1132,6 +1162,33 @@ describe("Discovery category host configuration", () => {
       expect(() => sharedGroupBinding([projectionGroup({ ...b, cascadeBudget })], "item-detail")).toThrow(
         "binding refused",
       );
+  });
+  it("binds the Catalog copies that only their runners write in pages", () => {
+    const runners = {
+      "inv-catalog": "inventory/features/inventory-items/integrations/catalog/catalog-item-runner",
+      "cart-catalog": "checkout/features/cart/integrations/catalog/catalog-item-runner",
+      "list-catalog": "collections/features/saved-lists/integrations/catalog/catalog-product-runner",
+      "listing-catalog": "marketplace/features/listings/integrations/supply/catalog-item-runner",
+    } as const;
+    expect((Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[]).filter(sharedGroupCascadesNatively)).toEqual(
+      Object.keys(runners),
+    );
+    for (const [key, crate] of Object.entries(runners)) {
+      const name = key as keyof typeof runners;
+      const source = readFileSync(new URL(`../../../bounded-contexts/${crate}/src/lib.rs`, import.meta.url), "utf8");
+      const budget = /cascades: Cascades::Bounded \{\s*budget: NonZeroU32::new\((\d+)\)/u.exec(source)?.[1];
+      expect(sharedGroupCascadeBudget(name), name).toBe(Number(budget));
+      const [declared, ...others] = multiSourceMembers(name);
+      expect(others, name).toEqual([]);
+      // The subscription declares no chunk size, because its handler does the whole fan-out at once.
+      expect(declared!.cascadeBudget, name).toBeUndefined();
+      const b: ProjectionBinding = { ...declared!, cascadeBudget: Number(budget), cascadesNatively: true };
+      expect(sharedGroupBinding([projectionGroup(b)], name), name).toEqual(b);
+      // One that declares a chunk size, even the runner's own, is another replay contract.
+      expect(() => sharedGroupBinding([projectionGroup({ ...b, cascadesNatively: undefined })], name), name).toThrow(
+        "binding refused",
+      );
+    }
   });
   it("binds the feed-row group with its cascade budget and the indexing decision its line attests", () => {
     const graph = JSON.parse(
@@ -4386,12 +4443,15 @@ describe("Discovery category host supervisor", () => {
       },
     });
 
-  for (const [attests, native, silent, reason] of [
-    ["the same replay contract", true, 0, undefined],
+  for (const [attests, native, silent, reason, standsAlone] of [
+    ["the same replay contract", true, 0, undefined, false],
     // A worker that missed the first answer asks again.
-    ["the same replay contract when asked again", true, 1, undefined],
-    ["another contract", false, 0, "contract"],
-    ["nothing before its deadline", false, Infinity, "unanswered"],
+    ["the same replay contract when asked again", true, 1, undefined, false],
+    ["another contract", false, 0, "contract", false],
+    ["nothing before its deadline", false, Infinity, "unanswered", false],
+    // A group without TypeScript handlers is asked again with its passes, but not one of another contract.
+    ["another contract, with nothing else to run it", false, 0, "contract", true],
+    ["nothing before its deadline, with nothing else to run it", true, Infinity, "unanswered", true],
   ] as const)
     it(`dispatches the allocation group natively beside category only when its socket attests ${attests}`, async () => {
       if (process.platform === "win32") return;
@@ -4404,7 +4464,7 @@ describe("Discovery category host supervisor", () => {
       const { startup } = await nativeStartup();
       const starting = startDiscoveryCategoryNative({
         startup,
-        projectionGroups: [categoryGroup(), projectionGroup(ALLOCATION_BINDING)],
+        projectionGroups: [categoryGroup(), projectionGroup(ALLOCATION_BINDING, standsAlone)],
         urls: { ...urls, inventory },
         control: { query: async () => ({ rows: [] }) } as never,
         logger: recording,
@@ -4445,15 +4505,19 @@ describe("Discovery category host supervisor", () => {
       if (silent === Infinity) expect(asked).toBeGreaterThan(1);
       else expect(asked).toBe(silent + 1);
       expect(started).not.toHaveProperty("pickerDispatch");
-      if (native) {
+      if (native)
         expect(started.sharedDispatches.allocation?.group.projectionName).toBe(ALLOCATION_BINDING.projectionName);
-        expect(errors).toEqual([]);
-      } else {
-        // Another contract keeps the group on its TypeScript runner; category stays native.
-        expect(started.sharedDispatches).toEqual({});
+      else expect(started.sharedDispatches).toEqual({});
+      // Only one that nothing else runs is asked for again, and the schedule takes it only then.
+      expect(Object.keys(started.unattested)).toEqual(silent === Infinity && standsAlone ? ["allocation"] : []);
+      if (reason === undefined) expect(errors).toEqual([]);
+      else {
+        // Another contract keeps the group on its TypeScript runner, if it has one; category stays native.
         expect(errors).toEqual([
           [
-            expect.stringContaining("TypeScript runner keeps the group"),
+            expect.stringContaining(
+              standsAlone ? "no other runner has the group, and it stands still" : "TypeScript runner keeps the group",
+            ),
             expect.objectContaining({ type: "discovery-allocation-host.boot_refused", stage: "dispatcher", reason }),
           ],
         ]);
@@ -4861,7 +4925,7 @@ function unhandledIn(runner: Readonly<{ eventTypes: readonly string[]; handlers?
   return unhandledEventTypes.length ? { unhandledEventTypes } : {};
 }
 
-function projectionGroup(b: typeof DISCOVERY_CATEGORY_PROJECTION_BINDING) {
+function projectionGroup(b: typeof DISCOVERY_CATEGORY_PROJECTION_BINDING, nativeHost = false) {
   const subscription = {
     handlerKind: b.handlerKind ?? "projection",
     targetContextName: b.targetContextName,
@@ -4872,12 +4936,15 @@ function projectionGroup(b: typeof DISCOVERY_CATEGORY_PROJECTION_BINDING) {
     checkpointKey: b.checkpointKey,
     order: b.order,
     eventTypes: [...b.eventTypes],
-    ...(b.cascadeBudget === undefined ? {} : { projectionCascadeChunkSize: b.cascadeBudget }),
+    ...(b.cascadeBudget === undefined || b.cascadesNatively ? {} : { projectionCascadeChunkSize: b.cascadeBudget }),
     ...(b.streamPrefixes === undefined ? {} : { streamPrefixes: [...b.streamPrefixes] }),
     ...(b.inlineApply === undefined ? {} : { inlineApply: b.inlineApply }),
-    handlers: Object.fromEntries(
-      b.eventTypes.filter((type) => !b.unhandledEventTypes?.includes(type)).map((type) => [type, async () => {}]),
-    ),
+    handlers: nativeHost
+      ? {}
+      : Object.fromEntries(
+          b.eventTypes.filter((type) => !b.unhandledEventTypes?.includes(type)).map((type) => [type, async () => {}]),
+        ),
+    ...(nativeHost ? { nativeHost } : {}),
   };
   return {
     targetContextName: b.targetContextName,
@@ -4970,10 +5037,13 @@ describe("platform-worker category host wiring", () => {
     expect(mainSource.replace(/\s+/gu, "")).toContain(
       "constsharedGroupPumps=sharedGroupDispatches.map(({name,dispatch,host})=>({name,host,pump:startNativePump(name,{dispatch,",
     );
+    // A group the host has not attested is not in its schedule before it has.
+    expect(mainSource.replace(/\s+/gu, "")).toContain("discoveryCategory.unattested[name]:undefined,),}));");
+
     // The host schedules every one of them, or this worker polls every one.
     expect(calls.get("startProjectionDispatchPump")).toHaveLength(1);
     expect(flat).toContain(
-      "nativeSchedule ? nativeSchedule.pump(name, options) : startProjectionDispatchPump(options);",
+      "nativeSchedule ? nativeSchedule.pump(name, { ...options, ...(attest ? { attest } : {}) }) : startProjectionDispatchPump(options);",
     );
     expect(pumps.map((call) => call.arguments[0]!.getText(source)).sort()).toEqual([
       '"category"',
@@ -4998,6 +5068,7 @@ describe("platform-worker category host wiring", () => {
     // Both kinds of loop take it: the worker's own and the host's schedule of its jobs.
     expect(source.match(/observer,onError,/gu)).toHaveLength(2);
     expect(source).toContain("=>recordProjectionPass(runnerName,step,positions)");
+    expect(source).toContain("onServed=()=>voidconfirmedNativeGroups.add(runnerName);");
     expect(source).toContain("onStatus:recordProjectionStatus,");
     // Each of the four pumps takes onPass and onStatus from here.
     expect(source.match(/\.\.\.dispatchRecovery\(/gu)).toHaveLength(4);
@@ -5038,6 +5109,32 @@ describe("platform-worker category host wiring", () => {
     expect(mainSource.replace(/\s+/gu, "")).toContain(
       'if(dispatch===discoveryPickerDispatch)return"discovery-picker-host";',
     );
+  });
+
+  it("registers as standalone exactly the shared groups their contexts leave to the native host", () => {
+    const names = Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[];
+    const declared = names.filter((name) => {
+      const { targetContextName, projectionName } = NATIVE_SHARED_GROUPS[name];
+      const runners = workerGraphRunners(targetContextName, projectionName);
+      expect(runners, name).not.toEqual([]);
+      const hosted = runners.filter((runner) => runner.nativeHost === true);
+      // A group is the native host's with all its subscriptions or with none.
+      expect([0, runners.length], name).toContain(hosted.length);
+      return hosted.length > 0;
+    });
+    expect(standaloneGroups()).toEqual(declared);
+  });
+
+  it("refuses a list that leaves out a group only the native host can run", () => {
+    const registered = { allocation: {}, cases: { standalone: true }, notes: { standalone: true } };
+    expect(standaloneGroups(registered)).toEqual(["cases", "notes"]);
+    const listed = ["notes", "allocation", "cases"];
+    expect(requireStandaloneGroups(listed, true, registered)).toBe(listed);
+    expect(() => requireStandaloneGroups(["cases"], true, registered)).toThrow(
+      "WORKER_NATIVE_PROJECTION_GROUPS must list notes: only the native host runs them.",
+    );
+    // A landing worker has no host and runs none of them.
+    expect(requireStandaloneGroups([], false, registered)).toEqual([]);
   });
 
   it("selects registered shared groups only beside a native category host", () => {
@@ -5101,17 +5198,29 @@ describe("platform-worker category host wiring", () => {
     expect(loadNativeSchedulerMode(" native ", "native")).toBe("native");
     expect(() => loadNativeSchedulerMode("native", "off")).toThrow("requires WORKER_NATIVE_IDLE_CHECK=native");
     expect(() => loadNativeSchedulerMode("on", "native")).toThrow("must be off or native");
-    expect([undefined, "one", " small "].map((turns) => loadNativeTurns(turns, "native"))).toEqual([
+    expect([undefined, "one", " small ", "any"].map((turns) => loadNativeTurns(turns, "native"))).toEqual([
       "one",
       "one",
       "small",
+      "any",
     ]);
     // Taking the schedule back must not need this setting to go first.
-    expect(loadNativeTurns("small", "off")).toBe("one");
-    expect(() => loadNativeTurns("pages", "native")).toThrow("must be one or small");
+    expect(loadNativeTurns("any", "off")).toBe("one");
+    expect(() => loadNativeTurns("pages", "native")).toThrow("must be one, small or any");
     expect(parts).toContain(
-      '...(config.nativeScheduler==="native"?{schedule:{ownerId:config.workerId,controlUrl:config.discoveryLocalHost?config.discoveryCategoryHostUrls.control:config.controlDatabaseUrl,pollIntervalMs:config.pollIntervalMs,turns:config.nativeTurns,},}:{}),',
+      '...(config.nativeScheduler==="native"?{schedule:{ownerId:config.workerId,controlUrl:config.discoveryLocalHost?config.discoveryCategoryHostUrls.control:config.controlDatabaseUrl,pollIntervalMs:config.pollIntervalMs,turns:config.nativeTurns,wakes:config.nativeWake==="native"?"told":"stored",},}:{}),',
     );
+    expect(flat).toContain("trackWait: trackScheduleWait,");
+    expect(flat).toContain("onEventToTurn: recordProjectionEventToTurn,");
+    // The relay leaves wakes out only beside a schedule that runs.
+    expect(flat).toContain("scheduledWakes: nativeSchedule?.wakes,");
+    expect([undefined, "off", " native "].map((mode) => loadNativeWake(mode, "native"))).toEqual([
+      "off",
+      "off",
+      "native",
+    ]);
+    expect(loadNativeWake("native", "off")).toBe("off");
+    expect(() => loadNativeWake("told", "native")).toThrow("must be off or native");
     // A worker whose host has not reached every database it uses is not ready.
     const ready = flat.slice(flat.indexOf('app.get("/health/ready"'));
     expect(ready.indexOf("nativeSchedule.unverified()")).toBeGreaterThan(0);

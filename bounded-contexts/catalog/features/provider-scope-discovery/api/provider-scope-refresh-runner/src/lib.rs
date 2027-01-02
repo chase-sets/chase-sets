@@ -24,7 +24,8 @@ mod tests;
 pub mod text;
 
 pub use observation::ProviderScope;
-pub use profile::domain as unit_domain;
+pub use options::Mapping;
+pub use profile::{Output, Tcgdex, domain as unit_domain};
 
 /// Stored facts are not what the incumbent writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

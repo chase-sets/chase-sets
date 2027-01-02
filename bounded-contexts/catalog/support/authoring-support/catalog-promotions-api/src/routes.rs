@@ -1,17 +1,21 @@
 //! The routes themselves: who may call each, and the handler behind it.
 
-use crate::{CATALOG, NAME, activation, admission, detach, evidence, options, preview, reapply};
+use crate::{
+    CATALOG, NAME, activation, admission, detach, evidence, options, preview, reapply,
+    starts::{self, QUEUED, SYNCED},
+};
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Mount, Refusals, Rule, Waits,
 };
 use chase_sets_catalog_api::requests::{Asked, Stop, any};
 use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::Controls;
+use chase_sets_catalog_scope_sync_batch_runner::postgres::Settings;
 use chase_sets_event_store::{self as store, Pool, room::changes_only_databases};
 use http::Method;
 use serde_json::Value;
 use std::sync::Arc;
 
-const DETACH: &str = "/api/catalog/items/{id}/detach-promotion-target-references";
+pub(crate) const DETACH: &str = "/api/catalog/items/{id}/detach-promotion-target-references";
 const PREVIEW: &str = "/api/catalog/source-observations/bulk-promote/preview";
 /// What leaves a promotion to the workers. The host answers it only where `is_open` says so.
 pub const ADMITTED: &str = "/api/catalog/source-observations/bulk-promote/jobs";
@@ -56,6 +60,8 @@ pub static CONTEXT: Context = Context {
             post(ADMITTED),
             post(REAPPLY),
             post(ACTIVATED),
+            post(SYNCED),
+            post(QUEUED),
             rule(Method::GET, EVIDENCE, "catalog.view"),
             rule(Method::GET, OPTIONS, "catalog.view"),
         ],
@@ -69,6 +75,7 @@ pub static CONTEXT: Context = Context {
             catalog: hosted.database(CATALOG),
             evidence: evidence::of(hosted),
             controls: evidence::controls(hosted),
+            imports: evidence::imports(hosted),
         })
     },
 };
@@ -78,6 +85,8 @@ struct Routes {
     /// As the settings were when the process began.
     evidence: Option<Value>,
     controls: Option<Controls>,
+    /// None where they do not let the worker of the batches start either.
+    imports: Option<Settings>,
 }
 
 impl Answers for Routes {
@@ -88,6 +97,7 @@ impl Answers for Routes {
                 PREVIEW => self.preview(call).await,
                 REAPPLY => self.reapply(call).await,
                 ACTIVATED => self.activate(call).await,
+                SYNCED | QUEUED => self.start(rule.path == SYNCED, call).await,
                 EVIDENCE => evidence::answer(self.evidence.as_ref()).map_err(Stop::Failed),
                 OPTIONS => {
                     let controls = self.controls.as_ref();
@@ -138,6 +148,26 @@ impl Routes {
         let caller = call.signed_in()?.clone();
         changes_only_databases();
         activation::answer(&self.catalog, &caller, &call.params, &call.query).await
+    }
+
+    /// The sync of a scope, or one job by itself.
+    async fn start(&self, is_sync: bool, call: Call) -> Result<Answer, Stop> {
+        let caller = call.signed_in()?.clone();
+        let sent = any(call.body).await?.unwrap_or_default();
+        changes_only_databases();
+        let Some(settings) = &self.imports else {
+            return Ok(Answer::relayed());
+        };
+        let of = Asked {
+            db: &self.catalog,
+            caller: &caller,
+            trace: call.trace.as_ref(),
+        };
+        if is_sync {
+            starts::sync(&of, settings, &sent).await
+        } else {
+            starts::queue(&of, &sent).await
+        }
     }
 
     async fn reapply(&self, call: Call) -> Result<Answer, Stop> {

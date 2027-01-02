@@ -9,6 +9,7 @@ import {
   closeMultiContextTestPools,
   createMultiContextTestPools,
 } from "@chase-sets/bounded-context-runtime/test-support";
+import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
@@ -320,6 +321,7 @@ type Item = Readonly<{
   product_schema: unknown;
   card_variant: string | null;
   card_number: string | null;
+  blueprint_id?: string;
 }>;
 type Link = Readonly<{
   account_id: string;
@@ -604,10 +606,10 @@ function randomSeed(count: number, fitting = false): Seed {
 async function plant(db: PgQueryable, seed: Partial<Seed>) {
   const rows = (list: readonly unknown[] = []) => [JSON.stringify(list)];
   await db.query(
-    `INSERT INTO inventory_catalog_items (catalog_item_id, language_code, title, status, product_schema, card_variant, card_number)
-      SELECT catalog_item_id, language_code, 'Card', status, nullif(product_schema, 'null'::jsonb), card_variant, card_number
+    `INSERT INTO inventory_catalog_items (catalog_item_id, language_code, title, status, product_schema, card_variant, card_number, blueprint_id)
+      SELECT catalog_item_id, language_code, 'Card', status, nullif(product_schema, 'null'::jsonb), card_variant, card_number, blueprint_id
       FROM jsonb_to_recordset($1::jsonb) AS item (catalog_item_id text, language_code text, status text, product_schema jsonb,
-        card_variant text, card_number text)`,
+        card_variant text, card_number text, blueprint_id text)`,
     rows(seed.items),
   );
   await db.query(
@@ -948,6 +950,156 @@ it.skipIf(!config)(
         await reopened([82001, 82002]);
         note("j-handback", [await ts(native, control), await probe(), await ts()].join(" | "));
         await parity();
+
+        // A card printed in one edition settles its SKU's printing, for a seller who said that their
+        // listings are raw and for one who did not say yet.
+        const { yugiohCardPrint, pokemonCardSingle } = catalogSeedIds.blueprints;
+        const prints: readonly Readonly<{
+          number: string;
+          printing: string;
+          listed?: string;
+          variant?: string;
+          blueprint?: string;
+        }>[] = [
+          { number: "MP18-EN131", printing: "1st Edition" },
+          { number: "SDWA-EN041", printing: "1st Edition" },
+          { number: "DB2-EN227", printing: "Unlimited" },
+          { number: "CRMS-EN023", printing: "1st Edition" },
+          { number: "SRL-100", printing: "Unlimited" },
+          { number: "MP18-EN132", printing: "Unlimited" },
+          { number: "MP18-EN133", printing: "1st Edition", blueprint: pokemonCardSingle },
+          { number: "MRD-EN041", printing: "Unlimited", listed: "MRD-041" },
+          { number: "CRMS-EN024", printing: "1st Edition", variant: "1st Edition" },
+        ];
+        const sellers = ["acc_plain", "acc_silent"];
+        await plantBoth({
+          items: prints.map(({ number, variant, blueprint }) => ({
+            catalog_item_id: `cat_${number}`,
+            language_code: "en",
+            status: "active",
+            product_schema: plain,
+            card_variant: variant ?? null,
+            card_number: number,
+            blueprint_id: blueprint ?? yugiohCardPrint,
+          })),
+          references: prints.map(({ number }, at) => ({
+            external_key: `product:${8001 + at}`,
+            catalog_item_id: `cat_${number}`,
+          })),
+          links: sellers.flatMap((account, of) =>
+            prints.map(({ number, printing, listed }, at) => {
+              const sku = String(83001 + of * 100 + at);
+              const facts = factsOf(sku, String(8001 + at), { printing });
+              const made = link(account, sku, facts);
+              return { ...made, listing: { ...made.listing, number: listed ?? number } };
+            }),
+          ),
+        });
+        await both("k-editions");
+        for (const account of sellers) {
+          const rows = await all(
+            native,
+            `SELECT facts->>'productId' AS product, state || coalesce(' ' || reason, '') ||
+                CASE WHEN raw_candidate IS NOT NULL THEN ' ready' ELSE '' END AS outcome
+              FROM inventory_channel_sku_links WHERE account_id = $1 AND sku_id::int > 83000 ORDER BY sku_id`,
+            [account],
+          );
+          for (const { product, outcome } of rows)
+            note(`k-${account} ${prints[Number(product) - 8001]!.number}`, String(outcome));
+        }
+
+        // Such a card settles nothing once its seller has another printing of it, and then the SKU is
+        // asked about. TCGplayer's other names of an edition are the same printing.
+        const tin = "cat_MP18-EN131";
+        const tinSku = (account: string, sku: string, printing: string, number = "MP18-EN131") => {
+          const made = link(account, sku, factsOf(sku, "8001", { printing }));
+          return { ...made, listing: { ...made.listing, number } };
+        };
+        /** What a seller has of the card already. */
+        const settledAs = {
+          matched: "state='matched', product_id='cat_MP18-EN131::'",
+          ignored: "state='matched', product_id='cat_MP18-EN131::', ignored=true",
+          ready: `state='needs-you', reason='confirm-raw-listings', dimension_id='dim_form', question_options='["x"]',
+            raw_candidate='{"productId":"cat_MP18-EN131::","selectedOptions":[]}'`,
+          confirmed: `state='needs-you', reason='choose-condition', dimension_id='dim_condition', question_options='["x"]',
+            seller_selection='[{"dimensionId":"channel-sku:printing","optionId":"printing:x"}]'`,
+          moved: `state='needs-you', reason='choose-printing', dimension_id='channel-sku:printing', question_options='["x"]',
+            seller_selection='[{"dimensionId":"channel-sku:printing","optionId":"printing:x"}]'`,
+          asked: `state='needs-you', reason='choose-printing', dimension_id='channel-sku:printing', question_options='["x"]'`,
+        } as const;
+        const sellersOf = [
+          ["matched", "Unlimited"],
+          ["ignored", "Unlimited"],
+          ["ready", "Unlimited"],
+          ["confirmed", "Unlimited"],
+          ["moved", "Unlimited"],
+          ["asked", "Unlimited"],
+          ["matched", "First Edition"],
+          ["matched", "1st"],
+          ["matched", "1st Edition Holofoil"],
+        ] as const satisfies readonly (readonly [keyof typeof settledAs, string])[];
+        const sellerOf = (at: number) => `acc_tin_${at}`;
+        await plantBoth({
+          statements: sellersOf.map((_, at) => ({ account_id: sellerOf(at), assertion: "all-raw" })),
+          links: sellersOf.flatMap(([, printing], at) => [
+            tinSku(sellerOf(at), String(84001 + at), printing),
+            tinSku(sellerOf(at), String(84101 + at), "1st Edition"),
+          ]),
+        });
+        for (const [at, [has]] of sellersOf.entries())
+          await onBoth(
+            `UPDATE inventory_channel_sku_links SET catalog_item_id='${tin}', ${settledAs[has]} WHERE sku_id='${84001 + at}'`,
+          );
+        const outcomeOf = async (sku: number) =>
+          String(
+            (
+              await all(
+                native,
+                "SELECT state || coalesce(' ' || reason, '') || ' ' || question_options::text AS outcome FROM inventory_channel_sku_links WHERE sku_id=$1",
+                [String(sku)],
+              )
+            )[0]!.outcome,
+          );
+        await both("l-settled");
+        for (const [at, [has, printing]] of sellersOf.entries())
+          note(`l-beside ${has} ${printing}`, await outcomeOf(84101 + at));
+
+        // Whoever answers about the card's printing is waited for, and only for a SKU the card may settle.
+        await plantBoth({
+          statements: [{ account_id: "acc_tin", assertion: "all-raw" }],
+          links: [tinSku("acc_tin", "84201", "Unlimited")],
+        });
+        await onBoth(
+          `UPDATE inventory_channel_sku_links SET catalog_item_id='${tin}', ${settledAs.asked} WHERE sku_id='84201'`,
+        );
+        // Both sides are in one database here, so one answer holds the card for both of them.
+        const answering = await native.connect();
+        try {
+          await answering.query("BEGIN");
+          await answering.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+            `inventory.channel-sku-printing:acc_tin:${tin}`,
+          ]);
+          for (const schema of [schemas[0], schemas[2]])
+            await answering.query(
+              `UPDATE ${schema}.inventory_channel_sku_links
+                SET ${settledAs.matched}, reason=NULL, dimension_id=NULL, question_options='[]' WHERE sku_id='84201'`,
+            );
+          await plantBoth({ links: [tinSku("acc_tin", "84203", "Unlimited")] });
+          await both("l-waits-for-none");
+          await plantBoth({ links: [tinSku("acc_tin", "84202", "1st Edition")] });
+          const runs = Promise.all([probe(), ts()]);
+          await until(
+            async () =>
+              (await all(native, "SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted")).length === 2,
+          );
+          await answering.query("COMMIT");
+          note("l-waits", (await runs).join(" | "));
+        } finally {
+          await answering.query("ROLLBACK");
+          answering.release();
+        }
+        await parity();
+        note("l-waits-kept", await outcomeOf(84202));
       });
       expect(said).toEqual(RECEIPTS);
     } finally {
@@ -992,4 +1144,36 @@ const RECEIPTS = [
   "i-both=ran and processed 100",
   "i-claims=matched 1 2",
   "j-handback=processed 2 | ran 0 0 0 | processed 2",
+  "k-editions=ran 18 18 4 | processed 18",
+  "k-acc_plain MP18-EN131=matched",
+  "k-acc_plain SDWA-EN041=matched",
+  "k-acc_plain DB2-EN227=matched",
+  "k-acc_plain CRMS-EN023=needs-you choose-printing",
+  "k-acc_plain SRL-100=needs-you choose-printing",
+  "k-acc_plain MP18-EN132=needs-you choose-printing",
+  "k-acc_plain MP18-EN133=needs-you choose-printing",
+  "k-acc_plain MRD-EN041=needs-you choose-printing",
+  "k-acc_plain CRMS-EN024=matched",
+  "k-acc_silent MP18-EN131=needs-you confirm-raw-listings",
+  "k-acc_silent SDWA-EN041=needs-you confirm-raw-listings",
+  "k-acc_silent DB2-EN227=needs-you confirm-raw-listings",
+  "k-acc_silent CRMS-EN023=needs-you confirm-raw-listings",
+  "k-acc_silent SRL-100=needs-you confirm-raw-listings",
+  "k-acc_silent MP18-EN132=needs-you confirm-raw-listings",
+  "k-acc_silent MP18-EN133=needs-you confirm-raw-listings",
+  "k-acc_silent MRD-EN041=needs-you confirm-raw-listings",
+  "k-acc_silent CRMS-EN024=needs-you confirm-raw-listings ready",
+  "l-settled=ran 9 9 4 | processed 9",
+  'l-beside matched Unlimited=needs-you choose-printing ["printing:1stedition"]',
+  'l-beside ignored Unlimited=needs-you choose-printing ["printing:1stedition"]',
+  'l-beside ready Unlimited=needs-you choose-printing ["printing:1stedition"]',
+  'l-beside confirmed Unlimited=needs-you choose-printing ["printing:1stedition"]',
+  "l-beside moved Unlimited=matched []",
+  "l-beside asked Unlimited=matched []",
+  "l-beside matched First Edition=matched []",
+  "l-beside matched 1st=matched []",
+  'l-beside matched 1st Edition Holofoil=needs-you choose-printing ["printing:1stedition"]',
+  "l-waits-for-none=ran 1 1 0 | processed 1",
+  "l-waits=ran 1 1 0 | processed 1",
+  'l-waits-kept=needs-you choose-printing ["printing:1stedition"]',
 ];

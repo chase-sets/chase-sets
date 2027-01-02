@@ -20,12 +20,12 @@ const RULES: [(&str, &str, &str); 4] = [
     (
         "api/runtime.ts",
         RUNTIME_TS,
-        "b5280346c2be25a309e0857afcb1f3fc93789e778761ccf81f2df47ae0f1f0f5",
+        "e196d0da03e7b4da333d3dfc352befed9ecf14368f67dffeb1be34949b8c95af",
     ),
     (
         "read-model/slab-drafts.ts",
         SLABS_TS,
-        "406bae321b2016b8c41d0d01046012f563462ee0c5b949a0671f8c14ef3b24f6",
+        "a75fe4bc59453be98a1877b1257ef800c0c76e3dbf84e0c397f0089f533b917a",
     ),
     (
         "api/pictures.ts",

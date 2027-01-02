@@ -1,0 +1,35 @@
+[package]
+name = "chase-sets-ebay-deletion-api"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-context-runtime/native-api-mounts", features = ["reports"] }
+# The projections the count of connections waits for.
+chase-sets-channels-api = { path = "../../../connections/api/channels-api" }
+# The keys an eBay user's id is sealed with. Without its default it holds no client that asks eBay.
+chase-sets-channels-ebay = { path = "../../../ebay-connection/api/ebay-client", default-features = false }
+chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+http = "1"
+# eBay signs over SHA-1, which ring verifies for no elliptic curve.
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "pkcs8"] }
+# Bundled roots and ring, as the host's PostgreSQL connections use: nothing to install in the image.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+ring = "0.17"
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+tracing = "0.1"
+zeroize = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "net"] }
+
+# As the native worker: a password sign-in hashes 4,096 rounds.
+[profile.dev.package.postgres-protocol]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3

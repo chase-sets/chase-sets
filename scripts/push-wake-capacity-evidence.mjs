@@ -40,13 +40,13 @@ const PLATFORM_WORKER_DATABASE_POOLS_PATH = "deployables/platform-worker/src/dat
  */
 export const KEDA_POSTGRES_TRIGGER_SESSIONS = 2;
 /**
- * The direct sessions of production's native host: 8 for its widest admitted pass and 6 for the widest
+ * The direct sessions of production's native host: 10 for its widest admitted pass and 7 for the widest
  * long job it lists, which runs beside that pass. The budgets below cover
  * the runtime's own pools and leave the host out, but a new listener has to fit beside it, so
  * every expansion figure counts it. staging-connection-envelope.mjs derives the number from the
  * rendered groups and jobs, and its test pins this one to it.
  */
-export const NATIVE_HOST_PASS_SESSIONS = 14;
+export const NATIVE_HOST_PASS_SESSIONS = 17;
 /**
  * The only exception to the 80% rolling-deploy trigger: staging may exceed it
  * by the Auth Pending Registration lock pool's direct backends alone. Non-lock

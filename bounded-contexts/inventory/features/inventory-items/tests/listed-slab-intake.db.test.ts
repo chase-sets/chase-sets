@@ -42,14 +42,26 @@ const dimension = (id: string, name: string, options: readonly string[], form?: 
   appliesWhen: form ? [{ dimensionId: "form", optionIds: [form] }] : [],
   allowedOptions: options.map((label) => ({ optionId: label.toLowerCase(), code: label.toLowerCase(), label })),
 });
-const dimensions = [
+const dimensions: InventoryProductSchema["dimensions"] = [
   dimension("form", "Form", ["Raw", "Graded"]),
   dimension("company", "Grading Company", ["PSA", "CGC"], "graded"),
   dimension("grade", "Grade", ["9", "10"], "graded"),
 ];
+// CGC alone awards a Pristine 10.
+dimensions[2]!.allowedOptions.push({
+  optionId: "10p",
+  code: "10p",
+  label: "10P",
+  appliesWhen: [{ dimensionId: "company", optionIds: ["cgc"] }],
+});
+
 const schema: InventoryProductSchema = {
   canonicalDimensionOrder: dimensions.map(({ dimensionId, dimensionName }) => ({ dimensionId, dimensionName })),
   dimensions,
+};
+const ungraded: InventoryProductSchema = {
+  canonicalDimensionOrder: [{ dimensionId: "form", dimensionName: "Form" }],
+  dimensions: [dimension("form", "Form", ["Raw", "Graded"])],
 };
 const options = (company: string, grade: string) => [
   { dimensionId: "form", optionId: "graded" },
@@ -90,8 +102,9 @@ describeDb("adding a slab a seller already sells elsewhere", () => {
     );
     await pools.inventory.query(
       `INSERT INTO inventory_catalog_items (catalog_item_id,title,status,product_schema)
-       VALUES ('cat_card','Dragonite','active',$1),('cat_draft','Dragonite','draft',$1),('cat_box','Booster box','active',NULL)`,
-      [JSON.stringify(schema)],
+       VALUES ('cat_card','Dragonite','active',$1),('cat_draft','Dragonite','draft',$1),('cat_box','Booster box','active',NULL),
+         ('cat_ungraded','Never graded','active',$2)`,
+      [JSON.stringify(schema), JSON.stringify(ungraded)],
     );
   });
 
@@ -116,6 +129,7 @@ describeDb("adding a slab a seller already sells elsewhere", () => {
 
   it("adds one item with its certificate and one draft listing at its price, however often it is asked", async () => {
     const added = await services.listedSlabs.addListedSlab(slab(), context);
+    expect(added).toMatchObject({ itemId: services.listedSlabs.listedSlabItemId(slab()) });
     expect(added).toMatchObject({ outcome: "added" });
     // The same listing again, even with another card, is the item it already became.
     expect(await services.listedSlabs.addListedSlab(slab(), context)).toEqual(added);
@@ -451,7 +465,10 @@ describeDb("adding a slab a seller already sells elsewhere", () => {
     ["card", { catalogItemId: "cat_missing" }],
     ["card", { catalogItemId: "cat_draft" }],
     ["card", { catalogItemId: "cat_box" }],
-    ["card", { selectedOptions: options("psa", "11") }],
+    ["grade", { selectedOptions: options("psa", "11") }],
+    ["grade", { selectedOptions: options("rcg", "10") }],
+    ["grade", { selectedOptions: options("psa", "10p") }],
+    ["card", { catalogItemId: "cat_ungraded" }],
     ["card", { selectedOptions: [{ dimensionId: "form", optionId: "raw" }] }],
   ] as const)("names the %s when that is what stops it, and writes nothing: %j", async (reason, change) => {
     expect(await services.listedSlabs.addListedSlab(slab(change), context)).toEqual({ outcome: "refused", reason });

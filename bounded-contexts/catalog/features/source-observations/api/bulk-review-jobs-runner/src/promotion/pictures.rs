@@ -15,6 +15,8 @@ const OWNED: [&str; 5] = [
     "yugioh-card-print",
     "yugioh-sealed-product",
 ];
+/// Who has some of the pictures that TCGdex lacks. That project has ended, so its host may stop answering.
+const POKEMON_TCG_DATA: &str = "images.pokemontcg.io";
 /// Where each provider keeps its pictures. Nobody else is asked for one, whatever a record says.
 /// TCGplayer has none on purpose: Chase Sets asks nothing of it.
 const HOSTS: [(&str, &[&str]); 7] = [
@@ -22,9 +24,37 @@ const HOSTS: [(&str, &[&str]); 7] = [
     ("lorcast", &["cards.lorcast.io"]),
     ("scrydex", &["images.scrydex.com", "cdn.scrydex.com"]),
     ("scryfall", &["cards.scryfall.io"]),
-    ("tcgdex", &["assets.tcgdex.net"]),
+    ("tcgdex", &["assets.tcgdex.net", POKEMON_TCG_DATA]),
     ("ygojson", &["ms.yugipedia.com"]),
-    ("ygoprodeck", &["images.ygoprodeck.com"]),
+    ("ygoprodeck", &["images.ygoprodeck.com", "ms.yugipedia.com"]),
+];
+/// `PICTURE_REDIRECT_HOSTS`: where a provider's own host sends whoever asks it on to. They are asked
+/// only then, and no record may name them.
+const REDIRECT_HOSTS: [(&str, &[&str]); 2] = [
+    ("ygojson", &["img.yugipedia.com"]),
+    ("ygoprodeck", &["img.yugipedia.com"]),
+];
+/// `unnamedPictureFolders`: sets with cards whose picture TCGdex has but does not name, and where it
+/// keeps them. A gallery's are under the main set it was packed with. Those of `sm3.5` and `sm7.5`
+/// are in a folder named without the dot. Those of the promos and of the Japanese sets are in the
+/// set's own folder. Some numbers have none.
+const UNNAMED: [(&str, &str); 16] = [
+    ("swsh4.5sv", "swsh/swsh4.5"),
+    ("swsh9tg", "swsh/swsh9"),
+    ("swsh10tg", "swsh/swsh10"),
+    ("swsh11tg", "swsh/swsh11"),
+    ("swsh12tg", "swsh/swsh12"),
+    ("swsh12.5gg", "swsh/swsh12.5"),
+    ("sm3.5", "sm/sm35"),
+    ("sm7.5", "sm/sm75"),
+    ("svp", "sv/svp"),
+    ("mep", "me/mep"),
+    ("S8b", "S/S8b"),
+    ("SM12a", "SM/SM12a"),
+    ("S12a", "S/S12a"),
+    ("SM8b", "SM/SM8b"),
+    ("SV5M", "SV/SV5M"),
+    ("SV8", "SV/SV8"),
 ];
 /// The hosts of these add the time of a picture to its address.
 const STAMPED: [&str; 2] = ["lorcast", "scryfall"];
@@ -97,7 +127,17 @@ fn addresses(facts: &Value) -> impl Iterator<Item = &str> {
 
 /// `isKnownPictureUrl`: whether this is an address of the provider's own pictures.
 pub fn is_known(provider: &str, address: &str) -> bool {
-    let hosts = HOSTS.iter().find(|(key, _)| *key == provider);
+    is_on(&HOSTS, provider, address)
+}
+
+/// Whether a picture of the provider's is followed to this address.
+pub fn is_followed(provider: &str, address: &str) -> bool {
+    is_known(provider, address) || is_on(&REDIRECT_HOSTS, provider, address)
+}
+
+/// `isPictureUrlOn`
+fn is_on(hosts: &[(&str, &[&str])], provider: &str, address: &str) -> bool {
+    let hosts = hosts.iter().find(|(key, _)| *key == provider);
     let (Some((_, hosts)), Ok(address)) = (hosts, Url::parse(address)) else {
         return false;
     };
@@ -132,10 +172,49 @@ pub fn names_only_unknown(provider: &str, facts: &Value) -> bool {
     named.peek().is_some() && !named.any(|address| is_known(&provider, address))
 }
 
-/// Where a card has its picture at TCGdex, but for its size.
+/// Where a card has its picture, but for its size at TCGdex.
 fn base(facts: &Value) -> Option<&str> {
     let base = text(facts, "imageBaseUrl").filter(|base| !base.is_empty())?;
     (facts["kind"] == "pokemon-card").then_some(base)
+}
+
+/// `pokemonTcgDataPicture`: the address of a file there.
+pub fn of_pokemon_tcg_data(file: &str) -> String {
+    format!("https://{POKEMON_TCG_DATA}/{file}")
+}
+
+/// `isPokemonTcgDataPicture`
+pub fn is_of_pokemon_tcg_data(base: &str) -> bool {
+    base.starts_with(&of_pokemon_tcg_data(""))
+}
+
+/// `tcgdexPictureFile`: TCGdex has a picture in several sizes, and the other has the file itself there.
+pub fn file(base: &str, size: &str) -> String {
+    match is_of_pokemon_tcg_data(base) {
+        true => base.into(),
+        false => format!("{base}/{size}"),
+    }
+}
+
+/// Where the pictures of this set are, if its cards do not say so.
+pub fn folder_of_set(set: &str) -> Option<&'static str> {
+    let own = UNNAMED.iter().find(|(of, _)| *of == set);
+    own.map(|(_, folder)| *folder)
+}
+
+/// `mayShowUnnamedPicture`: whether what the provider sent has to be read to know if this address was
+/// worked out.
+pub fn may_be_worked_out(of: &super::source::Revision) -> bool {
+    let base = base(of.facts()).unwrap_or_default();
+    let mut folders = UNNAMED.iter().map(|(_, folder)| format!("/{folder}/"));
+    is_of_pokemon_tcg_data(base) || folders.any(|folder| base.contains(&folder))
+}
+
+/// `isUnnamedTcgdexPicture`: whether Catalog worked the address out because the record names no
+/// picture. Then there may be none. What is not a card as TCGdex sends one says nothing.
+pub fn is_worked_out(of: &super::source::Revision) -> bool {
+    let sent = &of.payload;
+    may_be_worked_out(of) && sent.get("localId").is_some() && !super::is_truthy(&sent["image"])
 }
 
 /// `imageEvidence`: what a record says of its picture.
@@ -159,6 +238,8 @@ pub enum Way {
     Lorcana,
     /// As it is already in the format pictures are kept in.
     Tcgdex,
+    /// In another format, from a host that may be gone for good. So what it does not send is no picture.
+    PokemonTcgData,
 }
 
 /// A picture to make before a candidate's writes go on.
@@ -175,6 +256,8 @@ pub enum Order {
         /// source is not made again.
         held: Vec<Value>,
         is_owned: bool,
+        /// `is_worked_out`
+        is_worked_out: bool,
     },
     /// `remakeProductAssetVariants`: the kept source in its card's own shape.
     Recut {
@@ -193,15 +276,61 @@ pub type Made = Result<Option<Value>, Unmade>;
 pub struct Unmade {
     pub words: String,
     pub cause: Option<Cause>,
+    pub why: Why,
 }
 
-/// `pictureRequestFailure`: what only TCGdex is asked about.
+/// `pictureFailureWords`: the same for the operator who promoted the card. It names no address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Why {
+    Absent,
+    /// The status of an answer that had no picture.
+    Answered(u16),
+    NoPicture,
+    TooLarge,
+    Late,
+    Redirected,
+    Unreached,
+    /// It was not the answer of its host.
+    #[default]
+    Unmade,
+}
+
+impl std::fmt::Display for Why {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(match self {
+            Self::Absent => "its host has no file at the address",
+            Self::Answered(status) => {
+                return write!(
+                    out,
+                    "its host answered with HTTP {status} instead of a picture"
+                );
+            }
+            Self::NoPicture => "its host answered with something that is not a picture",
+            Self::TooLarge => "its file is too large",
+            Self::Late => "its host took too long",
+            Self::Redirected => "its host redirects to an address Catalog does not follow",
+            Self::Unreached => "its host could not be reached",
+            Self::Unmade => "its file could not be read as a picture, or not be stored",
+        })
+    }
+}
+
+/// `pictureRequestFailure`: what only the pictures of TCGdex's cards are asked about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cause {
     /// It has no picture there.
     NotFound,
+    /// It refused, or sent something else than a picture.
+    Invalid,
     /// It could not answer just now.
     Passing,
+}
+
+impl Unmade {
+    /// `isMissingPicture`: whether TCGdex answered without one, which asking again would not change.
+    pub fn is_missing(&self) -> bool {
+        matches!(self.cause, Some(Cause::NotFound | Cause::Invalid))
+    }
 }
 
 impl From<&str> for Unmade {
@@ -209,6 +338,7 @@ impl From<&str> for Unmade {
         Self {
             words: words.into(),
             cause: None,
+            why: Why::default(),
         }
     }
 }
@@ -252,7 +382,11 @@ pub fn order(author: &Author, item: &str, target: &Item) -> Result<Option<Order>
                 "Catalog provider '{provider}' does not use the TCGdex JSON connector."
             )));
         };
-        (Way::Tcgdex, "tcgdex".into(), Some(format!("{base}/{size}")))
+        let way = match is_of_pokemon_tcg_data(base) {
+            true => Way::PokemonTcgData,
+            false => Way::Tcgdex,
+        };
+        (way, "tcgdex".into(), Some(file(base, size)))
     } else {
         let way = match is_lorcana(kind) {
             true => Way::Lorcana,
@@ -271,6 +405,7 @@ pub fn order(author: &Author, item: &str, target: &Item) -> Result<Option<Order>
         at: author.revision.observed_at.clone().unwrap_or_else(epoch),
         held: list(&target.told, "productAssetSets").to_vec(),
         is_owned: is_owned(kind),
+        is_worked_out: is_worked_out(&author.revision),
     }))
 }
 
@@ -298,7 +433,13 @@ pub fn without() -> Value {
 
 /// The part of a plan its picture is, once it was asked for.
 pub fn planned(order: &Order, made: &Made) -> Result<Option<Value>, Refusal> {
-    let Order::Fetch { held, is_owned, .. } = order else {
+    let Order::Fetch {
+        held,
+        is_owned,
+        is_worked_out,
+        ..
+    } = order
+    else {
         return Ok(None);
     };
     let made = match made {
@@ -314,6 +455,7 @@ pub fn planned(order: &Order, made: &Made) -> Result<Option<Value>, Refusal> {
             "imageUrls": shown(set),
         }))),
         Err(unmade) if *is_owned || unmade.cause == Some(Cause::NotFound) => Ok(Some(without())),
+        Err(unmade) if *is_worked_out && unmade.is_missing() => Ok(Some(without())),
         Err(unmade) => Err(refusal(&unmade.words)),
     }
 }

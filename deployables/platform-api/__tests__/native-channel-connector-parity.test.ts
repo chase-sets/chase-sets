@@ -43,6 +43,7 @@ describeParity(
     "what waits behind those": async () => (await works()).behind,
     "exports and orders that are given out": async () => (await works()).others,
     "work that is held": async () => (await works()).stopped,
+    "changes that wait in a pause": async () => (await works()).paused,
     "a seller who has signed in": async () => (await works()).signedIn,
     "orders that are to be read": async () => (await works()).history,
     "SKUs that are to be read": async () => (await works()).skusRead,
@@ -76,6 +77,7 @@ describeParity(
     "what a card sold for long ago": async () => (await prices()).early,
     "what became of each listing": async () => (await reports()).listings,
     "work that is handed back": async () => (await reports()).returned,
+    "what was there already": async () => (await reports()).inPlace,
     "what became of exports and orders": async () => (await reports()).others,
     "reports nobody takes": async () => (await reports()).refusals,
     "reports nobody can keep": async () => (await reports()).unanswered,
@@ -98,6 +100,7 @@ describeParity(
     "many at once": async () => (await limits()).races,
     "what is left to the TypeScript API": async () => (await limits()).relayed,
     "a look after a change": async () => (await limits()).readAfter,
+    "a host in trouble": async () => (await limits()).troubled,
     logs: async () => (await limits()).logs,
   },
 );

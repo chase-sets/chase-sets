@@ -1,8 +1,7 @@
-import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { PlatformApiContextName } from "../../src/config";
 import { allowing, forgotten, knownSince } from "./added-money";
+import { agreedAll, agreedTo, current, inForce, notAgreed, say } from "./agreements";
 import type { Bench } from "./bench";
 import { accounts, id, insert, type CallerName } from "./callers";
 import { sides } from "./databases";
@@ -34,33 +33,6 @@ async function is({ compare, at }: Bench, name: string, right: string, caller: C
   compare.note(name, told === right ? null : `says ${told}, not ${right}`);
 }
 
-const key = "identity.payments-terms-active-version";
-const stream = `platform-policy.consent-activation-authority-${key}`;
-const activatedAt = "2026-12-01T00:00:00.000Z";
-const activation = (version: string) => ({ version, documentId: "pol_1", activatedAt, actorUserId: "usr_1" });
-const terms = {
-  registered: { registration: { contextName: "identity", schemaSummary: "text", registeredAt: activatedAt } },
-  activated: { activation: activation("v2") },
-  replaced: { previousVersion: "v2", activation: activation("v3") },
-  deactivated: { deactivation: { deactivatedVersion: "v3", deactivatedAt: activatedAt, actorUserId: "usr_1" } },
-} as const satisfies Readonly<Record<string, JsonObject>>;
-
-/** What the authority of the Payments Terms says next, on both sides. */
-async function say({ databases }: Bench, kind: string, payload: JsonObject, after: number) {
-  for (const side of sides)
-    await createPostgresEventStore({ pool: databases.on(side, "identity") }).appendToStream({
-      streamId: stream,
-      expectedVersion: after || "no_stream",
-      context: {
-        tenantId: "tnt_identity",
-        audit: { performedByUserId: id("usr", 9), forAccountId: accounts.platform },
-      } as unknown as EventStoreContext,
-      events: [
-        { eventType: `platform-policy.consent-activation-authority.${kind}`, payload: { policyKey: key, ...payload } },
-      ],
-    });
-}
-
 const launched = {
   minimumAmount: "5.00",
   maximumAmount: "500.00",
@@ -70,30 +42,44 @@ const launched = {
   allowedMethods: ["card"],
 };
 
-/** The terms in force decide before anything else does, and nobody can have agreed to them. */
+/** The terms in force decide before anything else does. Somebody has to have agreed to them for the account. */
 async function agreements(bench: Bench) {
   const { compare, at } = bench;
+  const text = "payments-terms";
   const refused = "funding_payments_terms_required";
   const open = "500.00 of 2000.00";
+  // What was agreed to before says nothing while another version is in force, or none.
+  await agreedTo(bench, text, [{}]);
+  await is(bench, "terms nobody registered", open);
   for (const [n, [kind, right]] of (
     [
       ["registered", open],
       ["activated", refused],
-      ["replaced", refused],
-      ["deactivated", open],
+      ["replaced", open],
     ] as const
   ).entries()) {
-    await say(bench, kind, terms[kind], n);
-    await is(bench, `terms that are ${kind}`, right);
+    await say(bench, text, [kind], n);
+    await is(bench, `terms that are ${kind}, which somebody agreed to`, right);
   }
   await is(bench, "terms of an account nobody knows", "funding_account_not_in_good_standing", "stranger");
+  for (const [name, all] of notAgreed[text]) {
+    await agreedTo(bench, text, all);
+    await is(bench, `terms that ${name}`, refused);
+  }
+  const { native } = await compare.same("where to agree", 200, at(canFund, "owner"));
+  compare.note("where to agree", native.text.includes("on Your agreements") ? null : "is not told");
+  for (const [name, all] of agreedAll[text]) {
+    await agreedTo(bench, text, all);
+    await is(bench, `terms that ${name}`, open);
+  }
+  await agreedTo(bench, text, []);
+  await say(bench, text, ["deactivated"], 3);
+  await is(bench, "terms that are deactivated", open);
   // A history nobody writes tells nobody that the terms are not in force.
-  await say(bench, "deactivated", terms.deactivated, 4);
+  await say(bench, text, ["deactivated"], 4);
   for (const caller of ["owner", "stranger"] as const)
     await compare.same(`terms nobody can read, for ${caller}`, 500, at(canFund, caller));
-  await everywhere(bench, "identity", "DELETE FROM event_store_events WHERE stream_id = $1", [stream]);
-  await everywhere(bench, "identity", "DELETE FROM event_store_streams WHERE stream_id = $1", [stream]);
-  await is(bench, "terms nobody registered", open);
+  await inForce(bench, text, []);
 }
 
 async function limits(bench: Bench) {
@@ -127,7 +113,11 @@ async function limits(bench: Bench) {
     ["for a week", { rollingWindowDays: 7 }, invalid],
     ["for a window in words", { rollingWindowDays: "30" }, invalid],
     ["for euros", { allowedCurrencies: ["eur"] }, invalid],
-    ["for two methods", { allowedMethods: ["card", "card"] }, invalid],
+    ["for both methods", { allowedMethods: ["card", "bank-account"] }, "500.00 of 2000.00"],
+    ["for bank accounts alone", { allowedMethods: ["bank-account"] }, "500.00 of 2000.00"],
+    ["for one method twice", { allowedMethods: ["card", "card"] }, invalid],
+    ["for three methods", { allowedMethods: ["card", "bank-account", "card"] }, invalid],
+    ["for a method nobody knows", { allowedMethods: ["card", "link"] }, invalid],
     ["with more", { note: 1 }, invalid],
   ] as const satisfies readonly (readonly [string, Line, string])[]) {
     await everywhere(bench, "payments", "UPDATE platform_policy_documents SET value = $2 WHERE document_id = $1", [
@@ -202,7 +192,7 @@ async function held(bench: Bench) {
     const all = native.json<Line>();
     expected(bench, name, native, () => Object.fromEntries(Object.keys(told).map((key) => [key, all[key]])), told);
   };
-  const waits = (card: number) => ({ spendWaitHours: { card } });
+  const waits = (card: number, bank: number) => ({ spendWaitHours: { card, "bank-account": bank } });
 
   for (const [name, since, right] of [
     ["nobody knows", null, isNew],
@@ -220,7 +210,7 @@ async function held(bench: Bench) {
     maximumBalanceAmount: "2000.00",
     balanceRemainingAmount: "2000.00",
     newAccount: { until, maximumAmount: "100.00", rollingThirtyDayMaximumAmount: "200.00" },
-    ...waits(72),
+    ...waits(72, 72),
   });
   for (const [name, limits, right] of [
     ["nothing said", {}, isNew],
@@ -248,6 +238,7 @@ async function held(bench: Bench) {
     ["a wait of no kind", { spendWaitHours: { bank: {} } }, null],
     ["a wait for nobody", { spendWaitHours: { card: { others: 1 } } }, null],
     ["too long a wait", { spendWaitHours: { card: { newAccount: 721 } } }, null],
+    ["too long a wait for a bank", { spendWaitHours: { "bank-account": { established: 721 } } }, null],
     ["a list", [], null],
     ["something nobody knows", { more: 1 }, null],
   ] as readonly (readonly [string, JsonObject, string | null])[]) {
@@ -255,14 +246,16 @@ async function held(bench: Bench) {
     await is(bench, `for an account with ${name}`, right ?? "funding_account_limits_invalid");
   }
   await allowing(bench, { spendWaitHours: { card: { newAccount: 1, established: 2 } } });
-  await beside("a new account with a short wait", isNew, waits(1));
+  await beside("a new account with a short wait", isNew, waits(1, 72));
   await knownSince(bench, account, ago(60 * day));
   await beside("an account of long standing", open, {
     maximumBalanceAmount: "2000.00",
     balanceRemainingAmount: "2000.00",
     newAccount: null,
-    ...waits(2),
+    ...waits(2, 0),
   });
+  await allowing(bench, { spendWaitHours: { "bank-account": { newAccount: 4, established: 3 } } });
+  await beside("an account of long standing that waits for its bank", open, waits(0, 3));
   await allowing(bench, null);
 
   const written = async (events: readonly WalletEvent[]) => {
@@ -370,8 +363,9 @@ export async function told(bench: Bench) {
     await under(bench, settings, () => is(bench, `production ${name}`, right));
   await under(bench, approved, async () => {
     await is(bench, "production without terms", inactive);
-    await say(bench, "registered", terms.registered, 0);
-    await say(bench, "activated", terms.activated, 1);
+    await inForce(bench, "payments-terms", current);
     await is(bench, "production with terms", "funding_payments_terms_required");
+    await agreedTo(bench, "payments-terms", [{}]);
+    await is(bench, "production with terms somebody agreed to", "500.00 of 2000.00");
   });
 }

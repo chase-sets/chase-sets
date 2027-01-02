@@ -1,9 +1,8 @@
 //! What paying for orders costs, and how a payment that did not succeed is tried again:
 //! `getCheckoutStatus`, `previewCheckoutStatus` and `getCheckoutRecoveryOptions` of `runtime.ts`.
 //!
-//! No part is ever paid from a balance here. That needs the buyer's agreement to the current Terms
-//! of Service, and the ones that are published cannot be agreed to yet, which `incumbent_tests.rs`
-//! watches.
+//! A part can be paid from the account's balance, as `resolveBalanceCredit` of Settlement has it, once the person who
+//! pays agreed in that account to the Terms of Service that are in force.
 
 use crate::{Row, fees, orders, payments, text};
 use chase_sets_api_mounts::{
@@ -12,6 +11,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_event_store::{Pool, now, read_stream};
 use chase_sets_payments_account_limits::Pools;
+use chase_sets_policy_documents::agreements::TERMS;
 use chase_sets_projection_runner::js;
 use chase_sets_settlement_fulfillment_source_runner::wallet::{Rule, Wallet, stream};
 use http::StatusCode;
@@ -47,7 +47,7 @@ pub(crate) const NOTHING_TO_PAY: (&str, &str) = (
 );
 pub(crate) const TERMS_NOT_ACCEPTED: (&str, &str) = (
     "wallet-terms-not-accepted",
-    "Accept the current Terms of Service to use wallet balance as payment.",
+    "A person must agree to the Terms of Service on Your agreements to pay with this balance.",
 );
 
 const DOLLARS: &str = "usd";
@@ -77,6 +77,8 @@ pub struct Checkout<'a> {
     pub settlement: &'a Pool,
     pub identity: &'a Pool,
     pub terms: &'a Pool,
+    /// Who pays. An agent pays for whom it acts for.
+    pub user: &'a str,
     pub account: &'a str,
 }
 
@@ -86,6 +88,15 @@ struct Means {
     /// What to take from the balance, in cents.
     credit: i64,
     method: &'static str,
+}
+
+/// What the balance pays of an amount: `SettlementBalanceCreditResolution`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct Credit {
+    /// In cents.
+    applied: i64,
+    /// Whether some of it could be used if the one who pays agreed to the Terms of Service.
+    is_withheld: bool,
 }
 
 /// `normalizeMoneyAmount`
@@ -135,7 +146,7 @@ pub async fn by_card(terms: &Pool, amount: &str) -> Result<Answer, Failed> {
             method: method(None),
         };
         let (policy, _) = fees::in_force(terms).await?;
-        Ok(priced(&policy, &[], amount, &means, false)?)
+        Ok(priced(&policy, &[], amount, &means, Credit::default())?)
     };
     told(status.await)
 }
@@ -218,28 +229,54 @@ impl Checkout<'_> {
 
     /// `buildCheckoutStatusFromAmount`
     async fn cost(&self, ids: &[&str], amount: i64, means: &Means) -> Result<Value, Stop> {
-        let is_withheld = amount > 0 && means.credit > 0 && self.has_balance().await?;
+        let credit = self.credit(amount, means.credit).await?;
         let (policy, _) = fees::in_force(self.terms).await?;
-        Ok(priced(&policy, ids, amount, means, is_withheld)?)
+        Ok(priced(&policy, ids, amount, means, credit)?)
     }
 
-    /// `resolveBalanceCredit`, as far as whether there is anything to spend.
-    async fn has_balance(&self) -> Result<bool, Failed> {
+    /// `resolveBalanceCredit`. What was agreed to is only looked up where there is something to spend.
+    async fn credit(&self, amount: i64, asked: i64) -> Result<Credit, Failed> {
+        let most = amount.min(asked);
+        if most <= 0 {
+            return Ok(Credit::default());
+        }
+        let most = most.min(self.spendable().await?);
+        if most <= 0 {
+            return Ok(Credit::default());
+        }
+        let agreed = TERMS
+            .acceptance(self.identity, self.user, self.account)
+            .await?;
+        Ok(if agreed.is_given() {
+            Credit {
+                applied: most,
+                is_withheld: false,
+            }
+        } else {
+            Credit {
+                applied: 0,
+                is_withheld: true,
+            }
+        })
+    }
+
+    /// What the account can spend of its balance now, in cents. Less than nothing for one that owes.
+    async fn spendable(&self) -> Result<i64, Failed> {
         let binds = [Bind::Text(self.account)];
         let wallet = all(self.settlement, BALANCE, &binds).await?;
         let Some(wallet) = wallet.first() else {
-            return Ok(false);
+            return Ok(0);
         };
         let cents = |column| money::cents(text(wallet, column)?).ok_or_else(unread);
         if cents("prepaid")? > 0 {
-            return self.has_prepaid().await;
+            return self.prepaid().await;
         }
-        Ok(cents("available")? > cents("held")?)
+        money::within(cents("available")? - cents("held")?).ok_or_else(unread)
     }
 
     /// Of a wallet that holds money added by card, only its events say what is set aside, and only Payments and
     /// Identity when the money stops waiting. Where they cannot say, all of it waits.
-    async fn has_prepaid(&self) -> Result<bool, Failed> {
+    async fn prepaid(&self) -> Result<i64, Failed> {
         let mut db = self.settlement.session().await?;
         let mut wallet = Wallet::default();
         for event in read_stream(&mut db, &stream(self.account), usize::MAX).await? {
@@ -256,7 +293,7 @@ impl Checkout<'_> {
         let (at, fundings) = (now(), wallet.fundings());
         let rule = Rule::asked(&mut waits, self.account, &at, &fundings, warn).await;
         let spendable = wallet.spendable(&rule);
-        Ok(money::cents(&spendable).ok_or_else(unread)? > 0)
+        money::cents(&spendable).ok_or_else(unread)
     }
 }
 
@@ -319,10 +356,10 @@ fn priced(
     ids: &[&str],
     amount: i64,
     means: &Means,
-    is_withheld: bool,
+    credit: Credit,
 ) -> Result<Value, Failed> {
-    let quotes = fees::quotes(policy, amount)?;
-    // An order that costs nothing is quoted for no method that takes money.
+    let quotes = fees::quotes(policy, amount, credit.applied)?;
+    // Where nothing is left to pay, no method is quoted that takes money.
     let chosen = quotes
         .iter()
         .find(|quote| quote["payment_method_category"] == means.method)
@@ -331,7 +368,7 @@ fn priced(
     if amount == 0 {
         reasons.push(NOTHING_TO_PAY);
     }
-    if is_withheld {
+    if credit.is_withheld {
         reasons.push(TERMS_NOT_ACCEPTED);
     }
     let codes: Vec<&str> = reasons.iter().map(|(code, _)| *code).collect();
@@ -339,17 +376,16 @@ fn priced(
         .iter()
         .map(|(code, message)| json!({ "code": code, "message": message }))
         .collect();
-    let amount_told = money::amount(amount);
     Ok(json!({
         "order_ids": ids,
         "currency_code": DOLLARS,
-        "amount": amount_told,
+        "amount": money::amount(amount),
         "marketplace_checkout_fee": chosen,
         "payment_method_quotes": quotes,
         "wallet_credit": {
             "requested_amount": money::amount(means.credit),
-            "applied_amount": "0.00",
-            "external_amount": amount_told,
+            "applied_amount": money::amount(credit.applied),
+            "external_amount": money::amount(amount - credit.applied),
         },
         "can_start_payment": amount > 0,
         "unavailable_reasons": codes,
@@ -411,7 +447,12 @@ mod tests {
         );
     }
 
-    fn told(amount: i64, method: &'static str, is_withheld: bool) -> Value {
+    const WITHHELD: Credit = Credit {
+        applied: 0,
+        is_withheld: true,
+    };
+
+    fn told(amount: i64, method: &'static str, credit: Credit) -> Value {
         let means = Means {
             credit: 500,
             method,
@@ -421,14 +462,14 @@ mod tests {
             &["ord_1"],
             amount,
             &means,
-            is_withheld,
+            credit,
         )
         .unwrap()
     }
 
     #[test]
     fn a_balance_that_cannot_be_used_leaves_the_whole_amount_to_pay() {
-        let status = told(1_000, "bank-account", true);
+        let status = told(1_000, "bank-account", WITHHELD);
         assert_eq!(status["amount"], "10.00");
         assert_eq!(
             status["wallet_credit"],
@@ -442,12 +483,40 @@ mod tests {
         );
         let fee = &status["marketplace_checkout_fee"];
         assert_eq!(fee["payment_method_category"], "bank-account");
-        assert_eq!(told(1_000, "card", false)["unavailable_reasons"], json!([]));
+        let none = told(1_000, "card", Credit::default());
+        assert_eq!(none["unavailable_reasons"], json!([]));
+    }
+
+    #[test]
+    fn a_balance_pays_its_part_and_the_rest_is_charged() {
+        let of = |applied: i64, method| {
+            let credit = Credit {
+                applied,
+                is_withheld: false,
+            };
+            told(500, method, credit)
+        };
+        let some = of(200, "card");
+        assert_eq!(
+            some["wallet_credit"],
+            json!({ "requested_amount": "5.00", "applied_amount": "2.00", "external_amount": "3.00" })
+        );
+        assert_eq!(some["unavailable_reasons"], json!([]));
+        let fee = &some["marketplace_checkout_fee"];
+        assert_eq!(fee["external_basis_amount"], "3.00");
+        // A balance that pays for all of it is the only method there is.
+        let all = of(500, "card");
+        assert_eq!(all["can_start_payment"], true);
+        assert_eq!(all["wallet_credit"]["external_amount"], "0.00");
+        let fee = &all["marketplace_checkout_fee"];
+        assert_eq!(fee["payment_method_category"], fees::CREDIT);
+        assert_eq!(fee["total_amount"], "5.00");
+        assert_eq!(fee["processor_amount"], "0.00");
     }
 
     #[test]
     fn nothing_to_pay_is_no_payment() {
-        let status = told(0, "card", false);
+        let status = told(0, "card", Credit::default());
         assert_eq!(status["can_start_payment"], false);
         assert_eq!(status["unavailable_reasons"], json!([NOTHING_TO_PAY.0]));
         let fee = &status["marketplace_checkout_fee"];

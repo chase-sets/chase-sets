@@ -1,41 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { ChannelEnvironment } from "../../connections/domain/contracts";
 import { maximumPhotoCards, type BroughtPhoto, type MissedPhoto, type PhotoFailure } from "../domain/listing-photos";
 import { stockDraftSql } from "../../ebay-listing-stock/read-model/store";
 import type { SlabDraft } from "./slab-drafts";
-
-/**
- * One row per eBay listing whose photos a seller asked for. It waits until the listing's card is in inventory, and
- * then says which photos came into the card's draft listing. Marketplace keeps the photos.
- */
-export const ebayListingPhotoMigrations: readonly BcSchemaMigration[] = [
-  {
-    migrationId: "20261230_channels_ebay_listing_photos",
-    description: "Let a seller bring the photos of their eBay listings into the draft listings of the same cards.",
-    statements: [
-      `CREATE TABLE IF NOT EXISTS channels_ebay_listing_photos (
-  connection_id text NOT NULL, listing_id text NOT NULL, account_id text NOT NULL, authority jsonb NOT NULL,
-  status text NOT NULL CHECK (status IN ('waiting','done','failed')),
-  reason text, brought jsonb NOT NULL DEFAULT '[]', missed jsonb NOT NULL DEFAULT '[]',
-  left_out integer NOT NULL DEFAULT 0 CHECK (left_out>=0),
-  asked_at timestamptz NOT NULL DEFAULT now(), due_at timestamptz, lease_id uuid, attempts integer NOT NULL DEFAULT 0,
-  PRIMARY KEY (connection_id, listing_id),
-  CHECK ((due_at IS NOT NULL) = (status = 'waiting')),
-  CHECK ((status = 'failed') = (reason IS NOT NULL))
-)`,
-      `CREATE INDEX IF NOT EXISTS channels_ebay_listing_photos_due_idx
-  ON channels_ebay_listing_photos(due_at) WHERE due_at IS NOT NULL`,
-    ],
-  },
-  {
-    migrationId: "20261231_channels_ebay_listing_photo_drafts",
-    description: "Name the draft of a card that was added to inventory without the list of a seller's eBay slabs.",
-    statements: ["ALTER TABLE channels_ebay_listing_photos ADD COLUMN IF NOT EXISTS draft_id text"],
-  },
-];
 
 type Target = Readonly<{ connectionId: string; accountId: string }>;
 /** Who asked, so what is added later is recorded under their name. */
@@ -59,11 +28,12 @@ export async function requestPhotos(
   context: EventStoreContext,
 ): Promise<boolean> {
   const { rows } = await db.query<{ known: number }>(
-    `WITH card AS (SELECT listing_id FROM channels_ebay_listing_stock
-       WHERE connection_id=$1 AND account_id=$2 AND status='added' AND listing_id=ANY($3::text[])),
-     wanted AS (SELECT listing_id,NULL::text AS draft_id FROM card
-       UNION ALL SELECT "listingId","draftId" FROM jsonb_to_recordset($5::jsonb) AS matched("listingId" text,"draftId" text)
-         WHERE "listingId"=ANY($3::text[]) AND "listingId" NOT IN (SELECT listing_id FROM card)),
+    `WITH matched AS (SELECT "listingId" AS listing_id,"draftId" AS draft_id
+       FROM jsonb_to_recordset($5::jsonb) AS slab("listingId" text,"draftId" text) WHERE "listingId"=ANY($3::text[])),
+     wanted AS (SELECT listing_id,draft_id FROM matched
+       UNION ALL SELECT listing_id,NULL FROM channels_ebay_listing_stock
+         WHERE connection_id=$1 AND account_id=$2 AND status='added' AND listing_id=ANY($3::text[])
+           AND listing_id NOT IN (SELECT listing_id FROM matched)),
      asked AS (INSERT INTO channels_ebay_listing_photos AS photos(connection_id,listing_id,account_id,authority,status,due_at,draft_id)
        SELECT $1,listing_id,$2,$4,'waiting',now(),draft_id FROM wanted
        ON CONFLICT(connection_id,listing_id) DO UPDATE SET ${waiting},draft_id=EXCLUDED.draft_id
@@ -105,6 +75,8 @@ export async function requestPhotosWithCards(
 
 export type PhotoRow = Readonly<{
   listingId: string;
+  /** The draft that was found by the slab. Null for the one the list gave its card. */
+  draftId: string | null;
   status: "waiting" | "done" | "failed";
   reason: PhotoFailure | null;
   brought: readonly BroughtPhoto[];
@@ -118,7 +90,7 @@ export async function readPhotoRows(
   listingIds: readonly string[],
 ): Promise<ReadonlyMap<string, PhotoRow>> {
   const { rows } = await db.query<PhotoRow>(
-    `SELECT listing_id AS "listingId",status,reason,brought,missed,left_out AS "leftOut"
+    `SELECT listing_id AS "listingId",draft_id AS "draftId",status,reason,brought,missed,left_out AS "leftOut"
      FROM channels_ebay_listing_photos WHERE connection_id=$1 AND account_id=$2 AND listing_id=ANY($3::text[])`,
     [target.connectionId, target.accountId, listingIds],
   );
@@ -152,8 +124,8 @@ export async function claimPhotos(
        JOIN channels_connection_facts connection ON connection.connection_id=photos.connection_id
          AND connection.environment=$2 AND connection.status='active'
        WHERE photos.due_at<=now() AND ${known} ORDER BY photos.due_at,photos.connection_id LIMIT 1),
-     next AS (SELECT photos.connection_id,photos.listing_id,coalesce(${stockDraftSql},photos.draft_id) AS draft_id,
-         stock.draft_id IS NULL AS matched FROM ${due}
+     next AS (SELECT photos.connection_id,photos.listing_id,coalesce(photos.draft_id,${stockDraftSql}) AS draft_id,
+         photos.draft_id IS NOT NULL AS matched FROM ${due}
        JOIN seller ON seller.connection_id=photos.connection_id
        WHERE photos.due_at<=now() AND ${known} ORDER BY photos.due_at,photos.listing_id LIMIT $4 FOR UPDATE OF photos SKIP LOCKED)
      UPDATE channels_ebay_listing_photos photos

@@ -50,6 +50,10 @@ seller already had, than the newest Live export shows. The rest of what it is se
 stays as it was. A higher quantity or another price waits for the creation, which composes
 the listing with everything.
 
+A paused connection composes as an active one, so a pause takes nothing down, and what
+changes meanwhile waits for the connection to be resumed. Only one that is not set up yet
+or was disconnected gives `connection-not-active`.
+
 Both registered composition profiles (eBay and TCGplayer) keep the channel's own
 title, description, category, condition and attributes, so no mapping is read.
 
@@ -155,6 +159,8 @@ quarantine and the counts of every other table through:
 - a listing published, repriced, held, raised, sold out, taken off and put back
 - each setting and stored fact a composition reads, the stock buffer, and
   partitions
+- a connection paused and resumed, with nothing changed meanwhile, with another price and
+  stock, and sold out and back; and one disconnected and connected again
 - an eBay listing before and after it is linked, and each reason its last scan
   does not cover it
 - a TCGplayer row the seller already had, linked without an offer, which stops

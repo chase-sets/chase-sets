@@ -1,10 +1,11 @@
 import { atOnce, type Bench } from "./bench";
 import { refusal, type CallerName } from "./callers";
 import type { Caught } from "./collections-failures";
-import { Comparison, readable, type Answer, type Ask } from "./compare";
+import { Comparison, nativeHeaders, readable, type Answer, type Ask } from "./compare";
 import { sides } from "./databases";
 import { under } from "./environment";
 import { startTypeScriptApi } from "./hosts";
+import { payment } from "./payments-fixtures";
 import { codeOf } from "./payments-funding";
 import { align, dies, gaps, leaves, stored } from "./payments-saved";
 import {
@@ -21,7 +22,7 @@ import {
   starts,
   type Says,
 } from "./payments-start";
-import { keeping, there } from "./payments-start-again";
+import { canceled, keeping, there, waits } from "./payments-start-again";
 import { keeps, newCard, withCard } from "./payments-start-cards";
 import { on } from "./payments-webhook";
 import { stripeOf } from "./settlement-stripe";
@@ -122,6 +123,45 @@ export async function interruptions(bench: Bench) {
   await gaps(bench);
 }
 
+/** An earlier payment turns out to be more than the host has room for, just after Stripe was told to end it. Nothing of
+ * the request was stored by then, and still nobody else is given it. */
+export async function roomless(bench: Bench) {
+  const { compare } = bench;
+  const stripe = stripeOf(bench);
+  await ready(bench);
+  const name = "a payment after one there is no room for";
+  const rooms = () => bench.native().log().split("event-store.no-room").length - 1;
+  const { n, of } = await there(bench);
+  const { ask } = await paying(bench, {}, { of });
+  const change = (to: string) =>
+    on(bench, "native").query(`UPDATE event_store_events SET payload = ${to} WHERE stream_id = $1`, [
+      `payments.payment-${payment(n)}`,
+    ]);
+  const says = keeping(waits, { after: canceled });
+  let grown: Promise<unknown> | undefined;
+  stripe.answers([], (path, body, side) => {
+    const reply = says(path, body, side);
+    if (!/\/cancel(?:\?|$)/u.test(path)) return reply;
+    grown ??= change(`payload || jsonb_build_object('parity_bulk', repeat('x', ${40 << 20}))`);
+    return { ...reply, after: 4_000 };
+  });
+  const before = rooms();
+  const told = await compare.alone(name, "native", ask);
+  await grown;
+  compare.note(name, rooms() > before ? null : "found room");
+  compare.note(name, told.status >= 400 ? null : `answered ${told.status}`);
+  const policy = "content-security-policy";
+  compare.note(name, told.headers[policy] === nativeHeaders[policy] ? null : "was relayed");
+  const asked = (right: number) =>
+    compare.note(name, madeAt(bench) === right ? null : `asked Stripe for ${madeAt(bench)} payments, not ${right}`);
+  asked(0);
+  await change("payload - 'parity_bulk'");
+  for (const door of ["front", "back"] as const) {
+    await compare.alone(`${name}, again, ${door}`, "native", ask, door, 201);
+    asked(1);
+  }
+}
+
 /** Many at once, half of them at either host. Only what must hold afterwards is looked at. */
 export async function races(bench: Bench) {
   const { compare } = bench;
@@ -206,7 +246,7 @@ export async function closed(bench: Bench) {
   stripe.answers([], makes());
 
   const urls = [databases.urls.typescript, stripe.urls.typescript] as const;
-  const api = await startTypeScriptApi(urls[0], false, false, undefined, false, true, undefined, undefined, urls[1]);
+  const api = await startTypeScriptApi(urls[0], false, false, undefined, true, undefined, undefined, urls[1]);
   try {
     await under(bench, { CHASE_SETS_CHECKOUT_CLOSED: "true" }, async () => {
       const { port } = bench.native();

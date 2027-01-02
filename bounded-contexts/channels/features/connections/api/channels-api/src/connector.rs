@@ -16,7 +16,7 @@ mod history;
 mod incumbent_tests;
 mod ingest;
 mod pairings;
-mod policy;
+pub(crate) mod policy;
 mod report;
 mod runs;
 mod said;
@@ -37,7 +37,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_auth_request_actor::Unresolved;
 use chase_sets_auth_request_actor::oauth::{ACCESS_LASTS, CODE_LASTS, Lifetimes, REFRESH_LASTS};
-use chase_sets_event_store::{DbError, Pool, Session, StoreError, now};
+use chase_sets_event_store::{DbError, Pool, Session, StoreError, now, room::Most};
 use http::{HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -60,8 +60,7 @@ const INGEST: &str = "/channel-connector/oauth/connections/{id}/ingest";
 const REPORT: &str = "/channel-connector/oauth/connections/{id}/report";
 const PACE: &str = "/channel-connector/oauth/tcgplayer-staged-import-dispatch-policy";
 
-/// The extension waits half a minute for tokens. A lock that is not given up costs it the access Auth has just
-/// renewed, so one is waited for nearly as long.
+/// The extension waits half a minute for tokens, and a lock nearly as long as that.
 const BRIEFLY: &str = "SET LOCAL lock_timeout = '20s'; SET LOCAL statement_timeout = '20s'";
 
 const AUDIT: &str = "INSERT INTO channel_connector_audit
@@ -117,13 +116,13 @@ pub static CONTEXT: Context = Context {
             Relayed {
                 method: Method::POST,
                 path: INGEST,
-                asked: Some(Asked::Larger(LARGEST_BODY)),
+                asked: Some(Asked::Larger(Most::fixed(LARGEST_BODY))),
             },
             // So is what became of very many changes.
             Relayed {
                 method: Method::POST,
                 path: REPORT,
-                asked: Some(Asked::Larger(LARGEST_BODY)),
+                asked: Some(Asked::Larger(Most::fixed(LARGEST_BODY))),
             },
         ],
         projections: PROJECTIONS,

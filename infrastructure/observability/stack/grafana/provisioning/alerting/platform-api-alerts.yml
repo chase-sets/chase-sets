@@ -152,6 +152,48 @@ groups:
         for: 2m
         labels:
           severity: warning
+      # A call that fails is an HTTP 200 with an error inside, so the alert on HTTP errors never sees it.
+      - uid: platform-api-agent-tool-failures
+        title: Agent tool calls fail on our side
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: Prometheus
+            relativeTimeRange:
+              from: 600
+              to: 0
+            model:
+              # increase does not count what a series begins with, and a tool's first failure begins one.
+              expr: sum by (deployment_environment, tool) (chase_sets_mcp_audit_records_total{deployment_environment=~"production|staging",reason=~"internal_error|operator_authority_authority_unavailable|mcp_tool_call_limiter_is_unavailable"} unless chase_sets_mcp_audit_records_total{deployment_environment=~"production|staging",reason=~"internal_error|operator_authority_authority_unavailable|mcp_tool_call_limiter_is_unavailable"} offset 10m) or sum by (deployment_environment, tool) (increase(chase_sets_mcp_audit_records_total{deployment_environment=~"production|staging",reason=~"internal_error|operator_authority_authority_unavailable|mcp_tool_call_limiter_is_unavailable"}[10m]))
+              instant: true
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              type: reduce
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              expression: B
+              conditions:
+                - evaluator:
+                    params: [0]
+                    type: gt
+              type: threshold
+              refId: C
+        for: 0m
+        # Nothing is counted until a call fails.
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: Agent tool {{ $labels.tool }} failed in {{ $labels.deployment_environment }}
+          description: In the last ten minutes a call ended with an error of ours. See UCP Agent Commerce Operations, Agent Tool Failure Alert.
+        labels:
+          severity: warning
+          runbook: ucp-agent-commerce
       - uid: checkout-observability-alert-events
         title: Checkout observability alert events
         condition: C
@@ -458,6 +500,45 @@ groups:
         annotations:
           summary: No progress in {{ $labels.environment }} for {{ $labels.target_context }}.{{ $labels.projection }}
           description: Workers tried to run this group for most of the last 30 minutes, and no pass completed and no checkpoint moved. See Projection Operations, Stalled Pass Alert.
+        labels:
+          severity: warning
+          runbook: projection-operations
+      - uid: projection-schedule-stalled
+        title: Projection groups with something to do get no turn
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: Prometheus
+            relativeTimeRange:
+              from: 300
+              to: 0
+            model:
+              expr: min by (environment) (chase_sets_projection_schedule_waited_seconds{environment=~"production|staging"})
+              instant: true
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              type: reduce
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              expression: B
+              conditions:
+                - evaluator:
+                    params: [600]
+                    type: gt
+              type: threshold
+              refId: C
+        for: 3m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: The worker's native schedule in {{ $labels.environment }} gives no turns
+          description: For more than ten minutes a projection group with something to do had no turn on any worker, or no worker's schedule said that it still looks. See Projection Operations, Stalled Schedule Alert.
         labels:
           severity: warning
           runbook: projection-operations

@@ -25,7 +25,6 @@ const JOB_ENV_SECRET_JOBS = new Set(
     "platform-digitalocean-drift-digest.yml digest",
     "platform-preview-cleanup.yml delete-stale-verification-webhooks",
     "platform-preview-cleanup.yml destroy-stale-verification",
-    "platform-staging-admin-qa-actor-fixtures.yml provision-admin-qa-actor-fixtures",
     "platform-staging-admin-smoke.yml staging-admin-smoke-evidence",
     "platform-staging-representative-commerce-state.yml combined-parcel-probe",
     "platform-staging-representative-commerce-state.yml refresh-representative-commerce-state",
@@ -34,11 +33,8 @@ const JOB_ENV_SECRET_JOBS = new Set(
     "platform-staging-route-matrix-evidence.yml staging-route-matrix-evidence",
   ].map((job) => `.github/workflows/${job}`),
 );
-// A pull request runs its own version of the workflow. Only the image build and the preview deploy need secrets there.
-const PULL_REQUEST_SECRET_JOBS = new Set([
-  ".github/workflows/platform-pr.yml docker-image",
-  ".github/workflows/platform-pr.yml preview-deploy-smoke",
-]);
+// A pull request runs its own version of the workflow. Only the preview deploy needs secrets there.
+const PULL_REQUEST_SECRET_JOB = ".github/workflows/platform-pr.yml preview-deploy-smoke";
 const YAML_EXTENSIONS = new Set([".yml", ".yaml"]);
 const ACTION_MANIFEST_NAMES = new Set(["action.yml", "action.yaml"]);
 const EXCLUDED_DIRECTORIES = new Set([".git", "node_modules", ".pnpm"]);
@@ -488,7 +484,7 @@ function enforceSecretPlacement({ ingresses, usesSites }, parsedFiles, violation
     if (!["step", "job-call"].includes(ingress.scope) && !allowedInJobEnv) {
       violations.push(violation("secret-scope-too-wide", ingress));
     }
-    if (pullRequestFiles.has(ingress.file) && !PULL_REQUEST_SECRET_JOBS.has(job)) {
+    if (pullRequestFiles.has(ingress.file) && job !== PULL_REQUEST_SECRET_JOB) {
       violations.push(violation("pull-request-secret-forbidden", ingress));
     }
   }

@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 import { errorHandler } from "./error-handler";
+import { carryPgCommitOutcome, withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 
 class TestDomainError extends Error {
   override name = "TestDomainError";
@@ -16,6 +17,36 @@ const testContext = {
 } as Context;
 
 describe("error handler", () => {
+  it("never tells a change as refused when its COMMIT got no answer", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const client = {
+      query: async (sql: string) => {
+        if (sql === "COMMIT") throw new Error("Connection terminated unexpectedly");
+        return { rows: [] };
+      },
+      release: () => undefined,
+    };
+    const pool = { connect: async () => client } as unknown as PgTransactionalPool;
+    const lost: unknown = await withPgTransaction(pool, async () => undefined).catch((error: unknown) => error);
+    const conflict = carryPgCommitOutcome(
+      lost,
+      Object.assign(new Error("Retryable Postgres conflict."), { code: "concurrency_conflict" }),
+    );
+    const refusal = new TestDomainError("Quantity could not be changed.");
+    refusal.cause = conflict;
+
+    try {
+      for (const error of [lost, conflict, refusal]) {
+        const response = errorHandler(error, testContext);
+        expect(response.status).toBe(500);
+        await expect(response.json()).resolves.toMatchObject({ error: { code: "internal_error" } });
+        expect(consoleError).toHaveBeenLastCalledWith("A change may or may not be stored:", error);
+      }
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
   it("maps domain errors to validation failures", async () => {
     const response = errorHandler(new TestDomainError("Invalid field."), testContext);
 

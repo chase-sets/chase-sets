@@ -13,15 +13,19 @@ use tokio::{
 };
 
 #[cfg(feature = "native-postgres")]
+mod card_origins;
+#[cfg(feature = "native-postgres")]
 mod disconnecting;
 mod feeding;
 mod sending;
+mod signing_in;
 
 const PROVIDER_TS: &str = include_str!("../../provider.ts");
 const CONFIGURATION_TS: &str = include_str!("../../../domain/configuration.ts");
 const CODECS_TS: &str = include_str!("../../../../credentials/domain/codecs.ts");
 const CREDENTIALS_TS: &str = include_str!("../../../../credentials/api/runtime.ts");
 const OAUTH_TS: &str = include_str!("../../../domain/oauth.ts");
+const LOCATION_TS: &str = include_str!("../../setup-location.ts");
 const FETCH_TS: &str = include_str!("../../ebay-fetch.ts");
 const AT: &str = "2026-12-24T00:00:00.000Z";
 
@@ -188,7 +192,7 @@ async fn every_call_as_a_seller_names_its_language() {
         document: "<a/>",
     };
     let body = || Some("{}".to_owned());
-    for call in 0..12 {
+    for call in 0..14 {
         let (ebay, listener) = stand_in().await;
         let fed = async |step| ebay.feed(step, "t").await.map(|reply| reply.status());
         let sent = async |call| ebay.send(call, "/a", "t").await.map(|said| said.status);
@@ -213,6 +217,8 @@ async fn every_call_as_a_seller_names_its_language() {
                 8 => fed(Feed::Answers("1")).await,
                 9 => sent(Call::Get).await,
                 10 => sent(Call::Put("{}".to_owned())).await,
+                11 => ebay.keep_location("/a", "t", None).await,
+                12 => ebay.keep_location("/a", "t", body()).await,
                 _ => sent(Call::Post(body())).await,
             }
         };
@@ -221,6 +227,46 @@ async fn every_call_as_a_seller_names_its_language() {
     }
     let rule = "headers: { \"accept-language\": \"en-US\", ...Object.fromEntries(new Headers(init?.headers)) },";
     assert!(flat(FETCH_TS).contains(rule));
+}
+
+/// A location is asked for once, with a length even where nothing is sent, and never where eBay points.
+#[tokio::test]
+async fn a_location_is_asked_for_as_the_incumbent_does() {
+    for (body, status, expected) in [
+        (None, "204 A", Some(204)),
+        (Some("{\"a\":1}"), "400 A", Some(400)),
+        (Some("{}"), "302 A\r\nLocation: /b", None),
+    ] {
+        let (ebay, listener) = stand_in().await;
+        let ask = ebay.keep_location("/a/b", "t", body.map(str::to_owned));
+        let answer = async {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !whole(&request) {
+                assert_ne!(stream.read_buf(&mut request).await.unwrap(), 0);
+            }
+            let reply = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n");
+            stream.write_all(reply.as_bytes()).await.unwrap();
+            String::from_utf8(request).unwrap()
+        };
+        let (said, request) = tokio::join!(ask, answer);
+        assert_eq!(said, expected, "{status}");
+        let (head, sent) = request.split_once("\r\n\r\n").unwrap();
+        let head = head.to_ascii_lowercase();
+        assert!(head.starts_with("post /a/b http/1.1\r\n"), "{head}");
+        for line in [
+            "authorization: bearer t",
+            "content-type: application/json",
+            "accept-language: en-us",
+            "content-language: en-us",
+            &format!("content-length: {}", body.unwrap_or_default().len()),
+        ] {
+            assert_eq!(head.lines().filter(|it| *it == line).count(), 1, "{line}");
+        }
+        assert_eq!(sent, body.unwrap_or_default());
+    }
+    let rule = "headers: { authorization: `Bearer ${accessToken}`, \"content-type\": \"application/json\", \"Accept-Language\": \"en-US\", \"Content-Language\": \"en-US\", }, body, }); await response.body?.cancel();";
+    assert!(flat(LOCATION_TS).contains(rule));
 }
 
 /// eBay's limit counts for a move whatever comes with it. Any other answer has to be JSON.
@@ -374,6 +420,16 @@ fn an_answer_is_taken_only_as_the_incumbent_takes_it() {
     }
     let access = |token: &str| RENEWED.replace("synthetic-next", token);
     assert!(renewed(&access(&"a".repeat(16384))).is_some());
+    // Of a member that is given again the last counts, whatever came before it.
+    for first in [
+        r#""expires_in":"a""#,
+        r#""token_type":null"#,
+        r#""access_token":[1]"#,
+    ] {
+        let answer = RENEWED.replace('{', &format!("{{{first},"));
+        let renewed = renewed(&answer).expect(first);
+        assert_eq!(renewed.encode().unwrap().as_slice(), written(PRESENT));
+    }
     for wrong in [
         lasts("0"),
         lasts("-1"),
@@ -390,6 +446,7 @@ fn an_answer_is_taken_only_as_the_incumbent_takes_it() {
         RENEWED.replace("User", "Application"),
         RENEWED.replace("access_token", "token"),
         more(r#""more":1"#),
+        more(r#""expires_in":"7200""#),
         more(r#""refresh_token":"a""#),
         more(r#""refresh_token_expires_in":1"#),
         more(r#""refresh_token":null,"refresh_token_expires_in":1"#),
@@ -683,6 +740,9 @@ fn a_credential_is_sealed_again_for_its_row_with_the_active_key() {
     // The next generation begins only with another token.
     for (tokens, generation) in [(&before, 2), (&renewed, 3)] {
         let (after, sealed) = ring.reseal(&envelope(), &before, tokens, at).unwrap();
+        // What a seller gives anew begins it whatever they give.
+        let given = ring.supersede(&envelope(), tokens, at, true).unwrap().0;
+        assert_eq!((given.generation, given.revision), (3, 4));
         let expected = Envelope {
             generation,
             revision: 4,
@@ -762,8 +822,12 @@ fn a_connection_is_what_its_history_says() {
         let version = i64::try_from(length).unwrap();
         assert_eq!((read.status, read.version), (status, version));
         assert_eq!(
-            (read.account.as_str(), read.provider.as_str()),
-            ("acc_1", "ebay")
+            (
+                read.account.as_str(),
+                read.provider.as_str(),
+                read.environment.as_str()
+            ),
+            ("acc_1", "ebay", "sandbox")
         );
     }
     assert_eq!(read_connection(&history(&whole), "chn_2"), None);
@@ -824,6 +888,9 @@ mod closing {
         let credentials = flat(CREDENTIALS_TS);
         for rule in [
             &format!("{} AND version = $11", flat(REWRITE)),
+            &format!("`{}`", flat(CREATE)),
+            "await current(db, expected); const bytes = encodeTokenSet(payload); try { return await rewrite( db, expected, { ...expected, tokenGeneration: nextCredentialCounter(expected.tokenGeneration), envelopeRevision: nextCredentialCounter(expected.envelopeRevision), keyId: active().keyId, updatedAt: at, }, bytes, );",
+            "rowId: `credential-${randomUUID()}`, kind: \"oauth-token-set\", providerKey: binding.providerKey, environment: binding.environment, accountId: binding.accountId, connectionId: binding.connectionId, payloadFormat: \"ChannelOAuthTokenSet/v1\", tokenGeneration: 1, envelopeRevision: 1, keyId, createdAt: at, updatedAt: at,",
             "const materialChanged = beforeTokens.accessToken !== afterTokens.accessToken || beforeTokens.refresh.kind !== afterTokens.refresh.kind || (beforeTokens.refresh.kind === \"present\" && afterTokens.refresh.kind === \"present\" && beforeTokens.refresh.token !== afterTokens.refresh.token);",
             "tokenGeneration: materialChanged ? nextCredentialCounter(expected.tokenGeneration) : expected.tokenGeneration, envelopeRevision: nextCredentialCounter(expected.envelopeRevision), keyId: active().keyId, updatedAt: at,",
         ] {

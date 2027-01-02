@@ -236,7 +236,7 @@ describe("policy console registration guard", () => {
         declarations: result.declarations.length,
         registered: result.registered.length,
         excepted: result.excepted.length,
-      }).toEqual({ declarations: 58, registered: 38, excepted: 20 });
+      }).toEqual({ declarations: 59, registered: 48, excepted: 11 });
       expect(result.excepted).toHaveLength(policyConsoleRegistrationExceptions.length);
     });
 
@@ -347,10 +347,10 @@ describe("policy console registration guard", () => {
       const checked = findPolicyConsoleRegistrationViolations(modified);
       const own = result.registered.filter(({ file }) => file.startsWith("bounded-contexts/platform-operations/"));
       const crossContext = result.registered.filter((declaration) => !own.includes(declaration));
-      expect(crossContext).toHaveLength(33);
+      expect(crossContext).toHaveLength(43);
       expect(checked.registered).toEqual(own);
       expect(checked.excepted).toEqual(result.excepted);
-      expect(checked.violations).toHaveLength(34);
+      expect(checked.violations).toHaveLength(44);
       expect(checked.violations).toEqual(
         expect.arrayContaining([
           expect.stringContaining("no composed owner policy console sources found"),

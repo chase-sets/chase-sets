@@ -1,5 +1,6 @@
-//! A new listing of an item in stock, without photos: `POST /account/listings` of `route.ts`, and
-//! `createListing` and `createListingFromInventorySnapshot` of `runtime.ts` behind it.
+//! A new listing of an item in stock: `POST /account/listings` of `route.ts`, and `createListing` and
+//! `createListingFromInventorySnapshot` of `runtime.ts` behind it. A page sends it as a form, with its photos
+//! if it has any.
 //!
 //! A listing is made once for its name. Its creation is stored together with what the item's own stream says of
 //! its listings, so none is missed when the item's stock is given out.
@@ -10,7 +11,8 @@ use crate::{
     changes::{Maker, currency, fields, is_closed, text_of},
     commands::{self, Misnamed, Name},
     counted, evidence, listing,
-    listing_changes::{Limits, Refused, Stop, answered, closing, fit, kept, limits, number},
+    listing_changes::{Limits, Refused, Stop, answered, closing, kept, limits, misfit, number},
+    listing_photo_files::{Adding, LARGEST_FORM, LARGEST_WORDS, Photos, Sent, busy, read},
     listing_snapshot::{self as snapshot, Snapshot},
     listing_state,
     listing_stock::{Shelf, anonymous, cap, lock, quoted},
@@ -18,16 +20,18 @@ use crate::{
     streams, supply, text,
 };
 use chase_sets_api_mounts::{
-    Answer, Body, Failed, coerce, money,
+    Answer, Body, Failed, body_length, coerce,
+    form::Form,
+    money,
     rows::{self, Bind},
 };
-use chase_sets_event_store::{AppendIdentified, Expected, Pool, Stored, now};
+use chase_sets_event_store::{AppendIdentified, Expected, Pool, Stored, now, room};
 use chase_sets_inventory_current_item as inventory;
 use chase_sets_marketplace_inventory_supply_runner::{listing::STREAM, policy};
 use chase_sets_marketplace_listing_command_runner::{
     Creation, Decision, Described, Outcome,
     attempt::{self, Attempt, CREATE},
-    create::{self, CREATED, Supply},
+    create::{self, CREATED, SCOPE, Supply, UNQUOTED},
 };
 use chase_sets_projection_runner::{Fact, js};
 use http::{HeaderMap, StatusCode};
@@ -35,6 +39,9 @@ use serde_json::{Value, json};
 
 /// How often a listing is decided anew because the item's listings changed.
 const TRIES: usize = 5;
+
+/// Why a listing that has the id by now is not the one asked for.
+const CHANGED: &str = "Listing creation identity or publication scope changed.";
 
 const FIELDS: [&str; 13] = [
     "inventoryItemId",
@@ -51,6 +58,26 @@ const FIELDS: [&str; 13] = [
     "idempotencyKey",
     "requestHash",
 ];
+
+/// Those a form has. It names its limits by themselves and has the photos beside them.
+const IN_FORM: [&str; 14] = [
+    "inventoryItemId",
+    "priceAmount",
+    "priceCurrencyCode",
+    "quantityCap",
+    "maxUnitsPerOrder",
+    "maxUnitsPerDay",
+    "maxUnitsPerCustomerAccount",
+    "inventorySnapshot",
+    "listingIdOverride",
+    "evidence",
+    "listingPhotoAltText",
+    "publicationScope",
+    "idempotencyKey",
+    "requestHash",
+];
+/// Those of them that a form may leave empty to say nothing.
+const LEFT_OUT: [&str; 3] = ["publicationScope", "idempotencyKey", "requestHash"];
 
 /// `upsertBatchInventorySnapshot`: where an item is kept, and then the item. Neither changes what another account
 /// has under the same id. A place keeps what Inventory's own events said of it, because what was read can be older.
@@ -129,12 +156,82 @@ pub async fn create(
     answered(made(db, of, maker, headers, &body).await)
 }
 
-async fn made(
+/// The same for a form, whose content type is `kind`. Where this host has no room for it, or nothing that makes
+/// photos, the TypeScript API answers instead, and nothing was stored then.
+pub async fn sent(
+    db: &Pool,
+    of: Sources<'_>,
+    maker: &Maker,
+    photos: &Photos,
+    headers: &HeaderMap,
+    kind: &str,
+    body: Body,
+) -> Result<Answer, Failed> {
+    room::changes_only_databases();
+    // Without a program for its photos only a form that can be one without any is worth its room.
+    let most = match photos.is_open() {
+        true => LARGEST_FORM,
+        false => LARGEST_WORDS,
+    };
+    if body_length(headers).is_none_or(|length| length > most) {
+        return Ok(Answer::relayed());
+    }
+    let form = match body.read_files(most).await {
+        Ok(Some(form)) => form,
+        Ok(None) => return Ok(Answer::relayed()),
+        Err(refused) => return Ok(refused),
+    };
+    let Some(form) = read(kind, &form)? else {
+        return Ok(Answer::relayed());
+    };
+    let Some(body) = said(&form) else {
+        return answered(Err(Refused::Field.into()));
+    };
+    let sent = Sent::all(&form);
+    if !sent.is_empty() && !photos.is_open() {
+        return Ok(Answer::relayed());
+    }
+    let made = with_photos(db, of, maker, headers, &body, Some((photos, &sent))).await;
+    answered(made.map_err(|stop| match stop {
+        // It is asked of nobody else once the item as the page showed it is stored.
+        Stop::Told(answer) if answer.is_relayed() && !room::left_nothing() => Stop::Told(busy()),
+        stop => stop,
+    }))
+}
+
+/// What a form says beside its photos, as a body has it. None for one with a field it does not know.
+fn said(form: &Form<'_>) -> Option<Value> {
+    if !form.names().all(|name| IN_FORM.contains(&name)) {
+        return None;
+    }
+    let names = IN_FORM.into_iter();
+    let names = names.filter(|name| !matches!(*name, "evidence" | "listingPhotoAltText"));
+    let said = names.map(|name| (name, form.text(name)));
+    let said = said.filter(|(name, text)| !text.is_empty() || !LEFT_OUT.contains(name));
+    Some(
+        said.map(|(name, text)| (name.to_owned(), Value::from(text)))
+            .collect(),
+    )
+}
+
+/// The same for a body that was read. The events of the change are recorded for its answer.
+pub async fn made(
     db: &Pool,
     of: Sources<'_>,
     maker: &Maker,
     headers: &HeaderMap,
     body: &Value,
+) -> Result<Answer, Stop> {
+    with_photos(db, of, maker, headers, body, None).await
+}
+
+async fn with_photos(
+    db: &Pool,
+    of: Sources<'_>,
+    maker: &Maker,
+    headers: &HeaderMap,
+    body: &Value,
+    photos: Option<(&Photos, &[Sent<'_>])>,
 ) -> Result<Answer, Stop> {
     let (asked, name) = Asked::read(headers, body)?;
     let account = maker.account();
@@ -160,7 +257,13 @@ async fn made(
     if let Some(last) = earlier {
         return new.repeated(&history.facts, last);
     }
-    match new.first(&attempt).await {
+    let photos = photos.filter(|(_, sent)| !sent.is_empty());
+    let mut adding = photos.and_then(|(photos, sent)| Adding::new(db, maker, photos, &id, sent));
+    let first = new.first(&attempt, adding.as_mut()).await;
+    if let Some(adding) = adding {
+        adding.end().await;
+    }
+    match first {
         Ok(answer) => Ok(answer),
         // Another send of it may have been first, or this one after all.
         Err(stop) => match commands::stored_after_all(db, &stream, &attempt).await {
@@ -274,10 +377,11 @@ impl Asked {
             Decision::Unknown if !create::is_placed(supply) => Refused::Unplaced.into(),
             why => undecided(why),
         })?;
-        if !fit(&self.limits, cap) {
-            return Err(Refused::Rejected.into());
+        if let Some(why) = misfit(&self.limits, cap) {
+            return Err(Refused::Rejected.because(why));
         }
         payload["purchaseLimits"] = kept(&self.limits);
+        payload["evidence"] = of.photos.clone().into();
         if self.cap.is_none() {
             payload["followsStock"] = true.into();
         }
@@ -293,12 +397,15 @@ fn typed<'a>(given: Option<&'a Value>, prefix: &str) -> Option<&'a str> {
 
 /// What a listing nobody can make is refused as.
 fn undecided(decision: Decision) -> Stop {
-    let refused = match Outcome::from(decision) {
-        Outcome::Refused("certification-number-invalid") => Refused::Certificate,
-        Outcome::Refused("command-rejected") => Refused::Rejected,
-        _ => return Failed("a new listing could not be decided".into()).into(),
+    let why = match &decision {
+        Decision::Refused(why) => why.clone(),
+        _ => String::new(),
     };
-    refused.into()
+    match Outcome::from(decision) {
+        Outcome::Refused("certification-number-invalid") => Refused::Certificate.because(why),
+        Outcome::Refused("command-rejected") => Refused::Rejected.because(why),
+        _ => Failed("a new listing could not be decided".into()).into(),
+    }
 }
 
 /// What is known of the item, and what a listing of it is asked for now.
@@ -309,6 +416,8 @@ struct Known {
     left: i64,
     /// The terms of a unit, for a listing on sale here.
     quote: Option<Value>,
+    /// Those it comes with.
+    photos: Vec<Value>,
     evidence: Option<policy::Snapshot>,
 }
 
@@ -346,7 +455,11 @@ impl New<'_> {
     }
 
     /// What no earlier send of it did.
-    async fn first(&self, attempt: &Attempt) -> Result<Answer, Stop> {
+    async fn first(
+        &self,
+        attempt: &Attempt,
+        mut adding: Option<&mut Adding<'_>>,
+    ) -> Result<Answer, Stop> {
         let (asked, account) = (self.asked, self.maker.account());
         if let Some(shown) = &asked.shown {
             self.bridge(shown).await?;
@@ -363,17 +476,27 @@ impl New<'_> {
             let answer = self.told(&facts, facts.len() as i64)?;
             let quoted = answer.body["feeQuoteFingerprint"].as_str();
             let is_quoted = quoted.is_some_and(|quoted| !quoted.is_empty());
-            let is_same = listing.native == asked.is_native && (is_quoted || !listing.native);
-            return match is_same {
-                true => Ok(answer),
-                false => Err(Refused::Rejected.into()),
+            if listing.native != asked.is_native {
+                return Err(Refused::Rejected.because(SCOPE));
+            }
+            if listing.native && !is_quoted {
+                return Err(Refused::Rejected.because(UNQUOTED));
+            }
+            return match adding {
+                None => Ok(answer),
+                Some(adding) => {
+                    let version = adding.add().await?;
+                    let mut facts = self.facts().await?;
+                    facts.truncate(usize::try_from(version).unwrap_or(usize::MAX));
+                    self.told(&facts, version)
+                }
             };
         }
-        let known = self.known().await?;
+        let known = self.known(adding.as_deref_mut()).await?;
         let mut tries = TRIES;
         loop {
             tries -= 1;
-            match self.stored(attempt, &known).await {
+            match self.stored(attempt, &known, adding.as_deref_mut()).await {
                 Err(stop) if tries > 0 && stop.is_passing() => {}
                 done => return done,
             }
@@ -447,7 +570,7 @@ impl New<'_> {
             .ok_or_else(|| Refused::NoItem.into())
     }
 
-    async fn known(&self) -> Result<Known, Stop> {
+    async fn known(&self, adding: Option<&mut Adding<'_>>) -> Result<Known, Stop> {
         let (asked, account) = (self.asked, self.maker.account());
         let row = supply::single(self.db, account, &asked.item).await?;
         let row = row.ok_or(Refused::NoItem)?;
@@ -459,6 +582,10 @@ impl New<'_> {
             }
             quote = Some(quoted(self.of.terms, account, &asked.price).await?);
         }
+        let photos = match adding {
+            Some(adding) => adding.draw().await?,
+            None => Vec::new(),
+        };
         let mut evidence = None;
         // What the number of a card's certificate must be is asked wherever it is on sale.
         if asked.is_native || supply.graded() {
@@ -470,12 +597,18 @@ impl New<'_> {
             described,
             left: counted(Some(&row), "available_quantity")?,
             quote,
+            photos,
             evidence,
         })
     }
 
     /// `commitListingCreation`, once.
-    async fn stored(&self, attempt: &Attempt, known: &Known) -> Result<Answer, Stop> {
+    async fn stored(
+        &self,
+        attempt: &Attempt,
+        known: &Known,
+        adding: Option<&mut Adding<'_>>,
+    ) -> Result<Answer, Stop> {
         let (asked, account) = (self.asked, self.maker.account());
         let mut facts = self.facts().await?;
         let version = facts.len() as i64;
@@ -483,7 +616,7 @@ impl New<'_> {
             let is_same = listing.account == account && listing.native == asked.is_native;
             return match is_same {
                 true => self.told(&facts, version),
-                false => Err(Refused::Rejected.into()),
+                false => Err(Refused::Rejected.because(CHANGED)),
             };
         }
         let shelf = Shelf::load(self.db, &asked.item, self.id).await?;
@@ -506,7 +639,18 @@ impl New<'_> {
                 events: &events,
             },
         ];
-        let stored = closing(self.db, self.id, &appends).await?;
+        let stored = closing(self.db, self.id, &appends).await;
+        // Of a database that failed nobody knows whether the listing names them now, so they stay. They also do
+        // where it certainly does not, once the item as the page showed it was stored.
+        let may_name = match &stored {
+            Ok(_) => true,
+            Err(Stop::Unanswered(_) | Stop::Failed(_)) => !room::left_nothing(),
+            Err(_) => false,
+        };
+        if let Some(adding) = adding.filter(|_| may_name) {
+            adding.named();
+        }
+        let stored = stored?;
         self.maker.commits.record(NAME, &stored);
         facts.extend(stored.last().map(|last| Fact {
             id: last.id.clone(),
@@ -651,6 +795,43 @@ mod tests {
     }
 
     #[test]
+    fn a_form_says_what_a_body_does() {
+        let form = |fields: &[(&str, &str)]| {
+            let part = |(name, text): &(&str, &str)| {
+                format!("--x\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{text}\r\n")
+            };
+            let parts: String = fields.iter().map(part).collect();
+            let form = format!("{parts}--x--\r\n").into_bytes();
+            said(&Form::read("multipart/form-data; boundary=x", &form).unwrap())
+        };
+        let (headers, named) = (HeaderMap::new(), ("idempotencyKey", KEY));
+        let fields = [
+            ("inventoryItemId", " inv_1 "),
+            ("priceAmount", "12.50"),
+            ("priceCurrencyCode", "usd"),
+            named,
+            // None of these says anything.
+            ("publicationScope", ""),
+            ("requestHash", ""),
+            ("evidence", "no file"),
+            ("listingPhotoAltText", "of none"),
+            // The first of two counts.
+            ("priceAmount", "1.00"),
+        ];
+        let said = form(&fields).unwrap();
+        let (asked, _) = Asked::read(&headers, &said).unwrap();
+        assert_eq!(asked, read(&[]).unwrap());
+        assert_eq!(said["quantityCap"], "");
+        assert_eq!(form(&[named, ("purchaseLimits", "{}")]), None);
+        // What it leaves out is empty and not missing, but for what has a meaning when it is.
+        let bare = form(&[]).unwrap();
+        assert_eq!(
+            (&bare["priceCurrencyCode"], bare.get("idempotencyKey")),
+            (&json!(""), None)
+        );
+    }
+
+    #[test]
     fn a_listing_is_asked_for_in_one_form() {
         let key = Key::given(KEY).unwrap();
         let hash = |changed: &[(&str, Value)]| {
@@ -731,6 +912,7 @@ mod tests {
             described,
             left: 5,
             quote: is_native.then_some(quote),
+            photos: Vec::new(),
             evidence: Some(snapshot),
         }
     }
@@ -760,46 +942,55 @@ mod tests {
         assert_eq!(made.get("followsStock"), None);
         assert_eq!(made["purchaseLimits"]["maxUnitsPerOrder"], 2);
 
-        let rejected = || Err(Stop::Refused(Refused::Rejected));
-        for units in [0.0, 1.5, -1.0, f64::NAN, 2_147_483_648.0] {
-            assert_eq!(
-                decide(&[("quantityCap", json!(1))], units, &here),
-                rejected()
-            );
+        let rejected = |why: &str| Err(Refused::Rejected.because(why.to_owned()));
+        for units in [0.0, 1.5, -1.0, f64::NAN] {
+            let why = "Listing quantity cap must be a positive whole number.";
+            let told = decide(&[("quantityCap", json!(1))], units, &here);
+            assert_eq!(told, rejected(why));
         }
-        assert_eq!(decide(&capped, 1.0, &here), rejected());
+        let told = decide(&[], 2_147_483_648.0, &here);
+        let why = "Listing quantity cap must be at most 2147483647.";
+        assert_eq!(told, rejected(why));
+        let why = "Maximum units per order cannot exceed the listing quantity cap.";
+        assert_eq!(decide(&capped, 1.0, &here), rejected(why));
 
         let elsewhere = ("publicationScope", json!("channel-only"));
         let one = ("quantityCap", json!(1));
         let card = known(Value::Null, false);
         assert_eq!(
             decide(std::slice::from_ref(&elsewhere), 5.0, &card),
-            rejected()
+            Err(Refused::Rejected.into())
         );
         let made = decide(&[elsewhere.clone(), one.clone()], 1.0, &card).unwrap();
         assert_eq!(
             (&made["publicationScope"], &made["feeLocks"]),
             (&json!("channel-only"), &json!([]))
         );
-        for changed in [
-            ("priceAmount", json!("ten")),
-            ("priceAmount", json!("0")),
-            ("priceAmount", json!("-1")),
-            ("priceCurrencyCode", json!("zzz")),
+        let free = "Price amount must be greater than zero.";
+        let abroad = "Channel-only reference currency must be an ISO-4217 currency.";
+        for (name, value, why) in [
+            ("priceAmount", "ten", free),
+            ("priceAmount", "0", free),
+            ("priceAmount", "-1", free),
+            ("priceCurrencyCode", "zzz", abroad),
         ] {
-            assert_eq!(
-                decide(&[elsewhere.clone(), one.clone(), changed], 1.0, &card),
-                rejected()
-            );
+            let changed = (name, json!(value));
+            let told = decide(&[elsewhere.clone(), one.clone(), changed], 1.0, &card);
+            assert_eq!(told, rejected(why));
         }
         // A graded card on sale elsewhere needs its number, and here a draft of it does not.
         let slab = json!({ "gradingCompany": "PSA", "grade": "10", "certificationNumber": null, "conditionDescriptors": [] });
-        let misfit = || Err(Stop::Refused(Refused::Certificate));
+        let misfit = |why: &str| Err(Refused::Certificate.because(why.to_owned()));
+        let unnumbered = "Graded cards require a certification number.";
         let of = known(slab.clone(), false);
-        assert_eq!(decide(&[elsewhere, one.clone()], 1.0, &of), misfit());
+        assert_eq!(
+            decide(&[elsewhere, one.clone()], 1.0, &of),
+            misfit(unnumbered)
+        );
         assert!(decide(std::slice::from_ref(&one), 1.0, &known(slab.clone(), true)).is_ok());
         let mut numbered = slab;
         numbered["certificationNumber"] = "1".into();
-        assert_eq!(decide(&[one], 1.0, &known(numbered, true)), misfit());
+        let why = "PSA certification numbers must use 8 to 8 digits.";
+        assert_eq!(decide(&[one], 1.0, &known(numbered, true)), misfit(why));
     }
 }

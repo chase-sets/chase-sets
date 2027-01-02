@@ -6,6 +6,7 @@
 
 use crate::{
     attempts::digest_of,
+    preference_forms::{self, Form},
     preferences::{self, COOKIE},
 };
 use chase_sets_api_mounts::{Answer, Call, Failed, coerce, origin};
@@ -34,65 +35,12 @@ pub const FIELDS: [&str; 5] = [
     "timeZone",
 ];
 
-/// Languages and time zones that are written in the one form there is of them. The TypeScript writes any other in
-/// the form its Node knows, so a request with one is left to it.
-pub const LANGUAGES: [&str; 34] = [
-    "da", "de", "de-AT", "de-CH", "de-DE", "en", "en-AU", "en-CA", "en-GB", "en-IE", "en-NZ",
-    "en-US", "es", "es-ES", "es-MX", "es-US", "fi", "fr", "fr-CA", "fr-FR", "it", "it-IT", "ja",
-    "ja-JP", "ko", "ko-KR", "nl", "nl-NL", "pl", "pl-PL", "pt", "pt-BR", "pt-PT", "sv",
-];
-pub const ZONES: [&str; 43] = [
-    "America/Anchorage",
-    "America/Boise",
-    "America/Chicago",
-    "America/Denver",
-    "America/Detroit",
-    "America/Edmonton",
-    "America/Halifax",
-    "America/Los_Angeles",
-    "America/Mexico_City",
-    "America/New_York",
-    "America/Phoenix",
-    "America/Puerto_Rico",
-    "America/Sao_Paulo",
-    "America/Toronto",
-    "America/Vancouver",
-    "America/Winnipeg",
-    "Asia/Hong_Kong",
-    "Asia/Manila",
-    "Asia/Seoul",
-    "Asia/Shanghai",
-    "Asia/Singapore",
-    "Asia/Taipei",
-    "Asia/Tokyo",
-    "Australia/Brisbane",
-    "Australia/Melbourne",
-    "Australia/Perth",
-    "Australia/Sydney",
-    "Europe/Amsterdam",
-    "Europe/Athens",
-    "Europe/Berlin",
-    "Europe/Brussels",
-    "Europe/Dublin",
-    "Europe/Lisbon",
-    "Europe/London",
-    "Europe/Madrid",
-    "Europe/Paris",
-    "Europe/Prague",
-    "Europe/Rome",
-    "Europe/Stockholm",
-    "Europe/Vienna",
-    "Europe/Warsaw",
-    "Pacific/Auckland",
-    "UTC",
-];
-
 /// What a request asks for.
 #[derive(Debug, Eq, PartialEq)]
 enum Asked {
     /// These, in the order of `FIELDS`.
     Changes(Value),
-    /// A language or a time zone this host does not write.
+    /// A language whose form is not known here.
     Elsewhere,
     Nothing,
 }
@@ -111,13 +59,21 @@ fn asked(body: Option<&Value>) -> Asked {
         let Some(text) = value.as_str().filter(|text| js::length(text) <= 128) else {
             return Asked::Nothing;
         };
-        match (name, preferences::choices(name)) {
+        let form = match (name, preferences::choices(name)) {
             (_, Some(choices)) if !choices.contains(&text) => return Asked::Nothing,
-            ("locale", _) => is_known &= LANGUAGES.contains(&text),
-            ("timeZone", _) => is_known &= ZONES.contains(&text),
-            _ => {}
-        }
-        changes.insert(name.into(), text.into());
+            ("locale", _) => preference_forms::language(text),
+            ("timeZone", _) => preference_forms::time_zone(text),
+            _ => Form::Is(text.into()),
+        };
+        let form = match form {
+            Form::Is(form) => Value::from(form),
+            Form::Nothing => return Asked::Nothing,
+            Form::Elsewhere => {
+                is_known = false;
+                Value::Null
+            }
+        };
+        changes.insert(name.into(), form);
     }
     match changes.len() == given.len() {
         false => Asked::Nothing,
@@ -417,7 +373,7 @@ mod tests {
             ("userId", json!("usr_1")),
         ] {
             // One this host does not write as well changes nothing about that.
-            let body = json!({ "locale": "tlh", name: value });
+            let body = json!({ "locale": "en-x-mine", name: value });
             assert_eq!(told(&body), Asked::Nothing, "{name}");
         }
         for body in [json!({}), json!([]), json!("dark"), Value::Null] {
@@ -427,19 +383,28 @@ mod tests {
     }
 
     #[test]
-    fn what_has_more_than_one_form_is_left_to_the_typescript() {
-        for body in [
-            json!({ "locale": "EN" }),
-            json!({ "locale": " en" }),
-            json!({ "locale": "iw" }),
-            json!({ "locale": "" }),
-            json!({ "colorMode": "dark", "timeZone": "Asia/Kolkata" }),
-            json!({ "timeZone": "utc" }),
+    fn what_has_more_than_one_form_is_stored_in_one() {
+        for (body, one) in [
+            (json!({ "locale": " EN-us" }), json!({ "locale": "en-US" })),
+            (json!({ "locale": "iw" }), json!({ "locale": "he" })),
+            (
+                json!({ "timeZone": "asia/kolkata", "colorMode": "dark" }),
+                json!({ "colorMode": "dark", "timeZone": "Asia/Calcutta" }),
+            ),
         ] {
-            assert_eq!(told(&body), Asked::Elsewhere, "{body}");
+            let Asked::Changes(changes) = told(&body) else {
+                panic!("{body}");
+            };
+            assert_eq!(changes.to_string(), one.to_string());
         }
-        assert!(LANGUAGES.is_sorted() && ZONES.is_sorted());
-        assert!(LANGUAGES.contains(&"en") && ZONES.contains(&"UTC"));
+        for body in [
+            json!({ "locale": "" }),
+            json!({ "timeZone": "Nowhere/Land" }),
+        ] {
+            assert_eq!(told(&body), Asked::Nothing, "{body}");
+        }
+        let left = json!({ "locale": "en-u-nu-latn", "timeZone": "UTC" });
+        assert_eq!(told(&left), Asked::Elsewhere);
     }
 
     fn write(changes: Value) -> Write<'static> {

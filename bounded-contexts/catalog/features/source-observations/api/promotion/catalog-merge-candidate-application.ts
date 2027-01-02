@@ -59,6 +59,7 @@ import { unknownFinishVariantKey } from "../providers/tcgdex/card-corrections";
 import { englishSetIdsOf } from "../providers/tcgdex/english-print-rarity";
 import { magicCardFinishes, magicNonfoilLabel, type MagicCardFinish } from "../providers/magic-finishes";
 import { isKnownPictureUrl } from "../providers/picture-hosts";
+import { isUnnamedTcgdexPicture, mayBeUnnamedTcgdexPicture } from "../providers/tcgdex/card-corrections";
 import { createCatalogProviderIntegrationProfileVersionStore } from "../providers/provider-integration-profile-store";
 import {
   catalogProviderProfileVersionsCompete,
@@ -283,7 +284,7 @@ export async function applyCatalogMergeCandidatePromotion(
           unit.candidateId,
           "skipped-not-eligible",
           backfill?.diagnosticCode
-            ? "Catalog Merge Candidate application is already complete; its picture could not be prepared."
+            ? `Catalog Merge Candidate application is already complete; its picture could not be prepared: ${backfill.pictureFailure}.`
             : "Catalog Merge Candidate application is already complete.",
           backfill?.diagnosticCode,
         );
@@ -297,7 +298,7 @@ export async function applyCatalogMergeCandidatePromotion(
     return unappliedOutcome(unit.candidateId, "skipped-not-eligible", `Catalog Merge Candidate is ${state.status}.`);
   }
 
-  const members = await resolveMemberRevisions(ports.deps.eventStore, state.snapshot);
+  const members = await resolveMemberRevisions(ports.deps.eventStore, state.snapshot, mayShowUnnamedPicture);
   const authors = await resolveItemAuthors(
     ports,
     members.map(({ approved }) => approved),
@@ -1119,7 +1120,7 @@ async function backfillAppliedCandidateItem(
   loaded: LoadedCandidate,
   snapshot: CatalogMergeCandidateReviewSnapshot,
   plan: CatalogMergeCandidatePromotionPlan,
-): Promise<Readonly<{ changed: boolean; diagnosticCode?: "asset-processing-failed" }> | null> {
+): Promise<(Readonly<{ changed: boolean }> & Partial<FailedPicture>) | null> {
   const profiles = plan.profiles.flatMap(({ providerKey, profileKey, profileVersion }) => {
     const pinned = getCatalogProviderIntegrationProfileVersion(providerKey, profileVersion, { profileKey });
     return pinned ? [pinned.profile] : [];
@@ -1188,7 +1189,7 @@ async function backfillAppliedCandidateItem(
   )
     return null;
 
-  const members = await resolveMemberRevisions(ports.deps.eventStore, snapshot);
+  const members = await resolveMemberRevisions(ports.deps.eventStore, snapshot, mayShowUnnamedPicture);
   const refinished = finishFieldId
     ? await refinishedMembers(ports, unit, snapshot, members, isCorrectedBy(history, finishFieldId, unit.candidateId))
     : [];
@@ -1237,11 +1238,13 @@ async function backfillAppliedCandidateItem(
     : null;
   const corrections = scopeReference && scopeMaterial ? [...factCorrections, scopeReference] : factCorrections;
   const approvedPictureAuthors = needsPicture ? authors.filter(authorsFillablePicture) : [];
-  // Evidence approved without any picture takes the one its provider has supplied since.
-  const pictureAuthors =
-    needsPicture && !approvedPictureAuthors.some(imageEvidence)
+  // Evidence approved without a picture its provider names takes the one supplied since. An address Catalog worked
+  // out gave the Item nothing so far, or the Item would not need one, and is used only when there is no later one.
+  const laterPictureAuthors =
+    needsPicture && !approvedPictureAuthors.some((author) => imageEvidence(author) && !showsUnnamedPicture(author))
       ? (await resolveCurrentAuthors(ports, describing)).filter(authorsFillablePicture)
-      : approvedPictureAuthors;
+      : [];
+  const pictureAuthors = laterPictureAuthors.some(imageEvidence) ? laterPictureAuthors : approvedPictureAuthors;
   const cardVariantFrom = (describers: readonly ItemAuthor[]) =>
     needsCardVariant
       ? authoredCardVariant(snapshot, describers, snapshot.proposedCatalogItemFacts, snapshot.fieldProvenance)
@@ -1284,18 +1287,24 @@ async function backfillAppliedCandidateItem(
   )
     return null;
   verifyBoundTargetHistory(baseline, plan, "applied-prefix");
+  let pictureFailure = recut?.pictureFailure;
+  const noteFailure = (error: unknown) => {
+    pictureFailure = pictureFailureWords(error);
+  };
   const assets = needsCandidatePicture(target, baseline)
-    ? await prepareCandidateAssets(ports.deps, pictureAuthors, target.id!, target).catch(
+    ? await prepareCandidateAssets(ports.deps, pictureAuthors, target.id!, target, noteFailure).catch(
         (error: unknown): CandidateAssetPlan | null => {
           // Pictures that disagree or fail add none; the Item's other repairs still apply.
           if (isAmbiguousPicture(error)) return null;
-          if (isFailedPicture(error)) return { diagnosticCode: "asset-processing-failed" };
-          throw error;
+          if (!isFailedPicture(error)) throw error;
+          noteFailure(error);
+          return { diagnosticCode: "asset-processing-failed" };
         },
       )
     : null;
-  const diagnosticCode = assets?.diagnosticCode ?? recut?.diagnosticCode;
-  const diagnostic = diagnosticCode ? { diagnosticCode } : {};
+  const diagnostic: Partial<FailedPicture> = pictureFailure
+    ? { diagnosticCode: "asset-processing-failed", pictureFailure }
+    : {};
   const cardVariantCommands: CatalogItemCommand[] =
     cardVariant && cardVariantFieldId && needsFieldValue(target, baseline, cardVariantFieldId)
       ? [{ type: "SetCatalogItemFieldValue", fieldId: cardVariantFieldId, value: cardVariant.value }]
@@ -1989,12 +1998,12 @@ async function cutCardPicture(
   catalogItemId: CatalogItemId,
   current: ProductAssetSet,
   shape: ProductAssetShape,
-): Promise<Readonly<{ picture?: ProductAssetSet; diagnosticCode?: "asset-processing-failed" }>> {
+): Promise<Readonly<{ picture?: ProductAssetSet; pictureFailure?: string }>> {
   try {
     return { picture: await remakePromotedPicture({ deps, catalogItemId, current, shape }) };
   } catch (error) {
     // The Item keeps the picture it has, and its other repairs still apply.
-    if (error instanceof CatalogAssetStorageError) return { diagnosticCode: "asset-processing-failed" };
+    if (error instanceof CatalogAssetStorageError) return { pictureFailure: pictureFailureWords(error) };
     throw error;
   }
 }
@@ -2297,7 +2306,7 @@ async function resolveMemberRevisions(
     if (!folded.revisions[approvedIndex]?.normalized) throw blocked("member-revision-missing", member.observationId);
     const revisionAt = async (index: number): Promise<SourceObservationState> => {
       const revision = folded.revisions[index]!;
-      // Only a Magic card's finish is read from the provider payload here. See `cardVariantLabel`.
+      // A Magic card's finish is always read from the provider payload. See `cardVariantLabel`.
       if (revision.normalized?.kind !== "magic-card-print" && !readsPayload(revision)) return revision;
       try {
         const version = folded.revisionVersions[index]!;
@@ -2380,6 +2389,7 @@ async function prepareCandidateAssets(
   members: readonly ItemAuthor[],
   catalogItemId: CatalogItemId,
   target: CatalogItemState,
+  noteFailure?: (error: unknown) => void,
 ): Promise<CandidateAssetPlan | null> {
   const withImages = members.flatMap((member) => {
     const evidence = imageEvidence(member);
@@ -2422,11 +2432,17 @@ async function prepareCandidateAssets(
     if (catalogOwned) {
       // Keep an image-only failure with the retained plan so a completed
       // application reports the same diagnostic when its unit is replayed.
-      if (error instanceof CatalogAssetStorageError) return { diagnosticCode: "asset-processing-failed" };
-      throw error;
+      if (!(error instanceof CatalogAssetStorageError)) throw error;
+      noteFailure?.(error);
+      return { diagnosticCode: "asset-processing-failed" };
     }
-    // TCGdex has no picture there, and asking again would not change that.
-    if (pictureRequestFailure(error) === "not-found") return { diagnosticCode: "asset-processing-failed" };
+    // TCGdex has no picture there, and asking again would not change that. Where its record names none, any other
+    // answer without one says the same.
+    const failure = pictureRequestFailure(error);
+    if (failure === "not-found" || (failure === "response-invalid" && showsUnnamedPicture(source.member))) {
+      noteFailure?.(error);
+      return { diagnosticCode: "asset-processing-failed" };
+    }
     throw new CatalogMergeCandidateApplicationError("asset-processing-failed", errorText(error), undefined, {
       cause: error,
     });
@@ -2457,6 +2473,32 @@ function pictureRequestFailure(error: unknown): BoundedHttpObjectErrorCode | nul
   return failure instanceof Error && failure.cause instanceof BoundedHttpObjectError ? failure.cause.code : null;
 }
 
+type FailedPicture = Readonly<{ diagnosticCode: "asset-processing-failed"; pictureFailure: string }>;
+
+/** Why a picture could not be prepared, for the operator who promoted its card. It never names the address. */
+function pictureFailureWords(error: unknown): string {
+  const failure = error instanceof CatalogMergeCandidateApplicationError ? error.cause : error;
+  const cause = failure instanceof CatalogAssetStorageError ? failure.cause : null;
+  const request = cause instanceof BoundedHttpObjectError ? cause : cause instanceof Error ? cause.cause : null;
+  if (!(request instanceof BoundedHttpObjectError)) return "its file could not be read as a picture, or not be stored";
+  switch (request.code) {
+    case "not-found":
+      return "its host has no file at the address";
+    case "response-invalid":
+      return request.httpStatus
+        ? `its host answered with HTTP ${request.httpStatus} instead of a picture`
+        : "its host answered with something that is not a picture";
+    case "response-too-large":
+      return "its file is too large";
+    case "deadline-exceeded":
+      return "its host took too long";
+    case "redirect-refused":
+      return "its host redirects to an address Catalog does not follow";
+    case "transport-failed":
+      return "its host could not be reached";
+  }
+}
+
 /** Whether an applied Item without a picture gets the one its provider supplies later. */
 function fillsPictureLater(kind: Parameters<typeof isCatalogOwnedPromotionImageKind>[0]): boolean {
   return kind === "pokemon-card" || isCatalogOwnedPromotionImageKind(kind);
@@ -2464,6 +2506,15 @@ function fillsPictureLater(kind: Parameters<typeof isCatalogOwnedPromotionImageK
 
 function authorsFillablePicture({ normalized }: ItemAuthor): boolean {
   return fillsPictureLater(normalized.kind);
+}
+
+/** Whether the provider payload must be read to know if Catalog worked the picture's address out. */
+function mayShowUnnamedPicture({ normalized }: SourceObservationState): boolean {
+  return normalized?.kind === "pokemon-card" && mayBeUnnamedTcgdexPicture(normalized.imageBaseUrl);
+}
+
+function showsUnnamedPicture({ normalized, revision }: ItemAuthor): boolean {
+  return normalized.kind === "pokemon-card" && isUnnamedTcgdexPicture(normalized.imageBaseUrl, revision.sourcePayload);
 }
 
 function imageEvidence({ normalized, revision }: ItemAuthor): JsonObject | null {

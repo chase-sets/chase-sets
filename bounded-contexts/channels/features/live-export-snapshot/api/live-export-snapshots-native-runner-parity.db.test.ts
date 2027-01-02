@@ -9,6 +9,7 @@ import {
   closeMultiContextTestPools,
   createMultiContextTestPools,
 } from "@chase-sets/bounded-context-runtime/test-support";
+import { catalogSeedIds } from "@chase-sets/catalog-seed/ids";
 import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
@@ -253,7 +254,7 @@ type Compared = Readonly<{ uncounted?: readonly string[] }>;
 /**
  * Everything a side holds, by its database and table, so a pass that wrote anywhere else would show.
  * An event is named by its place in its stream, because each runtime mints its own ids, and a time of
- * this run only as one. The fixture's own times are older than the run.
+ * this run only as one, also a hundred years early. The fixture's own times are older than the run.
  */
 async function kept(side: Side, since: number, { uncounted = [] }: Compared = {}) {
   const found = new Map<string, string[]>();
@@ -269,8 +270,10 @@ async function kept(side: Side, since: number, { uncounted = [] }: Compared = {}
       row
         .replace(/\bevt_[0-9A-HJKMNP-TV-Z]{26}\b/gu, (id) => named.get(id) ?? id)
         .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)/gu, (at) => {
-          const time = Date.parse(at);
-          return time >= since - 400_000 && time <= Date.now() + 300_000 ? "recent" : at;
+          const recent = (time: number) => time >= since - 400_000 && time <= Date.now() + 300_000;
+          const later = new Date(at);
+          later.setUTCFullYear(later.getUTCFullYear() + 100);
+          return recent(Date.parse(at)) ? "recent" : recent(later.getTime()) ? "recent, ahead" : at;
         });
     const tables = await all(
       db,
@@ -2160,6 +2163,279 @@ it.skipIf(!config)(
         note("x-kept-reads", ...(await itsTurn()));
         await retired(...failing, "xx");
         console.info("x: connections that always fail");
+
+        // A large export is staged in parts, each of them kept, and Inventory hears of it once every row is there.
+        // Whoever comes next goes on from there, whichever runtime that is. The incumbent stages it all at once.
+        const shelf = Array.from({ length: 2_500 }, (_, n) => ({ sku: String(50_000 + n) }));
+        const staged = (store: string) =>
+          told(
+            native.stock,
+            `SELECT (SELECT count(*) FROM inventory_import_snapshot_rows AS row WHERE row.input_id=input.input_id)
+                ||' of '||row_count AS is FROM inventory_import_batch_job_inputs AS input WHERE account_id=$1 ORDER BY row_count`,
+            [accountOf(store)],
+          );
+        const large = async (store: string) => {
+          await connected(store, { reads: false });
+          await sent(store, "large", live(ago(5), ...shelf));
+          await comeDue();
+        };
+        const standing = async (store: string) => [await checks(store), await staged(store), await keeps(store)];
+        /** A native pass whose time is up after two parts. */
+        const interrupted = async (store: string) => {
+          await large(store);
+          const allow = await slow(native.stock, "inventory_import_snapshot_rows", 13, "NEW.row_index % 1000 = 999");
+          note(store + "-begun", await probe(), ...(await standing(store)));
+          await allow();
+          await comeDue();
+        };
+        await large("y-whole");
+        await both("y-whole");
+        note("y-whole-reads", ...(await standing("y-whole")));
+        await interrupted("y-part");
+        note("y-part", await probe(), await ts(), ...(await standing("y-part")));
+        await evened();
+        await interrupted("y-taken");
+        note("y-taken", await ts(native), await ts(), ...(await standing("y-taken")));
+        await evened();
+        // The seller's first location decides how the rows are read, so they are staged for the new one.
+        await interrupted("y-moved");
+        await inStock(
+          "INSERT INTO inventory_storage_locations (storage_location_id,account_id,name,ship_from_code) VALUES ('location-y',$1,'Shelf','US')",
+          [accountOf("y-moved")],
+        );
+        note("y-moved", await probe(), await ts(), ...(await standing("y-moved")));
+        await evened();
+        // A part that fails takes none of those before it with it.
+        await large("y-refused");
+        const allowed = await refusing(
+          native.stock,
+          "inventory_import_snapshot_rows",
+          "INSERT",
+          "NEW.row_index = 1500",
+        );
+        note("y-refused", await probe(), ...(await standing("y-refused")));
+        await allowed();
+        await comeDue();
+        note("y-mended", await probe(), await ts(), ...(await standing("y-refused")));
+        await evened();
+        // A newer export takes its place. Inventory's cleanup of staged inputs clears away what was staged.
+        await interrupted("y-newer");
+        await sent("y-newer", "newer", live(ago(4), { sku: "2501" }));
+        note("y-newer", await probe(), await ts(), ...(await standing("y-newer")));
+        await native.stock.query(
+          "DELETE FROM inventory_import_batch_job_inputs WHERE account_id=$1 AND row_count=2500",
+          [accountOf("y-newer")],
+        );
+        await evened();
+        // What it replaces is cleared away apart from it. When that fails the check is queued all the same, and a
+        // later export clears it away.
+        await inStock("UPDATE inventory_import_batch_jobs SET status='completed' WHERE payload->>'accountId'=$1", [
+          accountOf("y-whole"),
+        ]);
+        await sent("y-whole", "second", live(ago(4), ...shelf));
+        await comeDue();
+        const cleared = await refusing(native.stock, "inventory_import_source_cleanup", "INSERT", "true");
+        note("y-uncleared", await probe(), await ts(), ...(await standing("y-whole")));
+        await cleared();
+        await sent("y-whole", "third", live(ago(3), { sku: "2501" }));
+        await again("y-cleared");
+        note("y-cleared-reads", ...(await standing("y-whole")));
+        // Another worker takes the job while a part is being staged, and goes on behind the last one that was kept.
+        await large("y-stolen");
+        const paused = await slow(native.stock, "inventory_import_snapshot_rows", 6, "NEW.row_index = 1500");
+        const first = probe();
+        const limit = Date.now() + 30_000;
+        while ((await staged("y-stolen")) !== "1000 of 2500") {
+          if (Date.now() > limit) throw new Error("the pass never kept its first part");
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        await native.control.query(
+          "UPDATE platform_control_leases SET owner_id='thief',fencing_token=fencing_token+1,expires_at=now() WHERE lease_name=$1",
+          [lease],
+        );
+        await native.channels.query(
+          "UPDATE channel_live_export_consumer SET lease_until=$1 WHERE connection_id='y-stolen'",
+          [ago(1)],
+        );
+        await native.control.query("UPDATE platform_scheduled_runners SET next_run_at=now()");
+        const second = probe();
+        note("y-stolen", await first, await second, await ts(), ...(await standing("y-stolen")));
+        await paused();
+        await evened();
+        console.info("y: large exports");
+
+        // SKUs in stock are due before the sold-out ones, from the export that first has them in stock.
+        await retired(
+          ...["whole", "part", "taken", "moved", "refused", "newer", "stolen"].map((store) => "y-" + store),
+        );
+        await connected("z");
+        await connected("z-other");
+        /** How each SKU a store lists waits, how often it was tried and when exactly it is due. */
+        const waiting = async (store: string) => {
+          const rows = await all(
+            native.stock,
+            `SELECT sku_id AS sku,concat_ws(' ',sku_id,CASE WHEN ignored THEN 'ignored' WHEN state<>'matching' THEN state WHEN facts IS NOT NULL THEN 'answered' END,
+                CASE WHEN next_attempt_at>now() THEN 'waits' WHEN next_attempt_at<now()-interval '50 years' THEN 'ahead' ELSE 'due' END,
+                nullif(attempts,0),'revision '||revision) AS is,next_attempt_at::text AS at FROM inventory_channel_sku_links
+              WHERE account_id=$1 ORDER BY length(sku_id),sku_id`,
+            [accountOf(store)],
+          );
+          return { told: rows.map(({ is }) => String(is)).join(", "), exactly: rows.map(({ at }) => String(at)) };
+        };
+        const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, n) => String(from + n));
+        /** An export in which one SKU has two rows, of which the second alone has a quantity. */
+        const twice = (capturedAt: string, sku: string, ...listed: Listed[]) => {
+          const sentOnce = live(capturedAt, ...listed, { sku, quantity: "0" }, { sku: sku + "0", quantity: "3" });
+          const [none, some] = sentOnce.parsed.rows.slice(-2);
+          const columns = { ...none!.referenceColumns, "Total Quantity": "3" };
+          const second = {
+            ...some!,
+            externalKey: none!.externalKey,
+            conditionText: "Another",
+            referenceColumns: columns,
+          };
+          return { ...sentOnce, parsed: { ...sentOnce.parsed, rows: [...sentOnce.parsed.rows.slice(0, -1), second] } };
+        };
+        const soldOut = range(2611, 2618).map((sku) => ({ sku, quantity: "0" }));
+        await sent(
+          "z",
+          "first",
+          twice(ago(9), "2603", { sku: "2601" }, { sku: "2602", quantity: "0", waiting: "4" }, ...soldOut),
+        );
+        await sent("z-other", "first", live(ago(9), { sku: "2602", quantity: "0" }, { sku: "2615", quantity: "0" }));
+        await again("z-first");
+        note("z-first-reads", (await waiting("z")).told, (await waiting("z-other")).told);
+        // One comes into stock and another sells out, which alone never makes it wait longer.
+        const restocked = [{ sku: "2601", quantity: "0" }, { sku: "2602" }, ...soldOut];
+        await sent("z", "restocked", twice(ago(8), "2603", ...restocked));
+        await again("z-restocked");
+        const before = await waiting("z");
+        note("z-restocked-reads", before.told);
+        await sent("z", "same", twice(ago(7), "2603", ...restocked));
+        await again("z-same");
+        expect(await waiting("z")).toEqual(before);
+        // One that is being read, waits for its retry, was answered, is ignored or was tried too often stays where it is.
+        const altered = (sku: string, set: string) =>
+          inStock(`UPDATE inventory_channel_sku_links SET ${set} WHERE account_id=$1 AND sku_id=$2`, [
+            accountOf("z"),
+            sku,
+          ]);
+        await altered("2611", `claim_generation=1,attempts=1,next_attempt_at='${ago(-2)}'`);
+        await altered("2612", `attempts=2,next_attempt_at='${ago(-3)}'`);
+        await altered("2613", `facts='{"productId":"1","printing":"Normal"}'`);
+        await altered("2614", "ignored=true");
+        await altered("2615", `attempts=3,next_attempt_at='${ago(1)}'`);
+        await altered("2616", `attempts=7,next_attempt_at='${ago(1)}'`);
+        await altered("2617", `attempts=8,next_attempt_at='${ago(1)}'`);
+        await placed("z", "2618", "card-z");
+        await sent("z", "all", live(ago(6), ...range(2611, 2618).map((sku) => ({ sku }))));
+        await again("z-all");
+        note("z-all-reads", (await waiting("z")).told, (await waiting("z-other")).told);
+        // One whose evidence changed is opened again, and is due by its stock.
+        await sent(
+          "z",
+          "renamed",
+          live(ago(5), { sku: "2617", name: "Renamed" }, { sku: "2616", name: "Renamed", quantity: "0" }),
+        );
+        await again("z-renamed");
+        note("z-renamed-reads", (await waiting("z")).told);
+        await retired("z", "z-other");
+        console.info("z: SKUs in stock");
+
+        // A SKU whose printing was asked about is matched again once its card settles it, because the
+        // card was printed in one edition and the SKU is of that one. One that the seller set aside or
+        // answered anything about stays, as does one that is settled already.
+        await connected("once");
+        const { yugiohCardPrint, pokemonCardSingle } = catalogSeedIds.blueprints;
+        type Asked = Readonly<
+          Partial<
+            Record<"blueprint" | "listed" | "status" | "state" | "dimension" | "language" | "besides", string>
+          > & {
+            held?: boolean;
+            ignored?: boolean;
+            selection?: readonly unknown[];
+          }
+        >;
+        const confirmed = [{ dimensionId: "channel-sku:printing", optionId: "printing:unlimited" }];
+        const prints: readonly (readonly [sku: string, number: string, printing: string, over: Asked])[] = [
+          ["721", "MP18-EN131", "1st Edition", {}],
+          ["722", "DB2-EN227", "Unlimited", {}],
+          ["723", "MP18-EN132", "Unlimited", {}],
+          ["724", "CRMS-EN023", "1st Edition", {}],
+          ["725", "MP18-EN133", "1st Edition", { blueprint: pokemonCardSingle }],
+          ["726", "MRD-EN041", "Unlimited", { listed: "MRD-041" }],
+          ["727", "MP18-EN134", "1st Edition", { status: "draft" }],
+          ["728", "MP18-EN135", "1st Edition", { ignored: true }],
+          ["729", "MP18-EN136", "1st Edition", { selection: [{ dimensionId: "d", optionId: "o" }] }],
+          ["730", "MP18-EN137", "1st Edition", { state: "matched" }],
+          ["731", "MP18-EN138", "1st Edition", { dimension: "dim_printing" }],
+          ["732", "MP18-EN139", "1st Edition", { language: "ja" }],
+          // Whose seller has another printing of the card already, or the same by another name.
+          ["733", "MP18-EN140", "1st Edition", {}],
+          ["734", "MP18-EN140", "Unlimited", { state: "matched", besides: "733" }],
+          ["735", "MP18-EN141", "1st Edition", {}],
+          ["736", "MP18-EN141", "First Edition", { state: "matched", besides: "735" }],
+          ["737", "MP18-EN142", "1st Edition", {}],
+          ["738", "MP18-EN142", "Unlimited", { held: true, dimension: "dim_form", besides: "737" }],
+          ["739", "MP18-EN143", "1st Edition", {}],
+          ["740", "MP18-EN143", "Unlimited", { besides: "739" }],
+          ["741", "MP18-EN144", "1st Edition", {}],
+          ["742", "MP18-EN144", "Unlimited", { selection: confirmed, dimension: "dim_form", besides: "741" }],
+          ["743", "MP18-EN145", "1st Edition", {}],
+          ["744", "MP18-EN145", "Unlimited", { selection: confirmed, besides: "743" }],
+        ];
+        for (const [sku, number, printing, over] of prints) {
+          const {
+            blueprint = yugiohCardPrint,
+            listed = number,
+            status = "active",
+            ignored = false,
+            selection = [],
+            state = "needs-you",
+            dimension = "channel-sku:printing",
+            language = "en",
+            besides,
+            held = false,
+          } = over;
+          if (besides === undefined)
+            await inStock(
+              `INSERT INTO inventory_catalog_items (catalog_item_id,status,updated_at,language_code,blueprint_id,card_number)
+              VALUES ($1,$2,$3,$4,$5,$6)`,
+              [`card-${number}`, status, ago(50), language, blueprint, number],
+            );
+          const asked = state === "needs-you";
+          await inStock(
+            `INSERT INTO inventory_channel_sku_links
+              (account_id,provider_key,sku_id,connection_id,evidence_digest,listing,state,reason,facts,catalog_item_id,dimension_id,
+                question_options,product_id,seller_selection,ignored,attempts,next_attempt_at,updated_at,raw_candidate)
+              VALUES ($1,'tcgplayer',$2,'once',$3,$4::jsonb,$5,$6,$7::jsonb,$8,$9,$10::jsonb,$11,$12::jsonb,$13,3,$14,$14,$15::jsonb)`,
+            [
+              accountOf("once"),
+              sku,
+              "1".repeat(64),
+              JSON.stringify({ number: listed }),
+              state,
+              asked ? (held ? "confirm-raw-listings" : "choose-printing") : null,
+              JSON.stringify({ printing, productId: sku }),
+              `card-${number}`,
+              asked ? dimension : null,
+              JSON.stringify(asked ? ["printing:x"] : []),
+              asked ? null : `card-${number}::`,
+              JSON.stringify(selection),
+              ignored,
+              ago(50),
+              held ? JSON.stringify({ productId: `card-${number}::`, selectedOptions: [] }) : null,
+            ],
+          );
+        }
+        await sent("once", "any", live(ago(5), { sku: "720" }));
+        await again("once");
+        note("once-reads", ...(await reads("once")));
+        await sent("once", "more", live(ago(4), { sku: "720" }));
+        await again("once-settled");
+        note("once-settled-reads", ...(await reads("once")));
+        await retired("once");
+        console.info("once: cards printed in one edition");
       });
       expect(receipts).toEqual(RECEIPTS);
     } finally {
@@ -2168,7 +2444,7 @@ it.skipIf(!config)(
       await closeMultiContextTestPools(pools);
     }
   },
-  900_000,
+  1_500_000,
 );
 
 // What the native pass listed, did and brought about, and what failed in it; what the incumbent counted or threw; what the native side stored.
@@ -2390,4 +2666,33 @@ const RECEIPTS: readonly string[] = [
   "x-unkept-reads=2401 matching claim 0 | 205 queued 1 rows | 1:1 noted 205 read 205 | 2401 matching claim 0 | 224 queued 1 rows | 1:1 noted 224 read 224 | 2401 matching claim 0, 2402 matching claim 0 | 225 replaced failed 1 rows, 227 queued 1 rows | 1:1+2:1 noted 227 read 227",
   "x-kept=ran 2 2 1 | processed 1 | ",
   "x-kept-reads=2401 matching claim 0, 2402 matching claim 0 | 205 replaced failed 1 rows, 226 queued 1 rows | 1:1+2:1 noted 226 read 226 | 2401 matching claim 0 | 224 queued 1 rows | 1:1 noted 224 read 224 | 2401 matching claim 0, 2402 matching claim 0 | 225 replaced failed 1 rows, 227 queued 1 rows | 1:1+2:1 noted 227 read 227",
+  "y-whole=ran 2 2 1 | processed 1 | ",
+  "y-whole-reads=228 queued 2500 rows | 2500 of 2500 | 1:2500 noted 0 read 228",
+  "y-part-begun=ran 2 2 1 snapshots.y-part:check-unfinished | nothing | 2000 of 2500 | 1:2500 noted 0 read",
+  "y-part=ran 1 1 0 | processed 1 | 229 queued 2500 rows | 2500 of 2500 | 1:2500 noted 0 read 229",
+  "y-taken-begun=ran 2 2 1 snapshots.y-taken:check-unfinished | nothing | 2000 of 2500 | 1:2500 noted 0 read",
+  "y-taken=processed 0 | processed 1 | 230 queued 2500 rows | 2500 of 2500 | 1:2500 noted 0 read 230",
+  "y-moved-begun=ran 2 2 1 snapshots.y-moved:check-unfinished | nothing | 2000 of 2500 | 1:2500 noted 0 read",
+  "y-moved=ran 1 1 0 | processed 1 | 231 queued 2500 rows | 2500 of 2500 | 1:2500 noted 0 read 231",
+  "y-refused=ran 2 1 0 snapshots.y-refused:record-refused | nothing | 1000 of 2500 | 1:2500 noted 0 read",
+  "y-mended=ran 1 1 0 | processed 1 | 232 queued 2500 rows | 2500 of 2500 | 1:2500 noted 0 read 232",
+  "y-newer-begun=ran 2 2 1 snapshots.y-newer:check-unfinished | nothing | 2000 of 2500 | 1:2500 noted 0 read",
+  "y-newer=ran 1 1 1 | processed 2 | 234 queued 1 rows | 1 of 1, 2000 of 2500 | 1:2500+2:1 noted 0 read 234",
+  "y-uncleared=ran 1 1 1 | processed 1 | 228 replaced completed 2500 rows, 235 queued 2500 rows | 2500 of 2500, 2500 of 2500 | 1:2500+2:2500 noted 0 read 235",
+  "y-cleared=ran 1 1 1 | processed 1 | ",
+  "y-cleared-reads=235 replaced failed 2500 rows, 236 queued 1 rows | 1 of 1, 2500 of 2500 | 1:2500+2:2500+3:1 noted 0 read 236",
+  "y-stolen=lease lost | ran 2 2 0 | processed 1 | 237 queued 2500 rows | 2500 of 2500 | 1:2500 noted 0 read 237",
+  "z-first=ran 6 6 2 | processed 2 | ",
+  "z-first-reads=2601 ahead revision 1, 2602 due revision 1, 2603 ahead revision 1, 2611 due revision 1, 2612 due revision 1, 2613 due revision 1, 2614 due revision 1, 2615 due revision 1, 2616 due revision 1, 2617 due revision 1, 2618 due revision 1 | 2602 due revision 1, 2615 due revision 1",
+  "z-restocked=ran 2 2 1 | processed 1 | ",
+  "z-restocked-reads=2601 ahead revision 1, 2602 ahead revision 1, 2603 ahead revision 1, 2611 due revision 1, 2612 due revision 1, 2613 due revision 1, 2614 due revision 1, 2615 due revision 1, 2616 due revision 1, 2617 due revision 1, 2618 due revision 1",
+  "z-same=ran 2 2 1 | processed 1 | ",
+  "z-all=ran 2 2 1 | processed 1 | ",
+  "z-all-reads=2601 ahead revision 1, 2602 ahead revision 1, 2603 ahead revision 1, 2611 waits 1 revision 1, 2612 waits 2 revision 1, 2613 answered due revision 1, 2614 ignored due revision 1, 2615 ahead 3 revision 1, 2616 ahead 7 revision 1, 2617 due 8 revision 1, 2618 matched due revision 1 | 2602 due revision 1, 2615 due revision 1",
+  "z-renamed=ran 2 2 1 | processed 1 | ",
+  "z-renamed-reads=2601 ahead revision 1, 2602 ahead revision 1, 2603 ahead revision 1, 2611 waits 1 revision 1, 2612 waits 2 revision 1, 2613 answered due revision 1, 2614 ignored due revision 1, 2615 ahead 3 revision 1, 2616 due revision 2, 2617 ahead revision 2, 2618 matched due revision 1",
+  "once=ran 3 3 1 | processed 1 | ",
+  "once-reads=720 matching claim 0, 721 matching claim 1, 722 matching claim 1, 723 needs-you choose-printing claim 0, 724 needs-you choose-printing claim 0, 725 needs-you choose-printing claim 0, 726 needs-you choose-printing claim 0, 727 needs-you choose-printing claim 0, 728 needs-you choose-printing claim 0, 729 needs-you choose-printing claim 0, 730 matched claim 0, 731 needs-you choose-printing claim 0, 732 needs-you choose-printing claim 0, 733 needs-you choose-printing claim 0, 734 matched claim 0, 735 matching claim 1, 736 matched claim 0, 737 needs-you choose-printing claim 0, 738 needs-you confirm-raw-listings claim 0, 739 matching claim 1, 740 needs-you choose-printing claim 0, 741 needs-you choose-printing claim 0, 742 needs-you choose-printing claim 0, 743 matching claim 1, 744 needs-you choose-printing claim 0 | 244 queued 1 rows | 1:1 noted 244 read 244",
+  "once-settled=ran 2 2 1 | processed 1 | ",
+  "once-settled-reads=720 matching claim 0, 721 matching claim 1, 722 matching claim 1, 723 needs-you choose-printing claim 0, 724 needs-you choose-printing claim 0, 725 needs-you choose-printing claim 0, 726 needs-you choose-printing claim 0, 727 needs-you choose-printing claim 0, 728 needs-you choose-printing claim 0, 729 needs-you choose-printing claim 0, 730 matched claim 0, 731 needs-you choose-printing claim 0, 732 needs-you choose-printing claim 0, 733 needs-you choose-printing claim 0, 734 matched claim 0, 735 matching claim 1, 736 matched claim 0, 737 needs-you choose-printing claim 0, 738 needs-you confirm-raw-listings claim 0, 739 matching claim 1, 740 needs-you choose-printing claim 0, 741 needs-you choose-printing claim 0, 742 needs-you choose-printing claim 0, 743 matching claim 1, 744 needs-you choose-printing claim 0 | 244 replaced failed 1 rows, 245 queued 1 rows | 1:1+2:1 noted 245 read 245",
 ];

@@ -127,7 +127,8 @@ describe("a refund debit for a sale that is still pending", () => {
   });
 
   it("frees the sale with the refund that completes it, and nothing before", () => {
-    const partly = applyCommands([open, ...sale, entry("led_part", "refund", "9.04")]);
+    // As an earlier release left it: the first part came out of available balance.
+    const partly = applyCommands([open, entry("led_part", "refund", "9.04"), ...sale]);
     expect(summary(partly)).toMatchObject({ pending: "28.04", available: "-9.04", standing: "negative" });
     const events = decideWallet(partly, entry("led_rest", "refund", "19.00"));
     expect(events.map(({ type }) => type.replace("settlement.wallet.", ""))).toEqual([
@@ -353,14 +354,167 @@ describe("a refund debit for a sale that is still pending", () => {
       expect(summary(events.reduce(evolveWallet, partly))).toEqual({ pending: "0.00", available: "0.00", ...good });
     });
 
-    it("leaves the rest of the sale pending after a second partial refund", () => {
-      const partly = applyCommands([
-        open,
-        ...sale,
-        entry("led_part", "refund", "9.04", pending),
-        entry("led_next", "refund", "4.00"),
+    it.each([undefined, "debit"] as const)("stops at a clearance that records a negative amount: %s", (direction) => {
+      const sold = applyCommands([open, ...sale]);
+      const damaged = {
+        type: "settlement.wallet.ledger-entry-available-recorded",
+        data: {
+          accountId: "acc_seller" as never,
+          ledgerEntryId: "led_sale" as never,
+          amount: "-3.00",
+          availableAt: at,
+          ...(direction ? { direction } : {}),
+        },
+      } as const;
+      expect(() => evolveWallet(sold, damaged)).toThrow();
+    });
+  });
+
+  describe("when it refunds only part of the sale", () => {
+    const own = entry("led_own", "sale", "0.32", other);
+    const release = (id: string): Command => ({
+      type: "MarkLedgerEntryAvailable",
+      ledgerEntryId: id as never,
+      availableAt: at,
+    });
+    const posted = (events: ReturnType<typeof decideWallet>) =>
+      events.map(({ type, data }) =>
+        "fundsStatus" in data
+          ? `${data.ledgerEntryId} ${data.direction} ${data.amount} ${data.fundsStatus}`
+          : type.replace("settlement.wallet.", ""),
+      );
+    /** Posts each refund in turn and says what it recorded and what the wallet then has, pending and available. */
+    const refunding = (state: WalletState, ...refunds: readonly Entry[]) =>
+      refunds.reduce<{ state: WalletState; told: (string | string[])[] }>(
+        ({ state, told }, refund) => {
+          const events = decideWallet(state, refund);
+          const next = events.reduce(evolveWallet, state);
+          const { pendingBalanceAmount, availableBalanceAmount } = next;
+          return { state: next, told: [...told, posted(events), `${pendingBalanceAmount} ${availableBalanceAmount}`] };
+        },
+        { state, told: [] },
+      );
+
+    it("comes out of the sale's pending money, and the rest clears with the sale", () => {
+      const sold = applyCommands([open, own, entry("led_sale", "sale", "10.04")]);
+      const { state, told } = refunding(sold, entry("led_refund", "refund", "3.00"));
+      expect(told).toEqual([["led_refund debit 3.00 pending"], "7.04 0.32"]);
+      expect(summary(state)).toMatchObject(good);
+      expect(() => decideWallet(state, entry("led_refund", "refund", "3.00"))).toThrow(
+        "Ledger entry has already been posted.",
+      );
+      const cleared = decideWallet(state, release("led_sale")).reduce(evolveWallet, state);
+      expect(summary(cleared)).toEqual({ pending: "0.00", available: "7.36", ...good });
+    });
+
+    it("takes each further part from what is left, until the refunds add up to the sale", () => {
+      const sold = applyCommands([open, own, entry("led_sale", "sale", "10.04")]);
+      const { state, told } = refunding(
+        sold,
+        entry("led_a", "refund", "3.00"),
+        entry("led_b", "refund", "4.00"),
+        entry("led_c", "refund", "3.04"),
+      );
+      expect(told).toEqual([
+        ["led_a debit 3.00 pending"],
+        "7.04 0.32",
+        ["led_b debit 4.00 pending"],
+        "3.04 0.32",
+        [...Array<string>(3).fill("ledger-entry-available-recorded"), "led_c debit 3.04 available"],
+        "0.00 0.32",
       ]);
-      expect(summary(partly)).toMatchObject({ pending: "19.00", available: "-4.00" });
+      expect(summary(state)).toMatchObject(good);
+    });
+
+    it("counts the sale and its shipping together", () => {
+      const sold = applyCommands([
+        open,
+        own,
+        entry("led_sale", "sale", "9.00"),
+        entry("led_shipping", "rebate", "1.04"),
+      ]);
+      const { state, told } = refunding(sold, entry("led_refund", "refund", "9.50"));
+      expect(told).toEqual([["led_refund debit 9.50 pending"], "0.54 0.32"]);
+      const events = decideWallet(state, release("led_shipping"));
+      expect(events.map(({ type }) => type)).toEqual(
+        Array(3).fill("settlement.wallet.ledger-entry-available-recorded"),
+      );
+      expect(summary(events.reduce(evolveWallet, state))).toEqual({ pending: "0.00", available: "0.86", ...good });
+    });
+
+    it("takes from available balance only what the sale's pending money does not cover", () => {
+      const sold = applyCommands([
+        open,
+        entry("led_sale", "sale", "9.00", { fundsStatus: "available" }),
+        entry("led_shipping", "rebate", "1.04"),
+      ]);
+      const { state, told } = refunding(sold, entry("led_refund", "refund", "3.00"));
+      expect(told).toEqual([["led_refund_pending debit 1.04 pending", "led_refund debit 1.96 available"], "0.00 7.04"]);
+      expect(state.totalDebitedAmount).toBe("3.00");
+      expect(() => decideWallet(state, entry("led_refund", "refund", "3.00"))).toThrow(
+        "Ledger entry has already been posted.",
+      );
+      const cleared = decideWallet(state, release("led_shipping")).reduce(evolveWallet, state);
+      expect(summary(cleared)).toEqual({ pending: "0.00", available: "7.04", ...good });
+      // Without an allowance the whole refund is refused, and its pending part is not posted either.
+      const spent = applyCommands([
+        open,
+        entry("led_sale", "sale", "9.00", { fundsStatus: "available" }),
+        entry("led_shipping", "rebate", "1.04"),
+        entry("led_payout", "payout", "9.00", { ...other, direction: "debit", payoutId: "pyo_1" as never }),
+      ]);
+      expect(() => decideWallet(spent, entry("led_refund", "refund", "3.00", { allowNegativeBalance: false }))).toThrow(
+        "Available balance is too low for this ledger entry.",
+      );
+      expect(posted(decideWallet(spent, entry("led_refund", "refund", "3.00")))).toEqual([
+        "led_refund_pending debit 1.04 pending",
+        "led_refund debit 1.96 available",
+        "negative-balance-entered",
+      ]);
+    });
+
+    it.each<[string, Partial<Entry>]>([
+      ["another order of the payment", { orderId: "ord_2" as never }],
+      ["another payment", { paymentId: "pay_2" as never }],
+      ["no order", { orderId: null }],
+      ["a dispute", { kind: "adjustment" }],
+    ])("leaves the sale's pending money alone for a debit of %s", (_name, more) => {
+      const sold = applyCommands([open, ...sale]);
+      const { told } = refunding(sold, entry("led_debit", "refund", "3.00", more));
+      expect(told).toEqual([["led_debit debit 3.00 available", "negative-balance-entered"], "28.04 -3.00"]);
+    });
+
+    it("neither ends nor renews a debt the wallet already has", () => {
+      const owing = applyCommands([
+        open,
+        entry("led_debt", "refund", "5.00", { orderId: "ord_old" as never, postedAt: "2026-04-02T00:00:00.000Z" }),
+        ...sale,
+      ]);
+      const before = summary(owing);
+      const { state, told } = refunding(owing, entry("led_refund", "refund", "3.00"));
+      expect(told).toEqual([["led_refund debit 3.00 pending"], "25.04 -5.00"]);
+      expect(summary(state)).toEqual({ ...before, pending: "25.04" });
+    });
+
+    it("does not take again what an earlier release already took from available balance", () => {
+      // As that release left it: 3.00 is gone from available balance and the whole sale is pending.
+      const sold = applyCommands([open, entry("led_refund", "refund", "3.00"), ...sale]);
+      expect(() => decideWallet(sold, entry("led_refund", "refund", "3.00"))).toThrow(
+        "Ledger entry has already been posted.",
+      );
+      const { state, told } = refunding(sold, entry("led_next", "refund", "4.00"));
+      expect(told).toEqual([["led_next debit 4.00 pending"], "24.04 -3.00"]);
+      const cleared = decideWallet(state, release("led_sale")).reduce(evolveWallet, state);
+      expect(summary(cleared)).toMatchObject({ pending: "0.00", available: "21.04" });
+    });
+
+    it("adds up when a dispute for the rest is lost before the order clears", () => {
+      const sold = applyCommands([open, own, entry("led_sale", "sale", "10.04")]);
+      const dispute = entry("led_dispute", "adjustment", "7.04", { direction: "debit", fundsStatus: "available" });
+      const { state, told } = refunding(sold, entry("led_refund", "refund", "3.00"), dispute);
+      expect(told.filter((line) => typeof line === "string")).toEqual(["7.04 0.32", "7.04 -6.72"]);
+      const cleared = decideWallet(state, release("led_sale")).reduce(evolveWallet, state);
+      expect(summary(cleared)).toMatchObject({ pending: "0.00", available: "0.32", standing: "in-good-standing" });
     });
   });
 });

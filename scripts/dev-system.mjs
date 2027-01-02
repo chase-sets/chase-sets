@@ -29,6 +29,18 @@ import {
   devDiscoveryHostWorkerEnv,
   resolveDevDiscoveryHost,
 } from "./dev-system-config.mjs";
+import {
+  putNativeApiInFront,
+  readPlatformApiSettings,
+  requireDevNativeApi,
+  resolveDevNativeApi,
+} from "./dev-native-api.mjs";
+import {
+  isNativeWorkerAlone,
+  putNativeWorkerInPlace,
+  readPlatformWorkerSettings,
+  requirePictureFiles,
+} from "./dev-native-worker.mjs";
 import { readEnvFile } from "./lib/env.mjs";
 import {
   buildPlatformBootstrapArguments,
@@ -558,6 +570,11 @@ async function runDev(targetName = "all") {
       `The native Discovery host is not built at ${discoveryHost.binary}. Build it with cargo build --features discovery-projections --bin discovery-projections in deployables/platform-worker/native, or name another build with WORKER_DISCOVERY_HOST_BINARY.`,
     );
   }
+  const isWorkerAlone = startsWorker && isNativeWorkerAlone();
+  if (isWorkerAlone) requirePictureFiles();
+  const startsApi = resolveProcessesForTarget(targetName).some(({ name }) => name === "platform-api");
+  const nativeApi = startsApi ? resolveDevNativeApi() : undefined;
+  requireDevNativeApi(nativeApi);
   const lifecycleRecorder = isBrowserE2eTarget(targetName)
     ? createBrowserE2eLifecycleRecorder({
         filePath: resolveBrowserE2eEvidencePaths(sandbox).lifecyclePath,
@@ -572,7 +589,7 @@ async function runDev(targetName = "all") {
   }
   const selectedProcesses = applyDevTargetEnvOverrides(targetName, resolveProcessesForTarget(targetName));
   const worker = selectedProcesses.find(({ name }) => name === "platform-worker");
-  if (worker) {
+  if (worker && !isWorkerAlone) {
     if (!discoveryHost) throw new Error("The platform worker started without the native Discovery host it requires.");
     // In place, so later env refreshes on these same definitions keep it.
     worker.env = {
@@ -709,7 +726,29 @@ async function runDev(targetName = "all") {
     children.push(portal);
   }
 
-  for (const definition of selectedProcesses) {
+  let launchedProcesses = nativeApi
+    ? putNativeApiInFront(selectedProcesses, {
+        host: nativeApi,
+        ca: writeSandboxPostgresCa(),
+        sandbox,
+        settings: readPlatformApiSettings(),
+      })
+    : selectedProcesses;
+  if (nativeApi) {
+    prefixedConsole("dev", `platform-api answers through its native host: ${nativeApi.contexts.join(", ")}.`);
+    if (nativeApi.isAlone) prefixedConsole("dev", "The TypeScript API is not started.");
+  }
+  if (isWorkerAlone) {
+    launchedProcesses = putNativeWorkerInPlace(launchedProcesses, {
+      binary: discoveryHost.binary,
+      ca: writeSandboxPostgresCa(),
+      sandbox,
+      settings: readPlatformWorkerSettings(),
+    });
+    prefixedConsole("dev", "platform-worker runs without Node, with every projection group and job.");
+  }
+
+  for (const definition of launchedProcesses) {
     if (definition.port) {
       await assertSandboxPortAvailable(definition.port, definition.name);
     }

@@ -14,11 +14,6 @@ import {
   type FreshWriteReceipt,
   type SourceCommitPosition,
 } from "@chase-sets/http/responses";
-import {
-  applyCommittedProjectionEventsInline,
-  projectionInlineApplyEnabled,
-  type ProjectionInlineApplyOutcomeSignal,
-} from "./inline-apply";
 import type { ContextProjectionGroup } from "./projection-groups";
 import { readLastCommittedGlobalPosition } from "./subscription-store";
 import {
@@ -92,117 +87,9 @@ type ReadConsistencySubscriptionRunner = Readonly<{
   >;
 }>;
 
-export type ReadConsistencyWakeRequest = Readonly<{
-  sourceContextName: string;
-  targetContextName: string;
-  projectionName: string;
-  checkpointKey: string;
-  requiredPosition: string;
-}>;
-
-export type ReadConsistencyWorkSignalGateway = Readonly<{
-  requestWake?: (
-    input: Readonly<{
-      requests: readonly ReadConsistencyWakeRequest[];
-      metadata?: Readonly<Record<string, unknown>>;
-    }>,
-  ) => Promise<number>;
-  registerWaiters?: (
-    input: Readonly<{
-      requests: readonly ReadConsistencyWakeRequest[];
-      timeoutMs: number;
-      metadata?: Readonly<Record<string, unknown>>;
-    }>,
-  ) => Promise<void>;
-  waitForReadiness?: (
-    input: Readonly<{
-      requests: readonly ReadConsistencyWakeRequest[];
-      timeoutMs: number;
-      metadata?: Readonly<Record<string, unknown>>;
-    }>,
-  ) => Promise<"notified" | "timeout" | "aborted" | "listener-unavailable">;
-}>;
-
 export type ReadConsistencyWaitOutcome = Readonly<{
-  wakeRequestCount: number;
-  workSignalErrorPresent: boolean;
   handledEventWaits?: HandledEventWaits;
 }>;
-
-const WAKE_REQUEST_RACE_BUDGET_MS = 250;
-const MAX_WAKE_REQUESTS_PER_WAIT = 16;
-
-function collectWakeRequests(
-  pending: readonly Readonly<{
-    sourceContextName: string;
-    targetContextName: string;
-    projectionName: string;
-    checkpointKey: string | null;
-    requiredGlobalPosition: string;
-  }>[],
-): readonly ReadConsistencyWakeRequest[] {
-  const requestsByCheckpoint = new Map<string, ReadConsistencyWakeRequest>();
-  for (const item of pending) {
-    if (!item.checkpointKey) {
-      continue;
-    }
-
-    const requiredPosition = item.requiredGlobalPosition;
-    const dedupeKey = `${item.checkpointKey}:${item.sourceContextName}`;
-    const existing = requestsByCheckpoint.get(dedupeKey);
-    if (existing && BigInt(existing.requiredPosition) >= BigInt(requiredPosition)) {
-      continue;
-    }
-
-    requestsByCheckpoint.set(dedupeKey, {
-      sourceContextName: item.sourceContextName,
-      targetContextName: item.targetContextName,
-      projectionName: item.projectionName,
-      checkpointKey: item.checkpointKey,
-      requiredPosition,
-    });
-  }
-
-  return [...requestsByCheckpoint.values()].slice(0, MAX_WAKE_REQUESTS_PER_WAIT);
-}
-
-/**
- * Receipts are unauthenticated request input: lowers a receipt's position past the source's last
- * committed one to that one, so a forged receipt cannot poison the shared coalesced wake intent with
- * an unreachable position. Every other position comes from a database. `committed` keeps the answer
- * by source: one look per wait is enough, because a real receipt's position is already committed.
- * A source whose look fails joins `unanswered` and gets no request for the rest of the wait.
- */
-async function lowerReceiptPositions(
-  requests: readonly ReadConsistencyWakeRequest[],
-  receipt: FreshWriteReceipt,
-  projectionGroups: readonly ReadConsistencyProjectionGroup[],
-  committed: Map<string, Promise<string | null>>,
-  unanswered: Set<string>,
-): Promise<readonly ReadConsistencyWakeRequest[]> {
-  const lowered: ReadConsistencyWakeRequest[] = [];
-  for (const request of requests) {
-    const { sourceContextName, requiredPosition } = request;
-    const isReceipts = receipt.sources.some(
-      (source) => source.sourceContextName === sourceContextName && source.maxGlobalPosition === requiredPosition,
-    );
-    if (!isReceipts) {
-      lowered.push(request);
-      continue;
-    }
-    const look = committed.get(sourceContextName) ?? readLastCommitted(sourceContextName, projectionGroups);
-    committed.set(sourceContextName, look);
-    try {
-      const last = await look;
-      lowered.push(
-        last !== null && BigInt(last) < BigInt(requiredPosition) ? { ...request, requiredPosition: last } : request,
-      );
-    } catch {
-      unanswered.add(sourceContextName);
-    }
-  }
-  return lowered.filter((request) => !unanswered.has(request.sourceContextName));
-}
 
 /** Null when no subscription of the source knows its database. */
 async function readLastCommitted(
@@ -267,8 +154,6 @@ export type ReadConsistencyAuditRecord = Readonly<{
   receiptSourceCount: number;
   receiptEventCount: number;
   dependencies: readonly ResolvedReadConsistencyDependency[];
-  wakeRequestCount: number;
-  workSignalError: "present" | null;
   /** Whether the read was to wait by handled events: the setting, not what came of it. */
   handledEventsOnly: boolean;
   /** Present when it was, and something was behind at the first look. */
@@ -293,7 +178,6 @@ export type ReadConsistencyMiddlewareOptions = Readonly<{
   routeTuning?: readonly ReadConsistencyRouteTuning[];
   /** Wait only for events a projection selects; see `findHandledEventRequirements`. Off by default. */
   handledEventsOnly?: boolean;
-  workSignalGateway?: ReadConsistencyWorkSignalGateway;
   recordReadConsistencyAudit?: (record: ReadConsistencyAuditRecord) => void;
   nowMs?: () => number;
 }>;
@@ -312,8 +196,6 @@ type ProjectionFreshnessTimeoutDetails = Readonly<{
   }>[];
   waitMode: ReadConsistencyWaitMode;
   dependencies: readonly ResolvedReadConsistencyDependency[];
-  wakeRequestCount: number;
-  workSignalErrorPresent: boolean;
   handledEventWaits?: HandledEventWaits;
 }>;
 
@@ -446,13 +328,6 @@ export function attachWriteConsistencyMiddleware(
     use(path: string, middleware: (context: unknown, next: () => Promise<void>) => Promise<void>): unknown;
   }>,
   mounts: readonly Pick<ResolvedApiMount, "mountPath">[],
-  projectionGroups: readonly ContextProjectionGroup[] = [],
-  options: Readonly<{
-    enabled?: boolean;
-    env?: NodeJS.ProcessEnv;
-    budgetMs?: number;
-    recordInlineApplyOutcome?: (signal: ProjectionInlineApplyOutcomeSignal) => void;
-  }> = {},
 ): void {
   for (const mountPath of uniqueMountPaths(mounts.map((mount) => mount.mountPath))) {
     app.use(normalizeMountWildcard(mountPath), async (context: unknown, next) => {
@@ -469,16 +344,6 @@ export function attachWriteConsistencyMiddleware(
         const metadata = getEventCommitMetadata();
         if (metadata.eventIds.length === 0) {
           return;
-        }
-
-        if (options.enabled ?? projectionInlineApplyEnabled(options.env)) {
-          await applyCommittedProjectionEventsInline({
-            committedEvents: metadata.committedEvents,
-            commitSources: metadata.sources,
-            projectionGroups,
-            budgetMs: options.budgetMs,
-            recordOutcome: options.recordInlineApplyOutcome,
-          });
         }
 
         setResponseHeaders(context, writeConsistencyHeaders(metadata, currentResponseHeaders(context)));
@@ -591,8 +456,6 @@ export async function waitForProjectionFreshness(
     timeoutMs?: number;
     pollIntervalMs?: number;
     handledEventsOnly?: boolean;
-    workSignalGateway?: ReadConsistencyWorkSignalGateway;
-    workSignalMetadata?: Readonly<Record<string, unknown>>;
     nowMs?: () => number;
   }>,
 ): Promise<ReadConsistencyWaitOutcome> {
@@ -601,16 +464,9 @@ export async function waitForProjectionFreshness(
   const nowMs = input.nowMs ?? Date.now;
   const startedAt = nowMs();
   const targetContextNames = [...new Set(input.targetContextNames)];
-  let wakeRequestCount = 0;
-  let workSignalErrorPresent = false;
-  let wakeBatches = 0;
-  let wakeBudgetUsedMs = 0;
-  const wokenCheckpoints = new Set<string>();
   const reactionOutputs = new Map<ReadConsistencySubscriptionRunner, readonly string[]>();
   const destinationTargets = new Map<ReadConsistencySubscriptionRunner, string | null>();
   const unlistedOutputEnds = new Map<string, string | null>();
-  const committedPositions = new Map<string, Promise<string | null>>();
-  const unansweredSources = new Set<string>();
   const handledEventRequirements = new Map<ReadConsistencySubscriptionRunner, HandledEventRequirement>();
   let handledEventWaits: HandledEventWaits | undefined;
   const findPending = () =>
@@ -653,83 +509,12 @@ export async function waitForProjectionFreshness(
         pending: failed,
         waitMode: "exact-dependency",
         dependencies: input.dependencies ?? [],
-        wakeRequestCount,
-        workSignalErrorPresent,
         ...(handledEventWaits ? { handledEventWaits } : {}),
       });
     }
 
     if (pending.length === 0) {
-      return { wakeRequestCount, workSignalErrorPresent, ...(handledEventWaits ? { handledEventWaits } : {}) };
-    }
-
-    // Check, then wake: only durable evidence of lagging checkpoints triggers
-    // one initial wake/waiter batch and one newly pending destination batch. The
-    // bounded durable poll below remains the unconditional fallback, so a
-    // wake landing between the check and the registration cannot strand the
-    // request.
-    const requests = input.workSignalGateway ? collectWakeRequests(pending) : [];
-
-    const newlyPendingRequests = requests
-      .filter((request) => !wokenCheckpoints.has(request.checkpointKey))
-      .slice(0, MAX_WAKE_REQUESTS_PER_WAIT - wokenCheckpoints.size);
-    if (wakeBatches < 2 && input.workSignalGateway && newlyPendingRequests.length > 0) {
-      // The second batch is only for destinations discovered after reaction application.
-      const eligible =
-        wakeBatches === 0
-          ? newlyPendingRequests
-          : newlyPendingRequests.filter((request) =>
-              input.projectionGroups.some(
-                (group) =>
-                  group.handlerKind !== "reaction" &&
-                  group.subscriptionRunners.some(
-                    (runner) => runner.checkpointKey === request.checkpointKey && destinationTargets.has(runner),
-                  ),
-              ),
-            );
-      if (eligible.length > 0) {
-        wakeBatches += 1;
-        for (const request of eligible) wokenCheckpoints.add(request.checkpointKey);
-        const wakeStartedAt = nowMs();
-        const gateway = input.workSignalGateway;
-        const gatewayWork = (async () => {
-          const checked = await lowerReceiptPositions(
-            eligible,
-            input.receipt,
-            input.projectionGroups,
-            committedPositions,
-            unansweredSources,
-          );
-          if (unansweredSources.size > 0) workSignalErrorPresent = true;
-          if (checked.length === 0) return;
-          wakeRequestCount +=
-            (await gateway.requestWake?.({ requests: checked, metadata: input.workSignalMetadata })) ?? 0;
-          await gateway.registerWaiters?.({
-            requests: checked,
-            timeoutMs,
-            metadata: input.workSignalMetadata,
-          });
-        })().catch(() => {
-          // Wake acceleration is best-effort; the durable poll continues.
-          workSignalErrorPresent = true;
-        });
-
-        // Bound the request-path cost: a slow control or source database must
-        // never hold a freshness wait past its own budget. A batch that loses
-        // the race keeps completing in the background.
-        const raceBudgetMs = Math.min(
-          Math.max(0, WAKE_REQUEST_RACE_BUDGET_MS - wakeBudgetUsedMs),
-          Math.max(0, timeoutMs - (nowMs() - startedAt)),
-        );
-        const settledInBudget = await Promise.race([
-          gatewayWork.then(() => true),
-          delay(raceBudgetMs).then(() => false),
-        ]);
-        if (!settledInBudget) {
-          workSignalErrorPresent = true;
-        }
-        wakeBudgetUsedMs += Math.max(0, nowMs() - wakeStartedAt);
-      }
+      return handledEventWaits ? { handledEventWaits } : {};
     }
 
     const elapsedMs = nowMs() - startedAt;
@@ -739,55 +524,17 @@ export async function waitForProjectionFreshness(
         pending,
         waitMode: input.dependencies ? "exact-dependency" : "target-context",
         dependencies: input.dependencies ?? [],
-        wakeRequestCount,
-        workSignalErrorPresent,
         ...(handledEventWaits ? { handledEventWaits } : {}),
       });
     }
 
-    const waitMs = Math.min(pollIntervalMs, Math.max(0, timeoutMs - elapsedMs));
-    // Matched in this process only and never stored, so these positions need no check.
-    await waitForNextFreshnessCheck({
-      gateway: input.workSignalGateway,
-      requests,
-      timeoutMs: waitMs,
-      metadata: input.workSignalMetadata,
-      onError: () => {
-        workSignalErrorPresent = true;
-      },
-    });
+    await waitForNextFreshnessCheck(pollIntervalMs, timeoutMs - elapsedMs);
   }
 }
 
-async function waitForNextFreshnessCheck(
-  input: Readonly<{
-    gateway?: ReadConsistencyWorkSignalGateway;
-    requests: readonly ReadConsistencyWakeRequest[];
-    timeoutMs: number;
-    metadata?: Readonly<Record<string, unknown>>;
-    onError: () => void;
-  }>,
-): Promise<void> {
-  if (!input.gateway?.waitForReadiness || input.requests.length === 0) {
-    await delay(input.timeoutMs);
-    return;
-  }
-
-  try {
-    const result = await input.gateway.waitForReadiness({
-      requests: input.requests,
-      timeoutMs: input.timeoutMs,
-      metadata: input.metadata,
-    });
-    if (result === "notified") {
-      return;
-    }
-    return;
-  } catch {
-    input.onError();
-  }
-
-  await delay(input.timeoutMs);
+/** The pause between two checks: the poll interval, or what is left of the wait when that is less. */
+async function waitForNextFreshnessCheck(pollIntervalMs: number, remainingMs: number): Promise<void> {
+  await delay(Math.min(pollIntervalMs, Math.max(0, remainingMs)));
 }
 
 async function findPendingProjectionFreshness(
@@ -1110,8 +857,6 @@ export function attachReadConsistencyMiddleware(
             receiptSourceCount: 0,
             receiptEventCount: 0,
             dependencies: exactDependencies ?? [],
-            wakeRequestCount: 0,
-            workSignalError: null,
             handledEventsOnly: options.handledEventsOnly ?? false,
             pending: [],
           });
@@ -1120,7 +865,7 @@ export function attachReadConsistencyMiddleware(
         return;
       }
 
-      let waitOutcome: ReadConsistencyWaitOutcome = { wakeRequestCount: 0, workSignalErrorPresent: false };
+      let waitOutcome: ReadConsistencyWaitOutcome = {};
       try {
         waitOutcome = await waitForProjectionFreshness({
           projectionGroups,
@@ -1130,11 +875,6 @@ export function attachReadConsistencyMiddleware(
           timeoutMs,
           pollIntervalMs,
           handledEventsOnly: options.handledEventsOnly,
-          workSignalGateway: options.workSignalGateway,
-          workSignalMetadata: {
-            mountPath,
-            routePaths: routeFreshness.routePaths,
-          },
           nowMs,
         });
       } catch (error) {
@@ -1157,8 +897,6 @@ export function attachReadConsistencyMiddleware(
             receiptSourceCount: receipt.sources.length,
             receiptEventCount: receipt.sources.reduce((count, source) => count + source.eventIds.length, 0),
             dependencies: error.details.dependencies,
-            wakeRequestCount: error.details.wakeRequestCount,
-            workSignalError: error.details.workSignalErrorPresent ? "present" : null,
             handledEventsOnly: options.handledEventsOnly ?? false,
             ...(error.details.handledEventWaits ? { handledEventWaits: error.details.handledEventWaits } : {}),
             pending: error.details.pending.map((pending) => ({
@@ -1214,8 +952,6 @@ export function attachReadConsistencyMiddleware(
         receiptSourceCount: receipt.sources.length,
         receiptEventCount: receipt.sources.reduce((count, source) => count + source.eventIds.length, 0),
         dependencies: exactDependencies ?? [],
-        wakeRequestCount: waitOutcome.wakeRequestCount,
-        workSignalError: waitOutcome.workSignalErrorPresent ? "present" : null,
         handledEventsOnly: options.handledEventsOnly ?? false,
         ...(waitOutcome.handledEventWaits ? { handledEventWaits: waitOutcome.handledEventWaits } : {}),
         pending: [],

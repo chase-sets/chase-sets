@@ -1,9 +1,9 @@
-//! Add funds: a card payment into the account's prepaid balance (Payments' wallet funding), reached
+//! Add funds: a payment into the account's prepaid balance (Payments' wallet funding), reached
 //! from the money page, from checkout and from a label review the balance does not cover.
 //!
 //! The first page takes an amount and shows Payments' exact fee and the total for it. Continue starts
 //! the payment under the id that quote carried, so sent twice it is one payment, and starting it
-//! charges nothing: the seller confirms the card on the next page, in Stripe's own fields
+//! charges nothing: the seller confirms the payment on the next page, in Stripe's own fields
 //! (`views::payment_page::PaymentEntry`, the payment page's step). That page asks Payments where the
 //! payment stands each time it is drawn and says so: to pay, declined, being confirmed, being added,
 //! added, closed, or not known. It shows the money as added only once Settlement's prepaid balance
@@ -54,6 +54,7 @@ const USD: Currency = Currency::new("USD");
 #[derive(Clone, Debug, Default, Fields, Route, Serialize)]
 #[route(query)]
 pub struct Place {
+    pub after_write: Option<String>,
     pub amount: Option<String>,
     pub need: Option<String>,
     pub labels: Option<String>,
@@ -84,6 +85,7 @@ pub struct Watch {
 #[serde(default)]
 pub struct FundsInput {
     pub funding: String,
+    pub method: String,
     pub amount: String,
     pub quote: String,
 }
@@ -116,11 +118,40 @@ impl Place {
         Return { labels: self.labels.clone(), checkout: self.checkout.clone() }
     }
 
+    /// Carry the shortfall and the way back, not an amount already chosen for payment.
+    pub fn review_agreement(&self) -> String {
+        let need = self.need.as_deref().unwrap_or_default();
+        let action = if let Some(id) = &self.labels {
+            format!("funds:labels:{id}:{need}")
+        } else if let Some(id) = &self.checkout {
+            format!("funds:checkout:{id}:{need}")
+        } else {
+            "funds".to_owned()
+        };
+        crate::consents::review(&action)
+    }
+
+    pub fn after_agreement(action: &str) -> Option<Self> {
+        if action == "funds" {
+            return Some(Self::default());
+        }
+        let (kind, rest) = action.strip_prefix("funds:")?.split_once(':')?;
+        let (id, need) = rest.split_once(':')?;
+        let place = Self {
+            labels: (kind == "labels").then(|| id.to_owned()),
+            checkout: (kind == "checkout").then(|| id.to_owned()),
+            need: Some(need.to_owned()),
+            ..Self::default()
+        }
+        .read();
+        (place.labels.is_some() || place.checkout.is_some()).then_some(place)
+    }
+
     /// The address as this page uses it: only what it understands.
     fn read(self) -> Place {
         let Return { labels, checkout } = Return::new(self.labels, self.checkout);
         let need = self.need.filter(|need| cents(need).is_some_and(|c| c > 0) && (labels.is_some() || checkout.is_some()));
-        Place { amount: self.amount.filter(|a| !a.trim().is_empty()), need, labels, checkout }
+        Place { after_write: self.after_write, amount: self.amount.filter(|a| !a.trim().is_empty()), need, labels, checkout }
     }
 }
 
@@ -152,7 +183,7 @@ async fn open(config: &Shared, headers: &HeaderMap) -> bool {
 
 /// Whether the account can add funds and spend them at once, so that they help with what it is paying for.
 pub(crate) async fn pays_now(config: &Shared, headers: &HeaderMap) -> bool {
-    availability(config, headers).await.is_some_and(|a| a.available && a.spend_wait_hours.card == 0)
+    availability(config, headers).await.is_some_and(|a| a.available && a.allows("card") && a.spend_wait_hours.card == 0)
 }
 
 async fn availability(config: &Shared, headers: &HeaderMap) -> Option<FundingAvailability> {
@@ -171,12 +202,11 @@ pub struct Limits {
 #[derive(Clone, Debug, Serialize)]
 pub struct Review {
     pub funding: String,
+    pub method: String,
     pub amount: String,
     pub fee: String,
     pub total: String,
     pub quote: String,
-    /// The fee is not the one the seller agreed to a moment ago.
-    pub changed: bool,
 }
 
 /// What the amount page shows.
@@ -189,12 +219,16 @@ pub enum Step {
         typed: String,
         error: Option<String>,
     },
-    Review(Review),
+    Review {
+        choices: Vec<Review>,
+        changed: bool,
+    },
     /// The account cannot add funds now, and whether trying again may help or support must.
     Closed {
         why: String,
         again: bool,
         support: bool,
+        review: bool,
         posted: bool,
     },
 }
@@ -227,7 +261,7 @@ fn closed(p: Pilot, code: Option<&str>, posted: bool) -> Step {
         Some("funding_balance_limit_exceeded") => (p.add_funds_full(), false, false),
         _ => (p.add_funds_unchecked(), true, false),
     };
-    Step::Closed { why: why.to_owned(), again, support, posted }
+    Step::Closed { why: why.to_owned(), again, support, review: code == Some("funding_payments_terms_required"), posted }
 }
 
 fn limits(availability: &FundingAvailability) -> Option<Limits> {
@@ -285,7 +319,8 @@ async fn render(
     refused: Option<Refused>,
 ) -> HtmlResult {
     let p: Pilot = req.t();
-    let caller = config.platform.caller(headers, config.proto, None);
+    let receipt = platform::receipt::Receipt::from_param(place.after_write.as_deref());
+    let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
     let posted = refused.is_some();
     let asked = caller.funding_availability(PAGE_WAIT).await;
     let standing = asked.as_ref().ok().cloned();
@@ -298,7 +333,7 @@ async fn render(
         Ok(availability) if !availability.available => closed(p, availability.reason.as_deref(), posted),
         Ok(availability) => match limits(&availability) {
             None => closed(p, None, posted),
-            Some(limits) => match step(p, &caller, &place, limits, refused).await {
+            Some(limits) => match step(p, &caller, &place, limits, &availability, refused).await {
                 Ok(step) => step,
                 Err(error) => return read_failed(req, Some(viewer), error, None),
             },
@@ -306,7 +341,7 @@ async fn render(
     };
     let status = match &step {
         Step::Closed { posted: true, .. } => StatusCode::UNPROCESSABLE_ENTITY,
-        Step::Review(review) if review.changed => StatusCode::CONFLICT,
+        Step::Review { changed: true, .. } => StatusCode::CONFLICT,
         Step::Amount { error: Some(_), .. } if posted => StatusCode::UNPROCESSABLE_ENTITY,
         _ => StatusCode::OK,
     };
@@ -327,6 +362,7 @@ async fn step(
     caller: &crate::api::Caller<'_>,
     place: &Place,
     limits: Limits,
+    availability: &FundingAvailability,
     refused: Option<Refused>,
 ) -> Result<Step, ApiError> {
     let Some(typed) = place.amount.clone() else {
@@ -341,18 +377,27 @@ async fn step(
     if let Some(error) = error {
         return Ok(refusal(p, &error, limits, typed, posted));
     }
-    match caller.quote_funding(funding.as_deref(), &amount).await {
-        Ok(quoted) => Ok(Step::Review(Review {
+    // All choices share one id, so two submits cannot start two payments.
+    let mut funding = funding;
+    let mut choices = Vec::new();
+    for method in ["card", "bank-account"].into_iter().filter(|m| availability.allows(m)) {
+        let quoted = match caller.quote_funding(funding.as_deref(), &amount, method).await {
+            Ok(quoted) if quoted.quote.payment_method_category == method => quoted,
+            Ok(_) => return Ok(closed(p, None, posted)),
+            Err(error) if denied(&error) => return Err(error),
+            Err(error) => return Ok(refusal(p, &error, limits, typed, posted)),
+        };
+        funding = Some(quoted.funding_id.clone());
+        choices.push(Review {
             funding: quoted.funding_id,
-            amount,
+            method: method.to_owned(),
+            amount: amount.clone(),
             fee: quoted.quote.marketplace_checkout_fee_amount,
             total: quoted.quote.processor_amount,
             quote: quoted.quote.quote_fingerprint,
-            changed: posted,
-        })),
-        Err(error) if denied(&error) => Err(error),
-        Err(error) => Ok(refusal(p, &error, limits, typed, posted)),
+        });
     }
+    Ok(if choices.is_empty() { closed(p, None, posted) } else { Step::Review { choices, changed: posted } })
 }
 
 /// A refusal as the amount's own error where the amount is what was refused, else why the account
@@ -374,7 +419,7 @@ pub fn denied(error: &ApiError) -> bool {
     matches!(error.status(), Some(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN))
 }
 
-/// Continue to card payment: starts the payment the seller was quoted, then goes to it. It charges
+/// Continue: starts the payment the seller was quoted, then goes to it. It charges
 /// nothing. No answer goes there too: the page asks Payments what became of it. So does a refusal,
 /// unless Payments says the payment was never started: the form may be an old one, sent again after
 /// its payment went through.
@@ -391,7 +436,8 @@ pub(crate) async fn start(
         return req.redirect(&url::AddFunds { place });
     };
     let caller = config.platform.caller(&headers, config.proto, None);
-    let error = match caller.start_funding(&input.funding, &amount, input.quote.trim()).await {
+    let method = if input.method.is_empty() { "card" } else { &input.method };
+    let error = match caller.start_funding(&input.funding, &amount, method, input.quote.trim()).await {
         Ok(()) => return req.redirect(&url::AddedFunds { id: &input.funding, place: place.back() }),
         Err(error) if denied(&error) => return read_failed(&req, Some(&viewer), error, None),
         Err(error) => error,
@@ -408,7 +454,7 @@ pub(crate) async fn start(
     render(&req, &viewer, &config, &headers, place, Some(refused)).await
 }
 
-/// Whether Payments says no card payment was ever started by `id`. Not knowing is no.
+/// Whether Payments says no payment was ever started by `id`. Not knowing is no.
 async fn never_started(caller: &crate::api::Caller<'_>, id: &str) -> bool {
     match caller.funding(id).await {
         Ok(None) => true,
@@ -501,16 +547,17 @@ fn now() -> u64 {
 }
 
 /// What the provider's answer means on the page. `confirmed` is after the seller confirmed with
-/// Stripe: a payment still waiting for a card then is one the provider has not caught up with.
+/// Stripe: a payment still waiting for confirmation then is one the provider has not caught up with.
 fn stage(funding: &Funding, added: bool, confirmed: bool) -> Stage {
     if funding.captured_at.is_some() {
         return if added { Stage::Added } else { Stage::Adding };
     }
     match funding.payment_state.as_deref() {
         Some("captured") => Stage::Adding,
+        Some("closed") => Stage::Closed,
+        _ if funding.bank_failure.is_some() => Stage::Unknown,
         Some("declined") if funding.confirmation.is_some() => Stage::Declined,
         Some("processing") => Stage::Processing,
-        Some("closed") => Stage::Closed,
         Some("unavailable") => Stage::Stopped,
         _ if confirmed => Stage::Processing,
         Some("ready") if funding.confirmation.is_some() => Stage::Pay,
@@ -518,7 +565,7 @@ fn stage(funding: &Funding, added: bool, confirmed: bool) -> Stage {
     }
 }
 
-/// Asks Payments, and Settlement once the card was charged, where the payment stands.
+/// Asks Payments, and Settlement once the charge succeeded, where the payment stands.
 async fn look(
     config: &Shared,
     headers: &HeaderMap,
@@ -687,6 +734,8 @@ mod tests {
         // Right after the seller confirmed, a provider that lags does not ask for the card again.
         assert_eq!(stage(&funding("ready"), false, true), Stage::Processing);
         assert_eq!(stage(&funding("unknown"), false, true), Stage::Processing);
+        let failed = Funding { bank_failure: Some("insufficient-funds".to_owned()), ..funding("unknown") };
+        assert_eq!(stage(&failed, false, true), Stage::Unknown);
         assert_eq!(stage(&funding("declined"), false, true), Stage::Declined);
         let paid = Funding { captured_at: Some("2026-12-24T10:00:00.000Z".into()), ..funding("unknown") };
         assert_eq!(stage(&paid, false, false), Stage::Adding);

@@ -37,9 +37,12 @@ export {
   listConnectorLivenessCandidates,
 } from "./features/connector-feed/read-model/liveness";
 export { connectorAuditMiddleware } from "./features/connector-feed/api/routes";
+export { createEbayCardOriginAuthority } from "./features/ebay-card-origins/api/runtime";
+export { ebayCardOriginsWaitingSql } from "./features/ebay-card-origins/read-model/waiting-cards";
 export { ebayListingChecksWaitingSql } from "./features/ebay-connection/read-model/waiting-listing-checks";
 export { ebayListingLabelsWaitingSql } from "./features/ebay-listing-labels/read-model/waiting-labels";
 export { ebayListingPhotosWaitingSql } from "./features/ebay-listing-photos/read-model/waiting-photos";
+export { createSlabCorrectionChannelPort } from "./features/ebay-listing-stock/read-model/corrected-slabs";
 export { ebayListingStockWaitingSql } from "./features/ebay-listing-stock/read-model/waiting-stock";
 export { outboundWorkWaitingSql } from "./features/outbound-sync/read-model/waiting-work";
 export type { ConnectorAuditReason, ConnectorIdentity } from "./features/connector-feed/domain/contracts";
@@ -122,6 +125,7 @@ export {
   createChannelsEbayListingLabelRunners,
   createChannelsEbayListingStockRunners,
   createChannelsEbayListingPhotoRunners,
+  createChannelsEbayCardOriginRunners,
   createChannelsEbayListingComparisonRunners,
   createChannelsListingRecheckRunners,
   createChannelsOutboundRunners,
@@ -136,4 +140,5 @@ export {
   parsePolicyItem,
   parseLocationItem,
 } from "./features/ebay-connection/domain/setup-material";
+export { createChannelsPolicyConsoleSource } from "./support/runtime-support/policy-console-source";
 export { ebaySellerSetupReconciliationPolicy } from "./features/ebay-connection/domain/setup-reconciliation";

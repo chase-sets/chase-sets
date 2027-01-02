@@ -31,6 +31,12 @@ WHERE profile_id IN (
 )`,
     ],
   },
+  {
+    migrationId: "20270102_catalog_resolved_product_measures_dropped",
+    description:
+      "Drop the table with one row per product: catalog_item_product_measures holds the same measures in one row per Catalog Item.",
+    statements: ["SET LOCAL lock_timeout = '5s';", "DROP TABLE IF EXISTS catalog_resolved_product_measures;"],
+  },
 ];
 
 export const catalogProductMeasureSchemaSql = `
@@ -54,22 +60,9 @@ ALTER TABLE catalog_product_measure_profiles
 CREATE INDEX IF NOT EXISTS catalog_product_measure_profiles_status_idx
   ON catalog_product_measure_profiles (status, precedence, key);
 
-CREATE TABLE IF NOT EXISTS catalog_resolved_product_measures (
-  product_id text PRIMARY KEY,
-  catalog_item_id text NOT NULL REFERENCES catalog_items(catalog_item_id) ON DELETE CASCADE,
-  selected_options jsonb NOT NULL DEFAULT '[]'::jsonb,
-  measure_snapshot jsonb NULL,
-  missing_reason text NULL,
-  updated_at timestamptz NOT NULL DEFAULT now()
-);
-
-CREATE INDEX IF NOT EXISTS catalog_resolved_product_measures_item_idx
-  ON catalog_resolved_product_measures (catalog_item_id, updated_at DESC);
-
 -- A Catalog Item's Resolved Product Measures in one row. The measures column lists each different measure
 -- once, without its product's id and selected options. The products column gives, for each product id, the
--- place of its measure in that list and its selected options. Written beside
--- catalog_resolved_product_measures, which every reader still uses.
+-- place of its measure in that list and its selected options.
 CREATE TABLE IF NOT EXISTS catalog_item_product_measures (
   catalog_item_id text PRIMARY KEY REFERENCES catalog_items(catalog_item_id) ON DELETE CASCADE,
   measures jsonb NOT NULL,

@@ -14,8 +14,11 @@ export const nativeApi = "platform-api-native";
 export const typescriptWorker = "platform-worker";
 export const nativeWorker = "platform-worker-native";
 const requests = "chase_sets_http_server_requests_total";
+const relayed = "chase_sets_api_relayed_requests_total";
 const waits = "chase_sets_projection_freshness_evaluations_total";
 const holds = "chase_sets_event_store_append_advisory_lock_hold_duration_ms_milliseconds";
+const turns = "chase_sets_projection_event_to_turn_ms_milliseconds";
+const freshWaits = "chase_sets_projection_freshness_wait_duration_ms_milliseconds";
 
 const ofApi = (environment) =>
   `{service_name=~"${typescriptApi}|${nativeApi}",deployment_environment="${environment}"}[1h]`;
@@ -26,8 +29,19 @@ const seriesOf = (metric) => (environment) =>
 const eventsOf = (metric, label) => (environment) =>
   `sum by (service_name, ${label}) (max_over_time(${metric}${ofApi(environment)}))`;
 
+const ofNativeApi = (environment) => `{service_name="${nativeApi}",deployment_environment="${environment}"}[1h]`;
+
 const ofReactions = (environment) =>
   `{service_name=~"${typescriptWorker}|${nativeWorker}",deployment_environment="${environment}",holder_kind="reaction"}[1h]`;
+
+const ofTurns = (environment) =>
+  `{service_name=~"${typescriptWorker}|${nativeWorker}",deployment_environment="${environment}"}[1h]`;
+// The checks that found a checkout session's projection fresh, at once or after a wait, whichever host answered.
+const ofSessions = (environment) =>
+  `{service_name=~"${typescriptApi}|${nativeApi}",deployment_environment="${environment}",projection="checkout.session-projection",source_context="checkout",outcome="fresh"}[1h]`;
+// Of the same turns or checks as the count beside it: `rate` would leave out what a new pod did before its first export.
+const under = (share, metric, label, of) => (environment) =>
+  `histogram_quantile(${share}, sum by (${label}, le) (max_over_time(${metric}_bucket${of(environment)}))) > 0`;
 
 /** What the two hosts of the API sent. `answers` has the rows of each question, or nothing where it got no answer. */
 function judgeApiHosts(answers) {
@@ -46,6 +60,22 @@ function judgeApiHosts(answers) {
         ]
       : [],
   );
+}
+
+/** How much of the API the native host answers. Every request passes it, and it counts each one here or there. */
+function judgeApiRelays([own, left]) {
+  if (!own || !left) return [];
+  const sum = (rows) => rows.reduce((all, { count }) => all + count, 0);
+  const [answered, all] = [sum(own), sum(own) + sum(left)];
+  if (all === 0) {
+    return ["::error::No request at all: check the label and the collector. This says nothing about the native host."];
+  }
+  return [
+    `${nativeApi} answered ${answered} of ${all} requests itself (${Math.round((1_000 * answered) / all) / 10} percent).`,
+    ...(answered === all
+      ? [`::warning::${nativeApi} left none to ${typescriptApi}, or a build that does not count them runs there.`]
+      : []),
+  ];
 }
 
 /** Whether the worker's native host sent any hold. An hour without one is no fault by itself. */
@@ -78,6 +108,32 @@ export const lists = {
     ],
     judge: judgeApiHosts,
   },
+  "api-relays": {
+    title: "What the API's native host leaves to the TypeScript API, pods of the last hour",
+    questions: [
+      {
+        title: "Requests it answered itself since each pod started",
+        metric: requests,
+        labels: ["service_name"],
+        query: (environment) => `sum by (service_name) (max_over_time(${requests}${ofNativeApi(environment)}))`,
+      },
+      {
+        title: "Requests it left, by reason",
+        metric: relayed,
+        labels: ["reason"],
+        query: (environment) => `sum by (reason) (max_over_time(${relayed}${ofNativeApi(environment)}))`,
+      },
+      {
+        title: "The 50 routes it left most often",
+        metric: relayed,
+        labels: ["reason", "method", "route"],
+        isByCount: true,
+        query: (environment) =>
+          `topk(50, sum by (reason, method, route) (max_over_time(${relayed}${ofNativeApi(environment)})))`,
+      },
+    ],
+    judge: judgeApiRelays,
+  },
   "worker-hosts": {
     title: "How long reactions held the append lock at the worker's two hosts, pods of the last hour",
     questions: [
@@ -104,12 +160,49 @@ export const lists = {
     ],
     judge: judgeWorkerHosts,
   },
+  "event-to-turn": {
+    title: "From an event to the end of its group's turn, pods of the last hour",
+    questions: [
+      {
+        title: "Turns by how the schedule learnt of the event, since each pod started",
+        metric: `${turns}_count`,
+        labels: ["wake"],
+        query: (environment) => `sum by (wake) (max_over_time(${turns}_count${ofTurns(environment)}))`,
+      },
+      {
+        title: "Milliseconds that half of them took at most",
+        metric: `${turns}_bucket`,
+        labels: ["wake"],
+        query: under(0.5, turns, "wake", ofTurns),
+      },
+      {
+        title: "Milliseconds that 90 percent of them took at most",
+        metric: `${turns}_bucket`,
+        labels: ["wake"],
+        query: under(0.9, turns, "wake", ofTurns),
+      },
+      {
+        title: "Checks that found a checkout session's projection fresh, since each pod started",
+        metric: `${freshWaits}_count`,
+        labels: ["service_name"],
+        query: (environment) => `sum by (service_name) (max_over_time(${freshWaits}_count${ofSessions(environment)}))`,
+      },
+      {
+        title: "Milliseconds that 90 percent of those took at most",
+        metric: `${freshWaits}_bucket`,
+        labels: ["service_name"],
+        query: under(0.9, freshWaits, "service_name", ofSessions),
+      },
+    ],
+    judge: () => [],
+  },
 };
 
 class Unanswered extends Error {}
 
-/** A label's value as it may be printed. */
-const plain = (value) => (/^[\w.-]{1,60}$/u.test(value ?? "") ? value : "(other)");
+/** A label's value as it may be printed. A route is a template, whose parameters are all `:id`, or how others begin. */
+const route = /^(?:none|(?:\/(?::id|[\w.-]{1,60})){1,16}(?:\/\*)?)$/u;
+const plain = (label, value) => ((label === "route" ? route : /^[\w.-]{1,60}$/u).test(value ?? "") ? value : "(other)");
 
 async function ask(question, { environment, token, fetchImpl }) {
   const url = new URL("/api/v1/query", addresses[environment]);
@@ -125,10 +218,13 @@ async function ask(question, { environment, token, fetchImpl }) {
   if (said?.status !== "success" || !Array.isArray(said.data?.result)) throw new Unanswered("no usable answer");
   return said.data.result
     .map(({ metric, value }) => ({
-      labels: question.labels.map((label) => plain(metric?.[label])),
+      labels: question.labels.map((label) => plain(label, metric?.[label])),
       count: Math.round(Number(value?.[1])) || 0,
     }))
-    .sort((one, other) => one.labels.join().localeCompare(other.labels.join()));
+    .sort(
+      (one, other) =>
+        (question.isByCount ? other.count - one.count : 0) || one.labels.join().localeCompare(other.labels.join()),
+    );
 }
 
 /** The lines to print. One that starts with `::error::` ends the run red. */

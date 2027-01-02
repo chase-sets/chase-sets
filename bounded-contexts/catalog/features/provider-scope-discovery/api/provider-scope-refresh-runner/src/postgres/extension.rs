@@ -3,11 +3,12 @@
 //! (`recordExtensionScopeObservations`). Nothing here asks the provider.
 use super::{
     Pass,
-    keeping::{Proposer, map, matched, store},
+    keeping::{By, Proposer, map, matched, store},
 };
 use crate::{
     ProviderScope,
     cadence::{CADENCES, RECONCILE},
+    matching::Codes,
     observation::{Observation, Target},
     profile,
     scope::UNQUALIFIED,
@@ -132,30 +133,43 @@ pub async fn record(
     sender: &Sender,
 ) -> Result<Kept, Error> {
     reconcile(handler).await?;
+    let actor = sender.actor();
     let pass = Pass {
         scan: handler.mint("job").await?,
         began: now()?,
+        by: actor.clone(),
+        context: None,
     };
-    let actor = sender.actor();
     let by = Proposer {
         actor: &actor,
-        user: &sender.user,
+        by: By::User(&sender.user),
     };
     let mut kept = Kept::default();
     for target in targets(line).ok_or(Error::State)? {
         let mut matcher = None;
         let mut candidates = Vec::new();
-        for part in sets.chunks(PART) {
-            let seen = part.iter().map(|set| observed(&target, line, set, sender));
-            let seen: Vec<_> = seen.collect();
-            let changed = store(handler, &pass, &seen).await?;
+        let seen = sets.iter().map(|set| observed(&target, line, set, sender));
+        let seen: Vec<_> = seen.collect();
+        let mut codes = Codes::default();
+        codes.add(&target, &seen);
+        for seen in seen.chunks(PART) {
+            let changed = store(handler, &pass, seen).await?;
             kept.observed += seen.len();
             kept.new += changed.values().filter(|is_new| **is_new).count();
             let changed: Vec<_> = seen
                 .iter()
                 .filter(|one| changed.contains_key(&one.external_id))
                 .collect();
-            candidates.extend(matched(handler, &pass.scan, &target, &mut matcher, &changed).await?);
+            candidates.extend(
+                matched(
+                    handler,
+                    &pass.scan,
+                    &target,
+                    (&mut matcher, &codes),
+                    &changed,
+                )
+                .await?,
+            );
         }
         for part in candidates.chunks(PART) {
             kept.proposed += map(handler, part, &by).await?;

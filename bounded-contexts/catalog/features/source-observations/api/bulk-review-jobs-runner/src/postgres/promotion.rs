@@ -1,11 +1,10 @@
 //! What a promotion asks of Catalog's database, on the transaction of one step.
 use super::{
-    Settings, bound, count_cancelled, get, member,
+    Settings, count_cancelled, get, member,
     pictures::{self, unstored},
     targets::{self, Asks, HOLD},
 };
 use crate::{
-    UNBOUND,
     candidate::{self, Actor},
     observation,
     promotion::{
@@ -1010,9 +1009,6 @@ impl Asked {
             Err(words) => return self.end(lane, held, self.failed(words)).await,
         };
         let settings = lane.settings();
-        if rest.is_none() && settings.windows && !bound(held, &self.job).await? {
-            return self.end(lane, held, self.failed(UNBOUND)).await;
-        }
         let mut catalog = Catalog {
             handler: &mut *held,
             context,

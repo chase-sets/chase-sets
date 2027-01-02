@@ -1,4 +1,3 @@
-import { ProviderSendStoppedError } from "./providers/provider-send-admission";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   createPostgresEventStore,
@@ -324,6 +323,7 @@ export function createSourceObservationPromotionReapplyRuntime({
           providerProfileVersion,
           catalogMapping,
           observedAt: input.observation.observed_at,
+          sourcePayload: input.observation.source_payload,
           productAssetSource: input.productAssetSource,
           context: input.context,
           promoteAsDraft: input.promoteAsDraft === true,
@@ -342,6 +342,7 @@ export function createSourceObservationPromotionReapplyRuntime({
           providerProfileVersion,
           catalogMapping,
           observedAt: input.observation.observed_at,
+          sourcePayload: input.observation.source_payload,
           productAssetSource: input.productAssetSource,
           context: input.context,
           promoteAsDraft: input.promoteAsDraft === true,
@@ -484,7 +485,6 @@ export function createSourceObservationPromotionReapplyRuntime({
           reason: null,
         });
       } catch (error) {
-        if (error instanceof ProviderSendStoppedError) throw error;
         if (isDurableJobHandoffError(error)) {
           throw error;
         }
@@ -625,6 +625,7 @@ export function createSourceObservationPromotionReapplyRuntime({
       providerProfileVersion,
       catalogMapping,
       observedAt: input.observation.observed_at,
+      sourcePayload: input.observation.source_payload,
       context: input.context,
     });
 
@@ -765,7 +766,6 @@ export function createSourceObservationPromotionReapplyRuntime({
           reason: null,
         });
       } catch (error) {
-        if (error instanceof ProviderSendStoppedError) throw error;
         if (isDurableJobHandoffError(error)) {
           throw error;
         }
@@ -1055,7 +1055,6 @@ export function createSourceObservationPromotionReapplyRuntime({
           ...(promoted.referenceRecordId ? { referenceRecordId: promoted.referenceRecordId } : {}),
         };
       } catch (error) {
-        if (error instanceof ProviderSendStoppedError) throw error;
         const recovered = await recoverAlreadyPromotedObservationOutcome(observationId);
         if (recovered?.catalogItemId) {
           return {

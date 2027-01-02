@@ -10,9 +10,9 @@ pub(crate) const DEFAULT: Limits = Limits {
     bytes: 33_554_432,
 };
 const DEFAULT_LEASE_MS: i64 = 1_800_000;
-const DEFAULT_INTERVAL_SECONDS: i64 = 21_600;
+pub const DEFAULT_INTERVAL_SECONDS: i64 = 21_600;
 /// Every member with its bounds. Older documents leave the last one out.
-pub(crate) const MEMBERS: [(&str, i64, i64); 6] = [
+pub const MEMBERS: [(&str, i64, i64); 6] = [
     ("leaseMs", 60_000, 7_200_000),
     ("pollWindowSeconds", 1, 3_600),
     ("maxOperationsPerClaim", 1, 1_000_000),

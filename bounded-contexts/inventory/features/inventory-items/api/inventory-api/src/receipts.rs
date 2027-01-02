@@ -12,7 +12,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_event_store::{Pool, read_to_head};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub const UNAVAILABLE: &str = "Inventory receipt history is unavailable.";
 
@@ -47,6 +47,8 @@ pub async fn history(db: &Pool, account: &str, item: &str) -> Result<Option<Vec<
 pub struct Prior {
     pub receipt_id: String,
     pub quantity: Option<Value>,
+    /// Whether a card of it became another item when its details were corrected.
+    pub is_corrected: bool,
     /// How many events the item has, and how many corrections there are.
     pub stock: i64,
     pub corrections: i64,
@@ -69,6 +71,7 @@ pub async fn prior(
     Ok(current.map(|current| Prior {
         receipt_id: current.receipt_id.to_owned(),
         quantity: current.quantity.cloned(),
+        is_corrected: folded.corrected.contains(current.receipt_id),
         stock: stock.len() as i64,
         corrections: corrections.len() as i64,
     }))
@@ -139,6 +142,8 @@ struct Folded<'a> {
     entries: Vec<Value>,
     /// What each lot cost, by the entry that says so now.
     current: HashMap<&'a str, Current<'a>>,
+    /// The lots of cards that became another item.
+    corrected: HashSet<&'a str>,
     tenant: &'a str,
 }
 
@@ -167,12 +172,22 @@ fn folded<'a>(
     };
     let mut told = Vec::new();
     let mut current: HashMap<&str, Current<'_>> = HashMap::new();
+    let mut corrected = HashSet::new();
+    let mut last_received = created.id.as_str();
     for event in stock {
         let given = match event.kind.as_str() {
             CREATED => "totalQuantity",
             ADJUSTED => "quantityDelta",
             _ => continue,
         };
+        // Such a card is always the one that came in last.
+        if event.payload.contains_key("correctedToItemId") {
+            corrected.insert(last_received);
+        }
+        let moved = event.payload.get("quantityDelta").and_then(Value::as_f64);
+        if moved.is_some_and(|moved| moved > 0.0) {
+            last_received = &event.id;
+        }
         // What was stored before there were receipts has none.
         let Some(receipt) = event.payload.get("receipt") else {
             continue;
@@ -215,6 +230,7 @@ fn folded<'a>(
     Ok(Some(Folded {
         entries: told,
         current,
+        corrected,
         tenant: &created.tenant,
     }))
 }
@@ -314,6 +330,39 @@ mod tests {
         );
         let without = [event("a", CREATED, json!({ "accountId": "acc_1" }))];
         assert_eq!(told(&without, &[]).unwrap().unwrap(), [""; 0]);
+    }
+
+    /// The lot a card came in with is the last one before it became another item.
+    #[test]
+    fn a_card_that_became_another_item_leaves_the_lot_it_came_in_with() {
+        let moved = |id: &str, quantity: i64| {
+            let receipt = json!({ "quantityDelta": quantity, "receipt": { "quantity": quantity } });
+            event(id, ADJUSTED, receipt)
+        };
+        let left = |id: &str| {
+            let left = json!({ "quantityDelta": -1, "correctedToItemId": "inv_2" });
+            event(id, ADJUSTED, left)
+        };
+        let gone = |id: &str| event(id, ADJUSTED, json!({ "quantityDelta": -1 }));
+        let made =
+            json!({ "accountId": "acc_1", "totalQuantity": 1, "receipt": { "quantity": 1 } });
+        let first = || event("a", CREATED, made.clone());
+        let corrected = |stock: Vec<Event>| {
+            let folded = folded(&stock, &[], "acc_1", "inv_1").unwrap().unwrap();
+            let mut corrected: Vec<String> =
+                folded.corrected.iter().map(|id| (*id).into()).collect();
+            corrected.sort();
+            corrected
+        };
+        assert_eq!(corrected(vec![first(), gone("b"), moved("c", 1)]), [""; 0]);
+        assert_eq!(corrected(vec![first(), left("b")]), ["a"]);
+        assert_eq!(corrected(vec![first(), left("b"), moved("c", 1)]), ["a"]);
+        let again = vec![first(), left("b"), moved("c", 1), left("d")];
+        assert_eq!(corrected(again), ["a", "c"]);
+        assert_eq!(corrected(vec![first(), moved("b", 2), left("c")]), ["b"]);
+        // One that came in without a receipt is the last one all the same.
+        let bare = event("b", ADJUSTED, json!({ "quantityDelta": 1 }));
+        assert_eq!(corrected(vec![first(), bare, left("c")]), ["b"]);
     }
 
     #[test]

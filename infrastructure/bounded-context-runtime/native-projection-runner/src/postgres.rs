@@ -10,6 +10,7 @@ mod clock;
 mod deferred;
 mod handler;
 mod later;
+pub mod rewrite;
 pub use handler::{Cursor, Handler, Read, Sent};
 pub use source::Audit;
 

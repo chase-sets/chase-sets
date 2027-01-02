@@ -4,6 +4,7 @@ const SHADOW: &str = include_str!("../../connector-shadow.ts");
 const SNAPSHOT: &str = include_str!("../../safe-snapshot.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const ADAPTERS: &str = include_str!("../../../domain/import-source-adapters.ts");
+const CSV: &str = include_str!("../../../domain/csv.ts");
 const PROFILES: &str = include_str!("../../../domain/import-source-profiles.ts");
 const EXPORT: &str =
     include_str!("../../../../../../../contracts/tcgplayer-market-observations/live-export.ts");
@@ -32,11 +33,7 @@ fn columns(changed: &[(&str, Option<&str>)]) -> Map<String, Value> {
 
 /// The staged header, its hash and the rows as they are stored.
 fn staged(rows: &[Given<'_>], location: Option<&str>) -> Result<(String, Value), String> {
-    let columns: Vec<_> = rows
-        .iter()
-        .map(|(_, changed, ..)| columns(changed))
-        .collect();
-    let listings: Vec<_> = rows.iter().zip(&columns).map(listing).collect();
+    let listings: Vec<_> = rows.iter().map(listing).collect();
     let export = Export {
         account: "acc_1",
         connection: "chc_1",
@@ -44,7 +41,8 @@ fn staged(rows: &[Given<'_>], location: Option<&str>) -> Result<(String, Value),
         sequence: 1,
         captured_at: "2026-12-01T10:00:00Z",
         content: &"ab".repeat(32),
-        rows: &listings,
+        count: listings.len(),
+        row: &|at| listings.get(at).cloned(),
     };
     let staged = export.staged(location)?;
     let kept = listings.iter().enumerate().map(|(at, listing)| {
@@ -56,14 +54,12 @@ fn staged(rows: &[Given<'_>], location: Option<&str>) -> Result<(String, Value),
     Ok((staged.hash, kept.collect()))
 }
 
-fn listing<'a>(
-    ((number, _, delta, price), columns): (&'a Given<'a>, &'a Map<String, Value>),
-) -> Listing<'a> {
+fn listing((number, changed, delta, price): &Given<'_>) -> Listing {
     Listing {
         number: *number,
-        columns,
+        columns: columns(changed),
         delta: *delta,
-        price,
+        price: (*price).to_owned(),
     }
 }
 
@@ -84,7 +80,8 @@ fn an_export_always_names_the_same_batch_job_and_input() {
         sequence: 1,
         captured_at: "",
         content: &"ab".repeat(32),
-        rows: &[],
+        count: 0,
+        row: &|_| None,
     };
     let identity = Identity {
         batch: "imb_9da2d5d63efd0a36aa4d32a4".into(),
@@ -191,6 +188,52 @@ fn an_export_is_staged_as_the_incumbent_stages_it() {
         assert_eq!(hex(&js::identity(&rows)), kept, "{rows:#}");
         assert_eq!(given, hash);
     }
+}
+
+#[test]
+fn a_row_that_is_too_large_is_refused_by_itself() {
+    let (long, short) = ("\u{e9}".repeat(131_072), "\u{e9}".repeat(100_000));
+    let names: Vec<_> = (0..1_985).map(|n| format!("c{n}")).collect();
+    let more = |count: usize| names[..count].iter().map(|name| (name.as_str(), Some("")));
+    let rows = [
+        (2, vec![("Photo URL", Some(long.as_str()))], 0, "12.5"),
+        // Nobody reads its stock.
+        (
+            3,
+            more(1_985).chain([("TCGplayer Id", Some("x"))]).collect(),
+            -3,
+            "1",
+        ),
+        // With the fourteen others and the two that are kept apart it has exactly 2,000.
+        (
+            5,
+            more(1_984)
+                .chain([("Photo URL", Some(short.as_str()))])
+                .collect(),
+            4,
+            "2",
+        ),
+    ];
+    let (hash, kept) = staged(&rows, Some("loc_1")).unwrap();
+    let why = |at: usize| kept[at]["values"]["importSkipReason"].as_str();
+    assert!(why(0).unwrap().starts_with("Row 2 is larger than 256 KiB"));
+    assert!(
+        why(1)
+            .unwrap()
+            .starts_with("Row 3 has more than 2,000 columns")
+    );
+    assert_eq!(why(2), None);
+    // What the incumbent's own function gives for these rows.
+    assert_eq!(
+        hash,
+        "7078f725bf0dee64086871e358881d815df7106757962288c2b4071552b887e5"
+    );
+    // A text a sheet cannot hold still refuses the whole export.
+    let torn = format!("\u{7}{long}");
+    assert_eq!(
+        refusal(&[row(2, "Rarity", &torn)]).as_deref(),
+        Some(INVALID)
+    );
 }
 
 #[test]
@@ -406,7 +449,16 @@ fn the_decisions_are_the_incumbents() {
                 "export function prepareInventoryImportSnapshot(",
                 "export async function loadInventoryImportSnapshotHeader(",
             ),
-            "0bfc75a1e7d903aa40bb8be6768a3073e0cdffc8ace6c621fdcd53bf29550627",
+            "7a31627bdb370c76b1eede97fb327910f1285c808ca25f7b85590289a7c5cd5f",
+        ),
+        (
+            "importRowWithinLimits",
+            between(
+                CSV,
+                "export const importRowLimits",
+                "export type NativeInventoryImportTemplateStorageLocation",
+            ),
+            "f20a14788fb7982f2a68741a4ea3fedbc85e241986df0b6c18dfac9bfc292eca",
         ),
         (
             "externalReferences and selectedOptionCandidates",
@@ -424,7 +476,7 @@ fn the_decisions_are_the_incumbents() {
                 "export function hasTcgplayerLiveColumns(",
                 "const adapters = ",
             ),
-            "04a8d1285afe5c640c9589131e886a63660cb55049a72583cca7abf1c64e39ef",
+            "8dc12648276d60e5420df420c04d8ac17121cac5f108d6a53a67d471ed006950",
         ),
         (
             "the tcgplayer-csv profile",

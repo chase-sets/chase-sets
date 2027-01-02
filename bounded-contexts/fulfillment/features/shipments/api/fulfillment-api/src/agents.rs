@@ -2,7 +2,9 @@
 //! read of that route finds it.
 
 use crate::{
-    NAME, preferences, returns,
+    NAME,
+    agent_changes::required,
+    preferences, returns,
     routes::{BOUGHT, EXPECTED, INTAKE, ONE_BOUGHT, ONE_SOLD, ORDERING, PREFERENCES, SOLD},
     shipments::{self, NOT_FOUND, Side},
 };
@@ -12,7 +14,7 @@ use chase_sets_api_mounts::{
     coerce::encode_uri_component,
 };
 use chase_sets_event_store::Pool;
-use http::{Method, StatusCode};
+use http::Method;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
@@ -89,18 +91,7 @@ impl Agents {
             GET_PREFERENCES => {
                 let account = call.own_account()?;
                 let answer = preferences::read(db, &self.ordering, &account).await?;
-                if answer.status == StatusCode::SERVICE_UNAVAILABLE {
-                    // They are told what to do about it too, in one text.
-                    let of = |name: &str| answer.body["error"][name].as_str().unwrap_or_default();
-                    let words = format!("{} {}", of("message"), of("nextAction"));
-                    return Err(Stopped::Told(words));
-                }
-                let mut told = Map::new();
-                told.insert("accountId".into(), account.into());
-                if let Value::Object(read) = Stopped::of(answer)? {
-                    told.extend(read);
-                }
-                Ok(told.into())
+                preferences::for_agents(account, answer)
             }
             GET_QUEUE => {
                 let facility = required(call, "facilityId")?;
@@ -150,12 +141,6 @@ impl Agents {
     }
 }
 
-/// `readRequiredString`
-fn required(call: &ToolCall, name: &str) -> Result<String, Stopped> {
-    let text = call.text(name);
-    text.ok_or_else(|| Stopped::Told(format!("{name} is required.")))
-}
-
 /// How far a parcel has come.
 fn tracking(account: &str, id: &str, shipment: &mut Map<String, Value>) -> Value {
     let mut of = |column: &str| shipment.get_mut(column).map(Value::take);
@@ -173,10 +158,15 @@ fn tracking(account: &str, id: &str, shipment: &mut Map<String, Value>) -> Value
         "currentExceptionType": of("current_exception_type"),
         "currentExceptionNotes": of("current_exception_notes"),
         "providerEvents": of("postage_provider_events"),
-        "resourceUri": format!(
-            "chase-sets://fulfillment/{}/shipments/{}",
-            encode_uri_component(account),
-            encode_uri_component(id)
-        ),
+        "resourceUri": address(account, id),
     })
+}
+
+/// `shipmentResourceUri`
+pub(crate) fn address(account: &str, shipment: &str) -> String {
+    format!(
+        "chase-sets://fulfillment/{}/shipments/{}",
+        encode_uri_component(account),
+        encode_uri_component(shipment)
+    )
 }

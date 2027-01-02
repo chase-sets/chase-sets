@@ -9,7 +9,7 @@ import { createSettlementPrepaidBalanceSwitch } from "@chase-sets/settlement/ser
 import { existsSync } from "node:fs";
 import type { PlatformWorkerConfig } from "./config";
 import type { startDiscoveryCategoryNative } from "./discovery-category-host";
-import { nativeCatalogPictures, nativePictures } from "./native-catalog-jobs";
+import { nativePictures } from "./native-catalog-jobs";
 import { nativeGoogleMerchant, nativeGoogleShopping, nativeVoyageAccount } from "./native-discovery-jobs";
 import { nativeEmail, nativeEvidence } from "./native-jobs";
 
@@ -35,7 +35,7 @@ export function nativeHostParts(
   const voyage = nativeVoyageAccount(config.discoverySearchEmbeddings);
   const googleShopping = nativeGoogleShopping(config);
   const googleMerchant = nativeGoogleMerchant(config.googleMerchant, (secretName) => process.env[secretName]);
-  const catalogPictures = nativeCatalogPictures(config.catalogAssetStorage, process.env, exists);
+  const catalogPictures = nativePictures(config.catalogAssetStorage, exists);
   const listingPictures = nativePictures(config.supportEvidenceStorage, exists);
   const evidence = nativeEvidence(hostPorts.supportEvidenceCleanup, config.supportEvidenceStorage);
   return {
@@ -59,7 +59,8 @@ export function nativeHostParts(
       : {}),
     // Default off. When native, the same host also schedules its groups itself on what that check
     // reads: this worker polls none of them, and asks the host only for wakes, operator requests
-    // and jobs. A schedule that refuses at boot leaves the polling here.
+    // and jobs. A schedule that refuses at boot leaves the polling here. With `told`, default off,
+    // the wake relay tells the schedule of events and stores no wakes for its groups.
     ...(config.nativeScheduler === "native"
       ? {
           schedule: {
@@ -69,6 +70,7 @@ export function nativeHostParts(
               : config.controlDatabaseUrl,
             pollIntervalMs: config.pollIntervalMs,
             turns: config.nativeTurns,
+            wakes: config.nativeWake === "native" ? "told" : "stored",
           },
         }
       : {}),

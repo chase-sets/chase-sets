@@ -10,6 +10,7 @@ use crate::{
     changes::{Maker, Stop},
     listing_create, listing_stock,
     offer_acceptance::{self, Market, Paced, Unpriced},
+    outside::Outside,
     previews::{self, Terms},
     routes::{FORBIDDEN, LISTINGS_MANAGE, LISTINGS_VIEW, OFFERS_MANAGE},
 };
@@ -174,6 +175,7 @@ pub struct Sales {
     /// Where the orders of accepted offers take their places.
     orders: Pool,
     terms: Terms,
+    outside: Outside,
     accepting: Paced,
 }
 
@@ -190,6 +192,7 @@ impl Sales {
                 db: hosted.database(TERMS),
                 accounts: hosted.database(IDENTITY),
             },
+            outside: Outside::new(hosted),
             accepting: Paced::new(hosted),
         }
     }
@@ -207,6 +210,7 @@ impl Sales {
             prices: &self.market,
             terms: &self.terms,
             orders: &self.orders,
+            outside: &self.outside,
         };
         let told = offer_acceptance::accept(market, &maker, offer, sent(&body)).await;
         match &told {
@@ -245,9 +249,13 @@ impl Sales {
     /// `publishListing`
     pub async fn publish(&self, by: &Asking<'_>, id: &str, body: &Value) -> Result<(), Missed> {
         let maker = by.may(&[LISTINGS_MANAGE])?;
-        let (db, terms, step) = (&self.db, &self.terms, listing_stock::Step::Publish);
+        let of = listing_stock::Sources {
+            terms: &self.terms,
+            outside: &self.outside,
+        };
+        let (db, step) = (&self.db, listing_stock::Step::Publish);
         let headers = HeaderMap::new();
-        let told = listing_stock::change(db, terms, &maker, step, id, &headers, sent(body)).await;
+        let told = listing_stock::change(db, of, &maker, step, id, &headers, sent(body)).await;
         heard(told).map(drop)
     }
 }

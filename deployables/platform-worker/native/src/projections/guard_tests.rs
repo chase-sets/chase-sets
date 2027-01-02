@@ -41,6 +41,7 @@ impl World {
             admission: self.turns.admission(&self.stop),
             long: self.turns.admission(&self.stop),
             deliveries: self.turns.admission(&self.stop),
+            promotions: [(); 2].map(|()| self.turns.admission(&self.stop)),
             reach: Reach::new(databases),
             told: Told::default(),
         };
@@ -99,9 +100,38 @@ async fn another_workers_turn_is_no_failure_and_an_unread_admission_is_one() {
     let ran = async { Ok(Some(Pass(0))) };
     assert_eq!(cart.job(Admits::Worker, ran).await, Ok(Some(Pass(0))));
     // One the host's own schedule asks for needs its admission like the others.
-    for admits in [Admits::Long, Admits::Deliveries] {
+    for admits in [
+        Admits::Long,
+        Admits::Deliveries,
+        Admits::Promotion(0),
+        Admits::Promotion(1),
+    ] {
         assert_eq!(cart.job(admits, never()).await, Err(Error::Session));
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn both_lanes_that_promote_work_beside_a_group_and_a_long_job_each_one_pass_at_a_time() {
+    let world = World::new();
+    let guard = world.guard().await;
+    let job = guarded(&guard);
+    let pass = |admits| {
+        let work = async {
+            sleep(Duration::from_secs(10)).await;
+            Ok(Some(Pass(1)))
+        };
+        job.job(admits, work)
+    };
+    let began = Instant::now();
+    let (group, long) = (pass(Admits::Turns), pass(Admits::Long));
+    let (first, second) = (pass(Admits::Promotion(0)), pass(Admits::Promotion(1)));
+    let ran = tokio::join!(group, long, first, second);
+    let one = Ok(Some(Pass(1)));
+    assert_eq!([&ran.0, &ran.1, &ran.2, &ran.3], [&one; 4]);
+    assert_eq!(began.elapsed(), Duration::from_secs(10));
+    let (again, next) = (pass(Admits::Promotion(1)), pass(Admits::Promotion(1)));
+    let _ = tokio::join!(again, next);
+    assert_eq!(began.elapsed(), Duration::from_secs(30));
 }
 
 #[tokio::test(start_paused = true)]

@@ -35,22 +35,11 @@ Feedback capability rules are intentionally separate from the role names:
 
 The deployed platform-feedback e2e uses the separately configured platform-admin operator credentials for queue/detail/manage coverage. Its feedback creation request is still the customer-submit surface, so the matrix must not treat that request as evidence that an ordinary role can read or manage the operator queue.
 
-## Fixture Provisioning
+## Actor Setup
 
-The six grantable actor matrix rows map to real roles and are provisioned by an idempotent, staging-only operator action, following the same explicit-action pattern as [Staging Representative Commerce State](./staging-representative-commerce-state.md):
+No command or workflow creates these actors on staging. An operator sets up the five account-role aliases (`owner`, `manager`, `fulfillment`, `viewer` and the Catalog `manager`) by hand, by inviting each alias to a QA account with its role, and keeps its email and sign-in details private. `Platform Staging Reset` removes them along with everything else.
 
-```bash
-ADMIN_QA_ACTOR_FIXTURES_CONFIRM="provision admin qa fixtures" \
-pnpm --filter @chase-sets/app-platform-api run admin-qa-actor-fixtures:production
-```
-
-For local or non-standard non-production environments, set `ADMIN_QA_ACTOR_FIXTURES_ALLOW_LOCAL=true` with the same confirmation phrase. The command refuses to run when `DEPLOYMENT_ENVIRONMENT=production`.
-
-The preferred staging operation is the `Platform Staging Admin QA Actor Fixtures` GitHub Actions workflow (`.github/workflows/platform-staging-admin-qa-actor-fixtures.yml`). It is manually dispatched with the confirmation phrase, reads staging database URLs from Terraform state, and runs the fixture command against current staging. Run it after every `Platform Staging Reset` (#3350), since that reset destroys the admin-qa actor fixtures along with everything else.
-
-Each fixture is magic-link only (no password to leak), stable across reruns, and skipped when it already exists, so reruns after a reset are cheap and reruns mid-cycle are no-ops. `admin-qa-platform-admin` is a dedicated QA identity distinct from the real `PLATFORM_ADMIN_EMAIL` bootstrap operator identity, granted through platform-bootstrap authority the same way normal deployment bootstrap grants it. The command's evidence output lists only `actorAlias`, `roleKey`, `signInHost`, and per-fixture `createdAccount`/`createdUser`/`createdMembership` booleans; it never prints emails, account ids, user ids, membership ids, or credentials. Use `ADMIN_QA_ACTOR_FIXTURES_EVIDENCE_OUT` to write that evidence to a file for the workflow artifact.
-
-Signing in as a provisioned alias still requires the private magic-link credential from operator tooling; this command only ensures the identity, role grant, and sign-in host exist. It records no Consent: no human affirms anything during provisioning, so it authors no synthetic Consent fact (#6120). It does not replace the deployed browser evidence collection described below.
+`admin-qa-platform-admin` can't be set up that way: only the platform bootstrap gives the `platform-admin` role, and it gives it to the real `PLATFORM_ADMIN_EMAIL` operator. When an actor is missing, record its rows as `controlled-unavailable` with this reason and do not use another actor in its place.
 
 ## Evidence Rules
 
@@ -170,9 +159,9 @@ To start the #3020 packet instead of hand-typing every coverage key, generate a 
 pnpm run ops admin-workflows:qa-evidence -- --scaffold-access --out artifacts/admin-qa/issue-3020.md
 ```
 
-The scaffold pre-fills one evidence block per required coverage key with a suggested least-privilege-appropriate actor alias, the `/access/sign-in` host, and the `Access coverage:` label the gate scans for. Replace every `<TODO: ...>` placeholder — `Route or workflow`, `Observed`, and `Redaction review` — with real deployed staging QA results before running the strict gate above. `access:accounts-suspend`, `access:accounts-reactivate`, `access:accounts-close-terminal`, badge add/remove, user and membership lifecycle, invitation lifecycle, API key lifecycle, and pagination rows default to `admin-qa-platform-admin`; `access:memberships-account-scoped-filtering` defaults to `admin-qa-manager`; `access:actor-security-manage` and `access:actor-memberships-view` default to their matching single-permission actor alias; `access:least-privilege-denied-writes` defaults to `admin-qa-viewer`. Swap any row's actor alias if a different least-privilege actor proves the behavior more precisely.
+The scaffold pre-fills one evidence block per required coverage key with a suggested least-privilege-appropriate actor alias, the `/access/sign-in` host, and the `Access coverage:` label the gate scans for. Replace every `<TODO: ...>` placeholder — `Route or workflow`, `Observed`, and `Redaction review` — with real deployed staging QA results before running the strict gate above. `access:accounts-suspend`, `access:accounts-reactivate`, `access:accounts-close-terminal`, badge add/remove, user and membership lifecycle, invitation lifecycle, API key lifecycle, and pagination rows default to `admin-qa-platform-admin`; `access:memberships-account-scoped-filtering` defaults to `admin-qa-manager`; `access:actor-security-manage` and `access:actor-memberships-view` default to their matching single-permission actor alias; `access:least-privilege-denied-writes` defaults to `admin-qa-viewer`. Swap any row's actor alias if a different least-privilege actor proves the behavior more precisely. Where `admin-qa-platform-admin` is missing, keep it as the alias of the rows that need the `platform-admin` role and record them as `controlled-unavailable`, as [Actor Setup](#actor-setup) says.
 
-Per the single-permission limitation in [Fixture Provisioning](#fixture-provisioning), the `access:actor-security-manage` and `access:actor-memberships-view` rows cannot get deployed browser evidence today — record their `Observed` as `controlled-unavailable` with a reference to that limitation instead of fabricating a staging sign-in.
+Per the single-permission limitation under [Actor Matrix](#actor-matrix), the `access:actor-security-manage` and `access:actor-memberships-view` rows cannot get deployed browser evidence today — record their `Observed` as `controlled-unavailable` with a reference to that limitation instead of fabricating a staging sign-in.
 
 Note: API key create and rotate are no longer known-broken (the route-handler gap tracked as #3002 is resolved), so `access:api-keys-create` and `access:api-keys-rotate` can be confirmed directly against staging without the earlier caveat.
 
@@ -383,11 +372,11 @@ For commerce marketplace data, prefer the [Staging Representative Commerce State
 
 ## Verification Sequence
 
-1. Run the [Fixture Provisioning](#fixture-provisioning) command or workflow so the six real-role actor aliases exist (skip if already provisioned and no staging reset has run since).
+1. Set up the real-role actor aliases that are missing ([Actor Setup](#actor-setup)). A staging reset removes them.
 2. Confirm every actor alias has private credentials or a private credential owner.
 3. Sign in through the intended host for each alias.
 4. Capture the landing route, section navigation, account-select behavior, and denied-write behavior where applicable.
 5. Run each section checklist issue with the least-privilege actor that proves the behavior.
 6. File a narrower bug under milestone #65 for any unexpected route error, permission leak, stale state, or missing fixture.
-7. Close #3016 only after all six provisionable actor aliases have deployed staging evidence, the four single-permission rows are recorded `controlled-unavailable` per the note above, and representative state gaps are either resolved or tracked in narrower milestone issues.
+7. Close #3016 only after the five account-role aliases have deployed staging evidence, the four single-permission rows, and the platform-admin row where that actor is missing, are recorded `controlled-unavailable` per the notes above, and representative state gaps are either resolved or tracked in narrower milestone issues.
 8. Close #3019 only after the role-fixture and single-permission actor RBAC rows pass locally (`admin-role-matrix.test.ts` plus the Admin Shell Smoke Matrix's Partial-Actor Local Evidence Rows), the auth shell RBAC evidence gate passes, and deployed staging evidence covers every sign-in method on both hosts, account-select, sign-out, root-hub states, and desktop/mobile shell parity.

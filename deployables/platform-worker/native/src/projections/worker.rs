@@ -6,6 +6,7 @@
 //! are switches there.
 
 use crate::{
+    catalog_imports,
     config::{self, Config, identifier, owner_name, pool_name},
     jobs::{self, HostedJob, JOBS},
     shared::{self, GROUPS, Group, MULTI_GROUPS, MultiGroup},
@@ -38,6 +39,13 @@ const POOLER: u16 = 25_061;
 
 /// Names the deployment. Some parts read it, and what a connection trusts depends on it.
 const DEPLOYED: &str = "DEPLOYMENT_ENVIRONMENT";
+/// How many lanes promote sets, and how many records they all may have claimed at a time: of every
+/// job together and of one.
+const PROMOTION_LANES: &str = "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT";
+const PROMOTION_CLAIMS: [&str; 2] = [
+    "SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS",
+    "SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB",
+];
 
 const GROUPS_LISTED: &str = "WORKER_NATIVE_PROJECTION_GROUPS";
 const JOBS_LISTED: &str = "WORKER_NATIVE_JOBS";
@@ -59,13 +67,6 @@ pub struct Start {
     pub given: Given,
     /// The listed jobs that run in no worker with these settings, as in the TypeScript one: for a switch
     /// that is off, an interval that is none, or an account there is no need for.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "For the log of a worker without Node, which is not built yet."
-        )
-    )]
     pub left_out: Vec<&'static str>,
 }
 
@@ -134,7 +135,7 @@ struct Need {
 const UNTAXED: [&str; 2] = ["offer-accept", "offer-batch-end"];
 
 /// The first of them that a part lacks is why it is refused.
-const NEEDS: [Need; 13] = [
+const NEEDS: [Need; 14] = [
     Need {
         reason: "untaxed-orders",
         of: |name| UNTAXED.contains(&name),
@@ -182,19 +183,21 @@ const NEEDS: [Need; 13] = [
     },
     Need {
         reason: "catalog-pictures",
-        of: |name| name == jobs::PROMOTING,
+        of: jobs::promotes,
         given: |worker| {
-            // The host counts no picture it asks for against a window.
-            let has_windows = worker.settings.asks_catalog_providers_in_windows;
             let store = &worker.settings.catalog_assets.0;
-            (!has_windows)
-                .then(|| pictures(worker, store, jobs::PICTURES, jobs::PICTURES_ENDPOINT))?
+            pictures(worker, store, jobs::PICTURES, jobs::PICTURES_ENDPOINT)
         },
     },
     Need {
         reason: "catalog-promotions",
-        of: |name| name == jobs::PROMOTING,
+        of: jobs::promotes,
         given: catalog_promotions,
+    },
+    Need {
+        reason: "catalog-imports",
+        of: |name| name == jobs::IMPORTING,
+        given: catalog_imports,
     },
     Need {
         reason: "evidence",
@@ -282,6 +285,10 @@ impl Worker<'_> {
         let pools = self.pools(&served, &bound, is_local);
         if pools.is_none() {
             missing.push(refused("native-idle-check", "binding"));
+            // They read how far those who show a set's cards are at the same addresses.
+            let waiting = served.iter().map(|part| part.name());
+            let waiting = waiting.filter(|name| jobs::PROMOTIONS.contains(name));
+            missing.extend(waiting.map(|name| refused(name, "idle-check")));
         }
         let control = self.pool("control", &bound, is_local);
         if pools.is_none() || control.is_none() || !owner_name(self.owner) {
@@ -364,15 +371,24 @@ impl Worker<'_> {
             jobs::EMBEDDING => settings.voyage.embeds(),
             name if jobs::QUEUING.contains(&name) => settings.google_merchant.is_on,
             "catalog.display-identity-recompute" => settings.recomputes_display_identities,
-            "channels.ebay-credential-refresh"
+            "channels.ebay-card-origins"
+            | "channels.ebay-credential-refresh"
             | "job:channels.ebay-listing-labels.lane-1"
             | "job:channels.ebay-listing-stock.lane-1"
             | jobs::PHOTOGRAPHING => sells,
             "channels.ebay-listing-comparison" => sells && settings.ebay_listings.comparison,
             jobs::DELETING => self.may_delete_evidence(),
             jobs::SINCE => settings.lost_dispute_cancellation_from.is_some(),
+            jobs::PROMOTING_TOO => self.lanes(PROMOTION_LANES) >= 2.0,
             _ => true,
         }
+    }
+
+    /// How many lanes, or claims of theirs, the variable of this name asks for.
+    pub fn lanes(&self, variable: &str) -> f64 {
+        let mut lanes = self.settings.lanes.iter();
+        let count = lanes.find(|(name, _)| *name == variable);
+        count.map_or(1.0, |(_, count)| *count)
     }
 
     fn may_delete_evidence(&self) -> bool {
@@ -394,9 +410,10 @@ impl Worker<'_> {
         Binding::parse(evidence.binding.as_deref(), scope).ok()
     }
 
-    /// What the host has whatever it serves. How it trusts a database's certificate also depends on
-    /// variables that it reads from its own process (`TRUST_ENVIRONMENT` in the TypeScript worker), so
-    /// this is enough only for a host in the worker's process, not for a child of it.
+    /// What the host has whatever it serves. How it trusts a database's certificate, and which site the
+    /// waitlist's emails link to, also depend on variables that it reads from its own process
+    /// (`TRUST_ENVIRONMENT` and `CHASE_SETS_PUBLIC_ORIGIN` in the TypeScript worker), so this is enough
+    /// only for a host in the worker's process, not for a child of it.
     fn own(&self) -> Given {
         let socket = |name: &str| format!("{}/{name}.sock", self.sockets);
         let aliases = self.settings.decisions.searches_aliases;
@@ -616,6 +633,7 @@ fn interval(name: &str, settings: &Settings) -> Option<f64> {
         | "fulfillment.postage-operation-reconciliation"
         | "fulfillment.carrier-event-retry" => Some(300_000.0),
         "channels.ebay-credential-refresh" => Some(450_000.0),
+        "channels.ebay-card-origins" => Some(30_000.0),
         "channels.ebay-account-deletion-receipt-expiry" => Some(1_800_000.0),
         "channels.ebay-account-deletion-consumer"
         | "retention-sweeps"
@@ -665,6 +683,7 @@ fn is_apart(name: &str) -> bool {
             "channels.ebay-account-deletion-consumer",
             "channels-ebay-orders",
             "channels.ebay-listing-comparison",
+            "channels.ebay-card-origins",
             "inventory.channel-sku-rematch",
             "inventory.checkout-hold-expiry",
             "catalog.provider-scope-refresh",
@@ -936,9 +955,7 @@ fn email(worker: &Worker<'_>) -> Option<Given> {
 
 /// What an operator set about asking the providers, each by its own name, set or not.
 fn catalog_providers(worker: &Worker<'_>) -> Option<Given> {
-    let mut given = as_set(worker, provider_scopes::STOPS);
-    let windows = worker.settings.asks_catalog_providers_in_windows;
-    given.insert(provider_scopes::WINDOWS.to_owned(), windows.to_string());
+    let given = as_set(worker, provider_scopes::STOPS);
     let get = |name: &str| match name {
         DEPLOYED => (worker.env)(DEPLOYED),
         name => given.get(name).cloned(),
@@ -967,6 +984,31 @@ fn catalog_promotions(worker: &Worker<'_>) -> Option<Given> {
         jobs::PROMOTES_IN_PRODUCTION.to_owned(),
         on_or_off(is_production),
     );
+    // At least one, as the TypeScript lanes round it.
+    for (name, variable) in jobs::CLAIMS.into_iter().zip(PROMOTION_CLAIMS) {
+        let most = worker.lanes(variable).floor().max(1.0);
+        given.insert(name.to_owned(), whole(most)?.to_string());
+    }
+    Some(given)
+}
+
+/// What they set about the imports. Where the host may not ask Scrydex, a worker that has an account there
+/// keeps the lane.
+fn catalog_imports(worker: &Worker<'_>) -> Option<Given> {
+    let text = |name: &str| {
+        let value = (worker.env)(name).map(|value| value.trim().to_owned());
+        value.filter(|value| !value.is_empty())
+    };
+    let mut given = as_set(worker, catalog_imports::settings());
+    let deployed = text(DEPLOYED).or_else(|| text("NODE_ENV"));
+    let deployed = deployed.unwrap_or_else(|| "runtime".to_owned());
+    // One without the other is no account.
+    let account = text("SCRYDEX_API_KEY").zip(text("SCRYDEX_TEAM_ID"));
+    let (key, team) = account.unwrap_or_default();
+    let account = jobs::SCRYDEX.map(str::to_owned).into_iter();
+    given.extend(account.zip([key, team]));
+    given.insert(jobs::IMPORTS_FOR.to_owned(), deployed);
+    catalog_imports::Settings::read(|name| given.get(name).cloned())?;
     Some(given)
 }
 

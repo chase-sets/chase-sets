@@ -21,7 +21,7 @@ use crate::{
     wallet::SETTLEMENT,
 };
 use chase_sets_api_mounts::{
-    Answer, Commits, Failed, PLATFORM_ADMIN,
+    Answer, Caller, Commits, Failed, PLATFORM_ADMIN,
     agent_tools::{Running, Runs, Stopped, Tool, ToolCall, Tools},
 };
 use chase_sets_event_store::{Pool, create_id};
@@ -43,6 +43,8 @@ const LET_IN: &str = "identity.enable-user-auth-method";
 const LET_IN_NO_MORE: &str = "identity.disable-user-auth-method";
 const SUSPEND_THEM: &str = "identity.suspend-user";
 const REACTIVATE_THEM: &str = "identity.reactivate-user";
+const INVITE_AND_SEND: &str = "identity.create-and-send-invitation";
+const INVITE_AGAIN_AND_SEND: &str = "identity.resend-and-send-invitation";
 const INVITE: &str = "identity.create-invitation";
 const INVITE_AGAIN: &str = "identity.resend-invitation";
 const CALL_OFF: &str = "identity.cancel-invitation";
@@ -61,7 +63,14 @@ const fn tool(name: &'static str, method: Method, path: &'static str) -> Tool {
     }
 }
 
-/// Not here are the two that also send what they make to who is invited, which is Auth's to do.
+/// These also have the link sent to who is invited, which is Auth's to do. So Auth offers them, and has [`invited`]
+/// do the rest. The routes beside them send nothing.
+pub static SENT: [Tool; 2] = [
+    tool(INVITE_AND_SEND, Method::POST, INVITATIONS),
+    tool(INVITE_AGAIN_AND_SEND, Method::POST, RESEND),
+];
+
+/// All but [`SENT`].
 pub static TOOLS: Tools = Tools {
     context: NAME,
     tools: &[
@@ -135,13 +144,39 @@ impl Runs for Changes {
     }
 }
 
+/// Who changes something. The host lets in nobody else.
+fn operator(call: &ToolCall) -> Result<&Caller, Stopped> {
+    let caller = call.caller.as_ref().ok_or_else(|| told(SIGNED_OUT))?;
+    if call.is_admins() {
+        Ok(caller)
+    } else {
+        Err(told(NO_ADMIN))
+    }
+}
+
+/// What a tool of [`SENT`] stores, and tells once the link was sent. `commits` is how far Auth has to read
+/// to know of it.
+pub async fn invited(
+    (db, marketplace): (&Pool, &Pool),
+    call: &ToolCall,
+    commits: &Commits,
+) -> Result<Value, Stopped> {
+    let commands = &Commands {
+        db,
+        marketplace,
+        // As in `createActorEventStoreContext`.
+        context: changes::context(operator(call)?, None),
+        commits,
+    };
+    result(match call.tool.name {
+        INVITE_AND_SEND => invite(commands, call).await?,
+        _ => of_an_invitation(commands, call).await?,
+    })
+}
+
 impl Changes {
     async fn make(&self, call: &ToolCall) -> Result<Value, Stopped> {
-        let caller = call.caller.as_ref().ok_or_else(|| told(SIGNED_OUT))?;
-        // The host lets in nobody else.
-        if !call.is_admins() {
-            return Err(told(NO_ADMIN));
-        }
+        let caller = operator(call)?;
         let commits = Commits::default();
         let commands = &Commands {
             db: &self.db,
@@ -260,7 +295,7 @@ async fn of_an_invitation(commands: &Commands<'_>, call: &ToolCall) -> Result<An
         return Err(told(invitations::OVER));
     }
     let (kind, payload) = match call.tool.name {
-        INVITE_AGAIN => {
+        INVITE_AGAIN | INVITE_AGAIN_AND_SEND => {
             let until = required(call, "expiresAt")?;
             if !is_expiry(&until) {
                 return Err(told(NO_SUCH_END));
@@ -347,6 +382,7 @@ mod tests {
             is_operators: true,
             is_repeat: false,
             origin: String::new(),
+            address: None,
             trace: None,
         }
     }

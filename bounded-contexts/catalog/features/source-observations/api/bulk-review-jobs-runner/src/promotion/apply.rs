@@ -340,7 +340,7 @@ async fn begun<S: Store>(store: &mut S, unit: Unit<'_>) -> Result<Step, Failed<S
         let words = format!("Catalog Merge Candidate is {}.", candidate.status);
         return Ok(Step::End(skipped(id, &words)));
     }
-    let members = members(store, snapshot, |_| false).await?;
+    let members = members(store, snapshot, pictures::may_be_worked_out).await?;
     let approved: Vec<&Revision> = members.iter().map(|member| &member.approved).collect();
     let authors = authors_of(store, unit, &approved).await?;
     if authors.is_empty() {

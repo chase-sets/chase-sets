@@ -300,8 +300,7 @@ fn the_oldest_stock_goes_first() {
         moved("none", 0, json!(null)),
         moved("last", -1, json!(null)),
     ];
-    let told =
-        |rows: &[Row], account: &str| costs(rows, account, |_, event| event != "lost").unwrap();
+    let told = |rows: &[Row], account: &str| costs(rows, account, |event| event != "lost").unwrap();
     let found = told(&rows, "acc_1");
     let right = Costs::from([
         ("first".into(), paid(Some(101), false)),

@@ -5,6 +5,7 @@ import { createProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { isStoreConflict } from "@chase-sets/platform-runtime/commit-outcome";
 import { DEPLOYMENT_ENVIRONMENTS, type DeploymentEnvironment } from "@chase-sets/platform-runtime/config-schema";
 import { channelConnectionEventCodec } from "../domain/codec";
 import {
@@ -311,7 +312,7 @@ async function lookAgain<T>(change: () => Promise<T>): Promise<T> {
   try {
     return await change();
   } catch (error) {
-    if ((error as { code?: unknown } | null)?.code !== "concurrency_conflict") throw error;
+    if (!isStoreConflict(error)) throw error;
     return change();
   }
 }

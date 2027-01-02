@@ -101,13 +101,19 @@ function providerResult(
 /** Lists the fundings a pool stored and did not release, which a start looks for. All else is the pool's own. */
 function listingReservations(pool: PgTransactionalPool): PgTransactionalPool {
   const started = new Map<unknown, unknown>();
+  const released = new Map<unknown, unknown>();
   const listing =
     (rest: PgQueryFunction): PgQueryFunction =>
     async <Row>(sql: string, values: readonly unknown[] = []) => {
       const answer = await rest<Row>(sql, values);
       if (sql.startsWith("INSERT INTO payments_wallet_funding_creation_reservations"))
         started.set(values[0], values[2]);
-      if (sql.includes("SET released = true")) started.delete(values[0]);
+      if (sql.includes("SET released = true")) {
+        if (started.has(values[0])) released.set(values[0], started.get(values[0]));
+        started.delete(values[0]);
+      }
+      if (sql.includes("SET released = false") && released.has(values[0]))
+        started.set(values[0], released.get(values[0]));
       if (!sql.startsWith("SELECT funding_id, requested_amount")) return answer;
       return { rows: [...started].map(([funding_id, amount]) => ({ funding_id, amount })) as Row[] };
     };
@@ -249,6 +255,242 @@ const createInput = {
   paymentMethodCategory: "card",
 };
 
+describe("adding money by US bank account", () => {
+  const bank = { ...createInput, paymentMethodCategory: "bank-account" };
+  const day = 86_400_000;
+  async function start() {
+    let clock = Date.parse(at);
+    const h = harness({
+      now: () => new Date(clock),
+      resolveLimits: async () => ({ ...defaultWalletFundingLimits, allowedMethods: ["card", "bank-account"] }),
+    });
+    const quote = await h.runtime.create(bank, context);
+    if (quote.outcome !== "quoted") throw new Error("Expected a bank quote");
+    expect(quote.quote).toMatchObject({ marketplace_checkout_fee_amount: "0.06", processor_amount: "10.06" });
+    const confirmed = { ...bank, quoteFingerprint: quote.quote.quote_fingerprint };
+    await h.runtime.create(confirmed, context);
+    const send = (kind: PaymentProcessorWebhookEvent["kind"], patch: Partial<PaymentProcessorWebhookEvent> = {}) =>
+      h.runtime.processWebhook(
+        refundWebhook({ kind, amount: "10.06", occurredAt: new Date(clock).toISOString(), ...patch }),
+        context,
+      );
+    const events = async (type: string) =>
+      (await h.store.readStream({ streamId: `payments.wallet-funding-${fundingId}` })).filter(
+        (e) => e.eventType === `payments.wallet-funding-${type}`,
+      );
+    return {
+      ...h,
+      confirmed,
+      send,
+      events,
+      days: (n: number) => {
+        clock = Date.parse(at) + n * day;
+      },
+    };
+  }
+  it("quotes both methods only when open and binds the method to the payment", async () => {
+    const h = await start();
+    expect(await h.runtime.availability(identity.accountId)).toMatchObject({
+      allowedMethods: ["card", "bank-account"],
+      spendWaitHours: { "bank-account": 0 },
+      balanceRemainingAmount: "1990.00",
+    });
+    expect(h.gateway.createPaymentSession).toHaveBeenCalledWith(
+      expect.objectContaining({ paymentMethodCategory: "bank-account", amount: "10.06" }),
+    );
+    await expect(h.runtime.create(createInput, context)).rejects.toMatchObject({ code: "funding_identity_conflict" });
+    expect(h.gateway.createPaymentSession).toHaveBeenCalledOnce();
+  });
+  it("counts a processing debit for days, never cancels it, credits one success and takes one lost dispute", async () => {
+    const h = await start();
+    h.days(4);
+    h.gateway.cancelPayment = vi.fn();
+    h.gateway.retrievePaymentResult = vi.fn(async () => providerResult("pending", "processing", { amount: "10.06" }));
+    await h.send("payment-authorized", { processorStatus: "processing" });
+    expect((await h.runtime.reconcile(context)).attention).toEqual([]);
+    expect(h.gateway.cancelPayment).not.toHaveBeenCalled();
+    expect(await h.runtime.check(identity.accountId, fundingId, context)).toMatchObject({
+      paymentState: "processing",
+      confirmation: null,
+    });
+    expect(await h.events("captured")).toHaveLength(0);
+    expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "1990.00" });
+    for (let i = 0; i < 2; i++) await h.send("payment-captured", { processorStatus: "succeeded" });
+    expect(await h.events("captured")).toHaveLength(1);
+    for (let i = 0; i < 2; i++)
+      await h.send("payment-disputed", {
+        providerObjectReference: "dp_return",
+        disputeFeeAmount: "0.00",
+        disputeLifecycleState: "lost",
+      });
+    expect(await h.events("dispute-recorded")).toHaveLength(1);
+    expect((await h.runtime.stateFor(fundingId)).disputes).toEqual({ dp_return: "lost" });
+  });
+  it.each(["check", "reconcile"])("records processing found by %s before any webhook", async (read) => {
+    const h = await start();
+    h.days(2);
+    h.gateway.retrievePaymentResult = vi.fn(async () => providerResult("pending", "processing", { amount: "10.06" }));
+    if (read === "check") await h.runtime.check(identity.accountId, fundingId, context);
+    else await h.runtime.reconcile(context);
+    expect((await h.runtime.stateFor(fundingId)).status).toBe("authorized");
+    expect(await h.runtime.create(h.confirmed, context)).toMatchObject({ processorClientSecret: null });
+    expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "1990.00" });
+  });
+
+  it.each(["on lookup", "during cancellation"])(
+    "keeps room and clears a failed reason when a retry starts processing %s",
+    async (when) => {
+      const h = await start();
+      const processing = providerResult("pending", "processing", { amount: "10.06" });
+      const failed = providerResult("failed", "requires_payment_method", { amount: "10.06" });
+      h.gateway.retrievePaymentResult = vi.fn(async () => (when === "on lookup" ? processing : failed));
+      h.gateway.cancelPayment = vi.fn(async () => processing);
+      await h.send("payment-failed", { failureCode: "insufficient_funds" });
+      const state = await h.runtime.stateFor(fundingId);
+      expect(state.status).toBe("authorized");
+      expect(state.bankFailure).toBeUndefined();
+      expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "1990.00" });
+      expect(await h.runtime.create(h.confirmed, context)).toMatchObject({ processorClientSecret: null });
+      h.days(3);
+      h.gateway.retrievePaymentResult = vi.fn(async () => failed);
+      h.gateway.cancelPayment = vi.fn().mockRejectedValue(new Error("not closed"));
+      await h.send("payment-failed", { failureCode: "account_closed" });
+      await h.send("payment-failed", { failureCode: "account_closed" });
+      expect(h.gateway.cancelPayment).toHaveBeenCalledOnce();
+      expect(await h.runtime.stateFor(fundingId)).toMatchObject({
+        status: "failed",
+        bankFailure: "account-unavailable",
+        bankFailedAt: new Date(Date.parse(at) + 3 * day).toISOString(),
+      });
+      expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "1990.00" });
+    },
+  );
+
+  it.each(["before", "during"])(
+    "restores the reservation when a never-created finding lands %s the webhook",
+    async (when) => {
+      let clock = new Date(at);
+      const memory = createInMemoryEventStore().eventStore;
+      let afterRead: (() => Promise<void>) | undefined;
+      const h = harness({
+        eventStore: {
+          ...memory,
+          readStream: async (input) => {
+            const snapshot = await memory.readStream(input);
+            const intervene = afterRead;
+            afterRead = undefined;
+            await intervene?.();
+            return snapshot;
+          },
+        },
+        now: () => clock,
+        resolveLimits: async () => ({ ...defaultWalletFundingLimits, allowedMethods: ["card", "bank-account"] }),
+      });
+      vi.mocked(h.gateway.createPaymentSession).mockRejectedValueOnce(new Error("no answer"));
+      const quote = await h.runtime.create(bank, context);
+      if (quote.outcome !== "quoted") throw new Error("Expected a bank quote");
+      await h.runtime.create({ ...bank, quoteFingerprint: quote.quote.quote_fingerprint }, context);
+      clock = new Date(Date.parse(at) + 2 * day);
+      h.gateway.retrievePaymentResultByPaymentId = vi.fn(async () => null);
+      const close = async () => {
+        await h.runtime.reconcile(context);
+        expect((await h.runtime.stateFor(fundingId)).status).toBe("failed");
+        expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "2000.00" });
+      };
+      if (when === "before") await close();
+      else afterRead = close;
+      h.gateway.retrievePaymentResult = vi.fn(async () => providerResult("pending", "processing", { amount: "10.06" }));
+      await h.runtime.processWebhook(
+        refundWebhook({ kind: "payment-authorized", processorStatus: "processing" }),
+        context,
+      );
+      expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "1990.00" });
+      await h.runtime.check(identity.accountId, fundingId, context);
+      expect((await h.runtime.stateFor(fundingId)).status).toBe("authorized");
+      expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "1990.00" });
+    },
+  );
+
+  it("uses a fresh processing check after the provider rejected the cancellation", async () => {
+    const h = await start();
+    h.gateway.retrievePaymentResult = vi.fn(async () =>
+      providerResult("failed", "requires_payment_method", { amount: "10.06" }),
+    );
+    h.gateway.cancelPayment = vi.fn().mockRejectedValue(new Error("payment already processing"));
+    await h.send("payment-failed", { failureCode: "account_closed" });
+    expect((await h.runtime.stateFor(fundingId)).bankFailure).toBe("account-unavailable");
+    h.gateway.retrievePaymentResult = vi.fn(async () => providerResult("pending", "processing", { amount: "10.06" }));
+    await h.runtime.check(identity.accountId, fundingId, context);
+    const state = await h.runtime.stateFor(fundingId);
+    expect(state.status).toBe("authorized");
+    expect(state.bankFailure).toBeUndefined();
+    expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "1990.00" });
+  });
+
+  it("ends a failed debit only when its reusable intent is cancelled, then releases room for a retry", async () => {
+    const h = await start();
+    h.days(3);
+    await h.send("payment-authorized", { processorStatus: "processing" });
+    h.gateway.retrievePaymentResult = vi.fn(async () =>
+      providerResult("failed", "requires_payment_method", { amount: "10.06" }),
+    );
+    h.gateway.cancelPayment = vi.fn(async () => providerResult("cancelled", "canceled", { amount: "10.06" }));
+    await h.send("payment-failed", { processorStatus: "requires_payment_method", failureCode: "insufficient_funds" });
+    expect(await h.runtime.check(identity.accountId, fundingId, context)).toMatchObject({
+      paymentState: "closed",
+      confirmation: null,
+    });
+    expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "2000.00" });
+    expect(await h.events("captured")).toHaveLength(0);
+    expect(await h.runtime.create(h.confirmed, context)).toMatchObject({ processorClientSecret: null });
+    expect((await h.runtime.create({ ...h.confirmed, fundingId: "wfp_next" }, context)).outcome).toBe("created");
+  });
+  it("keeps the reservation when closing a failed bank debit gets no answer", async () => {
+    const h = await start();
+    h.gateway.retrievePaymentResult = vi.fn(async () =>
+      providerResult("failed", "requires_payment_method", { amount: "10.06" }),
+    );
+    h.gateway.cancelPayment = vi.fn().mockRejectedValue(new Error("no answer"));
+    await h.send("payment-failed", { processorStatus: "requires_payment_method", failureCode: "insufficient_funds" });
+    expect(h.gateway.cancelPayment).toHaveBeenCalledOnce();
+    expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "1990.00" });
+    expect(await h.runtime.create(h.confirmed, context)).toMatchObject({ processorClientSecret: null });
+    h.gateway.cancelPayment = vi.fn(async () => providerResult("cancelled", "canceled", { amount: "10.06" }));
+    await h.runtime.reconcile(context);
+    expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "2000.00" });
+  });
+  it("does not release limits on an unknown outcome even after four days", async () => {
+    const h = await start();
+    h.days(5);
+    h.gateway.retrievePaymentResult = vi.fn(async () => providerResult("unknown", "unknown"));
+    expect(await h.runtime.check(identity.accountId, fundingId, context)).toMatchObject({
+      paymentState: "unknown",
+      confirmation: null,
+    });
+    await h.runtime.reconcile(context);
+    expect(await h.runtime.availability(identity.accountId)).toMatchObject({ balanceRemainingAmount: "1990.00" });
+    expect(await h.events("captured")).toHaveLength(0);
+  });
+  it("refunds to the same payment, credits a later failure once, refuses a new refund after 180 days", async () => {
+    const h = await start();
+    await h.send("payment-captured", { processorStatus: "succeeded" });
+    h.days(179);
+    expect((await h.runtime.refund(identity, context)).status).toBe("committed");
+    expect(h.gateway.createRefund).toHaveBeenCalledWith(
+      expect.objectContaining({ processorPaymentReference: "pi_synthetic", amount: "2.00" }),
+    );
+    for (let i = 0; i < 2; i++) await h.runtime.processWebhook(refundWebhook(), context);
+    expect(await h.events("refund-failed")).toHaveLength(1);
+    expect(h.authority.credit).toHaveBeenCalledOnce();
+    h.days(181);
+    await expect(h.runtime.refund({ ...identity, refundId: "wfr_late" }, context)).rejects.toMatchObject({
+      code: "funding_bank_refund_expired",
+    });
+    expect((await h.runtime.refund(identity, context)).status).toBe("credited");
+    expect(h.gateway.createRefund).toHaveBeenCalledOnce();
+  });
+});
+
 describe("wallet-funding-fee-gross-up", () => {
   it("uses the unchanged checkout fingerprint and charges requested plus fee", async () => {
     const h = harness();
@@ -382,7 +624,8 @@ describe("wallet-funding-eligibility", () => {
     expect(decodeWalletFundingLimits(defaultWalletFundingLimits)).toEqual(defaultWalletFundingLimits);
     for (const value of [
       { ...defaultWalletFundingLimits, bypass: true },
-      { ...defaultWalletFundingLimits, allowedMethods: ["card", "bank-account"] },
+      { ...defaultWalletFundingLimits, allowedMethods: ["card", "card"] },
+      { ...defaultWalletFundingLimits, allowedMethods: ["bank-account", "link"] },
       { ...defaultWalletFundingLimits, allowedCurrencies: [{ code: "usd", bypass: true }] },
       { ...defaultWalletFundingLimits, minimumAmount: "0.00" },
       { ...defaultWalletFundingLimits, maximumAmount: "4.00" },
@@ -603,7 +846,8 @@ describe("wallet-funding-availability", () => {
       maximumBalanceAmount: "2000.00",
       balanceRemainingAmount: "2000.00",
       newAccount: null,
-      spendWaitHours: { card: 0 },
+      allowedMethods: ["card"],
+      spendWaitHours: { card: 0, "bank-account": 0 },
     });
     expect(await harness({ pool: spent("1900.00") }).runtime.availability(identity.accountId)).toMatchObject({
       available: true,
@@ -616,7 +860,8 @@ describe("wallet-funding-availability", () => {
       maximumBalanceAmount: "2000.00",
       balanceRemainingAmount: "2000.00",
       newAccount: null,
-      spendWaitHours: { card: 0 },
+      allowedMethods: ["card"],
+      spendWaitHours: { card: 0, "bank-account": 0 },
     });
   });
   it("refuses a quote the thirty-day limit would refuse later", async () => {
@@ -863,6 +1108,31 @@ describe("wallet-funding-never-created", () => {
     });
     expect((await h.runtime.reconcile(context)).attention).toEqual([unknown]);
     expect(await h.failures()).toEqual([]);
+    expect(h.released).toEqual([]);
+  });
+  it("does not release room when a payment is recorded just after the never-created event", async () => {
+    const memory = createInMemoryEventStore().eventStore;
+    let recordPayment: () => Promise<void>;
+    const h = await unanswered({
+      eventStore: {
+        ...memory,
+        appendToStream: async (input) => {
+          const appended = await memory.appendToStream(input);
+          if (input.events.some((event) => event.eventType === "payments.wallet-funding-failed")) await recordPayment();
+          return appended;
+        },
+      },
+    });
+    recordPayment = async () => {
+      await h.runtime.command(
+        fundingId,
+        { type: "RecordCreated", processorPaymentReference: "pi_synthetic", processorRedirectUrl: null },
+        context,
+      );
+    };
+    h.wait(48);
+    expect((await h.runtime.reconcile(context)).attention).toEqual([unknown]);
+    expect((await h.runtime.stateFor(fundingId)).processorPaymentReference).toBe("pi_synthetic");
     expect(h.released).toEqual([]);
   });
   it("still counts a payment the processor reports after the funding was ended", async () => {
@@ -1676,6 +1946,25 @@ describe("wallet-funding-route-answers", () => {
     };
   }
 
+  it("directs the agent reading availability and the person adding money to the same agreement page", async () => {
+    const h = harness({
+      walletFundingEligibilityResolver: {
+        resolve: async () => ({
+          goodStanding: true,
+          accountCreatedAt: "2020-01-01T00:00:00.000Z",
+          paymentsTerms: "unaccepted",
+        }),
+      },
+    });
+    const reason = "funding_payments_terms_required";
+    const message = expect.stringContaining("Your agreements");
+    expect(await (await app(h, true).get("/availability")).json()).toMatchObject({ available: false, reason, message });
+    const refused = await app(h).post("", input);
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({ error: { code: reason, message } });
+    expect(h.gateway.createPaymentSession).not.toHaveBeenCalled();
+  });
+
   it("refuses an agent every write before any provider work, and lets it read", async () => {
     const h = harness();
     expect((await app(h).post("", confirmed)).status).toBe(201);
@@ -2312,7 +2601,7 @@ describe("wallet-funding-card-cohort", () => {
     updated_at: at,
     ...patch,
   });
-  function savedHarness(rows: readonly SavedCheckoutInstrumentRow[]) {
+  function savedHarness(rows: readonly SavedCheckoutInstrumentRow[], options: Partial<WalletFundingRuntimeDeps> = {}) {
     const sql: string[] = [];
     const query: PgQueryFunction = async <Row>(text: string, values?: readonly unknown[]) => {
       sql.push(text);
@@ -2323,7 +2612,7 @@ describe("wallet-funding-card-cohort", () => {
       return { rows: (text.includes("COALESCE(sum") ? [{ amount: "0.00" }] : []) as Row[] };
     };
     const pool: PgTransactionalPool = { query, connect: async () => ({ query, release: () => {} }) };
-    return { ...harness({ pool }), sql };
+    return { ...harness({ pool, ...options }), sql };
   }
   function routeApp(h: ReturnType<typeof harness>) {
     const app = new Hono<AuthenticatedApiEnv>();
@@ -2401,6 +2690,38 @@ describe("wallet-funding-card-cohort", () => {
       expect(h.sql.some((text) => text.includes("payments_wallet_funding_creation_reservations"))).toBe(false);
     },
   );
+
+  it.each([
+    ["card", savedRow()],
+    ["another payer", savedRow({ payment_method_category: "bank-account", account_id: "acc_other" })],
+    ["removed", savedRow({ payment_method_category: "bank-account", removed_at: at })],
+  ])("refuses an ineligible saved instrument for a bank debit: %s", async (_name, row) => {
+    const h = savedHarness([row], {
+      resolveLimits: async () => ({ ...defaultWalletFundingLimits, allowedMethods: ["card", "bank-account"] }),
+    });
+    const input = { ...savedInput, paymentMethodCategory: "bank-account" };
+    const quote = await h.runtime.create(input, context);
+    if (quote.outcome !== "quoted") throw new Error("Expected a bank quote");
+    await expect(
+      h.runtime.create({ ...input, quoteFingerprint: quote.quote.quote_fingerprint }, context),
+    ).rejects.toThrow("funding_instrument_unavailable");
+    expect(h.gateway.createPaymentSession).not.toHaveBeenCalled();
+  });
+
+  it("uses a ready bank account only on session and only for the same account and method", async () => {
+    const h = savedHarness([savedRow({ payment_method_category: "bank-account", provider_reference: "pm_bank" })], {
+      resolveLimits: async () => ({ ...defaultWalletFundingLimits, allowedMethods: ["card", "bank-account"] }),
+    });
+    const input = { ...savedInput, paymentMethodCategory: "bank-account" };
+    const quote = await h.runtime.create(input, context);
+    if (quote.outcome !== "quoted") throw new Error("Expected a bank quote");
+    await h.runtime.create({ ...input, quoteFingerprint: quote.quote.quote_fingerprint }, context);
+    expect(gatewayRequest(h)).toMatchObject({
+      paymentMethodCategory: "bank-account",
+      savedCheckoutInstrument: { providerReference: "pm_bank", confirmationExperience: "trusted-payment-step" },
+    });
+    expect(gatewayRequest(h)).not.toHaveProperty("cardAuthentication");
+  });
 
   it.each(["trusted-payment-step", "off-session-token"] as const)(
     "a ready saved card stored with the %s experience is carried under the same purpose as an on-session card step",
