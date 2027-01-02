@@ -556,7 +556,10 @@ const NOT_IN_PREVIEWS: &[&str] = &[
 /// is not answered goes here with it.
 const TOOLS_NOT_IN_PREVIEWS: &[&str] = &[
     // Without `catalog-providers`.
+    "catalog.confirm-scope-sync-batch",
     "catalog.create-scopes-from-proposals",
+    "catalog.preview-scope-sync-batch",
+    "catalog.run-provider-refresh",
     // Without the account at the carrier.
     "checkout.select-saved-address",
     "fulfillment.advance-shipment",

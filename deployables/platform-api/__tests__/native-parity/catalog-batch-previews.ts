@@ -23,7 +23,7 @@ export type Told = Readonly<{
 }>;
 
 export const id = (name: string) => `csr_batch_${name}`;
-const record = (name: string, game: Game, kind: string, more: Row = {}): Row => ({
+export const record = (name: string, game: Game, kind: string, more: Row = {}): Row => ({
   scope_record_id: id(name),
   product_domain: game,
   scope_kind: kind,

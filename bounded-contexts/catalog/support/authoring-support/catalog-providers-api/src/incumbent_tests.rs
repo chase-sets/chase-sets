@@ -58,6 +58,7 @@ const BATCH_RUNTIME: &str = batches!("api/runtime.ts");
 const BATCH_COUNTS: &str = batches!("api/count-runtime.ts");
 const BATCH_PLANNER: &str = batches!("api/planner.ts");
 const BATCH: &str = batches!("domain/batch.ts");
+const BATCH_AGENTS: &str = batches!("api/mcp.ts");
 const QUOTES: &str = batches!("api/count-acquisition.ts");
 const PERIODS: &str = batches!("domain/scrydex-billing-period.ts");
 const COUNTS: &str =
@@ -87,6 +88,19 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        // What agents start.
+        (
+            BATCH_AGENTS,
+            "export function createScopeSyncBatchMcpHandlers(",
+            "\n  const get: ",
+            0xa58b_e50c_e0ee_6beb,
+        ),
+        (
+            DISCOVERY_TOOLS,
+            "  const runProviderRefresh: McpToolHandler = ",
+            "\n  const setPaused =",
+            0x018f_ff95_6610_3315,
+        ),
         (
             CONNECTIONS,
             "export function createCatalogProviderConnectionsReadSource(",
