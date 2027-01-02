@@ -3312,9 +3312,9 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
       moveAfterImport(fixture, compatible);
       prints.english.push(english);
+      const before = fixture.itemEvents().length;
       await fixture.apply("job_synthetic_after_move");
-      expect(fixture.itemEvents().at(-1)?.type === filled.type).toBe(compatible);
-      if (compatible) expect(fixture.itemEvents().at(-1)).toEqual(filled);
+      expect(fixture.itemEvents().slice(before)).toEqual(compatible ? [filled] : []);
     });
 
     it("finishes the fill when the same unit runs again after it stopped", async () => {
