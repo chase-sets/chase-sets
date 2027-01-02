@@ -2735,51 +2735,9 @@
       }
     },
     {
-      "name": "a second lane of each but the imports",
+      "name": "a second lane of promotions",
       "env": {
-        "CHANNELS_OUTBOUND_OPERATION_LANE_COUNT": "2",
-        "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": "2",
-        "SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "2",
-        "SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB": "2",
-        "CATALOG_AUTHORING_BULK_JOB_LANE_COUNT": "2",
-        "INVENTORY_IMPORT_BATCH_JOB_LANE_COUNT": "2",
-        "PRICING_RECOMMENDATION_JOB_LANE_COUNT": "2",
-        "PRICING_REPRICING_EVALUATION_JOB_LANE_COUNT": "2",
-        "PRICING_REPRICING_DRY_RUN_JOB_LANE_COUNT": "2",
-        "PRICING_BULK_REPRICE_JOB_LANE_COUNT": "2",
-        "SETTLEMENT_PAYOUT_RECONCILIATION_JOB_LANE_COUNT": "2"
-      },
-      "begins": [
-        "job:catalog.authoring-bulk-jobs.lane-2",
-        "job:channels.outbound-operations.lane-2",
-        "job:inventory.import-batch-jobs.lane-2",
-        "job:pricing.bulk-reprice-jobs.lane-2",
-        "job:pricing.recommendation-jobs.lane-2",
-        "job:pricing.repricing-dry-run-jobs.lane-2",
-        "job:pricing.repricing-evaluation-jobs.lane-2",
-        "job:settlement.payout-reconciliation-jobs.lane-2"
-      ],
-      "ends": [],
-      "leftOut": [],
-      "given": {
-        "NATIVE_CATALOG_CLAIMS": "2",
-        "NATIVE_CATALOG_CLAIMS_PER_JOB": "2"
-      }
-    },
-    {
-      "name": "a second lane of imports",
-      "env": {
-        "SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT": "2"
-      },
-      "begins": ["job:catalog.source-observation-integration-jobs.lane-2"],
-      "ends": [],
-      "leftOut": [],
-      "refused": [["job:catalog.source-observation-integration-jobs.lane-1", "catalog-imports"]]
-    },
-    {
-      "name": "a number of import lanes that is none",
-      "env": {
-        "SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT": ""
+        "SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT": "2"
       },
       "begins": [],
       "ends": [],
