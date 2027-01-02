@@ -1098,8 +1098,8 @@ pub mod url {
     }
 
     /// What each channel's price would be for the same earnings everywhere (Marketplace's
-    /// `same-earnings`, see `same_earnings`), in the seller's listings' area.
-    #[corten::routes(state = crate::app::Shared, area = super::seller_listings::SellerListings, caller = crate::auth::ListingManager)]
+    /// `same-earnings`, see `same_earnings`).
+    #[corten::routes(state = crate::app::Shared, area = SameEarnings, caller = crate::auth::ListingManager)]
     pub mod same_earnings {
         /// The preview for the choices its address holds.
         #[derive(Clone, Debug, Default)]

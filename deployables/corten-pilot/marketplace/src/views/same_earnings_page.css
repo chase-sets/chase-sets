@@ -63,14 +63,6 @@
   padding: 0;
   font-weight: 600;
 }
-.fees > summary {
-  min-height: 2.75rem;
-  align-content: center;
-  cursor: pointer;
-}
-.fees[open] > :not(:last-child) {
-  margin-block-end: var(--space-3);
-}
 .typed {
   display: flex;
   align-items: center;

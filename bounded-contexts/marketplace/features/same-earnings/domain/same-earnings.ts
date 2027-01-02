@@ -151,6 +151,16 @@ function earnings(priceMinor: number, { fees, postage, keeps }: Sale, alone: Sal
   };
 }
 
+/** Ordering's postage and Order Protection in force. */
+export type OrderSaleTerms = Readonly<{
+  orderProtectionBps: number;
+  letterMinor: number;
+  parcelMinor: number;
+  parcelIncludedOunces: number;
+  parcelExtraOunceMinor: number;
+  postagePolicy: PostagePolicy;
+}>;
+
 /** How Chase Sets would ship this card, from its measure and the postage rates in force. */
 export function chaseSetsPostage(
   measure: ProductMeasureSnapshot,

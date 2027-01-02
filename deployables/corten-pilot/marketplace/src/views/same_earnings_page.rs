@@ -9,6 +9,7 @@ use corten::{
 use platform::{
     buttons::outline,
     callout::Callout,
+    fold::Fold,
     heading::{BackLink, PageTitle, PartTitle, SubTitle},
     ui::button::{Button, ButtonSize, ButtonVariant},
 };
@@ -181,8 +182,7 @@ fn Choices<'a>(p: Pilot, screen: &'a EarningsScreen) -> impl Render {
             <p class={Muted}>
                 {p.same_earnings_example(pilot::SameEarningsExample { rest: &rest, share: &share, fee: &fee })}
             </p>
-            <details class={Fees} open={screen.corrected() || screen.ebay_unread}>
-                <summary>{p.same_earnings_correct()}</summary>
+            <Fold title={p.same_earnings_correct()} note={None} open={screen.corrected() || screen.ebay_unread}>
                 <p class={Muted}>{p.same_earnings_published(&rules.fees.tcgplayer.as_of)}</p>
                 <fieldset class={Group}>
                     <legend>{p.same_earnings_tcgplayer()}</legend>
@@ -196,7 +196,7 @@ fn Choices<'a>(p: Pilot, screen: &'a EarningsScreen) -> impl Render {
                         for figure in &screen.ebay { <FigureField p={p} figure={figure} /> }
                     </div>
                 </fieldset>
-            </details>
+            </Fold>
             <div>
                 <button type="submit" class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }}>
                     {p.same_earnings_show()}

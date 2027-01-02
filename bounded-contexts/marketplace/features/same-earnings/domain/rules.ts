@@ -8,7 +8,10 @@ const PRICE = 100_000_000;
 const channelFeesSchema = z
   .strictObject({
     asOf: z.iso.date(),
-    itemFees: z.array(z.strictObject({ bps: bps(5_000), capMinor: minor(PRICE).nullable() })).max(4),
+    itemFees: z
+      .array(z.strictObject({ bps: bps(5_000), capMinor: minor(PRICE).nullable() }))
+      .max(4)
+      .readonly(),
     totalFeeBps: bps(5_000),
     totalFeeAbove: z.strictObject({ aboveMinor: minor(PRICE), bps: bps(5_000) }).nullable(),
     orderFeeMinor: minor(10_000),
