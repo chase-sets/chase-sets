@@ -23385,6 +23385,7 @@ fn slab_correction(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             Some("used") => Json(json!({ "outcome": "refused", "reason": "certificate" })).into_response(),
             Some("same") => Json(json!({ "outcome": "refused", "reason": "unchanged" })).into_response(),
             Some("wait") => Json(json!({ "outcome": "refused", "reason": "unconfirmed" })).into_response(),
+            Some("listed") => Json(json!({ "outcome": "refused", "reason": "ebay-live" })).into_response(),
             Some("lost") => refusal(StatusCode::BAD_GATEWAY, "internal_error", "Failed."),
             _ => Json(json!({
                 "outcome": "corrected", "itemId": "inv_slab_new", "listing": { "listingId": "lst_new", "unfinished": false }
@@ -23484,6 +23485,8 @@ async fn a_correction_leads_to_the_corrected_card_or_says_where_it_stands() {
 
     for (number, code, said, button) in [
         ("wait", StatusCode::UNPROCESSABLE_ENTITY, "isn’t confirmed yet", "Save correction"),
+        // Only the new number is on another eBay listing, so the card itself shows nothing.
+        ("listed", StatusCode::UNPROCESSABLE_ENTITY, "may still be for sale on eBay", "Check your eBay listings"),
         (
             "used",
             StatusCode::UNPROCESSABLE_ENTITY,

@@ -28,7 +28,8 @@ pub fn CorrectCardPage<'a>(p: Pilot, id: &'a str, card: &'a Correction, answer: 
     let item = |id: &str| url::StockItem { id, place: Default::default(), check: Default::default() }.href();
     let name = [card.title.as_deref(), card.subtitle.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(", ");
     let slab = format!("{} {}", card.company, card.grade);
-    let refusal = card.refusal.as_deref().map(|reason| match reason {
+    let reason = card.refusal.as_deref().or(answer.refused.as_deref());
+    let refusal = reason.map(|reason| match reason {
         "already-corrected" => p.correct_card_later(),
         "held" => p.correct_card_refused_held(),
         "several" => p.correct_card_refused_several(),
@@ -44,7 +45,7 @@ pub fn CorrectCardPage<'a>(p: Pilot, id: &'a str, card: &'a Correction, answer: 
         _ => p.correct_card_refused_unable(),
     });
     // Where the seller does what the refusal asks for.
-    let step = match (card.refusal.as_deref(), card.channels.ebay_connection_id.as_deref()) {
+    let step = match (reason, card.channels.ebay_connection_id.as_deref()) {
         (Some("ebay-managed" | "ebay-unread" | "ebay-live"), Some(id)) => {
             Some((url::EbayMatches { id, place: Default::default() }.href(), p.correct_card_check_ebay()))
         }
@@ -105,7 +106,7 @@ pub fn CorrectCardPage<'a>(p: Pilot, id: &'a str, card: &'a Correction, answer: 
                     }
                 </div>
             </Section>
-            if can_write && card.listing.unfinished && !answer.unconfirmed {
+            if can_write && card.listing.unfinished && answer.refused.is_none() {
                 <Section title={p.correct_card_draft()}>
                     <form class={Stack { gap: Gap::Md }} method="post" action={url::CorrectCard { id }}>
                         <p>{p.correct_card_draft_about()}</p>

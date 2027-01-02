@@ -103,8 +103,9 @@ pub const DRAFT: &str = "draft";
 pub struct Answer {
     /// What was typed, drawn again.
     pub input: Option<CorrectInput>,
-    /// The listing here may have ended just now, and the channels have not heard of it.
-    pub unconfirmed: bool,
+    /// Why the card can't be corrected like this. The card itself may not show it: its listing here ended just now, or the
+    /// new number is on another listing.
+    pub refused: Option<String>,
     pub errors: Errors,
 }
 
@@ -166,10 +167,8 @@ pub(crate) async fn write(
                 match reason.as_str() {
                     "certificate" => answer.errors.add(f.number, p.correct_card_refused_certificate()),
                     "card" => answer.errors.add(f.choice, p.correct_card_refused_card()),
-                    "unconfirmed" => answer.unconfirmed = true,
                     "unchanged" => answer.errors.add_form(p.correct_card_refused_unchanged()),
-                    // The page reads the card again and says why it can't be corrected any more.
-                    _ => {}
+                    _ => answer.refused = Some(reason),
                 }
                 None
             }
@@ -209,11 +208,6 @@ async fn show(
         Err(error) => return read_failed(req, Some(viewer), error, None),
     };
     let p: Pilot = req.t();
-    // The card itself may not show why by now.
-    let mut answer = answer;
-    if answer.unconfirmed && card.refusal.is_none() {
-        answer.errors.add_form(p.correct_card_refused_unconfirmed());
-    }
     let can_write = can_correct(viewer);
     req.page_with_status(
         status,
