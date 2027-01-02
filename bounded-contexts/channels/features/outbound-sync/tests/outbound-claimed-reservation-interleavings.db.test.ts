@@ -164,6 +164,121 @@ describeDb(
       expect(next!.operations.map((operation) => operation.desiredStateSequence)).toEqual([3]);
     });
 
+    it("hands out the first waiting change of each free listing, the longest waiting first, in any number of claims", async () => {
+      const db = pools.channels;
+      const runtime = createOutboundSyncRuntime(
+        { db, recordOutcome: async () => "applied" },
+        { assertDelistDirective: () => undefined },
+      );
+      const listings = Array.from({ length: 24 }, (_, index) => `many-${index}`);
+      for (const listing of listings)
+        await runtime.enqueueDesiredState(desiredState(listing, 1, 1, `event-${listing}`));
+      const at = (seconds: number) => new Date(Date.parse("2026-09-07T19:00:00.000Z") + seconds * 1000).toISOString();
+      // Every fifth listing also has a repair waiting: before its own change, at the same moment, or after it.
+      for (const [index, listing] of listings.entries()) {
+        await db.query("UPDATE channel_outbound_operations SET enqueued_at=$2,next_attempt_at=$2 WHERE listing_id=$1", [
+          listing,
+          at((index * 7) % 24),
+        ]);
+        if (index % 5 === 0)
+          await db.query(
+            `INSERT INTO channel_outbound_operations
+             SELECT (jsonb_populate_record(own, jsonb_build_object('operation_id','a-repair-' || own.listing_id,
+               'operation_origin','reconciliation-repair','source_event_id','repair-' || own.source_event_id,
+               'enqueued_at',own.enqueued_at + $2::integer * interval '100 milliseconds'))).*
+             FROM channel_outbound_operations AS own WHERE own.listing_id=$1`,
+            [listing, ((index / 5) % 3) - 1],
+          );
+      }
+      await db.query(
+        `UPDATE channel_outbound_lanes SET blocked_operation_id='stopped',blocked_reason='stopped',blocked_at=now()
+         WHERE channel_listing_id='channel-many-3'`,
+      );
+      await db.query(
+        "UPDATE channel_outbound_operations SET next_attempt_at=now()+interval '1 day' WHERE listing_id='many-4'",
+      );
+      const waiting = (
+        await db.query<{ operation_id: string; listing_id: string; enqueued_at: Date; operation_origin: string }>(
+          "SELECT operation_id,listing_id,enqueued_at,operation_origin FROM channel_outbound_operations",
+        )
+      ).rows;
+      const order = (row: (typeof waiting)[number]) =>
+        `${row.enqueued_at.toISOString()} ${row.operation_origin === "reconciliation-repair" ? 1 : 0} ${row.operation_id}`;
+      const expected = listings
+        .filter((listing) => !["many-3", "many-4"].includes(listing))
+        .map(
+          (listing) =>
+            waiting.filter((row) => row.listing_id === listing).sort((a, b) => (order(a) < order(b) ? -1 : 1))[0]!,
+        )
+        .sort((a, b) =>
+          a.enqueued_at.getTime() === b.enqueued_at.getTime()
+            ? a.operation_id < b.operation_id
+              ? -1
+              : 1
+            : a.enqueued_at.getTime() - b.enqueued_at.getTime(),
+        )
+        .map((row) => row.operation_id);
+      const claim = () =>
+        runtime.reserveClaimedOutboundOperations({
+          purpose: "listing-composition",
+          registry: claimedRegistry,
+          connectionId: "connection-a",
+          claimant: { claimantKind: "connector", claimantId: "connector-a" },
+          maxOperations: 8,
+          leaseMs: 60_000,
+        });
+      const ids = (reservation: Awaited<ReturnType<typeof claim>>) =>
+        reservation?.operations.map((operation) => operation.operationId) ?? [];
+      // Two claims at once share the first sixteen in any way, each in order. A third takes what is left.
+      const pair = (await Promise.all([claim(), claim()])).map(ids);
+      for (const taken of pair) {
+        expect(taken).toHaveLength(8);
+        expect(taken).toEqual(expected.filter((id) => taken.includes(id)));
+      }
+      expect(pair.flat().sort()).toEqual(expected.slice(0, 16).sort());
+      expect(ids(await claim())).toEqual(expected.slice(16));
+      expect(await claim()).toBeNull();
+    });
+
+    it("plans the lookup of the first changes by hash", async () => {
+      const db = pools.channels;
+      const statements: Array<readonly [string, unknown[]]> = [];
+      const watched: PgTransactionalPool = {
+        query: db.query.bind(db) as PgTransactionalPool["query"],
+        connect: async () => {
+          const client = await db.connect();
+          return new Proxy(client, {
+            get: (target, key) => {
+              if (key !== "query") {
+                const value = Reflect.get(target, key) as unknown;
+                return typeof value === "function" ? value.bind(target) : value;
+              }
+              return (text: string, values: unknown[]) => {
+                if (typeof text === "string" && text.includes("AS earliest")) statements.push([text, values]);
+                return target.query(text, values);
+              };
+            },
+          });
+        },
+      };
+      const runtime = createOutboundSyncRuntime(
+        { db: watched, recordOutcome: async () => "applied" },
+        { assertDelistDirective: () => undefined },
+      );
+      await runtime.enqueueDesiredState(desiredState("listing-a", 1, 1, "event-a"));
+      await runtime.reserveClaimedOutboundOperations({
+        purpose: "listing-composition",
+        registry: claimedRegistry,
+        connectionId: "connection-a",
+        claimant: { claimantKind: "connector", claimantId: "connector-a" },
+        maxOperations: 8,
+        leaseMs: 60_000,
+      });
+      expect(statements).toHaveLength(1);
+      const [text, values] = statements[0]!;
+      const plan = (await db.query<{ "QUERY PLAN": string }>(`EXPLAIN ${text}`, values)).rows;
+      expect(plan.map((row) => row["QUERY PLAN"]).join("\n")).toMatch(/hashed SubPlan \d+\)[^\n]*IS TRUE/);
+    });
     it("serializes concurrent same-lane desires and leaves the highest producer sequence", async () => {
       const runtime = createOutboundSyncRuntime(
         { db: pools.channels, recordOutcome: async () => "applied" },

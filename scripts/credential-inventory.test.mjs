@@ -63,7 +63,10 @@ describe("credential inventory check (AC1)", () => {
   it("passes on the repository inventory, workflows and actions", () => {
     expect(checkCredentialInventory(resolve("."))).toEqual([]);
     const { inventory } = validateCredentialInventory(repositoryInventory);
-    expect(inventory.entries.filter((candidate) => candidate.optional)).toHaveLength(15);
+    expect(inventory.entries.filter((candidate) => candidate.optional)).toHaveLength(30);
+    expect(
+      inventory.entries.filter(({ name, optional }) => optional && /^DIGITALOCEAN_OAUTH_.+_BUNDLE$/.test(name)),
+    ).toHaveLength(12);
     for (const secret of ["STRIPE_WEBHOOK_SECRET_PREVIOUS", "STRIPE_WEBHOOK_DELIVERY_CAPTURE"]) {
       expect(inventory.entries.find(({ name }) => name === secret)).toMatchObject({
         scope: ["production"],
@@ -74,6 +77,20 @@ describe("credential inventory check (AC1)", () => {
       });
       expect(inventory.agentTier.keys.map(({ name }) => name)).not.toContain(secret);
     }
+  });
+
+  it("has no standing GitHub personal access token for the board or Stripe recovery", () => {
+    const { inventory } = validateCredentialInventory(repositoryInventory);
+    expect(inventory.byName.has("PROJECTS_TOKEN")).toBe(false);
+    expect(inventory.byName.get("ENVIRONMENT_SECRETS_TOKEN")).toMatchObject({
+      scope: ["production"],
+      rotation: "on-demand",
+      providerExpiryDays: 1,
+      maxAgeDays: null,
+      liveness: null,
+      proofWorkflows: [],
+      optional: true,
+    });
   });
 
   it("names a referenced secret that has no entry", () => {
@@ -138,7 +155,7 @@ describe("credential inventory check (AC1)", () => {
     [
       "an unknown rotation",
       { rotation: "manual" },
-      "ALPHA_TOKEN: rotation must be automatic, assisted or external-owner",
+      "ALPHA_TOKEN: rotation must be one of: automatic, assisted, external-owner, on-demand",
     ],
     [
       "external-owner without an owner",

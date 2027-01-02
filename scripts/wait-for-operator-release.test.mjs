@@ -68,7 +68,7 @@ it("does not delay a release when nothing waits, or only automatic or scheduled 
   for (const state of [
     {},
     { "platform-production.yml pending": [automatic] },
-    { "platform-registry-cleanup.yml pending": [{ ...operator, event: "schedule" }] },
+    { "platform-staging-reset.yml pending": [{ ...operator, event: "schedule" }] },
   ]) {
     const world = simulate(() => state);
     expect(await waitForOperatorRelease(world.options)).toEqual({ outcome: "clear" });
@@ -101,7 +101,9 @@ it("asks only about the run it waits for: a 60-minute wait stays under 90 reques
   expect(await waitForOperatorRelease(world.options)).toEqual({ outcome: "clear" });
   expect(world.elapsed()).toBe(60 * MINUTE);
   expect(world.reads.length).toBeLessThan(90);
-  expect(world.reads.slice(-12).every((path) => path.includes("?status="))).toBe(true);
+  expect(world.reads.slice(-OPERATOR_RELEASE_WORKFLOWS.length * 3).every((path) => path.includes("?status="))).toBe(
+    true,
+  );
 });
 
 it("retries a failed lookup for five minutes, honouring Retry-After, before it gives up", async () => {
@@ -177,7 +179,7 @@ it("exits 0 from the command line, with a warning when it could not look", async
   };
   try {
     expect(await run("example/project")).toEqual({ code: 0, output: "No operator run is waiting to start." });
-    expect(requests).toHaveLength(12);
+    expect(requests).toHaveLength(OPERATOR_RELEASE_WORKFLOWS.length * 3);
     expect(new Set(requests.map(([, token]) => token))).toEqual(new Set(["Bearer fixture"]));
     const broken = await run("");
     expect(broken.code).toBe(0);

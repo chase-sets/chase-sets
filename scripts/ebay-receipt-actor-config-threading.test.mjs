@@ -23,6 +23,9 @@ describe("staging eBay receipt actor configuration threading", () => {
     const base = buildPlatformHelmValues({ repoRoot });
     const staging = buildPlatformHelmValues({ repoRoot, deploymentEnvironment: "staging" });
     const stagingOverlay = buildPlatformHelmStagingValues({ repoRoot });
+    const { stagingListingPhotoEnv } = JSON.parse(
+      readFileSync("infrastructure/helm/platform/runtime-values.json", "utf8"),
+    );
     const baseApiEnv = base.components["platform-api"].env;
     const stagingApiEnv = staging.components["platform-api"].env;
     expect(stagingApiEnv).toEqual([
@@ -33,6 +36,7 @@ describe("staging eBay receipt actor configuration threading", () => {
       })),
       { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_SANDBOX_RUNAME" },
       { name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" },
+      ...stagingListingPhotoEnv,
       { name: "SETTLEMENT_PREPAID_BALANCE_ENABLED", value: "true" },
       { name: actorKey, secret: true, secretKey: actorKey },
       {

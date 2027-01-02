@@ -13,12 +13,15 @@ SKUs. It is a library: the job calls it in a pass of its own, on the shared runn
   earlier export moves ahead too, unless it was tried eight times or its retry or
   claim has not run out. Then it opens the SKUs again that were held out for their
   printing and that Catalog can place now: the product names another Item for them,
-  or the Item's Card Variant proves the printing. Last, in one more transaction, it
+  or the Item's Card Variant proves the printing. Then, in one more transaction, it
   opens those again whose printing the seller was asked about and whose card settles
   it by now, because it was printed in one edition only. One that is ignored, or
   that the seller answered anything about, stays as it is, and so does one whose card
-  holds another printing of the seller's. The caller says how far
-  into its pass another part may begin, and notes an export again that has more.
+  holds another printing of the seller's. At the very end it takes back the questions
+  whether a SKU is raw or a slab, where the seller said that all their listings are raw,
+  except of a SKU that they marked as a slab or set aside. What else they answered about
+  it stays. The caller says how far into its pass another part may begin, and notes an
+  export again that has more.
 - `postgres::decided` is `readDecidedChannelSkuProducts`: which product each settled
   SKU is, or that the seller ignored it.
 
@@ -28,13 +31,14 @@ The parity spec of the job that calls it grants exactly these, on Inventory:
 
 - SELECT, INSERT and UPDATE on `inventory_channel_sku_links`,
   `inventory_channel_sku_fences` and `inventory_channel_sku_listing_marks`.
+- SELECT and UPDATE on `inventory_channel_sku_form_assertions`, which it locks and never changes.
 - SELECT on `inventory_catalog_items` and
   `inventory_catalog_external_catalog_item_references`.
 
 ## Differences from the incumbent
 
-- The SKUs held out for their printing, and those asked about it, are each read and opened again in
-  one transaction. The incumbent reads them outside one.
+- The SKUs held out for their printing, those asked about it and those asked about their form are
+  each read and opened again in one transaction. The incumbent reads them outside one.
 - The caller names each SKU once. The incumbent takes one that is named twice with the
   same evidence; Channels never sends it that.
 
