@@ -347,7 +347,7 @@ async function askedSections(bench: Bench) {
   type Page = Readonly<{ item_count: number; release: Readonly<{ slug: string }> | null; sections: readonly Part[] }>;
   const parts = "edition-gallery:Gallery=1,edition-vault:The vault=0";
   for (const [slug, count, release, sections] of [
-    ["edition-set", 9, undefined, parts],
+    ["edition-set", 10, undefined, parts],
     ["edition-gallery", 1, "edition-set", parts],
     ["edition-vault", 0, "edition-set", parts],
     ["edition-beside", 0, undefined, ""],
