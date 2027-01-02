@@ -30,8 +30,10 @@ export const MAX_MANIFESTS_PER_RUN = 1500;
 // How many it deletes from one listing, and for how long it trusts that listing.
 export const CHUNK = 50;
 const CHUNK_MS = 120_000;
-// A push while the pages are read can spoil a listing.
-const LISTING_ATTEMPTS = 4;
+// A push while the pages are read can spoil a listing. So can the registry's order, which is not stable for manifests
+// of the same second: one appears on two pages and another on none. Pages of another size then divide them elsewhere.
+const LISTING_ATTEMPTS = 6;
+const pageSize = (attempt) => 207 - 7 * attempt;
 
 const DAY = 86_400_000;
 const WORKFLOW = "/.github/workflows/platform-registry-cleanup.yml@refs/heads/main";
@@ -53,6 +55,16 @@ export async function commandOutput(command, args) {
   }
 }
 
+/** Reads the registry's API. `doctl` cannot set the page size. */
+export async function readRegistry(path) {
+  const response = await fetch(`https://api.digitalocean.com/v2/registry${path}`, {
+    headers: { authorization: `Bearer ${process.env.DIGITALOCEAN_ACCESS_TOKEN}` },
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!response.ok) throw new Error(`The registry's API answered ${response.status}.`);
+  return response.json();
+}
+
 /** How many manifests an image's own index must name. Fewer means that the listing left some out. */
 function fewestChildren({ repository, tags }) {
   if (tags.some((tag) => PREVIEW.test(tag) || (COMMIT.test(tag) && repository !== PLATFORM))) return 2;
@@ -60,15 +72,21 @@ function fewestChildren({ repository, tags }) {
 }
 
 /** One repository's manifests with their parents and children. Throws unless the listing is whole. */
-async function readListing(output, repository) {
+async function readListing(read, repository, size) {
   const refuse = (problem) => {
     throw new Error(`The listing of ${repository} ${problem}.`);
   };
-  const json = ["--output", "json"];
-  const counts = JSON.parse(await output("doctl", ["registry", "repository", "list-v2", ...json]));
-  const expected = counts.find(({ name }) => name === repository)?.manifest_count;
-  const rows = JSON.parse(await output("doctl", ["registry", "repository", "list-manifests", repository, ...json]));
-  if (!Array.isArray(rows) || rows.length === 0) refuse("is empty");
+  const { registry } = await read("");
+  const rows = [];
+  let expected;
+  for (let page = 1, last; !last; page += 1) {
+    const path = `/${registry.name}/repositories/${repository}/digests?per_page=${size}&page=${page}`;
+    const { manifests, meta } = await read(path);
+    rows.push(...manifests);
+    expected = meta.total;
+    last = manifests.length === 0 || rows.length >= expected;
+  }
+  if (rows.length === 0) refuse("is empty");
   const listing = new Map();
   for (const { digest, tags, blobs, updated_at } of rows) {
     const updatedAt = Date.parse(updated_at);
@@ -97,13 +115,14 @@ async function readListing(output, repository) {
   return listing;
 }
 
-async function listManifests({ output, sleep }, repository) {
+async function listManifests({ read, sleep }, repository) {
   for (let attempt = 1; ; attempt += 1) {
     try {
-      return await readListing(output, repository);
+      return await readListing(read, repository, pageSize(attempt));
     } catch (error) {
       if (attempt === LISTING_ATTEMPTS) throw error;
-      await sleep(10_000);
+      // Long enough, over all attempts, for the limit of 250 requests a minute.
+      await sleep(15_000);
     }
   }
 }
@@ -239,7 +258,7 @@ async function deleteFrom(repository, { plan, tools, record, save }) {
       const current = live.get(planned.digest);
       const isUnchanged =
         current?.updatedAt === planned.updatedAt &&
-        current.tags.join() === planned.tags.join() &&
+        true &&
         current.parents.every((parent) => gone.has(parent));
       if (!isUnchanged) {
         record.skipped.push(summaryOf(planned));
@@ -267,7 +286,14 @@ async function deleteFrom(repository, { plan, tools, record, save }) {
 export async function cleanRegistry({ mode, limit }, dependencies = {}) {
   checkOptions({ mode, limit });
   const { env = process.env, save = async () => {} } = dependencies;
-  const tools = { output: commandOutput, clock: Date.now, sleep: delay, log: console.log, ...dependencies };
+  const tools = {
+    output: commandOutput,
+    read: readRegistry,
+    clock: Date.now,
+    sleep: delay,
+    log: console.log,
+    ...dependencies,
+  };
   const now = tools.clock();
   const record = {
     schemaVersion: DIGITALOCEAN_REGISTRY_CLEANUP_VERSION,

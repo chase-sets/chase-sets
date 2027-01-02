@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   CHUNK,
   MAX_MANIFESTS_PER_RUN,
@@ -15,6 +15,7 @@ import {
   cleanRegistry,
   parseArguments,
   commandOutput,
+  readRegistry,
   summarize,
   validateDigitalOceanRegistryCleanupRecord,
 } from "./digitalocean-registry-cleanup.mjs";
@@ -83,17 +84,23 @@ function fakeRegistry({ releases = RELEASES_TO_KEEP + 2, production = 1 } = {}) 
     rows: (repository) => repositories.get(repository),
     copy: (from, name, to) => repositories.get(to).set(digestOf(from, name), { ...fake.get(from, name) }),
     names: (repository, names) => names.filter((name) => fake.get(repository, name)),
+    async read(path) {
+      calls.push(["api", path]);
+      if (path === "") return { registry: { name: "registry" } };
+      const [, repository, size, page] = /^\/registry\/repositories\/(.+)\/digests\?per_page=(\d+)&page=(\d+)$/.exec(
+        path,
+      );
+      const all = [...repositories.get(repository).values()];
+      const rows = fake.listed(all, repository, Number(size));
+      const manifests = rows.slice((page - 1) * size, page * size);
+      return structuredClone({ manifests, meta: { total: fake.counted(all.length, repository) } });
+    },
     async output(command, args) {
       calls.push([command, ...args]);
       if (command === "git") return `${fake.production}\trefs/heads/production\n`;
       if (command === "gh") return fake.openPullRequests;
       const [, , action, repository, digest] = args;
-      if (action === "list-v2") {
-        const count = ([name, { size }]) => ({ name, manifest_count: fake.counted(size, name) });
-        return JSON.stringify([...repositories].map(count));
-      }
       const manifests = repositories.get(repository);
-      if (action === "list-manifests") return JSON.stringify(fake.listed([...manifests.values()], repository));
       if (action !== "delete-manifest") throw new Error(`Unexpected command: ${args.join(" ")}`);
       fake.onDelete(digest);
       const parent = [...manifests.values()].find(
@@ -115,6 +122,7 @@ async function clean(fake, options = {}, dependencies = {}) {
     { mode: "apply", limit: MAX_MANIFESTS_PER_RUN, ...options },
     {
       output: fake.output,
+      read: fake.read,
       env: { GITHUB_WORKFLOW_REF: WORKFLOW_REF },
       clock: () => fake.now,
       sleep: async (ms) => void fake.calls.push(["sleep", ms]),
@@ -149,13 +157,15 @@ describe("registry cleanup", () => {
     const record = await clean(fake, { mode: "dry-run" }, { env: {} });
     expect(record).toMatchObject({ result: "success", mode: "dry-run", deleted: [], skipped: [] });
     expect(record.selected).toHaveLength(1 + 2 * FAMILIES);
-    const reads = new Set(fake.calls.map((call) => call.slice(0, 4).join(" ")));
-    expect([...reads].sort()).toEqual([
-      "doctl registry repository list-manifests",
-      "doctl registry repository list-v2",
-      "gh api --paginate repos/{owner}/{repo}/pulls?state=open&per_page=100",
-      "git ls-remote origin refs/heads/production",
-    ]);
+    const reads = new Set(fake.calls.map((call) => call.join(" ").replace(/\?per_page=\d+&page=\d+$/, "")));
+    expect([...reads].sort()).toEqual(
+      [
+        "api ",
+        ...REPOSITORIES.map((repository) => `api /registry/repositories/${repository}/digests`),
+        "gh api --paginate repos/{owner}/{repo}/pulls?state=open&per_page=100 --jq .[].number",
+        "git ls-remote origin refs/heads/production",
+      ].sort(),
+    );
 
     const oldest = { commit: commit(RELEASES_TO_KEEP), taggedAt: new Date(NOW - RELEASES_TO_KEEP * 6 * HOUR) };
     expect(record.repositories[0]).toEqual({
@@ -396,16 +406,24 @@ describe("registry cleanup", () => {
     expect(fake.deletions()).toEqual([]);
   });
 
-  it("lists again when a push spoiled a listing, four times at most", async () => {
+  it("lists again with other pages when a listing is not whole, six times at most", async () => {
     for (const [spoiled, result] of [
-      [3, "success"],
-      [4, "failure"],
+      [5, "success"],
+      [6, "failure"],
     ]) {
       const fake = fakeRegistry();
-      let reads = 0;
-      fake.listed = (all, repository) => (repository === admin && (reads += 1) <= spoiled ? all.slice(1) : all);
-      expect((await clean(fake, { mode: "dry-run" })).result).toBe(result);
-      expect(fake.calls.filter(([command]) => command === "sleep")).toEqual(Array(3).fill(["sleep", 10_000]));
+      const sizes = new Set();
+      fake.listed = (all, repository, size) => {
+        if (repository !== admin) return all;
+        sizes.add(size);
+        // The last manifest of the first page comes again on the second, in place of another.
+        return sizes.size <= spoiled ? all.with(size, all[size - 1]) : all;
+      };
+      const record = await clean(fake, { mode: "dry-run" });
+      expect(record.result).toBe(result);
+      if (result === "failure") expect(record.errors).toEqual([`The listing of ${admin} names a manifest twice.`]);
+      expect([...sizes]).toEqual([200, 193, 186, 179, 172, 165]);
+      expect(fake.calls.filter(([command]) => command === "sleep")).toEqual(Array(5).fill(["sleep", 15_000]));
     }
   });
 
@@ -440,7 +458,7 @@ describe("registry cleanup", () => {
     const longestRun = (calls) =>
       Math.max(
         ...calls
-          .map(([, , , action]) => (action === "delete-manifest" ? "d" : action === "list-manifests" ? "|" : ""))
+          .map(([, path, , action]) => (action === "delete-manifest" ? "d" : /&page=1$/.test(path) ? "|" : ""))
           .join("")
           .split("|")
           .map((run) => run.length),
@@ -570,6 +588,24 @@ describe("registry cleanup", () => {
       );
       await expect(commandOutput(process.execPath, [script])).rejects.toThrow(`${script} failed (401).`);
     });
+  });
+
+  it("reads the registry with its token, and names only the status of a failure", async () => {
+    vi.stubEnv("DIGITALOCEAN_ACCESS_TOKEN", "the-token");
+    const request = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ registry: {} }));
+    try {
+      expect(await readRegistry("/x?page=1")).toEqual({ registry: {} });
+      const [url, { headers }] = request.mock.calls[0];
+      expect([url, headers]).toEqual([
+        "https://api.digitalocean.com/v2/registry/x?page=1",
+        { authorization: "Bearer the-token" },
+      ]);
+      request.mockResolvedValueOnce(new Response("the-token", { status: 429 }));
+      await expect(readRegistry("")).rejects.toThrow(/^The registry's API answered 429\.$/);
+    } finally {
+      request.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("writes a valid record and fails when the registry cannot be read", async () => {
