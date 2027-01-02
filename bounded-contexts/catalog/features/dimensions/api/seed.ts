@@ -574,8 +574,10 @@ async function extendRetainedGrades(services: CatalogServices, run: DimensionSee
       const byCode = state.options.find(({ code }) => code === option.code);
       return byId !== byCode || (byId === undefined && first.has(option.optionId));
     });
-    if (state.status !== "active" || differs) {
-      const because = differs ? `its Option "${differs.code}" is missing or another one` : `it is ${state.status}`;
+    if (state.status !== "active" || state.valueKind !== def.valueKind || differs) {
+      const because = differs
+        ? `its Option "${differs.code}" is missing or another one`
+        : `it is ${state.status} and ${state.valueKind}`;
       console.log(`  Grading companies and grades stay as they are: in "${def.name}", ${because}`);
       return;
     }

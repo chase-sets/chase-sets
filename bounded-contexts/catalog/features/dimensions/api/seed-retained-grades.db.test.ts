@@ -228,6 +228,30 @@ describeDb("grading companies and grades of an environment that has its Dimensio
     expect(log).toContainEqual(expect.stringContaining('Option "rcg" is missing or another one'));
   });
 
+  it("changes nothing where an operator gave the companies numbers", async () => {
+    for (const [index, { option_id, code, label }] of (await options(gradingCompany.dimensionId)).entries()) {
+      await send(companyStream, {
+        type: "ReviseOption",
+        optionId: option_id as OptionId,
+        code,
+        label: localizedTextMapFromEnglish(label),
+        numericValue: index,
+      });
+    }
+    await send(companyStream, {
+      type: "ReviseDimension",
+      key: "grading-company",
+      name: localizedTextMapFromEnglish("Grading Company"),
+      valueKind: "numeric",
+    });
+    const stored = await eventCount();
+
+    await seedDimensions(services);
+
+    expect(await eventCount()).toBe(stored);
+    expect(log).toContainEqual(expect.stringContaining("it is active and numeric"));
+  });
+
   it("finishes what a run that stopped had begun, and two at once store nothing twice", async () => {
     await send(companyStream, {
       type: "AddOption",
