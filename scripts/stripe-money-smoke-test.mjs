@@ -928,7 +928,8 @@ async function runSellerChecks(baseUrl, { env, fetchImpl, headers, registered, r
     marketplaceReads,
     agentTools,
     checkout,
-    walletFunding,
+    // The card payment tells what became of it, and no id of Stripe or of the funding.
+    walletFunding: cardPayment === "skipped" ? walletFunding : "see cardPayment",
     cardPayment,
     readiness: "ok",
     setupPage,
