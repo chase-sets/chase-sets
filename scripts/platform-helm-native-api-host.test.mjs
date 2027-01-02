@@ -130,6 +130,7 @@ const waiting = (answered) => Object.keys(answered).filter((context) => waitsAs(
  * TypeScript API unless it has the database and counts them there too.
  */
 const streams = ["PLATFORM_CONTROL_DATABASE_URL", "REALTIME_STREAM_LIMITER"];
+const isCountedTogether = (contexts) => "agent-tools" in contexts || "realtime" in contexts;
 /**
  * The account that labels are bought and addresses checked with, and what its reports are signed with. Without its key
  * the host leaves all of it to the TypeScript API.
@@ -240,7 +241,7 @@ describe("the platform API's native host in its pod", () => {
       ...(except.length > 0 ? ["PLATFORM_API_NATIVE_EXCEPT"] : []),
       // Staging keeps fewer connections than the TypeScript API, as production does.
       ...(environment === "staging" ? ["DATABASE_POOL_MAX"] : []),
-      ...("agent-tools" in contexts ? [] : ["REALTIME_STREAM_LIMITER"]),
+      ...(isCountedTogether(contexts) ? [] : ["REALTIME_STREAM_LIMITER"]),
     ];
     expect(native.PLATFORM_API_NATIVE_EXCEPT?.value).toBe(except.length > 0 ? except.join(",") : undefined);
     const shared = Object.entries(native).filter(([name]) => !own.includes(name));
@@ -553,11 +554,12 @@ describe("the platform API's native host in its pod", () => {
       const apart = [...streams, ...withheld, ...(ofDrill.length > 0 ? [] : [drill])];
       expect(native).toEqual(expect.arrayContaining(shared.filter((name) => !apart.includes(name))));
       expect(native.filter((name) => [...withheld, stripeKey].includes(name))).toEqual([]);
-      // Streams stay with the TypeScript API, which counts them in that database. Where agents' calls are counted
-      // here too, both are told the same and the exceptions name the streams.
+      // Streams stay with the TypeScript API, which counts them in that database. Where streams or agents' calls are
+      // counted here too, both are told the same.
       const isControlRead = nativeApiReads(answered, except).has("control");
       expect(native.filter((name) => streams.includes(name)).sort()).toEqual(isControlRead ? streams : []);
-      const counted = "agent-tools" in answered ? settings(containers[0]).REALTIME_STREAM_LIMITER : { value: "memory" };
+      const ofApi = settings(containers[0]).REALTIME_STREAM_LIMITER;
+      const counted = isCountedTogether(answered) ? ofApi : { value: "memory" };
       expect(given.REALTIME_STREAM_LIMITER).toEqual(isControlRead ? counted : undefined);
     },
   );
