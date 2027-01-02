@@ -177,11 +177,35 @@ export function readsDemandCurve(rules: readonly RepricingRule[]): boolean {
   );
 }
 
+/** One listing in a preview. `unlimitedTargetAmount` is there when the movement limit holds its price back. */
+export type RepricingPreview = Readonly<{
+  evaluation: RepricingListingEvaluation;
+  draft: boolean;
+  unlimitedTargetAmount?: string;
+}>;
+
 /**
- * The target each price held back by its movement limit would have without that limit: the same round again. For a
- * preview, so a card that is far from its target is visible; a live round never uses it.
+ * A round for a preview, which prices drafts too. They are planned on their own, so that a Portfolio Plan gives the
+ * listings on sale the prices a live round would give them.
  */
-export function planUnlimitedTargets(
+export function planRepricingPreview(
+  round: RepricingRoundInputs,
+  capturedAt: string,
+  policy: RepricingEnginePolicyValue,
+): readonly RepricingPreview[] {
+  return [false, true].flatMap((draft) => {
+    const listings = round.listings.filter(({ listingStatus }) => (listingStatus === "draft") === draft);
+    const evaluations = planRepricingRound({ ...round, listings }, capturedAt, policy);
+    const unlimited = planUnlimitedTargets({ ...round, listings }, evaluations, capturedAt, policy);
+    return evaluations.map((evaluation) => {
+      const unlimitedTargetAmount = unlimited.get(evaluation.listingId);
+      return { evaluation, draft, ...(unlimitedTargetAmount === undefined ? {} : { unlimitedTargetAmount }) };
+    });
+  });
+}
+
+/** The target each price held back by its movement limit would have without that limit: the same round again. */
+function planUnlimitedTargets(
   round: RepricingRoundInputs,
   evaluations: readonly RepricingListingEvaluation[],
   capturedAt: string,

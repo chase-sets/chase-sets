@@ -10,7 +10,7 @@ import { createId, parseTypedId } from "@chase-sets/primitives/typed-ids";
 import { moneyToCents, normalizeMoneyAmount } from "@chase-sets/primitives/money";
 import type { EconomicsServices } from "../../economics/api/services";
 import { decideRepricingPolicy, initialRepricingPolicyState } from "../../repricing-policies/domain/domain";
-import { planRepricingRound, planUnlimitedTargets, readsDemandCurve, traceFromEvaluation } from "../domain/round";
+import { planRepricingPreview, readsDemandCurve, traceFromEvaluation } from "../domain/round";
 import type { RepricingEnginePolicyValue } from "../domain/policy";
 import type { RepricingPolicyListingTrace } from "../domain/fact";
 import {
@@ -376,14 +376,12 @@ export function createRepricingDryRunServices(
               healthPolicies.set(id, { revisionId: id, value: decodeDemandCurvePolicyValue(row.value as never) });
           }
           for (const round of rounds.values()) {
-            const evaluations = planRepricingRound(round, capturedAt, policy);
-            const unlimitedTargets = planUnlimitedTargets(round, evaluations, capturedAt, policy);
-            const drafts = new Set(
-              round.listings.flatMap(({ listingId, listingStatus }) => (listingStatus === "draft" ? [listingId] : [])),
-            );
             const roundTraces: RepricingPolicyListingTrace[] = [];
-            for (const evaluation of evaluations) {
-              const unlimitedTargetAmount = unlimitedTargets.get(evaluation.listingId);
+            for (const { evaluation, draft, unlimitedTargetAmount } of planRepricingPreview(
+              round,
+              capturedAt,
+              policy,
+            )) {
               const outcome =
                 evaluation.action === "update-price"
                   ? "changed"
@@ -408,12 +406,12 @@ export function createRepricingDryRunServices(
                     : undefined,
                 ),
                 ...(unlimitedTargetAmount === undefined ? {} : { unlimitedTargetAmount }),
-                ...(drafts.has(evaluation.listingId) ? { draft: true as const } : {}),
+                ...(draft ? { draft: true as const } : {}),
               });
             }
             traces.push(...roundTraces);
             const contributions = await buildHealthContributions(
-              round.listings.filter(({ listingId }) => !drafts.has(listingId)),
+              round.listings.filter(({ listingStatus }) => listingStatus !== "draft"),
               roundTraces,
               new Map(
                 round.healthDemandCurve
