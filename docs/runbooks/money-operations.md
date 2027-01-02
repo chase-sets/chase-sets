@@ -250,8 +250,17 @@ Use `stripe:webhook-endpoint -- replace-version --environment <environment>
 --phase prepare` through the protected deployment entry point. Production
 also requires the existing exact creation confirmation. The production
 creation workflow offers `replace-version` with `prepare` and `complete` phases;
-both remain main-only and environment-approved. Preparation retains the old
-enabled endpoint, writes its current secret plus existing overlap keys to
+both remain main-only and environment-approved.
+
+Just before an authorized production `create-canonical` or `replace-version`
+`prepare` run, create a one-day fine-grained GitHub personal access token for
+`chase-sets/chase-sets` only, with **Environments: Read and write** and no other
+optional permission. Store it as `ENVIRONMENT_SECRETS_TOKEN` only in the
+protected `production` environment. Once the run ends, even on failure or
+cancellation, delete the environment secret and revoke the token. If recovery
+requires another writing run, use a fresh token. `complete` does not use it.
+
+Preparation retains the old enabled endpoint, writes its current secret plus existing overlap keys to
 `STRIPE_WEBHOOK_SECRET_PREVIOUS`, then writes the new key to
 `STRIPE_WEBHOOK_SECRET` through the write-only destination. It never prints
 either key. A failed handoff removes only the new endpoint. A prepared retry

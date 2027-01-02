@@ -134,7 +134,10 @@ these steps:
    picture and the import worked the address out, any other answer without a picture counts as that
    too, such as a 403 or a page. An English card may have its picture from pokemon-tcg-data instead. That
    host may be gone for good, so whatever it does not send counts as no picture at once, also when it does
-   not answer. If TCGdex cannot answer just
+   not answer. One print of an English card may have its own picture from Scrydex, which answers a file it
+   does not have with the back of a card: that counts as no picture too. An applied Item that shows its
+   card's one picture gets its print's own in its place, unless an operator chose what it shows. If TCGdex or
+   Scrydex cannot answer just
    now (408, 429, 5xx, no whole picture in 15 seconds, or a connection that fails or ends early), the
    attempt ends, and the next one comes after a growing pause. The fifth one fails the unit. Anything
    else that is wrong with its picture fails it at once, but for an address that is refused, which
@@ -277,7 +280,7 @@ they stored stays: its names come from its bytes, so a later attempt stores the 
 A picture that the Item has already, or that a plan which was begun gives it, is not made or uploaded
 again. What the Item has is read from its stream, as its row may be behind. Such a picture is known by
 the hash of its source, which is that of the file as it came or of its WebP copy. Only the picture of a card of
-TCGdex is not looked for. TCGdex's own is kept as it came, and one of pokemon-tcg-data as its WebP copy.
+TCGdex is not looked for. TCGdex's own is kept as it came, and one of pokemon-tcg-data or Scrydex as its WebP copy.
 
 Only the hosts in [`picture-hosts.ts`](../providers/picture-hosts.ts) are asked for a picture, each
 for its own provider's records, and TCGplayer has none. Every address is looked at before it is
