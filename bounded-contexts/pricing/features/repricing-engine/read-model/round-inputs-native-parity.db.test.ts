@@ -480,10 +480,51 @@ it.skipIf(!fixture)(
         expect(uncounted.native).toEqual(unobserved);
         expect(uncounted.incumbent).not.toEqual(unobserved);
 
-        // An unknown anchor leaves out the policy whose rule has it, and an unknown supply those that read its curve.
         const pair = (await agreed(full!, "A page of two sellers")).find(({ inputs }) => priced(inputs).size > 1)!;
         const [seller, rival] = priced(pair.inputs);
-        const { listingId, policyId, rules } = pair.inputs.listings.find((own) => own.sellerAccountId === seller)!;
+        const { listingId, policyId, rules, catalogItemId } = pair.inputs.listings.find(
+          (own) => own.sellerAccountId === seller && own.economics?.availability === "resolved",
+        )!;
+
+        // A legacy condition cannot match, but does not disqualify the policy or its default.
+        const fallback = { ...rules[0]!.directive, anchorChain: [{ source: "market-estimate" }], guardrails: [] };
+        const legacy = changed("pricing_repricing_policies", (row) =>
+          row.policy_id === policyId
+            ? {
+                ...row,
+                rules: [
+                  { conditions: [{ type: "item-grading", grading: UNKNOWN }], directive: fallback },
+                  { conditions: [], directive: fallback },
+                ],
+              }
+            : row,
+        );
+        const other = await agreed(legacy, "The default still prices the other listings of a legacy policy");
+        expect(
+          other
+            .flatMap((round) => ("evaluations" in round ? round.evaluations : []))
+            .find((evaluation) => evaluation.listingId === listingId),
+        ).toMatchObject({ ruleIndex: 1 });
+
+        // A row projected before the wrapped Form was understood still requires an explicit matching rule.
+        const productId = `${catalogItemId}::dim_seed_form:chc_seed_form_wrapped`;
+        const wrapped = changed(
+          "pricing_market_listing_inputs",
+          (row) => (row.listing_id === listingId ? { ...row, product_id: productId, grading: "raw" } : row),
+          legacy,
+        );
+        const checked = await agreed(
+          { ...wrapped, products: [{ catalogItemId, productId }] },
+          "A wrapped copy stored as raw",
+        );
+        expect(checked).toMatchObject([
+          {
+            inputs: { listings: [{ listingId, grading: "sealed-wrapper" }] },
+            evaluations: [{ listingId, action: "hold", skipReason: "no-wrapper-rule" }],
+          },
+        ]);
+
+        // An unknown anchor leaves out the policy whose rule has it, and an unknown supply those that read its curve.
         const directive = { ...rules[0]!.directive, anchorChain: [{ source: UNKNOWN }], guardrails: [] };
         const unanchored = changed("pricing_repricing_policies", (row) =>
           row.policy_id === policyId ? { ...row, rules: [{ conditions: [], directive }] } : row,

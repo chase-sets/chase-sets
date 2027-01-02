@@ -21,6 +21,7 @@ const numbers = {
   "listed for another": 25,
   "never installed": 26,
   "of before requests": 27,
+  "stored unknown grading": 28,
 } as const;
 type Name = keyof typeof numbers;
 const idOf = (name: Name) => id("rpp", numbers[name]);
@@ -170,6 +171,11 @@ export async function seedPolicies(db: PgTransactionalPool, services: unknown) {
     const events: { eventType: string; payload: Json }[] = [
       { eventType: `${kept}.created`, payload: { policyId, accountId, ...body, createdAt } },
     ];
+    if (name === "stored unknown grading")
+      events[0]!.payload.rules = [
+        rule({ guardrails: [threshold({})] }, { type: "item-grading", grading: "legacy" }),
+        rule({}),
+      ];
     if (name === "of before requests")
       events.push(
         { eventType: `${kept}.paused`, payload: { pausedAt: createdAt } },
@@ -343,7 +349,9 @@ export async function repricing({ compare, at }: Bench) {
   };
   const { native: all } = await compare.same("the policies of an owner", 200, at(policies, "owner"));
   const listed = all.json<readonly Told[]>().map(({ policyId }) => policyId);
-  const expected = (["plain", "rich", "resuming", "never installed", "of before requests"] as const).map(idOf);
+  const expected = (
+    ["plain", "rich", "resuming", "never installed", "of before requests", "stored unknown grading"] as const
+  ).map(idOf);
   const isWhole = [...listed].sort().join() === [...expected].sort().join();
   compare.note("the policies of an owner", isWhole ? null : `are ${listed.join()}`);
   for (const caller of ["viewer", "stranger", "recovery"] as const) {
@@ -391,6 +399,13 @@ export async function repricing({ compare, at }: Bench) {
   await single("deleted", [2, 2], "applied");
   await single("never installed", [1, 2], "accepted-pending");
   await single("of before requests", [4, 4], null);
+  holds(
+    "the original rule and its shipping terms survive a full policy read",
+    await single("stored unknown grading", [1, 1], null),
+    '"grading":"legacy"',
+    '"costSource":"manual"',
+    '"ruleIndex":1',
+  );
   const { native: halted } = await compare.same("the halt of an owner", 200, at(halt, "owner"));
   holds("the halt of an owner", halted, '"engaged":true', '"status":"applied"');
   const { native: waiting } = await compare.same("what an owner waits for", 200, at(requests, "owner"));
