@@ -177,6 +177,54 @@ export function readsDemandCurve(rules: readonly RepricingRule[]): boolean {
   );
 }
 
+/** One listing in a preview. `unlimitedTargetAmount` is there when the movement limit holds its price back. */
+export type RepricingPreview = Readonly<{
+  evaluation: RepricingListingEvaluation;
+  draft: boolean;
+  unlimitedTargetAmount?: string;
+}>;
+
+/**
+ * A round for a preview, which prices drafts too. They are planned on their own, so that a Portfolio Plan gives the
+ * listings on sale the prices a live round would give them.
+ */
+export function planRepricingPreview(
+  round: RepricingRoundInputs,
+  capturedAt: string,
+  policy: RepricingEnginePolicyValue,
+): readonly RepricingPreview[] {
+  return [false, true].flatMap((draft) => {
+    const listings = round.listings.filter(({ listingStatus }) => (listingStatus === "draft") === draft);
+    const evaluations = planRepricingRound({ ...round, listings }, capturedAt, policy);
+    const unlimited = planUnlimitedTargets({ ...round, listings }, evaluations, capturedAt, policy);
+    return evaluations.map((evaluation) => {
+      const unlimitedTargetAmount = unlimited.get(evaluation.listingId);
+      return { evaluation, draft, ...(unlimitedTargetAmount === undefined ? {} : { unlimitedTargetAmount }) };
+    });
+  });
+}
+
+/** The target each price held back by its movement limit would have without that limit: the same round again. */
+function planUnlimitedTargets(
+  round: RepricingRoundInputs,
+  evaluations: readonly RepricingListingEvaluation[],
+  capturedAt: string,
+  policy: RepricingEnginePolicyValue,
+): ReadonlyMap<string, string> {
+  const limited = new Set(evaluations.filter(({ clamps }) => clamps.maxMove).map(({ listingId }) => listingId));
+  if (limited.size === 0) return new Map();
+  const unlimited = round.listings.map((listing) => ({
+    ...listing,
+    rules: listing.rules.map((rule) => ({ ...rule, directive: { ...rule.directive, maxMovePercent: null } })),
+  }));
+  return new Map(
+    planRepricingRound({ ...round, listings: unlimited }, capturedAt, policy).flatMap(
+      ({ listingId, targetPriceAmount }) =>
+        limited.has(listingId) && targetPriceAmount !== null ? [[listingId, targetPriceAmount] as const] : [],
+    ),
+  );
+}
+
 /**
  * Whether the listing's matched goal or guardrail requires Economics.
  * Rule matching reads only listing and market

@@ -5,7 +5,7 @@ import { holdValueGoal } from "../../repricing-policies/domain/goals/hold-value"
 import type { PortfolioPlan } from "../../repricing-policies/domain/portfolio/portfolio";
 import { evaluateRepricingListing, type RepricingListingEvaluation } from "../domain/evaluate";
 import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE } from "../domain/policy";
-import { planRepricingRound } from "../domain/round";
+import { planRepricingPreview, planRepricingRound } from "../domain/round";
 import type { RepricingRoundInputs, RepricingRoundListing } from "../read-model/queries";
 import {
   capturedAt,
@@ -164,6 +164,28 @@ describe("a round with a portfolio goal", () => {
         anchor: { source: "market-estimate", amount: "11.00" },
       });
     }
+  });
+
+  it("plans drafts of a preview on their own, so a listing on sale gets the price a live round gives it", () => {
+    const onSale = listing("lst_portfolio_b", "10.00");
+    const draft = listing("lst_portfolio_c", "30.00", { listingStatus: "draft" });
+    const limited = [onSale, draft].map((member) => ({
+      ...member,
+      rules: rules.map((rule) => ({ ...rule, directive: { ...rule.directive, maxMovePercent: 1 } })),
+    }));
+    for (const listings of [[onSale, draft], limited]) {
+      const live = planRepricingRound(round([listings[0]!]), capturedAt, REPRICING_ENGINE_LAUNCH_POLICY_VALUE);
+      const preview = planRepricingPreview(round(listings), capturedAt, REPRICING_ENGINE_LAUNCH_POLICY_VALUE);
+      expect(preview.map((entry) => [entry.evaluation.listingId, entry.draft])).toEqual([
+        ["lst_portfolio_b", false],
+        ["lst_portfolio_c", true],
+      ]);
+      expect(preview[0]!.evaluation).toEqual(live[0]);
+      expect(preview[0]).not.toHaveProperty("unlimitedTargetAmount");
+    }
+    // One plan over both would hold their summed value and move the listing on sale.
+    const together = planRepricingRound(round([onSale, draft]), capturedAt, REPRICING_ENGINE_LAUNCH_POLICY_VALUE);
+    expect(effectivePrice(together[0]!)).not.toBe("10.00");
   });
 
   it("is reproducible: the same captured inputs resolve the same plan id", () => {

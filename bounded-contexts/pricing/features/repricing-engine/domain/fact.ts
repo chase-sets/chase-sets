@@ -73,6 +73,10 @@ export type RepricingPolicyListingTrace = Readonly<{
   listingId: string;
   currentPriceAmount: string;
   targetPriceAmount: string | null;
+  /** In a dry run only: the target a price held back by its movement limit would have without that limit. */
+  unlimitedTargetAmount?: string;
+  /** In a dry run only: the listing is still a draft, which live rounds leave alone. */
+  draft?: true;
   ruleIndex: number;
   anchor: RepricingAnchorTrace | null;
   exhaustedAnchors: readonly RepricingExhaustedAnchor[];

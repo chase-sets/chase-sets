@@ -8697,7 +8697,7 @@ pub struct Configured {
     pub after: Option<Receipt>,
 }
 
-/// A dry run's counts (`RepricingDryRunSummary`).
+/// A dry run's counts (`RepricingDryRunSummary`): of listings on sale, with those of drafts apart.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RepricingDryRunSummary {
@@ -8707,6 +8707,19 @@ pub struct RepricingDryRunSummary {
     pub delta_buckets: BTreeMap<String, u64>,
     pub within_tolerance: u64,
     pub listings_evaluated: u64,
+    /// None when the run priced no draft.
+    pub drafts: Option<Box<RepricingDryRunSummary>>,
+}
+
+impl RepricingDryRunSummary {
+    /// One count over every listing the run priced, drafts included.
+    pub fn total(&self, count: impl Fn(&Self) -> Option<u64>) -> u64 {
+        count(self).unwrap_or_default() + self.drafts.as_deref().and_then(&count).unwrap_or_default()
+    }
+
+    pub fn listings(&self) -> u64 {
+        self.total(|counts| Some(counts.listings_evaluated))
+    }
 }
 
 /// A dry run (`RepricingDryRun`): the body it evaluated, as the API keeps it.
@@ -8786,6 +8799,11 @@ pub struct RepricingTrace {
     #[serde(default)]
     pub clamps: RepricingClamps,
     pub target_price_amount: Option<String>,
+    /// In a preview: what a price held back by the largest change would be without that limit.
+    pub unlimited_target_amount: Option<String>,
+    /// In a preview: the listing is still a draft.
+    #[serde(default)]
+    pub draft: bool,
     pub current_price_amount: String,
 }
 
