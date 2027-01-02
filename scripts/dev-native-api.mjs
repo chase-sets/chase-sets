@@ -74,6 +74,18 @@ export function readPlatformApiSettings(directory = path.join(repoRoot, "deploya
   return { ...read(".env.example"), ...read(".env.local") };
 }
 
+/** The stand-ins for the providers, beside an API at this port. */
+export function providerStandIns(apiPort) {
+  const port = apiPort + providersPortOffset;
+  return {
+    name: "provider-stand-ins",
+    command: process.execPath,
+    args: [path.join(repoRoot, "scripts", "dev-provider-stand-ins.mjs")],
+    env: { PORT: String(port) },
+    port,
+  };
+}
+
 /** Gives the API's port to the host and moves the TypeScript API behind it, or leaves that out. */
 export function putNativeApiInFront(definitions, { host, ca, sandbox, settings }) {
   return definitions.flatMap((definition) => {
@@ -98,7 +110,7 @@ export function putNativeApiInFront(definitions, { host, ca, sandbox, settings }
     ]);
     // The host has to be told whether a proxy is in front. Where the API isn't, callers reach both directly.
     const given = { CHASE_SETS_TRUST_FORWARDED_HEADERS: "false", ...env };
-    const providersPort = definition.port + providersPortOffset;
+    const providers = providerStandIns(definition.port);
     const hasScrydexKey = ["SCRYDEX_API_KEY", "SCRYDEX_TEAM_ID"].every((name) => given[name]?.trim());
     const native = {
       name: "platform-api-native",
@@ -121,18 +133,11 @@ export function putNativeApiInFront(definitions, { host, ca, sandbox, settings }
         ...(given.VOYAGE_API_KEY?.trim() ? {} : { DISCOVERY_SEARCH_EMBEDDINGS: "off" }),
         // Without a key nobody asks Scrydex. The host is told so, or it leaves the Catalog's provider pages.
         ...(hasScrydexKey ? {} : { NATIVE_SCRYDEX_CREDENTIALS: "missing" }),
-        ...(host.isWhole ? providerSettings(`http://127.0.0.1:${providersPort}`) : {}),
+        ...(host.isWhole ? providerSettings(`http://127.0.0.1:${providers.port}`) : {}),
       },
       port: definition.port,
     };
     if (!host.isWhole) return [upstream, native];
-    const providers = {
-      name: "provider-stand-ins",
-      command: process.execPath,
-      args: [path.join(repoRoot, "scripts", "dev-provider-stand-ins.mjs")],
-      env: { PORT: String(providersPort) },
-      port: providersPort,
-    };
     return host.isAlone ? [providers, native] : [providers, upstream, native];
   });
 }

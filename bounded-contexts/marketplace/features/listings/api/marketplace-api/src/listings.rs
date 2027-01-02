@@ -97,7 +97,7 @@ impl<'a> Filter<'a> {
 }
 
 /// `escapeLikePattern`
-fn escaped(text: &str) -> String {
+pub(crate) fn escaped(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for letter in text.chars() {
         if matches!(letter, '\\' | '%' | '_') {

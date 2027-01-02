@@ -93,7 +93,6 @@ export function createInventoryCheckoutHoldExpiryRunners({
 }
 
 type CreateInventoryJobRunnersConfig = Readonly<{
-  inventoryImportBatchJobLaneCount: number;
   workerId: string;
   leaseTtlMs: number;
   inventoryImportBatchJobWorkflowMaxActiveClaims: number;
@@ -113,7 +112,7 @@ export function createInventoryJobRunners({
 
   return createDurableJobLaneRunners({
     workflowName: "inventory.import-batch-jobs",
-    laneCount: input.inventoryImportBatchJobLaneCount,
+    laneCount: 1,
     runLane: async (lane) => {
       // Its claim runs out, so a delivery that stopped is tried again. The seller's import doesn't wait for that.
       const draftDeliveryResult = (await processNextImportDraftListingDelivery?.().catch((error: unknown) => {

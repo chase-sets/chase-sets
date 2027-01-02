@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted
+Superseded on 2027-01-02. Nothing applies a projection inside the request any more, and `PROJECTION_INLINE_APPLY_ENABLED` is gone.
+
+Production never turned it on. There the worker has always applied Checkout's cart, the only projection that was eligible, and the native API hosts never had the in-request path. One part stays: a read still counts an event of such a projection as seen once the application ledger holds it as applied, before the checkpoint has passed it. The handler set still declares this as `inlineApply`.
 
 ## Context
 

@@ -145,13 +145,10 @@ export function createPricingMaintenanceRunners({
 }
 
 type CreatePricingJobRunnersConfig = Readonly<{
-  pricingRepricingDryRunJobLaneCount: number;
   workerId: string;
   leaseTtlMs: number;
-  pricingRecommendationJobLaneCount: number;
   pricingRecommendationJobWorkflowMaxActiveClaims: number;
   pricingRecommendationJobMaxActiveClaimsPerJob: number;
-  pricingRepricingEvaluationJobLaneCount: number;
 }>;
 export function createPricingJobRunners({
   services,
@@ -172,7 +169,7 @@ export function createPricingJobRunners({
     ...(processNextDryRunJob
       ? createDurableJobLaneRunners({
           workflowName: "pricing.repricing-dry-run-jobs",
-          laneCount: input.pricingRepricingDryRunJobLaneCount,
+          laneCount: 1,
           runLane: async (lane) => ({
             processed: await processNextDryRunJob({
               claimOwnerId: `${input.workerId}:${lane.laneName}`,
@@ -187,7 +184,7 @@ export function createPricingJobRunners({
     ...(processNextRecommendationJob && marketplace?.listings
       ? createDurableJobLaneRunners({
           workflowName: "pricing.recommendation-jobs",
-          laneCount: input.pricingRecommendationJobLaneCount,
+          laneCount: 1,
           runLane: async (lane) => ({
             processed: await processNextRecommendationJob({
               claimOwnerId: `${input.workerId}:${lane.laneName}`,
@@ -255,7 +252,7 @@ export function createPricingJobRunners({
     ...(processNextEvaluationJob && marketplace?.listings
       ? createDurableJobLaneRunners({
           workflowName: "pricing.repricing-evaluation-jobs",
-          laneCount: input.pricingRepricingEvaluationJobLaneCount,
+          laneCount: 1,
           runLane: async (lane) => ({
             processed: await processRepricingEvaluationJob(
               processNextEvaluationJob,
@@ -306,7 +303,6 @@ export function createPricingJobRunners({
 }
 
 type CreateBulkRepriceIngestionJobRunnersConfig = Readonly<{
-  pricingBulkRepriceJobLaneCount: number;
   workerId: string;
   leaseTtlMs: number;
   pricingBulkRepriceJobWorkflowMaxActiveClaims: number;
@@ -331,7 +327,7 @@ export function createBulkRepriceIngestionJobRunners({
 
   return createDurableJobLaneRunners({
     workflowName: "pricing.bulk-reprice-jobs",
-    laneCount: input.pricingBulkRepriceJobLaneCount,
+    laneCount: 1,
     runLane: async (lane) => ({
       processed: await processNextBulkRepriceJob({
         claimOwnerId: `${input.workerId}:${lane.laneName}`,

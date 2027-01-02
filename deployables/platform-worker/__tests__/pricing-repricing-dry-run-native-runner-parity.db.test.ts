@@ -211,21 +211,18 @@ const pricingOf = (side: Side) => {
 };
 
 /** The worker's own runner of a lane over one runtime's databases, whose services have read nothing yet. */
-function incumbent(side: Side, workerId: string, of: string) {
+function incumbent(side: Side, workerId: string) {
   const runners = pricingModule.workerJobFactories.createPricingJobRunners({
     services: { pricing: pricingOf(side) },
     config: {
       workerId,
       leaseTtlMs: 30_000,
-      pricingRepricingDryRunJobLaneCount: 2,
-      pricingRecommendationJobLaneCount: 1,
       pricingRecommendationJobWorkflowMaxActiveClaims: 1,
       pricingRecommendationJobMaxActiveClaimsPerJob: 1,
-      pricingRepricingEvaluationJobLaneCount: 1,
     },
     logger: { info: () => {}, warn: () => {}, error: () => {} },
   } as never);
-  const found = runners.filter((runner) => runner.name === of);
+  const found = runners.filter((runner) => runner.name === lane);
   expect(found.map(({ kind, leaseName }) => ({ kind, leaseName }))).toEqual([{ kind: "job", leaseName: undefined }]);
   return found[0]!;
 }
@@ -641,16 +638,16 @@ it.skipIf(!config)(
         return id;
       };
 
-      type Turn = Readonly<{ worker?: string; signal?: AbortSignal; of?: string }>;
+      type Turn = Readonly<{ worker?: string; signal?: AbortSignal; lease?: string }>;
       // The incumbent runs until its lane is idle, as the worker keeps it running. It throws what fails a dry run.
-      const ts = async (side: Side = inc, { worker = WORKER, signal, of = lane }: Turn = {}) => {
-        const runner = incumbent(side, worker, of);
+      const ts = async (side: Side = inc, { worker = WORKER, signal, lease = lane }: Turn = {}) => {
+        const runner = incumbent(side, worker);
         const said: string[] = [];
         for (let processed = 0; said.length < 200; ) {
           try {
             const turn = await tryRunWithRenewedLease(
               createPostgresWorkerLeasePort(side.control),
-              { leaseName: "job:" + of, ownerId: worker, ttlMs: 30_000, renewIntervalMs: 1_500, signal },
+              { leaseName: "job:" + lease, ownerId: worker, ttlMs: 30_000, renewIntervalMs: 1_500, signal },
               (context) => runner.runOnce(context),
             );
             if (!turn.acquired) return "contended";
@@ -1019,8 +1016,8 @@ it.skipIf(!config)(
         await parity("outcome");
         console.info("g: a claim and a lease taken over");
 
-        // A lane beside this one, which only the incumbent has, takes another seller's dry run meanwhile. A second
-        // worker with this lane waits its turn.
+        // Somebody with a lease of their own takes another seller's dry run meanwhile. A second worker with this
+        // lane waits its turn.
         await listed("beside", { seller_account_id: OTHER });
         const mine = await again();
         const theirs = await ask(PAGED, { seller: OTHER });
@@ -1028,13 +1025,13 @@ it.skipIf(!config)(
         await until("the traces of a page under way", asleep);
         const [second, other] = await Promise.all([
           probe({ owner: "another-worker" }),
-          ts(native, { worker: "another-worker", of: lane.replace("lane-1", "lane-2") }),
+          ts(native, { worker: "another-worker", lease: "another-lease" }),
         ]);
         note("h-lanes", await first.receipt(), second, other, await state(mine), await state(theirs));
         await unhinder();
         note("h-lanes-incumbent", await ts());
         await parity("outcome");
-        console.info("h: two lanes at once");
+        console.info("h: two dry runs at once");
 
         // Both workers know the lane during a handover. Each goes on with a dry run the other began.
         const handed = await again();

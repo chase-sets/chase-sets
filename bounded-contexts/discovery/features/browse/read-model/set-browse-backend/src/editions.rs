@@ -13,7 +13,7 @@ const SET_PRINTINGS: &str = r#"SELECT printing ->> 'value' AS value, btrim(print
      ORDER BY 1, 2"#;
 const CARD_VARIANT: &str = "fld_seed_card_variant";
 /// The editions in the order they were printed, each by Catalog's words for its items' printing.
-const EDITIONS: [(&str, &str, &[&str]); 3] = [
+const EDITIONS: [(&str, &str, &[&str]); 4] = [
     ("1st-edition", "1st Edition", &["1st Edition"]),
     (
         "shadowless",
@@ -25,8 +25,11 @@ const EDITIONS: [(&str, &str, &[&str]); 3] = [
         "Unlimited",
         &["Standard Set", "Standard Set Foil"],
     ),
+    ("1999-2000", "1999-2000 Print", &["1999-2000 Print"]),
 ];
 const ONLY_EDITION: &str = "unlimited";
+/// The prints that did not come in a booster pack: the key, the name and how Catalog's words for each start.
+const SPECIAL_PRINTS: (&str, &str, &str) = ("special-prints", "Special Prints", "Special Print - ");
 
 /// How many active items of a set there are of each printing.
 #[derive(Debug)]
@@ -66,32 +69,42 @@ pub struct SetEdition {
     pub field_values: Vec<String>,
 }
 
-/// Catalog calls an unlimited card by its finish alone, so a release without another edition has none.
+/// Catalog calls an unlimited card by its finish alone, so a release without another edition has none. Its
+/// special prints come last, with or without editions before them.
 pub(crate) fn of(rows: &[PrintingCount]) -> Vec<SetEdition> {
     let editions = EDITIONS.iter().filter_map(|(key, name, printings)| {
-        let own = rows.iter();
-        let own: Vec<_> = own
-            .filter(|row| printings.contains(&row.label.as_str()))
-            .collect();
-        let mut field_values: Vec<String> = Vec::new();
-        for row in &own {
-            if !field_values.contains(&row.value) {
-                field_values.push(row.value.clone());
-            }
-        }
-        (!own.is_empty()).then(|| SetEdition {
-            key,
-            name,
-            item_count: own.iter().map(|row| row.items).sum(),
-            field_id: CARD_VARIANT,
-            field_values,
-        })
+        edition(rows, key, name, |label| printings.contains(&label))
     });
-    let editions: Vec<_> = editions.collect();
+    let mut editions: Vec<_> = editions.collect();
     if editions.iter().all(|of| of.key == ONLY_EDITION) {
-        return Vec::new();
+        editions.clear();
     }
+    let (key, name, printing) = SPECIAL_PRINTS;
+    let special = edition(rows, key, name, |label| label.starts_with(printing));
+    editions.extend(special);
     editions
+}
+
+fn edition(
+    rows: &[PrintingCount],
+    key: &'static str,
+    name: &'static str,
+    is_own: impl Fn(&str) -> bool,
+) -> Option<SetEdition> {
+    let own: Vec<_> = rows.iter().filter(|row| is_own(&row.label)).collect();
+    let mut field_values: Vec<String> = Vec::new();
+    for row in &own {
+        if !field_values.contains(&row.value) {
+            field_values.push(row.value.clone());
+        }
+    }
+    (!own.is_empty()).then(|| SetEdition {
+        key,
+        name,
+        item_count: own.iter().map(|row| row.items).sum(),
+        field_id: CARD_VARIANT,
+        field_values,
+    })
 }
 
 #[cfg(test)]
@@ -109,6 +122,9 @@ mod tests {
             let line = format!("{{ key: \"{key}\", name: \"{name}\", printings: [{printings}] }},");
             assert!(incumbent.contains(&line), "{line}");
         }
+        let (key, name, printing) = SPECIAL_PRINTS;
+        let line = format!("{{ key: \"{key}\", name: \"{name}\", printing: \"{printing}\" }}");
+        assert!(incumbent.contains(&line), "{line}");
     }
 
     #[test]
@@ -135,6 +151,7 @@ mod tests {
             row("1st Edition", 102),
             row("Shadowless", 100),
             row("Shadowless - Red Cheeks", 1),
+            row("1999-2000 Print", 102),
         ]);
         let told: Vec<_> = of(&all)
             .into_iter()
@@ -144,7 +161,23 @@ mod tests {
             ("1st-edition", 102, 1),
             ("shadowless", 101, 2),
             ("unlimited", 76, 2),
+            ("1999-2000", 102, 1),
         ];
         assert_eq!(told, expected);
+
+        let special = [
+            row("Special Print - Cosmos Foil", 2),
+            row("Special Print - Snowflake Stamp", 1),
+        ];
+        for (mut rows, before) in [(plain.to_vec(), 0), (all, 4)] {
+            rows.extend(special.clone());
+            let told = of(&rows);
+            assert_eq!(told.len(), before + 1);
+            let last = &told[before];
+            assert_eq!(
+                (last.key, last.item_count, last.field_values.len()),
+                ("special-prints", 3, 2)
+            );
+        }
     }
 }

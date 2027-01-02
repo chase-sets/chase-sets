@@ -3,7 +3,7 @@ import { id, insert } from "./callers";
 import type { Answers } from "./compare";
 import { sides } from "./databases";
 import { items as known } from "./discovery-fixtures";
-import { editionItems, editionSet, many, searched } from "./discovery-search-fixtures";
+import { editionItems, editionSections, editionSet, many, searched } from "./discovery-search-fixtures";
 
 type Lines = readonly Readonly<Record<string, unknown>>[];
 
@@ -293,16 +293,18 @@ async function editions(bench: Bench) {
   try {
     for (const side of sides) {
       const db = databases.on(side, "discovery");
-      await insert(db, records, editionSet);
+      for (const row of [editionSet, ...editionSections]) await insert(db, records, row);
       for (const row of editionItems) await insert(db, "discovery_search_items", row);
     }
     await askedEditions(bench);
+    await askedSections(bench);
   } finally {
     const ids = editionItems.map((row) => row.catalog_item_id);
+    const sets = [editionSet, ...editionSections].map((row) => row.reference_record_id);
     for (const side of sides) {
       const db = databases.on(side, "discovery");
       await db.query("DELETE FROM discovery_search_items WHERE catalog_item_id = ANY($1::text[])", [ids]);
-      await db.query(`DELETE FROM ${records} WHERE reference_record_id = $1`, [editionSet.reference_record_id]);
+      await db.query(`DELETE FROM ${records} WHERE reference_record_id = ANY($1::text[])`, [sets]);
     }
   }
 }
@@ -311,16 +313,18 @@ async function askedEditions(bench: Bench) {
   const { compare, at } = bench;
   type Edition = Readonly<{ key: string; item_count: number }>;
   type Page = Readonly<{ item_count: number; items: Lines; editions: readonly Edition[]; edition: Edition | null }>;
-  const all = "1st-edition=2,shadowless=2,unlimited=3";
+  const all = "1st-edition=2,shadowless=2,unlimited=3,1999-2000=1,special-prints=1";
   for (const [query, edition, count] of [
-    ["", undefined, 9],
-    ["?edition=", undefined, 9],
-    ["?edition&edition=unlimited", undefined, 9],
+    ["", undefined, 11],
+    ["?edition=", undefined, 11],
+    ["?edition&edition=unlimited", undefined, 11],
     ["?%65dition=shadowless", "shadowless", 2],
     ["?edition=1st-edition", "1st-edition", 2],
     ["?edition=1st%2Dedition&edition=unlimited", "1st-edition", 2],
     ["?edition=shadowless", "shadowless", 2],
     ["?other=1&edition=unlimited", "unlimited", 3],
+    ["?edition=1999-2000", "1999-2000", 1],
+    ["?edition=special-prints", "special-prints", 1],
   ] as const) {
     const name = `the editions of a set with "${query}"`;
     const answers = await compare.same(name, 200, at(`/sets/edition-set${query}`, "nobody"));
@@ -335,4 +339,29 @@ async function askedEditions(bench: Bench) {
   }
   for (const edition of ["fourth", "Unlimited", "1st%20Edition", "%27--"])
     await compare.same(`the edition ${edition}`, 404, at(`/sets/edition-set?edition=${edition}`, "nobody"));
+}
+
+/** The sections are named on the pages of their release and of each of them. */
+async function askedSections(bench: Bench) {
+  const { compare, at } = bench;
+  type Part = Readonly<{ slug: string; name: string; item_count: number }>;
+  type Page = Readonly<{ item_count: number; release: Readonly<{ slug: string }> | null; sections: readonly Part[] }>;
+  const parts = "edition-gallery:Gallery=1,edition-vault:The vault=0";
+  for (const [slug, count, release, sections] of [
+    ["edition-set", 11, undefined, parts],
+    ["edition-gallery", 1, "edition-set", parts],
+    ["edition-vault", 0, "edition-set", parts],
+    ["edition-beside", 0, undefined, ""],
+    ["edition-lost", 0, undefined, ""],
+  ] as const) {
+    const name = `the sections on ${slug}`;
+    const answers = await compare.same(name, 200, at(`/sets/${slug}`, "nobody"));
+    expected(bench, name, answers, [count, release, sections].join(), (told: Page) =>
+      [
+        told.item_count,
+        told.release?.slug,
+        told.sections.map((part) => `${part.slug}:${part.name}=${part.item_count}`).join(),
+      ].join(),
+    );
+  }
 }

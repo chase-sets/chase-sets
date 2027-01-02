@@ -270,7 +270,6 @@ export async function openBench(
         contexts.includes("marketplace"),
         controlled,
         false,
-        false,
         places,
         keys[side],
         stripe?.urls[side],

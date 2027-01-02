@@ -752,12 +752,37 @@ jobs:
               fi
             done
             echo "Build cache source: ${cache_from[*]:-none}"
+            build_log="${RUNNER_TEMP}/corten-${PILOT}-build.log"
             docker buildx build \
               --pull \
               "${recipe[@]}" \
               "${cache_from[@]}" \
               --cache-to type=inline \
-              --push --tag "$IMAGE" .
+              --push --tag "$IMAGE" . 2>&1 | { tee "$build_log" || rm -f "$build_log" || true; }
+            # A release that compiles an unchanged app still succeeds, only minutes later, so say it here.
+            if ! grep -q . "$build_log"; then
+              echo "Corten ${PILOT} pages: not known whether they were reused, the build log is missing." >> "$GITHUB_STEP_SUMMARY"
+            elif ! grep -Fq "Compiling corten-pilot-${PILOT} v" "$build_log"; then
+              echo "Corten ${PILOT} pages: reused from an earlier release." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Corten ${PILOT} pages: compiled." >> "$GITHUB_STEP_SUMMARY"
+              # What this app's compile reads, as Dockerfile.corten-app copies it. The export writes the colors
+              # and icons from the design system without committing them.
+              if [ "${#cache_from[@]}" -gt 0 ] && git diff --quiet "$commit" HEAD -- \
+                "Dockerfile.corten-app*" \
+                "deployables/corten-pilot/${PILOT}" deployables/corten-pilot/platform \
+                deployables/corten-pilot/Cargo.toml deployables/corten-pilot/Cargo.lock \
+                "deployables/corten-pilot/*/Cargo.toml" \
+                "deployables/corten-pilot/*/src/main.rs" "deployables/corten-pilot/*/src/lib.rs" \
+                deployables/corten-pilot/scripts/export.mjs packages/design-system \
+                bounded-contexts/discovery/features/item-detail/read-model/item-page-backend \
+                bounded-contexts/discovery/features/search/read-model/similar-items-backend \
+                bounded-contexts/discovery/features/search/read-model/suggestion-backend \
+                bounded-contexts/discovery/features/search/domain/query-vocabulary-default.json \
+                infrastructure/event-core-postgres/native infrastructure/observability/native; then
+                echo "::warning::Corten ${PILOT} pages compiled although nothing they are built from changed since ${commit}."
+              fi
+            fi
           fi
           digest="$(docker buildx imagetools inspect "$IMAGE" --format '{{.Manifest.Digest}}')"
           if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
@@ -1630,8 +1655,8 @@ jobs:
           EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN: ${{ secrets.EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN || '' }}
           EBAY_APPLICATION_CLIENT_ID: ${{ secrets.EBAY_APPLICATION_CLIENT_ID || '' }}
           EBAY_APPLICATION_CLIENT_SECRET: ${{ secrets.EBAY_APPLICATION_CLIENT_SECRET || '' }}
-          CATALOG_ASSET_S3_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          CATALOG_ASSET_S3_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          CATALOG_ASSET_S3_ACCESS_KEY_ID: ${{ secrets.STAGING_RUNTIME_SPACES_ACCESS_ID }}
+          CATALOG_ASSET_S3_SECRET_ACCESS_KEY: ${{ secrets.STAGING_RUNTIME_SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         run: |
           set -euo pipefail
@@ -1895,6 +1920,57 @@ jobs:
           fi
           exit "$status"
 
+      # Report only for now: the step cannot fail the job, and the runner ends it after three minutes whatever
+      # it waits for. As a stop it loses continue-on-error and gets the time its wait needs.
+      - name: Check that staging's projections applied the release
+        id: staging_readers_gate
+        if: env.SHOULD_DEPLOY != 'false'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          PLATFORM_ADMIN_EMAIL: ${{ secrets.PLATFORM_ADMIN_EMAIL }}
+          PLATFORM_ADMIN_PASSWORD: ${{ secrets.PLATFORM_ADMIN_PASSWORD }}
+          PROJECTION_CONVERGENCE_BUDGET_MS: ${{ vars.STAGING_PROJECTION_CONVERGENCE_BUDGET_MS || '300000' }}
+          PROJECTION_CONVERGENCE_POLL_INTERVAL_MS: ${{ vars.STAGING_PROJECTION_CONVERGENCE_POLL_INTERVAL_MS || '5000' }}
+          PROJECTION_CONVERGENCE_PROJECTION_NAMES: ${{ vars.STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES || 'all' }}
+          # "report": the step says what would have stopped the release and never fails. "stop": it stops it.
+          STAGING_READERS_GATE_MODE: report
+        run: |
+          set -uo pipefail
+          # A release's bootstrap can store events that make every projection rebuild what it holds, and
+          # production gets the same events a few minutes later. This checks whether every projection has
+          # applied what staging held once the release was deployed. It compares positions with the source
+          # heads it reads first, so an event stored during the wait holds nothing up. The script asks
+          # staging's admin address, which it knows itself, and follows no redirect.
+          # A recovery can deploy a release older than this script, so it comes from the workflow's commit.
+          check() {
+            local gate="$RUNNER_TEMP/staging-readers-gate"
+            mkdir -p "$gate" || return 70
+            timeout -k 5 15 git -C "$GITHUB_WORKSPACE" archive "$GITHUB_SHA" scripts/staging-readers-gate.mjs | tar -x -C "$gate" || return 70
+            cd "$gate" || return 70
+            node scripts/staging-readers-gate.mjs "$GITHUB_WORKSPACE"
+          }
+          status=0
+          check || status=$?
+          if [ "$status" -ne 0 ] && [ "$STAGING_READERS_GATE_MODE" = "report" ]; then
+            echo "::warning title=Staging readers gate, report only::The check of staging's projections did not run to its end (exit $status). As a stop this would have failed the release. It says nothing about staging's projections."
+            status=0
+          fi
+          exit "$status"
+
+      # Its own upload, so that a missing report can never fail the upload of the Buy Now evidence. It can
+      # neither fail the job nor hold it for more than a minute.
+      - name: Upload staging readers report
+        if: ${{ !cancelled() && steps.staging_readers_gate.conclusion != 'skipped' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: staging-readers-gate
+          path: artifacts/release-health/staging-readers-gate.json
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: Await staging projection convergence
         id: projection_convergence_gate
         if: env.SHOULD_DEPLOY != 'false'
@@ -2011,6 +2087,8 @@ jobs:
           SMOKE_SELLER_CHANGES_STOP: "true"
           SMOKE_ACCOUNT_CHANGES: warn
           SMOKE_LISTING_CHANGES: warn
+          SMOKE_MARKETPLACE_READS: warn
+          SMOKE_AGENT_TOOLS: warn
           SMOKE_ORDER_IDS: ${{ vars.STAGING_SMOKE_ORDER_IDS || '' }}
           SMOKE_BALANCE_CREDIT_AMOUNT: ${{ vars.STAGING_SMOKE_BALANCE_CREDIT_AMOUNT || '' }}
           SMOKE_PAYMENT_METHOD_CATEGORY: ${{ vars.STAGING_SMOKE_PAYMENT_METHOD_CATEGORY || '' }}
@@ -2033,7 +2111,8 @@ jobs:
 
       # Only the host that answers a request logs it. The smoke's seller sets the open order limit once and clears it
       # once. Where that failed a second seller does the same. scripts/smoke-account-changes.mjs and
-      # scripts/smoke-listing-changes.mjs make the other changes counted here.
+      # scripts/smoke-listing-changes.mjs make the other changes counted here. scripts/smoke-marketplace-reads.mjs only
+      # reads, and the smoke can't tell which host answered it, so the routes are told here.
       - name: Say which API host answered the staging seller changes
         if: ${{ !cancelled() && steps.staging_money_smoke.outputs.started_at != '' }}
         continue-on-error: true
@@ -2056,12 +2135,15 @@ jobs:
               echo >> "$GITHUB_STEP_SUMMARY"
             fi
           done
-          answered() {
+          completed() {
             for pod in $(having "$1"); do
               kubectl logs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" "$pod" \
                 -c "$1" --since-time="$SMOKE_STARTED_AT" --tail=-1 || exit 1
             done |
-              { grep -F 'http.request.completed' || true; } |
+              { grep -F 'http.request.completed' || true; }
+          }
+          answered() {
+            completed "$1" |
               { grep -F "$2" || true; } |
               { grep -cE 'method=(POST|PUT|DELETE)|"method":"(POST|PUT|DELETE)"' || true; }
           }
@@ -2077,9 +2159,31 @@ jobs:
           tell "which notifications were read" 2 /api/notifications/center/
           tell "the language and time zone" 3 /api/identity/preferences
           tell "saved lists" 6 /api/collections/
-          tell "whether the shop is away" 1 /api/marketplace/account/listing-availability/
-          tell "the listing" "9, or more where one was asked for again," /api/marketplace/account/listings
+          tell "whether the shop is away" 5 /api/marketplace/account/listing-availability/
+          tell "prices proposed for stock" 2 /api/marketplace/account/unlisted-stock
+          tell "the listing" "12, or more where one was asked for again," /api/marketplace/account/listings
           tell "its stock" "2, or more where one was asked for again," /api/inventory/items/
+
+          native="$(answered platform-api-native '"/mcp"')"
+          typescript="$(answered platform-api '"/mcp"')"
+          echo "Agents' tool calls since the money smoke began (18 expected, or more where one was asked for again): $native answered by the native host, $typescript by the TypeScript API." |
+            tee -a "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+
+          routes_read() {
+            completed "$1" |
+              { grep -E 'method=GET|"method":"GET"' || true; } |
+              sed -nE 's#.*route(="|":")(/api/marketplace/[^"]*)".*#\2#p' | sort -u
+          }
+          native="$(routes_read platform-api-native)"
+          typescript="$(routes_read platform-api)"
+          printf 'Marketplace reads answered by the native host:\n%s\n' "${native:-none}"
+          {
+            echo "Marketplace reads since the money smoke began: $(grep -c . <<< "$native" || true) routes answered by the native host. Answered by the TypeScript API:"
+            echo
+            while IFS= read -r route; do echo "- $route"; done <<< "${typescript:-none}"
+            echo
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Promote staging Argo Rollouts
         if: env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'

@@ -230,6 +230,17 @@ export async function crowds(bench: Bench) {
   compare.note("searches at once", kept === 1 ? null : `are kept ${kept} times`);
 }
 
+/** Each search counts its own filters, with no more connections than staging's host has, and with one. */
+export async function few(bench: Bench) {
+  const { at, restart } = bench;
+  for (const connections of ["2", "1"]) {
+    await restart({ DATABASE_POOL_MAX: connections });
+    const asks = Array.from({ length: 12 }, (_, n) => at(find(`search=pikachu&priceMin=${n + 1}`), "nobody"));
+    await atOnce(bench, `searches at once over ${connections}`, [200], asks);
+  }
+  await restart();
+}
+
 /** What the host needs for it. */
 export async function settings(bench: Bench) {
   const { compare, at, native, restart } = bench;

@@ -1,7 +1,7 @@
 use super::*;
 use chase_sets_discovery_set_browse::{
-    GridResult, PrintingCount, ReferenceBatch, ReferenceRecord, SetGrid, SetLookup, SetPrintings,
-    SetRecord,
+    GridResult, PrintingCount, ReferenceBatch, ReferenceRecord, SectionRow, SetGrid, SetLookup,
+    SetPrintings, SetRecord, SetSections,
 };
 use corten::http::{Body, Request, Response, header};
 use http_body_util::BodyExt;
@@ -76,6 +76,11 @@ impl SetBrowseReads for Fixture {
         Ok(vec![first])
     }
 
+    async fn set_sections(&mut self, _: SetSections<'_>) -> Result<Vec<SectionRow>, Self::Error> {
+        self.record("set_sections");
+        Ok(vec![])
+    }
+
     async fn search_grid(&mut self, read: SetGrid<'_>) -> Result<GridResult<Value>, Self::Error> {
         assert_eq!(read.reference_id, "ref_1");
         assert_eq!(read.status, "active");
@@ -129,6 +134,7 @@ async fn an_alias_returns_the_canonical_page_without_a_redirect_or_count_coercio
             "renamed-set",
             "set_printings",
             "reference_batch",
+            "set_sections",
             "search_grid"
         ]
     );
@@ -139,7 +145,7 @@ async fn an_alias_returns_the_canonical_page_without_a_redirect_or_count_coercio
             "reference_record_id": "ref_1", "type_key": "expansion", "key": "surging-sparks",
             "slug": "surging-sparks", "name": "Surging Sparks", "code": null, "game": null,
             "release_date": "2024-11-08", "status": "active", "item_count": 3,
-            "reference_card_count": null, "edition": null, "items": [],
+            "reference_card_count": null, "edition": null, "release": null, "sections": [], "items": [],
             "editions": [{"key": "1st-edition", "name": "1st Edition", "item_count": 3,
                 "field_id": "fld_seed_card_variant", "field_values": ["first"]}], "updated_at": "2026-07-01T00:00:00.000Z"
         })
@@ -228,7 +234,13 @@ async fn head_is_bodyless_and_a_write_or_neighbor_does_not_reach_the_reader() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         calls,
-        ["example", "set_printings", "reference_batch", "search_grid"]
+        [
+            "example",
+            "set_printings",
+            "reference_batch",
+            "set_sections",
+            "search_grid"
+        ]
     );
     assert!(
         response

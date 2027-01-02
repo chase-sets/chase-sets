@@ -186,7 +186,7 @@ describe("Catalog product measure sweep job", () => {
     expect(job.controlPlane.claimScheduledRunner).toHaveBeenCalledWith({ runnerName: SWEEP_JOB, intervalMs: 60_000 });
     expect(job.sweepProductMeasures).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ tenantId: "tnt_identity" }),
-      { maxDurationMs: 5_000, sourcesAreCurrent: expect.any(Function) },
+      { maxDurationMs: 10_000, sourcesAreCurrent: expect.any(Function) },
     );
     expect(job.logger.info).toHaveBeenCalledExactlyOnceWith("Catalog product measure sweep pass completed.", {
       type: SWEEP_JOB,

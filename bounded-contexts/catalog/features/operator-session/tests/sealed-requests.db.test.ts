@@ -6,6 +6,7 @@ import { proposeProviderScopeMapping, reviewProviderScopeMappings } from "../../
 import { CATALOG_PROVIDER_SCOPE_MAPPING_STREAM_PREFIX } from "../../provider-scope-mapping/domain/domain";
 import { buildProviderScopeMappingProjectionHandlers } from "../../provider-scope-mapping/read-model/projection";
 import { buildSourceObservationProjectionHandlers } from "../../source-observations/read-model/projection";
+import { gatherMergeCandidates } from "../../source-observations/tests/gathered-merge-candidates.test-support";
 import { operatorSessionPublicRoutes } from "../api/route";
 import { operatorOrigins } from "../domain/extension/protocol";
 import { sealedPartHeader } from "../domain/extension/sealed-products/answer-contract";
@@ -214,11 +215,9 @@ describeDb("durable Scope Sync sealed requests", () => {
         await handlers[event.eventType]?.(toTransportEvent(event));
 
     // The mapping holds the clean set name; the recorded product names the set in full.
-    expect(await h.services.sourceObservations.generateCatalogMergeCandidates({ context: testContext })).toMatchObject({
-      observationCount: 1,
-      candidateCount: 1,
-      exclusions: [],
-    });
+    const { candidates, exclusions } = await gatherMergeCandidates(h.pool, testContext);
+    expect(candidates).toHaveLength(1);
+    expect(exclusions).toEqual([]);
   });
 
   it("settles verified empty without writing observations or candidates", async () => {

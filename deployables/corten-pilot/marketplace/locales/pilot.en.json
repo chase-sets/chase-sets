@@ -1685,10 +1685,14 @@
     "shared_category": "There's more than one {category} category. Choose one to narrow the results."
   },
   "set": {
+    "sections": "Parts of this set",
+    "whole_set": "Whole set",
     "editions": "Editions of this set",
     "all_editions": "All editions",
     "edition_count": "{edition} ({count})",
     "edition_name": "{set} {edition}",
+    "special_prints_count": "Special prints: {count}",
+    "special_prints_hint": "These prints didn't come in this set's booster packs. A stamp shows which event, store or product a print is from. Where a print with a special foil and no stamp is from is not confirmed.",
     "see_cards": "See the cards in this set"
   },
   "seller_listing": {

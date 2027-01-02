@@ -165,6 +165,11 @@ impl Pool {
         Arc::ptr_eq(&self.shared, &other.shared)
     }
 
+    /// How many connections there can be at once.
+    pub fn connections(&self) -> usize {
+        self.shared.limits.connections.max(1)
+    }
+
     /// A connection for one use, kept until it is dropped.
     pub async fn session(&self) -> Result<Session, DbError> {
         let shared = &self.shared;

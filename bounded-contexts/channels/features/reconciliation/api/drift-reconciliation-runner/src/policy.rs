@@ -8,7 +8,7 @@ pub const KEY: &str = "channels.reconciliation";
 pub const KILL_SWITCH: &str = "channels.outbound-kill-switch";
 /// Every member with its bounds and the incumbent's fallback. Older documents
 /// leave the last one out.
-pub(crate) const MEMBERS: [(&str, i64, i64, i64); 8] = [
+pub const MEMBERS: [(&str, i64, i64, i64); 8] = [
     ("cadenceMs", 60_000, 86_400_000, 900_000),
     ("saleLookbackMs", 3_600_000, 7_776_000_000, 86_400_000),
     ("backdatingAttentionAfterMs", 0, 7_776_000_000, 21_600_000),
@@ -19,7 +19,7 @@ pub(crate) const MEMBERS: [(&str, i64, i64, i64); 8] = [
     ("snapshotMaxAgeMs", 1, 7_776_000_000, 86_400_000),
 ];
 /// The most entries a kill switch lists of one kind, and the longest of them.
-const HELD: (usize, usize) = (1_000, 128);
+pub const HELD: (usize, usize) = (1_000, 128);
 
 /// What this job reads of the policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

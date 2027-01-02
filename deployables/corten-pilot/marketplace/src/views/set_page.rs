@@ -1,6 +1,6 @@
 //! A set's page: the game, the set's name and what is known of it (its card count, cataloged items,
-//! code and release date), its editions when it was printed in several, each a page of its own, and
-//! its cataloged items as tiles, with a link to all of them in search
+//! code and release date), its sections when galleries or the like were printed with it and its
+//! editions when it was printed in several, each a page of its own, and its cataloged items as tiles, with a link to all of them in search
 //! when the API sent only the first; or, with none yet, an empty state that offers the marketplace.
 use corten::prelude::*;
 use platform::{
@@ -24,10 +24,17 @@ use crate::{
 /// The page.
 #[component(css)]
 pub fn SetPage<'a>(t: SearchMsg, p: Pilot, set: &'a Set) -> impl Render {
-    let facts = facts(t, set);
+    let facts = facts(t, p, set);
     let more = set.item_count > set.items.len() as u64;
     let own = set.edition.as_ref().map(|edition| edition.key.as_str());
     let current = move |edition: Option<&str>| (edition == own).then_some("page");
+    // On an edition's page these links lead to the whole of a set, so none of them is this page.
+    let here = move |slug: &str| (own.is_none() && slug == set.slug).then_some("page");
+    let is_special = own == Some(SPECIAL_PRINTS);
+    // Special prints alone are no edition: they are one more part of the set.
+    let (special, editions): (Vec<_>, Vec<_>) = set.editions.iter().partition(|of| of.key == SPECIAL_PRINTS);
+    let (special, editions) = if editions.is_empty() { (special, editions) } else { (Vec::new(), set.editions.iter().collect()) };
+    let release = set.release.as_ref().map_or(set.slug.as_str(), |release| release.slug.as_str());
     let browse = url::Search { terms: Terms::default() }.href();
     html! {
         <div class={Page}>
@@ -37,11 +44,31 @@ pub fn SetPage<'a>(t: SearchMsg, p: Pilot, set: &'a Set) -> impl Render {
                 }
                 <h1 class={PageTitle {}}>{&name(p, set)}</h1>
                 <p class={Facts}>{&facts}</p>
+                if is_special {
+                    <p class={Facts}>{p.set_special_prints_hint()}</p>
+                }
             </header>
-            if !set.editions.is_empty() {
+            if !set.sections.is_empty() || !special.is_empty() {
+                <nav class={(SegmentedLinks { width: SegmentedWidth::Fit }, Editions)} aria-label={p.set_sections()}>
+                    <a href={url::Set { slug: release }} aria-current={here(release)}>
+                        {p.set_whole_set()}
+                    </a>
+                    for section in &set.sections {
+                        <a href={url::Set { slug: &section.slug }} aria-current={here(&section.slug)}>
+                            {p.set_edition_count(pilot::SetEditionCount { edition: &section.name, count: section.item_count }).to_string()}
+                        </a>
+                    }
+                    for part in &special {
+                        <a href={url::SetEdition { slug: &set.slug, edition: &part.key }} aria-current={current(Some(&part.key))}>
+                            {p.set_edition_count(pilot::SetEditionCount { edition: &part.name, count: part.item_count }).to_string()}
+                        </a>
+                    }
+                </nav>
+            }
+            if !editions.is_empty() {
                 <nav class={(SegmentedLinks { width: SegmentedWidth::Fit }, Editions)} aria-label={p.set_editions()}>
                     <a href={url::Set { slug: &set.slug }} aria-current={current(None)}>{p.set_all_editions()}</a>
-                    for edition in &set.editions {
+                    for edition in &editions {
                         <a
                             href={url::SetEdition { slug: &set.slug, edition: &edition.key }}
                             aria-current={current(Some(&edition.key))}
@@ -76,13 +103,22 @@ pub fn name(p: Pilot, set: &Set) -> String {
     }
 }
 
-/// What is known of the set, joined by " · ".
-fn facts(t: SearchMsg, set: &Set) -> String {
+/// The key of the prints that did not come in a booster pack, which Discovery counts beside the editions.
+const SPECIAL_PRINTS: &str = "special-prints";
+
+/// What is known of the set, joined by " · ". Its special prints are no part of the checklist, so the whole
+/// set counts them by themselves.
+fn facts(t: SearchMsg, p: Pilot, set: &Set) -> String {
+    let special = set.editions.iter().find(|of| of.key == SPECIAL_PRINTS && set.edition.is_none());
+    let special = special.map_or(0, |of| of.item_count).min(set.item_count);
     let mut facts = Vec::new();
     if let Some(count) = set.reference_card_count {
         facts.push(t.set_reference_cards_count(count).to_string());
     }
-    facts.push(t.set_cataloged_items_count(set.item_count).to_string());
+    facts.push(t.set_cataloged_items_count(set.item_count - special).to_string());
+    if special > 0 {
+        facts.push(p.set_special_prints_count(special).to_string());
+    }
     if let Some(code) = set.code.as_deref().filter(|c| !c.is_empty()) {
         facts.push(t.set_set_code(code).to_string());
     }

@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 
 // Stands in for the providers beside a development stack whose native host answers the whole API
-// (CHASE_SETS_DEV_NATIVE_API=all). It knows none of them: it refuses what it is asked and says so in its log, by the
+// (CHASE_SETS_DEV_NATIVE_API=all) or whose worker runs without Node (CHASE_SETS_DEV_NATIVE_WORKER=alone). It knows none of them: it refuses what it is asked and says so in its log, by the
 // pattern of the address, so that a test that needs an answer shows up. Voyage and eBay have no stand-in: with a
 // developer's own keys for them they are asked. Without keys nobody is.
 
@@ -13,6 +13,8 @@ const places = {
   "catalog-provider": "/catalog-providers",
   scrydex: "/scrydex",
   "social-sign-in": "/social-sign-in",
+  // The bucket the worker without Node keeps Catalog pictures in, by its name.
+  pictures: "/pictures",
 };
 
 /** An address without its query and its ids, which are the parts with a digit besides the version. */

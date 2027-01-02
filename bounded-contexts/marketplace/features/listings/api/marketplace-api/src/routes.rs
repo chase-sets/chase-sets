@@ -4,8 +4,8 @@ use crate::{
     CHANNELS, CONTROL, IDENTITY, INVENTORY, NAME, ORDERING, PRICING, TERMS, account, authoring,
     batch_changes, batch_prepare, batches,
     changes::{Maker, limited},
-    consent, drafts, evidence, evidence_policy, evidence_steps, fees, gate, listing_changes,
-    listing_create, listing_photo_changes,
+    consent, drafts, evidence_policy, evidence_steps, fees, gate, listing_changes, listing_create,
+    listing_photo_changes,
     listing_photo_files::{self, LARGEST_FORM, Photos},
     listing_stock, listings, metrics, offer_acceptance, offer_changes,
     offer_lifecycle::{self, Admission},
@@ -43,7 +43,6 @@ pub(crate) const LISTINGS: &str = "/api/marketplace/account/listings";
 const TARGETS: &str = "/api/marketplace/account/listings/target-prices";
 pub(crate) const FEE_LOCKS: &str = "/api/marketplace/account/listings/fee-lock-report";
 pub(crate) const LISTING: &str = "/api/marketplace/account/listings/{id}";
-const COVERAGE: &str = "/api/marketplace/account/listings/{id}/evidence-coverage";
 const FEES: &str = "/api/marketplace/account/listings/{id}/fee-history";
 const QUANTITY: &str = "/api/marketplace/account/listings/{id}/quantity-cap";
 pub(crate) const PUBLISH: &str = "/api/marketplace/account/listings/{id}/publish";
@@ -78,7 +77,6 @@ const PAUSE: &str = "/api/marketplace/account/offers/submitted/{id}/pause";
 const RESUME: &str = "/api/marketplace/account/offers/submitted/{id}/resume";
 const WITHDRAW_OFFER: &str = "/api/marketplace/account/offers/submitted/{id}/withdraw";
 const BULK: &str = "/api/marketplace/account/offers/submitted/bulk";
-const OFFER: &str = "/api/marketplace/account/offers/public/{id}";
 pub(crate) const MATCHES: &str = "/api/marketplace/account/offers/matches";
 pub(crate) const MATCH: &str = "/api/marketplace/account/offers/matches/{id}";
 pub(crate) const DECLINE: &str = "/api/marketplace/account/offers/matches/{id}/decline";
@@ -409,7 +407,6 @@ pub static CONTEXT: Context = Context {
             seller_change(Method::POST, READINESS),
             read(FEE_LOCKS, PAGES),
             read(LISTING, PAGES),
-            read(COVERAGE, Waits::All),
             read(FEES, Waits::All),
             seller_change(Method::POST, LISTINGS),
             seller_change(Method::POST, PRICE),
@@ -439,7 +436,6 @@ pub static CONTEXT: Context = Context {
             offer_change(Method::POST, RESUME),
             offer_change(Method::POST, WITHDRAW_OFFER),
             offer_read(SUBMITTED_ONE, Waits::On(&["marketplace-offer-projection"])),
-            offer_read(OFFER, Waits::All),
             offer_read(MATCHES, MATCHED),
             offer_read(MATCH, MATCHED),
             offer_read(ACCEPT_TERMS, Waits::All),
@@ -476,7 +472,6 @@ pub static CONTEXT: Context = Context {
             seller_change(Method::POST, CLAIM),
             sent_by_anyone(STANDARD),
             policy_read(GATE),
-            policy_read(GATE_ONE),
             gate_change(Method::POST, GATE),
             gate_change(Method::PUT, GATE_ONE),
             operator_read(
@@ -831,12 +826,10 @@ impl Routes {
             CAPACITY => account::capacity(db, account).await,
             FEE_LOCKS => listings::fee_locks(db, account, query).await,
             LISTING => listings::single(db, account, named("id")).await,
-            COVERAGE => evidence::coverage(db, account, named("id"), query.get("now")).await,
             FEES => fees::history(db, account, named("id")).await,
             BATCH => Ok(batches::recovery(db, account, named("batchId"), query).await),
             SUBMITTED => offers::submitted(db, account, query).await,
             SUBMITTED_ONE => offers::submitted_one(db, account, named("id")).await,
-            OFFER => offers::public_one(db, named("id")).await,
             MATCHES => offers::matched(db, account, query).await,
             MATCH => offers::matched_one(db, account, named("id")).await,
             ACCEPT_TERMS => {
@@ -854,9 +847,8 @@ impl Routes {
             UNLISTED => Ok(Answer::ok(unlisted::read(db, account).await?)),
             UNLISTED_ITEMS => unlisted::list(db, account, query).await,
             GATE => gate::in_force(db).await,
-            GATE_ONE => gate::single(db, named("id")).await,
             EVIDENCE => evidence_policy::overview(db).await,
-            SELECTORS => evidence_policy::selectors(db).await,
+            SELECTORS => evidence_policy::selectors(db, &evidence_policy::Search::of(query)).await,
             _ => Err(unhandled()),
         }
     }
@@ -1256,7 +1248,7 @@ mod tests {
                 PHOTOS | PHOTO_REPLACED => assert!(told.unwrap().is_relayed()),
                 SUBMITTED if rule.method == Method::GET => assert!(told.is_err()),
                 // Nobody has said anything yet.
-                GATE | GATE_ONE | CAPACITY | UNLISTED | LISTINGS if rule.method == Method::GET => {
+                GATE | CAPACITY | UNLISTED | LISTINGS if rule.method == Method::GET => {
                     assert!(told.is_err())
                 }
                 GATE | GATE_ONE | SUBMIT | REPLY | REPORT | REPORT_LISTING | DRAFTS | CAPACITY
@@ -1281,7 +1273,6 @@ mod tests {
             (LISTINGS, "offset=1.5", "invalid_query"),
             (STOCK, "limit=ten", "invalid_query"),
             (FEE_LOCKS, "limit=2.5", "invalid_query"),
-            (COVERAGE, "now=2026-12-01", "invalid_query"),
             (TARGETS, "targets={}", "invalid_input"),
             (TARGETS, "targets=", "invalid_input"),
             (BATCH, "family=listing.pause", "invalid_attempt"),

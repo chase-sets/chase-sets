@@ -301,7 +301,7 @@ fn the_typescript_is_the_one_this_follows() {
             EVIDENCE_AGENTS,
             "  const getOverview: McpToolHandler",
             "  const createDraft: McpToolHandler",
-            0xbe74_8db9_6948_c6db,
+            0x0848_de31_fcb4_a39f,
         ),
         (
             AGENTS,
@@ -485,7 +485,6 @@ fn the_typescript_is_the_one_this_follows() {
             0x2f6a_782b_0c36_c850,
         ),
         (PAGES, "function parsePage(", "\n}\n", 0xff76_d7e6_3e0e_2290),
-        (ROUTES, "const momentSchema", "\n}\n", 0x1ec9_4e57_370c_8632),
         (
             STORED_PHOTOS,
             "export function readStoredListingPhotos(",
@@ -545,12 +544,6 @@ fn the_typescript_is_the_one_this_follows() {
             "app.get(\"/listings/:id\", async (c) => {",
             "\n  });\n",
             0x5cf3_6401_24c7_1eb5,
-        ),
-        (
-            ROUTES,
-            "app.get(\"/listings/:id/evidence-coverage\", async (c) => {",
-            "\n  });\n",
-            0x2ae5_10be_bcf7_04ae,
         ),
         (
             ROUTES,
@@ -849,14 +842,8 @@ fn the_typescript_is_the_one_this_follows() {
         (
             RUNTIME,
             "    listSellerListings: (params) =>",
-            "\n    getListingEvidenceCoverage",
+            "\n    listSellerListingFeeHistory",
             0x8a05_b292_cc70_f36b,
-        ),
-        (
-            RUNTIME,
-            "    getListingEvidenceCoverage: async (",
-            "\n    },\n",
-            0x79ef_57d4_2239_a80a,
         ),
         (
             RUNTIME,
@@ -1108,12 +1095,6 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             OFFER_ROUTES,
-            "app.get(\"/offers/public/:id\", async (c) => {",
-            "\n  });\n",
-            0x7fc0_645d_c509_618d,
-        ),
-        (
-            OFFER_ROUTES,
             "app.get(\"/offers/matches\", async (c) => {",
             "\n  });\n",
             0x3096_8dc3_d04f_9c73,
@@ -1140,7 +1121,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_QUERIES,
             "export const submittedOfferStatuses",
             "\nexport async function getOfferMatchForListing(",
-            0x87ac_53f8_6985_23b3,
+            0x8f9a_193e_c674_5375,
         ),
         (
             OFFER_FACTS,
@@ -1395,12 +1376,6 @@ fn the_typescript_is_the_one_this_follows() {
             "  app.get(\"/\", async (c) => {",
             "\n  });\n",
             0xef2e_aa8a_6a9b_86ed,
-        ),
-        (
-            GATE_ROUTES,
-            "  app.get(\"/:id\", async (c) => {",
-            "\n  });\n",
-            0x6a3b_90ff_706a_2848,
         ),
         (
             GATE_POLICY,
@@ -1664,7 +1639,7 @@ fn the_typescript_is_the_one_this_follows() {
             EVIDENCE_POLICY_ROUTES,
             "  app.get(\"/selectors\", async (c) => {",
             "\n  });\n",
-            0x83c4_b7ad_906c_983a,
+            0x02c7_d268_99ca_df6a,
         ),
         (
             POLICIES,
@@ -1674,9 +1649,9 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             POLICIES,
-            "async function loadSelectorCatalog(",
-            "\n}\n",
-            0x09bd_c11a_67e5_fda9,
+            "const MOST_LISTED = 50;",
+            "async function existingIds(",
+            0xc5ad_1f9a_c398_2a81,
         ),
         (
             POLICIES,
@@ -2234,7 +2209,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             ROUTES,
             "function assertClosedPurchaseLimits(",
-            "\nconst momentSchema",
+            "\nfunction parseLimitValue(",
             0x9138_d333_5e2a_ca6f,
         ),
         (
@@ -3764,7 +3739,6 @@ fn a_read_asks_for_what_its_handler_asks_for() {
             ),
             ("/accounts/", "/", REVIEW_ROUTES),
             ("/seller-metrics", "/", METRICS_ROUTES),
-            ("/listing-gate-policy/", "/", GATE_ROUTES),
             ("/listing-gate-policy", "/", GATE_ROUTES),
             ("/listing-evidence-policy/", "/", EVIDENCE_POLICY_ROUTES),
             ("/listing-evidence-policy", "/", EVIDENCE_POLICY_ROUTES),
@@ -4406,10 +4380,6 @@ fn a_caller_reads_the_same_words() {
         (
             "features.listings.api.listingGatePolicyRoute.error.invalid",
             gate::INVALID,
-        ),
-        (
-            "features.listings.api.listingGatePolicyRoute.document.not.found",
-            gate::MISSING,
         ),
         (
             "features.listingEvidencePolicy.api.authentication.required",

@@ -191,7 +191,6 @@ export type {
   CatalogScopeSyncUnitStateReadModel,
   IntegrationJobServices,
   SourceObservationReadServices,
-  CatalogMergeCandidateGenerationResult,
   CatalogMergeCandidateActionResult,
   CatalogMergeCandidateServices,
   SourceObservationRetentionServices,
