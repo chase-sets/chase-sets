@@ -1,4 +1,3 @@
-import { retainProviderSendJobBinding, runProviderSendJob } from "./providers/provider-send-runtime";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { isDurableJobHandoffError } from "@chase-sets/platform-runtime/durable-job-store";
 import {
@@ -299,7 +298,6 @@ export function createSourceObservationBulkReviewJobRuntime({
     const promoteAsDraft = input.action === "promote" && input.promoteAsDraft === true;
     const progress = bulkProgress(0, unitObservationIds.length, null, null, "queued");
     const write = async ({ db, jobStore, workUnitStore }: BulkReviewWriter) => {
-      await retainProviderSendJobBinding(db === deps.db ? deps : { ...deps, db }, jobId);
       const job = await jobStore.enqueue({
         jobId,
         jobKind: input.action,
@@ -516,15 +514,11 @@ export function createSourceObservationBulkReviewJobRuntime({
       const [observationId] = uniqueObservationIds([claim.unit.payload.observationId]);
       let outcome: SourceObservationBulkWorkUnitResult;
       if (isReviewAction(action) && observationId) {
-        outcome = await runProviderSendJob(deps, claimed.jobId, () =>
-          reviewObservation(action, claimed, observationId),
-        );
+        outcome = await reviewObservation(action, claimed, observationId);
       } else {
         outcome = isReviewAction(action)
           ? failedBulkWorkUnitOutcome(action, claim.unit.payload.observationId, "No outcome.")
-          : await runProviderSendJob(deps, claimed.jobId, () =>
-              promoteOrReapplyObservation(claimed, claim.unit.payload.observationId),
-            );
+          : await promoteOrReapplyObservation(claimed, claim.unit.payload.observationId);
         throwIfJobRunCancelled(input);
         await recordOutcome(bulkReviewWorkUnitStore, workUnitTerminalState(outcome), outcome);
       }

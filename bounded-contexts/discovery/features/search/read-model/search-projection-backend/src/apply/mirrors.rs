@@ -10,7 +10,7 @@ named_row! {
 
 // Use the same JSON number as a JavaScript bind dictionary, including -0 and
 // integral doubles. A manually constructed non-finite plan must not bind null.
-fn js_number<E>(value: f64) -> Result<Value, Error<E>> {
+pub(super) fn js_number<E>(value: f64) -> Result<Value, Error<E>> {
     serde_json::from_str(ryu_js::Buffer::new().format(value)).map_err(|_| Error::InvalidNumber)
 }
 

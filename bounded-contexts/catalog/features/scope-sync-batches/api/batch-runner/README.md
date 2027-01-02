@@ -60,7 +60,7 @@ A request for the extension that the database refuses to close or open is named 
 
 ## Settings
 
-It reads the rollout settings of imports that the incumbent reads (`promotion::rollout::IMPORT_SETTINGS`), and `CATALOG_INTEGRATION_WORKER_MODE`. It refuses to start where `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` says that a provider send window may be armed, because an import that it asks for belongs to none. `DEPLOYMENT_ENVIRONMENT`, or else `NODE_ENV`, says whose account the counts and the usage of Scrydex belong to.
+It reads the rollout settings of imports that the incumbent reads (`promotion::rollout::IMPORT_SETTINGS`), and `CATALOG_INTEGRATION_WORKER_MODE`. `DEPLOYMENT_ENVIRONMENT`, or else `NODE_ENV`, says whose account the counts and the usage of Scrydex belong to.
 
 ## Differences
 

@@ -679,7 +679,6 @@ export const leftAlone = withTcgdex(async (bench, tcgdex) => {
   const own = standIn(tcgdex);
   let count = 0;
   for (const [name, settings] of Object.entries<Settings>({
-    "where requests to providers are counted": { ...own, CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "true" },
     "with a setting that says nothing": { ...own, CATALOG_INTEGRATION_PROVIDER_OPTION_QUERIES: "sometimes" },
     "with an address elsewhere": { NATIVE_TCGDEX_API_BASE_URL: "https://127.0.0.1:1" },
     "with its route left": { ...own, PLATFORM_API_NATIVE_EXCEPT: `POST /api/catalog${path}` },
@@ -703,8 +702,8 @@ export const leftAlone = withTcgdex(async (bench, tcgdex) => {
     found(bench, `an agent ${name}`, outcomes(itemsOf(answers)).join(), "created");
   }
   sameAsked(bench, "what is left", tcgdex, "front", 0);
-  await sameKept(bench, "what was kept of what is left", 5);
-  await sameKeys(bench, "the keys of what is left", 5);
+  await sameKept(bench, "what was kept of what is left", 4);
+  await sameKeys(bench, "the keys of what is left", 4);
 });
 
 /** Both sides have stored the same, in every column. */

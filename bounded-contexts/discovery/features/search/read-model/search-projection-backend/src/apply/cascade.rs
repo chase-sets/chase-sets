@@ -1,4 +1,4 @@
-use super::{Applied, BUDGET, Cursor, Error, Outcome, Pass, Transaction, sql};
+use super::{Applied, BUDGET, Cursor, Error, Outcome, Pass, Transaction, mirrors::js_number, sql};
 use crate::{Plan, Refresh, Write};
 use indexmap::IndexSet;
 use serde_json::json;
@@ -22,23 +22,71 @@ named_row! {
     }
 }
 
+/// What an event changes of what items show, as far as their refresh goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Shown {
+    Changed,
+    /// The record stands as the event leaves it. That is also so once the event's
+    /// own first transaction has written it, so only its first may say it.
+    Same,
+    /// No item shows the record at all, before or after the event's write.
+    Nowhere,
+}
+
 impl<T: Transaction> Pass<'_, T> {
-    /// Whether the event leaves what items show of its record as it is stored:
-    /// a Category's name, the slug that follows from it, and its status. Read
-    /// before the event's own write. Without a stored record, or for any other
-    /// kind of event, the answer is no.
-    pub(super) fn unchanged(&mut self, plan: &Plan) -> Applied<T, bool> {
-        if !self.tx.in_slices() || plan.refresh() != Refresh::Category {
-            return Ok(false);
+    /// What the event changes of its record as items show it. Read before the
+    /// event's own write. Without a stored record, or for any other kind of event,
+    /// the answer is that it changes.
+    ///
+    /// A Category shows its name, the slug that follows from it, and its status.
+    /// An option is shown only by items of a Blueprint that allows it, never with
+    /// its code or its applicability. A Blueprint that allows it later refreshes
+    /// its own items.
+    pub(super) fn shown(&mut self, plan: &Plan) -> Applied<T, Shown> {
+        if !self.tx.in_slices() {
+            return Ok(Shown::Changed);
         }
-        let stored: Vec<StoredCategory> = self.rows(sql::CATEGORY_SHOWN, json!(plan.id))?;
-        Ok(stored.first().is_some_and(|stored| match &plan.write {
-            Write::UpsertCategory { name, slug, .. } => {
-                stored.name == *name && stored.slug == *slug
+        let same = match &plan.write {
+            Write::UpsertCategory {
+                name,
+                slug,
+                revision: true,
+                ..
+            } => self
+                .category(&plan.id)?
+                .is_some_and(|stored| stored.name == *name && stored.slug == *slug),
+            Write::CategoryStatus { status, .. } => self
+                .category(&plan.id)?
+                .is_some_and(|stored| stored.status == status.as_str()),
+            Write::UpsertOption {
+                option_id,
+                label,
+                display_order,
+                numeric_value,
+                status,
+                ..
+            } => {
+                let allowing = self.query(sql::ALLOWING, &[json!(option_id)])?;
+                if allowing.rows.is_empty() {
+                    return Ok(Shown::Nowhere);
+                }
+                let shown = [
+                    json!(option_id),
+                    json!(plan.id),
+                    json!(label),
+                    json!(display_order),
+                    json!(numeric_value.map(js_number).transpose()?),
+                    json!(status),
+                ];
+                !self.query(sql::OPTION_SHOWN, &shown)?.rows.is_empty()
             }
-            Write::CategoryStatus { status, .. } => stored.status == status.as_str(),
             _ => false,
-        }))
+        };
+        Ok(if same { Shown::Same } else { Shown::Changed })
+    }
+
+    fn category(&mut self, id: &str) -> Applied<T, Option<StoredCategory>> {
+        Ok(self.rows(sql::CATEGORY_SHOWN, json!(id))?.pop())
     }
 
     fn referencing(&mut self, id: &str) -> Applied<T, Vec<Item>> {
@@ -66,17 +114,20 @@ impl<T: Transaction> Pass<'_, T> {
         &mut self,
         scope: Refresh,
         id: &str,
-        unchanged: bool,
+        shown: Shown,
     ) -> Applied<T, Outcome> {
-        // The record is also unchanged once this event's own first transaction
+        // The record also stands as it is once this event's own first transaction
         // has written it. Its cursor, saved with that write, tells the two apart.
         let mut early = None;
-        if unchanged {
+        if shown != Shown::Changed {
             let cursor = self.tx.load_cursor().map_err(Error::Port)?;
-            if !cursor.started {
+            if cursor.completed {
+                return Ok(Outcome::Complete);
+            }
+            if shown == Shown::Nowhere || !cursor.started {
                 let done = Cursor {
                     completed: true,
-                    ..Cursor::default()
+                    ..cursor
                 };
                 self.tx.save_cursor(done, 0).map_err(Error::Port)?;
                 return Ok(Outcome::Complete);

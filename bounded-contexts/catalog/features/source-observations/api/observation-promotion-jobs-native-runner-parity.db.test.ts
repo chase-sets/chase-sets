@@ -79,7 +79,6 @@ it.skipIf(!config)(
         answers,
         ofNative,
         ofIncumbent,
-        servicesUnder,
         services,
         picturing,
         studio,
@@ -649,22 +648,6 @@ it.skipIf(!config)(
             note("k-settled-since", await worked(() => probe()), await outcomes(native, unsettled));
           },
 
-          async "m: provider send windows"() {
-            const windowed = servicesUnder({
-              CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "true",
-              DEPLOYMENT_ENVIRONMENT: "staging",
-            });
-            for (const [number, tag] of ["bound", "unbound"].entries()) {
-              const job = await submit([await pokemon("obs_" + tag, "18" + number)], false, windowed);
-              if (tag === "unbound")
-                await plainly("DELETE FROM catalog_provider_send_job_bindings WHERE job_id=$1", [job]);
-              await both("m-" + tag, job, {
-                meanwhile: () => worked(() => probe({ windows: true })),
-                theirs: () => drained(windowed, otherControl),
-              });
-            }
-          },
-
           async "n: profiles that change"() {
             for (const [number, [tag, change]] of Object.entries({ revoked: withdraw, replaced: replace }).entries())
               for (const begun of [false, true]) {
@@ -1100,17 +1083,6 @@ it.skipIf(!config)(
             await inc.query(`UPDATE ${JOBS} SET event_context=NULL WHERE job_id=$1`, [contextless]);
             await resay(contextless, { reapplyProfileMode: null });
             await both("s-contextless", contextless);
-            const windowed = servicesUnder({
-              CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "true",
-              DEPLOYMENT_ENVIRONMENT: "staging",
-            });
-            const unbound = await reapply([id], NOW, windowed);
-            await resay(unbound, { reapplyProfileMode: null });
-            await plainly("DELETE FROM catalog_provider_send_job_bindings WHERE job_id=$1", [unbound]);
-            await both("s-unbound", unbound, {
-              meanwhile: () => worked(() => probe({ windows: true })),
-              theirs: () => drained(windowed, otherControl),
-            });
           },
 
           async "t: Items that were begun to be brought up to date, and workers that stop"() {
@@ -1679,10 +1651,6 @@ const RECEIPTS: readonly string[] = [
   "k-unsettled=ran 1 0 0 1 | obs_unsettled queued 1",
   "k-unsettled-incumbent=processed 1 | obs_unsettled failed 1 | obs_unsettled: failed This item changed while it was being promoted. Promote it again.",
   "k-settled-since=ran 1 1 1 0 | obs_unsettled: promoted",
-  "m-bound=ran 1 1 1 0 | processed 1",
-  "m-bound-says=obs_bound: promoted",
-  "m-unbound=ran 1 1 1 0 | processed 1",
-  "m-unbound-says=obs_unbound: failed Catalog provider-send window stopped (stale-binding).",
   "n-revoked=ran 1 1 1 0 | processed 1",
   "n-revoked-says=obs_revoked_false: failed Provider 'tcgdex' does not support Catalog Item promotion.",
   "n-revoked-begun=ran 1 1 1 0 | processed 1",
@@ -1800,8 +1768,6 @@ const RECEIPTS: readonly string[] = [
   "s-stopped-promotion-says=obs_nowhere: failed Source observation was not found.; obs_pinned: reapplied",
   "s-contextless=ran 1 1 1 0 | processed 1",
   "s-contextless-says=obs_pinned: failed Source Observation bulk job is missing claim context.",
-  "s-unbound=ran 1 1 1 0 | processed 1",
-  "s-unbound-says=obs_pinned: failed Catalog provider-send window stopped (stale-binding).",
   "t-held=ran 1 1 1 0 | processed 1",
   "t-held-says=obs_rebegun_held: reapplied",
   "t-planned=ran 1 1 1 0 | processed 1",

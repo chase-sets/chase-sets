@@ -108,7 +108,6 @@ fn a_host_tells_of_the_providers_with_a_key_or_where_there_is_none() {
         &[&KEY, &[("DEPLOYMENT_ENVIRONMENT", "production")]],
         &[&KEY, &[STAGING, MISSING]],
         &[&[("NATIVE_SCRYDEX_CREDENTIALS", "none")]],
-        &[&[MISSING, ("CATALOG_PROVIDER_SEND_WINDOW_ENABLED", "true")]],
         &[&[MISSING, ("CATALOG_INTEGRATION_WORKER_MODE", "sometimes")]],
     ] {
         assert!(!tells(settings), "{settings:?}");

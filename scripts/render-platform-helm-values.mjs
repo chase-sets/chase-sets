@@ -788,6 +788,8 @@ export const nativeApiMounts = {
   "operator-session": [],
   "platform-control": ["control"],
   "policy-console": [],
+  // Where open streams are counted. It reads what five contexts keep for pages, where the host has their databases.
+  realtime: ["control"],
 };
 
 // Of these, the databases that only the changes of a context read (`READ_BY_CHANGES` in its crate).
@@ -810,6 +812,8 @@ export function nativeApiReads(contexts, except = []) {
 export const nativeApiPreviewContexts = {
   // Each tool also needs the routes that it does the same as.
   "agent-tools": [],
+  // What tells an open page that something it shows has changed.
+  realtime: [],
   ...nativeApiContexts,
   // The pairing and the work of a seller's browser extension.
   "channel-connector": ["channels", "auth", "inventory"],
@@ -817,7 +821,7 @@ export const nativeApiPreviewContexts = {
 
 // The routes of these contexts that answer with a stream of events (`ROUTES` in
 // deployables/platform-api/native/src/streams.rs). A host that counts the calls of agents' tools with the
-// TypeScript API would answer these too, so it is told to leave them.
+// TypeScript API would answer these too, so an environment that is not to have them yet names them as exceptions.
 export const nativeApiStreamRoutes = [
   "GET /api/catalog/bulk-authoring-jobs/{jobId}/events",
   "GET /api/catalog/source-observations/bulk-jobs/{jobId}/events",
@@ -831,8 +835,8 @@ export const nativeApiStreamRoutes = [
   "GET /api/settlement/payouts/reconciliation/jobs/{jobId}/events",
 ];
 
-// What a preview leaves to the TypeScript API: nothing but those.
-export const nativeApiPreviewExcept = [...nativeApiStreamRoutes];
+// What a preview leaves to the TypeScript API by name: nothing.
+export const nativeApiPreviewExcept = [];
 
 // What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
 // single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does
@@ -941,7 +945,6 @@ const nativeApiContextSettings = {
     "GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET",
     "PLATFORM_INTERNAL_AUTH_SECRET",
   ],
-  catalog: ["CATALOG_PROVIDER_SEND_WINDOW_ENABLED"],
   // What may run. The host tells one that it is not given as one that nobody set.
   "catalog-promotions": [
     "CATALOG_INTEGRATION_ACTIVATION_MODE",
@@ -1001,7 +1004,6 @@ const nativeApiContextSettings = {
     "CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE",
     "CATALOG_INTEGRATION_PROVIDER_API_EMERGENCY_STOP",
     "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE",
-    "CATALOG_PROVIDER_SEND_WINDOW_ENABLED",
     "CHASE_SETS_TRUST_FORWARDED_HEADERS",
   ],
   ordering: ["CHASE_SETS_CHECKOUT_CLOSED", "TAX_PROVIDER_BACKED_QUOTES_REQUIRED", ...listingPhotoSettings],
@@ -1011,6 +1013,8 @@ const nativeApiContextSettings = {
     "STRIPE_PUBLISHABLE_KEY",
     ...listingPhotoSettings,
   ],
+  // Who isn't signed in is counted by their address.
+  realtime: ["CHASE_SETS_TRUST_FORWARDED_HEADERS", "REALTIME_STREAM_LIMITER"],
 };
 
 /** The setting that says where a context's database is, or the platform's own. */
@@ -1090,6 +1094,9 @@ function nativeApiResources(contexts) {
   return { requests, limits: { ...limits, memory: "auth" in contexts ? "160Mi" : limits.memory } };
 }
 
+/** Whether the host counts open streams or the calls of agents' tools, for which it has to count as the other API does. */
+const isCountedTogether = (contexts) => "agent-tools" in contexts || "realtime" in contexts;
+
 /** The same host where it answers contexts itself. */
 export function nativeApiHostOf(contexts, { except = [], more = [], connections } = {}) {
   const databases = nativeApiReads(contexts, except);
@@ -1102,9 +1109,9 @@ export function nativeApiHostOf(contexts, { except = [], more = [], connections 
         PLATFORM_API_NATIVE_CONTEXTS: Object.keys(contexts).sort().join(","),
         ...(except.length > 0 ? { PLATFORM_API_NATIVE_EXCEPT: except.join(",") } : {}),
         ...(connections ? { DATABASE_POOL_MAX: String(connections) } : {}),
-        // Streams stay with the TypeScript API until they are turned on by themselves. Where the tools of agents are
-        // answered, the exceptions say so instead (`nativeApiStreamRoutes`).
-        ...(databases.has("control") && !("agent-tools" in contexts) ? { REALTIME_STREAM_LIMITER: "memory" } : {}),
+        // Streams stay with the TypeScript API where neither they nor the tools of agents are turned on. Where only the
+        // tools are, the exceptions say so instead (`nativeApiStreamRoutes`).
+        ...(databases.has("control") && !isCountedTogether(contexts) ? { REALTIME_STREAM_LIMITER: "memory" } : {}),
       },
       componentEnv: nativeApiSettings(contexts, databases, more, connections),
     },
@@ -1153,10 +1160,11 @@ export const doksStagingApiOverrides = {
   // The cutover-evidence battery fans authenticated setup across many
   // clients. Keep one API available while another is briefly busy or rolling,
   // and give the scheduler enough information to avoid memory-pressure churn.
-  // The 1536Mi limit (production stays at 1 GiB) leaves room for the deploy's
-  // representative-commerce-state seed, which runs through tsx inside this
-  // container beside the live API: at 1 GiB it was OOM-killed (exit 137) while
-  // loading modules in Platform Deploy 48823804794 and 48833647408.
+  // The 1536Mi limit (production stays at 1 GiB) leaves room for the
+  // representative-commerce-state seed, which an operator starts by hand and
+  // which runs through tsx inside this container beside the live API: at 1 GiB
+  // it was OOM-killed (exit 137) while loading modules in Platform Deploy
+  // 48823804794 and 48833647408.
   // The memory request equals that limit so the node cannot run short under
   // the pod. At the earlier 512Mi request the pod was evicted mid-seed while
   // using 1152Mi (Platform Deploy 51249764459). Both replicas and a rollout's

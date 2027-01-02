@@ -57,7 +57,9 @@ export async function sameKept({ compare, databases }: Bench, name: string, leas
   const control = databases.control();
   const kept = async (side: Side) => {
     const { rows } = await control.query<{ row: string; called: string }>(
-      `SELECT (to_jsonb(kept) - 'id' - 'occurred_at' - 'created_at')::text AS row,
+      // A refusal can tell a plan, which says when it was made.
+      `SELECT regexp_replace((to_jsonb(kept) - 'id' - 'occurred_at' - 'created_at')::text,
+            '\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z', 'a time', 'g') AS row,
           concat_ws(' ', outcome, tool_name, limit_kind) AS called
         FROM ${logOf(side)} kept ORDER BY 1`,
     );

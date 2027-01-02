@@ -113,7 +113,7 @@ pub fn apply_in_run<T: Transaction>(
     if turn.settles {
         pass.refresh(&plan.id, false)?;
     }
-    let unchanged = pass.unchanged(plan)?;
+    let shown = pass.shown(plan)?;
     pass.mutate(plan)?;
     match plan.refresh() {
         Refresh::None => (),
@@ -121,7 +121,7 @@ pub fn apply_in_run<T: Transaction>(
         Refresh::ItemAndContainingProducts if turn.leaves => pass.refold(&plan.id)?,
         Refresh::Item => pass.refresh(&plan.id, false)?,
         Refresh::ItemAndContainingProducts => pass.refresh(&plan.id, true)?,
-        scope => return pass.cascade(scope, &plan.id, unchanged),
+        scope => return pass.cascade(scope, &plan.id, shown),
     }
     Ok(Outcome::Complete)
 }
