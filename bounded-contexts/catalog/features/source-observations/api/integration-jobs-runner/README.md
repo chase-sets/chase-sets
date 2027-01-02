@@ -350,9 +350,12 @@ one records nothing twice and writes what is still missing.
 - An import of every set of a language or a series does not ask what English calls the sets on the
   list. That is asked with the cards of each set.
 - A set or card of TCGdex that is not written as one fails the set by its address, and so does one
-  that a redirect leads elsewhere. A list of sets that is not written as one fails the job so.
+  that a redirect leads elsewhere. An entry of `variants_detailed` that is no version, such as a number,
+  names none and the card goes on, as the incumbent has it. A `localId` that is an object or a list
+  counts as no card, where the incumbent makes a text of it. A list of sets that is not written as one fails the job so.
 - An MTGJSON file that is no JSON, or whose `cards` are no list, fails the set with "MTGJSON set '...'
-  cannot be read."
+  cannot be read." A card that is null, or whose `finishes` are neither a list nor a text, fails it with
+  "MTGJSON card payload cannot be read."
 - An answer of YGOPRODeck, YGOJSON, Lorcast or LorcanaJSON that is no JSON, or holds something else than
   sets, cards or a product, fails the set in words of its own. So does a next page of YGOPRODeck's at another address.
 - The incumbent waits 60 seconds for MTGJSON, and for YGOPRODeck, YGOJSON and Lorcast without a limit of

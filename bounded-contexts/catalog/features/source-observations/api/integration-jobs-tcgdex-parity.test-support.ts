@@ -1,6 +1,6 @@
 import { expect } from "vitest";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import type { JsonObject } from "@chase-sets/primitives/json";
+import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
 import { all, until, type Pass } from "./bulk-review-jobs-native-runner-parity.test-support";
 import {
   JOBS,
@@ -58,6 +58,8 @@ const sold = (productId: number, ...sections: readonly string[]): JsonObject => 
 const first = { stamp: ["1st-edition"] };
 const marks = (...names: readonly string[]): JsonObject => Object.fromEntries(names.map((name) => [name, true]));
 const filled = [{ type: "normal", size: "standard", variantId: "generated" }];
+/** What is no version of a card. */
+const odd: readonly JsonValue[] = [42, true, "", "ab", ["a", 1], {}, { type: 5 }, { type: null, stamp: 1 }];
 const logo = [
   { type: "normal", size: "standard" },
   { type: "normal", size: "standard", stamp: ["set-logo"] },
@@ -441,10 +443,34 @@ export async function setsOfTcgdex(bench: Bench) {
     unnumbered: sets("sv1", [card("sv1-1", { localId: "" })]),
     "some-unnumbered": sets("sv1", [...cards("sv1", 2), unnumbered[0]!, card("sv1-9", { localId: 0 })]),
     "fewer-unnumbered": sets("sv1", partly, { cardCount: { total: 201 } }),
+    // What is no version on the list of versions names none, and a card goes on without it.
+    "odd-versions": sets("sv1", [
+      card("sv1-1", { variants: marks("normal", "holo"), variants_detailed: [42, version("normal", 7), ...odd] }),
+      card("sv1-2", { variants: marks("holo"), variants_detailed: odd }),
+      card("sv1-3", { variants: marks("holo"), variants_detailed: [42, version("holo", 8, { stamp: ["staff"] })] }),
+      card("sv1-4", { variants: marks("normal"), variants_detailed: [...filled, 42] }),
+      card("sv1-5", { variants: 42, variants_detailed: null, pricing: 42 }),
+      card("sv1-6", { image: false }),
+      card("sv1-7", { image: 0, set: 42 }),
+    ]),
+    "odd-date": sets("sv1", cards("sv1", 1), { releaseDate: 0 }),
   };
   for (const [what, world] of Object.entries(wrong)) {
     provider.says(world);
     await both("v-" + what, await imported("sv1"));
+    await gone();
+  }
+  // Cards whose corrections change every version on the list, or only some.
+  for (const [set, number, language] of [
+    ["SM12a", "11", "ja"],
+    ["SM12a", "13", "ja"],
+    ["base2", "1", "en"],
+    ["ex13", "1", "en"],
+    ["SV8a", "190", "ja"],
+  ] as const) {
+    const one = { rarity: "None", variants: marks("normal", "reverse"), variants_detailed: [...odd, ...logo] };
+    provider.says(sets(set, [card(`${set}-${number}`, one)], {}, language));
+    await both(`v-odd-${set}-${number}`, await imported(set, { language }));
     await gone();
   }
   // Told in words of its own.
@@ -452,6 +478,9 @@ export async function setsOfTcgdex(bench: Bench) {
     page: [{ ...three, [at("sets/sv1")]: { body: "<html>" } }],
     nothing: [{ ...three, [at("sets/sv1")]: json({ id: "sv1" }) }],
     "card-page": [{ ...three, [at("cards/sv1-2")]: { body: "<html>" } }],
+    "null-version": [sets("sv1", [card("sv1-1", { variants_detailed: [version("normal", null), null] })])],
+    "versions-number": [sets("sv1", [card("sv1-1", { variants_detailed: 42 })])],
+    "image-number": [sets("sv1", [card("sv1-1", { image: 42 })])],
     "cut-short": [{ ...three, [at("cards/sv1-2")]: { body: "{", cutShort: true } }],
     "led-away": [{ ...three, [at("cards/sv1-2")]: { status: 302, to: "https://cards.fixture.invalid/2" } }],
     "late-english": [
