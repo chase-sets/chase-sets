@@ -25,6 +25,10 @@ import {
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import {
+  fixedEventIdentity,
+  openRecordedIncumbent,
+} from "@chase-sets/event-core-postgres/recorded-incumbent.test-support";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
@@ -255,6 +259,16 @@ async function counts(db: PgQueryable) {
   );
   return counted;
 }
+// Where the checkpoint and its recovery marker stand, and the group's generation.
+async function reached(db: PgQueryable) {
+  const { rows } = await db.query(
+    `SELECT c.last_global_position AS pos,r.last_global_position AS marker FROM event_subscription_checkpoints c
+        LEFT JOIN event_projection_recovery_markers r ON r.projection_key=c.checkpoint_key AND r.projection_kind='subscription'
+        WHERE c.checkpoint_key=$1`,
+    [key],
+  );
+  return { checkpoint: rows, generation: await generation(db) };
+}
 async function ledger(db: PgQueryable) {
   return (
     await db.query(
@@ -366,7 +380,14 @@ it.skipIf(!config)(
     };
     try {
       const fixture = await setup(pools.admin, config.marker, config.major);
-      const { source, native, control, inc, otherControl } = fixture;
+      const { source, native, control, otherControl } = fixture;
+      const recorded = await openRecordedIncumbent({
+        spec: import.meta.url,
+        major: config.major,
+        source,
+        incumbent: fixture.inc,
+      });
+      const inc = recorded.pool;
 
       // Notifications arrive in commit order, so once a drain's own sentinel
       // does, so has every wake committed before it.
@@ -412,7 +433,7 @@ it.skipIf(!config)(
         return drained;
       };
 
-      const identity = createPostgresEventStore({ pool: source });
+      const identity = createPostgresEventStore({ pool: source, ...fixedEventIdentity() });
       const terms = [native, inc].map((pool) => createPostgresEventStore({ pool }));
       const context = (extra: object = {}) =>
         ({
@@ -459,7 +480,7 @@ it.skipIf(!config)(
             events: facts.map(([eventType, payload]) => ({ eventType, payload: payload as JsonObject })),
           });
       };
-      const recorded = (documentId: string, status: string, start: string, end: string | null) =>
+      const windowRecorded = (documentId: string, status: string, start: string, end: string | null) =>
         [
           "commercial-terms.policy-window.recorded",
           { documentId, status, effectiveFrom: start, effectiveUntil: end },
@@ -479,15 +500,29 @@ it.skipIf(!config)(
             ON CONFLICT (checkpoint_key) DO UPDATE SET last_global_position=EXCLUDED.last_global_position`,
           [accountsKey, position],
         );
-      const ts = (db = inc, c = otherControl, owner = "founders-window-incumbent") =>
-        leased(c, owner, (ctx) => incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }));
-      for (const [db, c] of [
-        [inc, otherControl],
-        [native, control],
-      ] as const) {
-        await accountsReached(db, 1_000_000);
-        await leased(c, "founders-window-setup", (ctx) => rebuildProjectionGroup(incumbent(db, source).group, ctx));
-      }
+      const pass = async (db: PgTransactionalPool, c: PgTransactionalPool) =>
+        (
+          await leased(c, "founders-window-incumbent", (ctx) =>
+            incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }),
+          )
+        ).processed;
+      const ts = (label: string) => recorded.ran(label, () => pass(inc, otherControl));
+      const rebuilt = (db: PgTransactionalPool, c: PgTransactionalPool) =>
+        leased(c, "founders-window-setup", async (ctx) => {
+          await rebuildProjectionGroup(incumbent(db, source).group, ctx);
+        });
+      for (const db of [inc, native]) await accountsReached(db, 1_000_000);
+      await recorded.ran("setup", () => rebuilt(inc, otherControl));
+      if (!recorded.alone) await rebuilt(native, control);
+      const synced = (label: string) =>
+        recorded
+          .ran(label, () =>
+            leased(otherControl, "founders-window-incumbent", async (ctx) => {
+              await syncProjectionGroup(incumbent(inc, source).group, ctx);
+              return "completed";
+            }),
+          )
+          .catch((error: unknown) => (error instanceof Error ? error.message : "rejected"));
       async function parity() {
         const appended = await events(native);
         expect(appended).toEqual(await events(inc));
@@ -496,6 +531,7 @@ it.skipIf(!config)(
         expect(await ledger(native)).toEqual(await ledger(inc));
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
         expect(await counts(native)).toEqual(await counts(inc));
+        expect(await reached(native)).toEqual(await reached(inc));
       }
       // The founders agreements appended so far: account, dates and actor.
       const founders = async () =>
@@ -518,6 +554,7 @@ it.skipIf(!config)(
         return steps.join(",");
       };
       await withProbe(config, fixture.passwords, async (probe) => {
+        if (recorded.alone) expect(await recoverUntilSettled(probe)).toMatch(/completed$/u);
         note("empty", await probe());
         // acc_a is a plain window. acc_B2x is traced, and its policy key is
         // lowered. acc_c already has its agreement, revised since, and acc_m has
@@ -559,9 +596,9 @@ it.skipIf(!config)(
         ]);
         await document("cag_ended", "d", "2026-01-01T00:00:00Z", from);
         await stored(windows("d"), [
-          recorded("cag_ended", "active", "2026-01-01T00:00:00Z", from),
-          recorded("cag_off", "active", from, null),
-          recorded("cag_off", "inactive", from, null),
+          windowRecorded("cag_ended", "active", "2026-01-01T00:00:00Z", from),
+          windowRecorded("cag_off", "active", from, null),
+          windowRecorded("cag_off", "inactive", from, null),
         ]);
         await opened("a");
         await opened(
@@ -585,7 +622,7 @@ it.skipIf(!config)(
         note("a", await probe());
         // A host given no wake contexts notifies nobody.
         expect(await drainWakes(native)).toEqual([]);
-        await ts();
+        await ts("a");
         await parity();
         expect(await founders()).toEqual([
           ["cag_fnd_a", "acc_a", from, until],
@@ -608,9 +645,12 @@ it.skipIf(!config)(
         await page("f", "g");
         await opened("f");
         const before = await token(control);
-        note("b-incumbent", String((await ts(native, control)).processed));
+        if (recorded.alone) await probe();
+        else {
+          note("b-incumbent", String(await pass(native, control)));
+          expect(await checkpoint(native)).toMatchObject({ owner: "founders-window-incumbent" });
+        }
         expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(before!));
-        expect(await checkpoint(native)).toMatchObject({ owner: "founders-window-incumbent" });
         await opened("g");
         // The incumbent's agreement, opened again, is found natively.
         await opened("f");
@@ -618,8 +658,25 @@ it.skipIf(!config)(
         note("b-native", await probe());
         expect(BigInt((await token(control))!)).toBeGreaterThan(BigInt(handedBack!));
         expect(await checkpoint(native)).toMatchObject({ owner: "founders-window-native" });
-        await ts();
+        await ts("b");
         await parity();
+
+        // A checkpoint set back delivers every window again. The ledger has them, so nothing is appended.
+        const delivered = await events(native);
+        for (const db of [native, inc]) {
+          await db.query("UPDATE event_subscription_checkpoints SET last_global_position=0 WHERE checkpoint_key=$1", [
+            key,
+          ]);
+          await db.query(
+            "UPDATE event_projection_recovery_markers SET last_global_position=0 WHERE projection_key=$1",
+            [key],
+          );
+        }
+        note("r", await probe());
+        await ts("r");
+        await parity();
+        expect(await events(native)).toEqual(delivered);
+        console.info("r: windows delivered again are not applied again");
         console.info("b: handback to the incumbent and back on one fenced target with increasing tokens");
 
         // A host given Commercial Terms as a wake context notifies as the
@@ -631,8 +688,12 @@ it.skipIf(!config)(
         await drainWakes(native);
         note("w", await probe({ wakes: true }));
         const nativeWakes = await drainWakes(native);
-        await ts();
-        expect(nativeWakes).toEqual(await drainWakes(inc));
+        expect(nativeWakes).toEqual(
+          await recorded.ran("w", async () => {
+            await pass(inc, otherControl);
+            return drainWakes(inc);
+          }),
+        );
         note("w-correlations", JSON.stringify(nativeWakes.map((wake) => wake.correlationId)));
         for (const wake of nativeWakes)
           expect(wake).toMatchObject({ emitted: "string", payload: { sourceContextName: "commercial-terms" } });
@@ -645,17 +706,10 @@ it.skipIf(!config)(
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
         const kept = await events(native);
         note("f-steps", await recoverUntilSettled(probe));
-        let settled = "completed";
-        await leased(otherControl, "founders-window-incumbent", (ctx) =>
-          syncProjectionGroup(incumbent(inc, source).group, ctx),
-        ).catch((error: unknown) => {
-          settled = error instanceof Error ? error.message : "rejected";
-        });
-        note("f-incumbent", settled);
+        note("f-incumbent", await synced("f"));
         await parity();
         expect(await events(native)).toEqual(kept);
         note("f-generation", JSON.stringify(await generation(native)));
-        expect(await generation(native)).toEqual(await generation(inc));
         note("f-current", await probe({ step: "recover" }));
         note("f-after", await probe());
         console.info("f: replay appends nothing again");
@@ -670,7 +724,7 @@ it.skipIf(!config)(
         // append. That page rolls back and quarantines nothing, and the same
         // pass applies the window again by itself, at the moved version.
         await page("j");
-        await stored(windows("j"), [recorded("cag_off", "inactive", from, null)]);
+        await stored(windows("j"), [windowRecorded("cag_off", "inactive", from, null)]);
         await opened("j");
         const move = (db: PgQueryable) =>
           db.query(
@@ -680,7 +734,7 @@ it.skipIf(!config)(
             [
               windows("j"),
               "commercial-terms.policy-window.recorded",
-              JSON.stringify(recorded("cag_off", "inactive", from, until)[1]),
+              JSON.stringify(windowRecorded("cag_off", "inactive", from, until)[1]),
             ],
           );
         const held = await native.connect();
@@ -709,7 +763,7 @@ it.skipIf(!config)(
         expect((await quarantineDetail(native)).poison).toEqual([]);
         note("i-again", await probe());
         await move(inc);
-        await ts();
+        await ts("i");
         await parity();
         expect((await founders()).at(-1)?.[0]).toBe("cag_fnd_j");
         console.info("i: a stream that moved under the command is decided again");
@@ -734,7 +788,7 @@ it.skipIf(!config)(
           "SELECT setval('event_store_events_global_position_seq',(SELECT max(global_position) FROM event_store_events))",
         );
         note("j-again", await probe());
-        await ts();
+        await ts("j");
         await parity();
         console.info("j: the appends commit only with their ledger row");
 
@@ -749,7 +803,7 @@ it.skipIf(!config)(
         expect((await checkpoint(native))?.pos).toEqual(waiting.at?.pos);
         await page("l");
         note("p-written", await probe());
-        await ts();
+        await ts("p");
         await accountsReached(native, 1_000_000);
         await parity();
         expect((await founders()).at(-1)?.[0]).toBe("cag_fnd_l");
@@ -763,7 +817,7 @@ it.skipIf(!config)(
         // no id allows. acc_z keeps moving.
         await page("q2", "q3", "q4", "q5", "q6", "q7", "q8", "z");
         await document("cag_open", "q5", "2026-08-29T23:59:59.999Z", null);
-        await stored(windows("q6"), [recorded("cag_open", "active", "2026-01-01T00:00:00Z", null)]);
+        await stored(windows("q6"), [windowRecorded("cag_open", "active", "2026-01-01T00:00:00Z", null)]);
         await stored(agreement("q7"), [["commercial-terms.agreement.archived", {}]]);
         await stored(agreement("q8"), [
           ["platform-policy.document.created", { ...agreed, documentId: "cag_fnd_q8" }],
@@ -785,20 +839,18 @@ it.skipIf(!config)(
         });
         await opened("z");
         note("d", await probe());
-        await ts();
+        await ts("d");
         await parity();
         expect((await founders()).at(-1)?.[0]).toBe("cag_fnd_z");
         note(
           "d-blocked",
           JSON.stringify((await quarantineDetail(native)).blocked.map((b) => [b.stream_id, b.deferred_event_count])),
         );
-        const retryIncumbent = async (id: string) =>
-          String(
-            (
-              await leased(otherControl, "founders-window-incumbent", (ctx) =>
-                incumbent(inc, source).runner.retryBlockedStream(account(id), ctx),
-              )
-            ).state,
+        const retryIncumbent = (id: string) =>
+          recorded.ran("d-retry-" + id, () =>
+            leased(otherControl, "founders-window-incumbent", async (ctx) =>
+              String((await incumbent(inc, source).runner.retryBlockedStream(account(id), ctx)).state),
+            ),
           );
         note("d-retry", await probe({ retry: account("q2") }));
         note("d-retry-incumbent", await retryIncumbent("q2"));
@@ -818,15 +870,8 @@ it.skipIf(!config)(
         for (const db of [native, inc])
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
         note("e-steps", await recoverUntilSettled(probe));
-        let incumbentRebuild = "completed";
-        await leased(otherControl, "founders-window-incumbent", (ctx) =>
-          syncProjectionGroup(incumbent(inc, source).group, ctx),
-        ).catch((error: unknown) => {
-          incumbentRebuild = error instanceof Error ? error.message : "rejected";
-        });
-        note("e-incumbent", incumbentRebuild);
+        note("e-incumbent", await synced("e"));
         note("e-generation", JSON.stringify(await generation(native)));
-        expect(await generation(native)).toEqual(await generation(inc));
         await parity();
         console.info("e: replay with blocked streams settles the same on both");
       });
@@ -836,8 +881,9 @@ it.skipIf(!config)(
         "empty=applied 0 0",
         "a=applied 7 6",
         "a-outputs=[2,2,0,2,2,0]",
-        "b-incumbent=1",
+        ...(recorded.alone ? [] : ["b-incumbent=1"]),
         "b-native=applied 10 2",
+        "r=applied 10 0",
         "w=applied 13 3",
         'w-correlations=["commercial-terms.policy-window-commercial-terms.agreement.acc-h@1","commercial-terms.agreement-cag_fnd_h@1","0af7651916cd43dd8448eb211c80319c","0af7651916cd43dd8448eb211c80319c"]',
         "f-steps=reset,completed",
@@ -864,6 +910,7 @@ it.skipIf(!config)(
         "e-incumbent=Projection group 'commercial-terms.commercial-terms-founders-window-reaction' cannot complete rebuild with blocked streams.",
         'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
       ]);
+      await recorded.finish(eventTypes);
     } finally {
       listener.release();
       await closeMultiContextTestPools(pools);
