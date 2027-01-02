@@ -4934,7 +4934,8 @@ describe("post-claim source authority from readiness through the started Session
 
   function startedSourcing(memory: ReturnType<typeof createInMemoryEventStore>) {
     const started = memory.allEvents.find((event) => event.eventType === "checkout.session.started")?.payload as
-      { lines: readonly { cartLineId: string }[]; presentedAnonymousCartId: string | null } | undefined;
+      | { lines: readonly { cartLineId: string }[]; presentedAnonymousCartId: string | null }
+      | undefined;
     return {
       lines: [...(started?.lines ?? [])].map((line) => line.cartLineId).sort(),
       presentedAnonymousCartId: started?.presentedAnonymousCartId,
