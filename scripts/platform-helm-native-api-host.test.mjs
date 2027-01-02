@@ -392,7 +392,7 @@ describe("the platform API's native host in its pod", () => {
       const named = new Map([...constants].map(([, name, value]) => [name, value]));
       // The policy console calls the context of its crate by another name than its own.
       named.set("PLATFORM_OPERATIONS", "platform-operations");
-      named.set("CHANNELS", "channels");
+      if (context === "channel-connector") named.set("CHANNELS", "channels");
       const namesIn = (list) =>
         [...list.matchAll(/"([^"]+)"|([A-Z_]+)/gu)].map(([, text, name]) => text ?? named.get(name));
       expect(namesIn(listed)).toEqual(reads);
