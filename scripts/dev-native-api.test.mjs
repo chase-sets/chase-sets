@@ -106,6 +106,16 @@ describe("the API's native host in the development stack", () => {
     expect(told({ DISCOVERY_SEARCH_EMBEDDINGS: "enabled", VOYAGE_API_KEY: "given" })).toBe("enabled");
   });
 
+  it("says where there is no key for Scrydex", () => {
+    const given = createPlatformApiDevProcessDefinition(sandbox, { DATABASE_URL: "" });
+    const told = (settings) =>
+      putNativeApiInFront([given], { host: { binary, contexts: [] }, ca, sandbox, settings })[1].env
+        .NATIVE_SCRYDEX_CREDENTIALS;
+    expect(told({ SCRYDEX_API_KEY: "", SCRYDEX_TEAM_ID: "" })).toBe("missing");
+    expect(told({ SCRYDEX_API_KEY: "given" })).toBe("missing");
+    expect(told({ SCRYDEX_API_KEY: "given", SCRYDEX_TEAM_ID: "given" })).toBeUndefined();
+  });
+
   it("asks stand-ins for the providers where it answers the whole API, whatever keys are given", () => {
     const given = createPlatformApiDevProcessDefinition(sandbox, { DATABASE_URL: "" });
     const settings = { ...readPlatformApiSettings(), EASYPOST_API_KEY: "somebody's" };

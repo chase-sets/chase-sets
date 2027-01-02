@@ -99,6 +99,7 @@ export function putNativeApiInFront(definitions, { host, ca, sandbox, settings }
     // The host has to be told whether a proxy is in front. Where the API isn't, callers reach both directly.
     const given = { CHASE_SETS_TRUST_FORWARDED_HEADERS: "false", ...env };
     const providersPort = definition.port + providersPortOffset;
+    const hasScrydexKey = ["SCRYDEX_API_KEY", "SCRYDEX_TEAM_ID"].every((name) => given[name]?.trim());
     const native = {
       name: "platform-api-native",
       command: host.binary,
@@ -118,6 +119,8 @@ export function putNativeApiInFront(definitions, { host, ca, sandbox, settings }
         PLATFORM_API_NATIVE_CONTEXTS: host.contexts.join(","),
         // Without a key the TypeScript API searches by words alone. The host is told to, or it leaves the search.
         ...(given.VOYAGE_API_KEY?.trim() ? {} : { DISCOVERY_SEARCH_EMBEDDINGS: "off" }),
+        // Without a key nobody asks Scrydex. The host is told so, or it leaves the Catalog's provider pages.
+        ...(hasScrydexKey ? {} : { NATIVE_SCRYDEX_CREDENTIALS: "missing" }),
         ...(host.isWhole ? providerSettings(`http://127.0.0.1:${providersPort}`) : {}),
       },
       port: definition.port,
