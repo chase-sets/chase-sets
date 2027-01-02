@@ -34,7 +34,6 @@ export async function readBoundedHttpObject(input: {
 }): Promise<Readonly<{ body: Uint8Array; contentType: string }>> {
   const controller = new AbortController();
   const deadline = setTimeout(() => controller.abort(), input.deadlineMs);
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
     const init: RequestInit = {
       method: "GET",
@@ -60,29 +59,48 @@ export async function readBoundedHttpObject(input: {
       await response.body?.cancel().catch(() => undefined);
       throw new BoundedHttpObjectError("response-invalid", response.status);
     }
-    const contentLength = response.headers.get("content-length");
-    if (contentLength !== null) {
-      const declaredLength = Number(contentLength);
-      if (!Number.isSafeInteger(declaredLength) || declaredLength < 0) {
-        await response.body.cancel().catch(() => undefined);
-        throw new BoundedHttpObjectError("response-invalid");
-      }
-      if (declaredLength > input.maxBytes) {
-        await response.body.cancel().catch(() => undefined);
-        throw new BoundedHttpObjectError("response-too-large");
-      }
-    }
+    return {
+      body: await readBoundedBody(response, input.maxBytes, controller.signal),
+      contentType: response.headers.get("content-type")?.split(";", 1)[0]?.trim() || "application/octet-stream",
+    };
+  } catch (error) {
+    if (error instanceof BoundedHttpObjectError) throw error;
+    if (error instanceof PictureHostRefusedError || error instanceof PictureRedirectLimitError)
+      throw new BoundedHttpObjectError("redirect-refused");
+    throw new BoundedHttpObjectError(controller.signal.aborted ? "deadline-exceeded" : "transport-failed");
+  } finally {
+    clearTimeout(deadline);
+    controller.abort();
+  }
+}
 
-    reader = response.body.getReader();
+/** The body of an answer, given up as soon as it says or turns out to be larger than `maxBytes`. */
+export async function readBoundedBody(response: Response, maxBytes: number, signal: AbortSignal): Promise<Uint8Array> {
+  if (!response.body) return new Uint8Array();
+  const contentLength = response.headers.get("content-length");
+  if (contentLength !== null) {
+    const declaredLength = Number(contentLength);
+    if (!Number.isSafeInteger(declaredLength) || declaredLength < 0) {
+      await response.body.cancel().catch(() => undefined);
+      throw new BoundedHttpObjectError("response-invalid");
+    }
+    if (declaredLength > maxBytes) {
+      await response.body.cancel().catch(() => undefined);
+      throw new BoundedHttpObjectError("response-too-large");
+    }
+  }
+
+  const reader = response.body.getReader();
+  try {
     const chunks: Uint8Array[] = [];
     let total = 0;
     while (true) {
-      const result = await raceWithAbort(reader.read(), controller.signal);
+      const result = await raceWithAbort(reader.read(), signal);
       if (result.done) {
         break;
       }
       total += result.value.byteLength;
-      if (total > input.maxBytes) {
+      if (total > maxBytes) {
         throw new BoundedHttpObjectError("response-too-large");
       }
       chunks.push(result.value);
@@ -94,21 +112,9 @@ export async function readBoundedHttpObject(input: {
       body.set(chunk, offset);
       offset += chunk.byteLength;
     }
-    return {
-      body,
-      contentType: response.headers.get("content-type")?.split(";", 1)[0]?.trim() || "application/octet-stream",
-    };
-  } catch (error) {
-    if (error instanceof BoundedHttpObjectError) throw error;
-    if (error instanceof PictureHostRefusedError || error instanceof PictureRedirectLimitError)
-      throw new BoundedHttpObjectError("redirect-refused");
-    throw new BoundedHttpObjectError(controller.signal.aborted ? "deadline-exceeded" : "transport-failed");
+    return body;
   } finally {
-    clearTimeout(deadline);
-    controller.abort();
-    if (reader) {
-      void reader.cancel().catch(() => undefined);
-    }
+    void reader.cancel().catch(() => undefined);
   }
 }
 

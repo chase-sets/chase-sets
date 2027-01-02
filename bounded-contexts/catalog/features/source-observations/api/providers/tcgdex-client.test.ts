@@ -927,6 +927,38 @@ describe("TCGdex client", () => {
       });
     });
 
+    describe("a card with pictures of its single prints", () => {
+      const image = "https://assets.tcgdex.net/en/sv/sv08.5/001";
+      const card = { setId: "sv08.5", localId: "001", image, variants: { normal: true, reverse: true } };
+
+      it("gives each print its own, without a note", async () => {
+        const [ordinary, reverse] = await importCard(card);
+
+        const imageUrl = "https://images.scrydex.com/pokemon/sv8pt5-1rh/large";
+        expect(ordinary?.normalized).toMatchObject({ imageBaseUrl: image, imageDisclaimer: null });
+        expect(reverse?.normalized).toMatchObject({
+          cardVariantKey: "reverse-holo",
+          imageBaseUrl: imageUrl,
+          imageUrls: [imageUrl],
+          imageDisclaimer: null,
+        });
+      });
+
+      it("keeps the card's own in another language, with its note", async () => {
+        const [, reverse] = await importCard({ ...card, languageCode: "de" });
+
+        expect(reverse?.normalized.imageBaseUrl).toBe(image);
+        expect(reverse?.normalized.imageDisclaimer).toMatch(/^TCGDex provides one image/);
+      });
+
+      it("says so where it shows the print most like it", async () => {
+        const [machamp] = await importCard({ setId: "base1", localId: "8", variants: { holo: true } });
+
+        expect(machamp?.normalized.imageBaseUrl).toBe("https://images.scrydex.com/pokemon/base1-8u/large");
+        expect(machamp?.normalized.imageDisclaimer).toMatch(/^There is no image of this print\./);
+      });
+    });
+
     it("guesses no picture for a Japanese set TCGdex has none of", async () => {
       const [observation] = await importCard({
         setId: "E1",
@@ -1284,11 +1316,37 @@ describe("TCGdex client", () => {
           fetcher,
           assetStorage: { putObject: vi.fn() },
         }),
-      ).rejects.toMatchObject({ cause: { name: "BoundedHttpObjectError", code: "transport-failed" } });
+      ).rejects.toMatchObject({ message: "Synthetic limit.", cause: { code: "transport-failed" } });
       expect(timeout).toHaveBeenCalledExactlyOnceWith(15_000);
     } finally {
       timeout.mockRestore();
     }
+  });
+
+  it.each(["says it has", "turns out to have"])("takes no picture that %s more than 10 MiB", async (how) => {
+    const part = new Uint8Array(4 * 1024 * 1024);
+    let sent = 0;
+    const fetcher: typeof globalThis.fetch = async () =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            sent += 1;
+            controller.enqueue(part);
+          },
+        }),
+        { headers: how === "says it has" ? { "content-length": String(10 * 1024 * 1024 + 1) } : {} },
+      );
+    await expect(
+      normalizeTcgdexImageAsset({
+        profile: tcgdexPokemonTcgProviderProfile,
+        imageBaseUrl: "https://assets.tcgdex.net/en/swsh/swsh3/136",
+        storageBaseKey: "catalog/items/cat_test/product-image",
+        observedAt: "2026-05-19T00:00:00.000Z",
+        fetcher,
+        assetStorage: { putObject: vi.fn() },
+      }),
+    ).rejects.toMatchObject({ message: "response-too-large", cause: { code: "response-too-large" } });
+    expect(sent).toBeLessThanOrEqual(5);
   });
 
   it("fails promotion asset normalization when a declared high quality asset cannot be mirrored", async () => {

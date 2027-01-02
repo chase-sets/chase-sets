@@ -1,5 +1,5 @@
 //! What a seller answers about their TCGplayer listings: the changes of
-//! `channel-sku-links/api/route.ts`, with `answer`, `setIgnored` and `setFormAssertion` of its
+//! `channel-sku-links/api/route.ts`, with `answer`, `startOver`, `setIgnored` and `setFormAssertion` of its
 //! `runtime.ts` and the statements of `read-model/store.ts`.
 //!
 //! Each names the revision it answers, so the same one again finds it changed. None has an event:
@@ -16,7 +16,10 @@ use chase_sets_api_mounts::{Answer, Body, Call, Failed, coerce, rows};
 use chase_sets_event_store::{Param, Pool, Row, Session, Type, now};
 use chase_sets_inventory_channel_sku_rematch_runner::{
     editions::names_only_edition,
-    links::{Card, GRADED, ITEM, REFERENCES, STATE_FORM, Written, printing_lock},
+    links::{
+        ASKED_FORM, Card, GRADED, ITEM, REFERENCES, REOPEN_FORMS, STATE_FORM, Written,
+        printing_lock,
+    },
     resolution::{Form, Resolution, Statement, resolve},
     selection::{Choice, Schema, choices_json, read_choices},
     vocabulary::{Facts, shared_printing},
@@ -42,12 +45,13 @@ pub const LINK: &str = concat!(link!(), "$2");
 /// The same of several.
 pub const LINKS: &str = concat!(link!(), "ANY($2::text[])");
 const SCHEMA: &str = "SELECT product_schema::text AS product_schema FROM inventory_catalog_items WHERE catalog_item_id = $1";
-/// `writeChannelSkuResolution` for an answer. The facts of the link stay as they are.
+/// `writeChannelSkuResolution` for an answer, or for one that is taken back with an earlier mark as a slab.
+/// The facts of the link stay as they are.
 pub const WRITE: &str = "UPDATE inventory_channel_sku_links SET \
         state = $4, reason = $5, catalog_item_id = $6, dimension_id = $7, \
         selected_options = $8::text::jsonb, product_id = $9, seller_selection = $10::text::jsonb, \
         question_options = $11::text::jsonb, form_evidence = $12::text::jsonb, raw_candidate = $13::text::jsonb, \
-        seller_marked_slab = seller_marked_slab OR $14::boolean, revision = revision + 1, \
+        seller_marked_slab = (seller_marked_slab AND NOT $16::boolean) OR $14::boolean, revision = revision + 1, \
         updated_at = $15::text::timestamptz \
     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = $2 AND revision = $3";
 /// `setChannelSkuLinkIgnored`. A listing included again under an answered statement is asked about
@@ -90,8 +94,12 @@ const CONFIRMED: &str = "state = 'matched' AND form_evidence->>'source' = 'selle
 const DECIDED: &str = "((state = 'matched' AND form_evidence->>'source' = 'seller-confirmed-raw') \
     OR (state = 'needs-you' AND reason = 'choose-form'))";
 
-/// `mayBeSlabSql`: the seller marked it as a slab, or stocks a graded unit of its card.
+/// `mayBeSlabSql`: the seller marked it as a slab, or, unless they say that all are raw, stocks a graded
+/// unit of its card.
 macro_rules! may_be_slab {
+    (all_raw) => {
+        "link.seller_marked_slab"
+    };
     () => {
         "(link.seller_marked_slab OR EXISTS (SELECT 1 FROM inventory_items AS graded_item \
             WHERE graded_item.account_id = link.account_id \
@@ -113,6 +121,7 @@ macro_rules! asked_alone {
 pub const ASK_CHANGED: &str = asked_alone!();
 /// What may be a slab by now, although a raw product was found for it.
 pub const ASK_SLABS: &str = concat!(asked_alone!(), " AND ", may_be_slab!());
+pub const ASK_MARKED: &str = concat!(asked_alone!(), " AND ", may_be_slab!(all_raw));
 /// A listing becomes its raw product, or is matched again where none was found.
 pub const PROMOTE: &str = "UPDATE inventory_channel_sku_links SET \
         state = CASE WHEN raw_candidate IS NULL THEN 'matching' ELSE 'matched' END, \
@@ -124,24 +133,26 @@ pub const PROMOTE: &str = "UPDATE inventory_channel_sku_links SET \
             'dimensionId', dimension_id, 'optionIds', question_options) END, \
         catalog_item_id = CASE WHEN raw_candidate IS NULL THEN NULL ELSE catalog_item_id END, \
         dimension_id = NULL, question_options = '[]'::jsonb, raw_candidate = NULL, \
-        seller_selection = CASE WHEN raw_candidate IS NULL THEN '[]'::jsonb ELSE seller_selection END, \
         attempts = CASE WHEN raw_candidate IS NULL THEN 0 ELSE attempts END, \
         next_attempt_at = CASE WHEN raw_candidate IS NULL THEN $3::text::timestamptz ELSE next_attempt_at END, \
         claim_generation = claim_generation + 1, revision = revision + 1, updated_at = $3::text::timestamptz \
     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = ANY($2::text[]) \
         AND state = 'needs-you' AND reason = 'confirm-raw-listings' AND NOT ignored";
+macro_rules! taken_back {
+    () => {
+        "UPDATE inventory_channel_sku_links AS link SET \
+            state = 'needs-you', reason = 'choose-form', \
+            dimension_id = link.form_evidence->>'dimensionId', question_options = link.form_evidence->'optionIds', \
+            product_id = NULL, selected_options = '[]'::jsonb, raw_candidate = NULL, \
+            claim_generation = link.claim_generation + 1, revision = link.revision + 1, \
+            updated_at = $3::text::timestamptz \
+        WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.sku_id = ANY($2::text[]) \
+            AND link.state = 'matched' AND link.form_evidence->>'source' = 'seller-confirmed-raw' AND "
+    };
+}
 /// Another raw statement: what may be a slab by now is no longer matched by it.
-pub const TAKE_BACK: &str = concat!(
-    "UPDATE inventory_channel_sku_links AS link SET \
-        state = 'needs-you', reason = 'choose-form', \
-        dimension_id = link.form_evidence->>'dimensionId', question_options = link.form_evidence->'optionIds', \
-        product_id = NULL, selected_options = '[]'::jsonb, raw_candidate = NULL, \
-        claim_generation = link.claim_generation + 1, revision = link.revision + 1, \
-        updated_at = $3::text::timestamptz \
-    WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.sku_id = ANY($2::text[]) \
-        AND link.state = 'matched' AND link.form_evidence->>'source' = 'seller-confirmed-raw' AND ",
-    may_be_slab!()
-);
+pub const TAKE_BACK: &str = concat!(taken_back!(), may_be_slab!());
+pub const TAKE_BACK_MARKED: &str = concat!(taken_back!(), may_be_slab!(all_raw));
 /// And the rest is matched by the new one.
 pub const RENEW: &str = "UPDATE inventory_channel_sku_links SET \
         form_evidence = form_evidence || jsonb_build_object('assertion', $4::text, 'assertedAt', $3::text), \
@@ -291,6 +302,10 @@ impl Said {
     fn is_raw(&self) -> bool {
         self.assertion.as_deref().is_some_and(is_raw)
     }
+
+    fn is_all_raw(&self) -> bool {
+        self.assertion.as_deref() == Some(ALL_RAW)
+    }
 }
 
 /// `isRawDefault`
@@ -314,7 +329,8 @@ pub async fn ignore(db: &Pool, call: Call, sku: &str) -> Result<Answer, Failed> 
         return Ok(Why::Changed.answer());
     };
     done(db, async |db| {
-        let is_raw = Said::hold(db, &account, "SHARE").await?.is_raw();
+        let said = Said::hold(db, &account, "SHARE").await?;
+        let is_raw = said.is_raw();
         let at = now();
         let binds: [Param<'_>; 6] = [
             bind(&account),
@@ -328,7 +344,15 @@ pub async fn ignore(db: &Pool, call: Call, sku: &str) -> Result<Answer, Failed> 
         if written != 1 {
             return Ok(Err(Why::Changed));
         }
-        let told = json!({ "kind": "saved", "ignored": ignored, "revision": revision + 1 });
+        // A question of its form is answered by then, so it is matched again.
+        let mut reopened = 0;
+        if !ignored && said.is_all_raw() {
+            let skus: &[&str] = &[sku];
+            let binds = [bind(&account), (&skus, Type::TEXT_ARRAY), bind(&at)];
+            reopened = i64::try_from(db.execute(REOPEN_FORMS, &binds).await?).unwrap_or_default();
+        }
+        let revision = revision + 1 + reopened;
+        let told = json!({ "kind": "saved", "ignored": ignored, "revision": revision });
         Ok(Ok(told))
     })
     .await
@@ -356,6 +380,52 @@ pub async fn answer(db: &Pool, call: Call, sku: &str) -> Result<Answer, Failed> 
             Err(why) => return Ok(Err(why)),
         };
         let became = choose(db, [&account, sku], asked, option, false).await?;
+        let told = |state| json!({ "kind": "answered", "state": state, "revision": revision + 1 });
+        Ok(became.map(told))
+    })
+    .await
+}
+
+/// `POST /channel-skus/tcgplayer/{skuId}/start-over`: takes back all that the seller answered about a
+/// listing, a mark as a slab included, and decides it anew.
+pub async fn start_over(db: &Pool, call: Call, sku: &str) -> Result<Answer, Failed> {
+    let account = call.signed_in()?.account_id.clone();
+    let body = match fields(call.body).await {
+        Ok(body) => body.unwrap_or_default(),
+        Err(unread) => return Ok(unread),
+    };
+    let Some(revision) = body.get("revision").filter(|revision| revision.is_number()) else {
+        return Ok(misread());
+    };
+    let Some(revision) = whole(revision) else {
+        return Ok(Why::Changed.answer());
+    };
+    done(db, async |db| {
+        let links = db.query(LINK, &[bind(&account), bind(&sku)]).await?;
+        let Some(row) = links.first() else {
+            return Ok(Err(Why::Changed));
+        };
+        if column::<i64>(row, "revision")? != revision {
+            return Ok(Err(Why::Changed));
+        }
+        let facts: Option<&str> = column(row, "facts")?;
+        let answers = parsed(column(row, "seller_selection")?)?;
+        let is_decided = column::<&str>(row, "state")? != "matching" && !column(row, "ignored")?;
+        let has_answers = answers.as_array().is_some_and(|all| !all.is_empty());
+        let Some(facts) = facts.filter(|_| is_decided && has_answers) else {
+            return Ok(Err(Why::NotAsked));
+        };
+        let afresh = Afresh {
+            revision,
+            facts: Facts::read(&parsed(facts)?).ok_or_else(rows::unread)?,
+            number: column(row, "listing_number")?,
+            seller: Vec::new(),
+            is_marked: false,
+            marks_slab: false,
+            forgets_slab: true,
+            is_one_of_many: false,
+        };
+        let became = afresh.decide(db, [&account, sku]).await?;
         let told = |state| json!({ "kind": "answered", "state": state, "revision": revision + 1 });
         Ok(became.map(told))
     })
@@ -422,11 +492,10 @@ impl Asked {
     }
 }
 
-/// `answerQuestion` and `resolveAndWrite`: the state a listing has with this option. What a link follows
-/// from is held until it is written, so none of it can change under the answer.
+/// `answerQuestion`: the state a listing has with this option.
 pub async fn choose(
     db: &mut Session,
-    [account, sku]: [&str; 2],
+    link: [&str; 2],
     mut asked: Asked,
     option: &str,
     is_one_of_many: bool,
@@ -443,106 +512,167 @@ pub async fn choose(
         dimension: asked.dimension.clone(),
         option: option.to_owned(),
     });
-    // One that was confirmed earlier counts as well: Catalog can have moved the listing to another card since.
-    let confirms = asked.seller.iter().any(|one| one.dimension == PRINTING);
-    let number = asked.number.as_deref().filter(|number| !number.is_empty());
-    let may_settle = names_only_edition(number, &asked.facts.printing);
-
-    let said = Said::hold(db, account, "SHARE").await?;
-    let Asked { facts, seller, .. } = &asked;
-    let shared = shared_printing(&facts.printing);
-    let binds = [bind(&facts.sku), bind(&facts.product), bind(&shared)];
-    let rows = db.query(REFERENCES, &binds).await?;
-    let row = rows.first().ok_or_else(rows::unread)?;
-    let (exact, options) = (
-        column::<Option<String>>(row, "exact_item")?,
-        column::<Option<String>>(row, "exact_options")?,
-    );
-    let options = options.filter(|_| exact.is_some());
-    let mapped: Option<String> = column(row, "product_item")?;
-    let mut card = match exact.or_else(|| mapped.clone()) {
-        None => None,
-        Some(id) => {
-            // Two printings never come onto one card at once, whichever host is asked.
-            if confirms || may_settle {
-                db.execute(LOCK, &[bind(&printing_lock(account, &id))])
-                    .await?;
-            }
-            let rows = db.query(ITEM, &[bind(&id)]).await?;
-            let card = |row| -> Result<_, Failed> {
-                let card = Card {
-                    id,
-                    status: column(row, "status")?,
-                    language: column(row, "language_code")?,
-                    schema: column(row, "product_schema")?,
-                    variant: column(row, "card_variant")?,
-                    number: column(row, "card_number")?,
-                    blueprint: column(row, "blueprint_id")?,
-                };
-                card.target(options.as_deref(), mapped)
-                    .map_err(|_| rows::unread())
-            };
-            rows.first().map(card).transpose()?
-        }
-    };
-    let holds_graded = match &card {
-        None => false,
-        Some(card) => {
-            let rows = db
-                .query(GRADED, &[bind(&account), bind(&card.item)])
-                .await?;
-            column(rows.first().ok_or_else(rows::unread)?, "held")?
-        }
-    };
-    let raw = said.assertion.filter(|assertion| is_raw(assertion));
-    let form = Form {
-        raw: raw.zip(said.at).map(|(assertion, asserted_at)| Statement {
-            assertion,
-            asserted_at,
-        }),
-        may_be_slab: holds_graded || asked.is_marked || marks_slab,
-    };
-    let mut resolution = resolve(facts, card.as_ref(), seller, &form, number);
-    let is_settled = matches!(
-        resolution,
-        Resolution::Matched {
-            settled_by_card: true,
-            ..
-        }
-    );
-    let is_held = is_settled || confirms && !matches!(resolution, Resolution::Excluded(_));
-    if let Some(card) = card.as_mut().filter(|_| is_held) {
-        let confirmation = Confirmation {
-            account,
-            card: &card.item,
-            number: card.number.as_deref(),
-            sku,
-            printing: &facts.printing,
-            is_one_of_many,
-        };
-        if let Some(why) = confirmation.refusal(db).await? {
-            if confirms {
-                return Ok(Err(why));
-            }
-            // Nobody confirmed what the card alone says, so the seller is asked.
-            card.holds_other_printing = true;
-            resolution = resolve(facts, Some(card), seller, &form, number);
-        }
-    }
-    let answer = Written::of(resolution);
-    let state = answer.state;
-    let item = card.map(|card| card.item);
-    let is_written = write(
-        db,
-        [account, sku],
-        asked.revision,
-        answer,
-        item,
-        seller,
+    let afresh = Afresh {
+        revision: asked.revision,
+        facts: asked.facts,
+        number: asked.number,
+        seller: asked.seller,
+        is_marked: asked.is_marked,
         marks_slab,
-    )
-    .await?;
-    Ok(is_written.then_some(state).ok_or(Why::Changed))
+        forgets_slab: false,
+        is_one_of_many,
+    };
+    afresh.decide(db, link).await
+}
+
+/// A listing that is decided again, and what its seller answers about it from now on.
+struct Afresh {
+    revision: i64,
+    facts: Facts,
+    number: Option<String>,
+    seller: Vec<Choice>,
+    /// As a slab, before.
+    is_marked: bool,
+    marks_slab: bool,
+    /// An earlier mark is taken back.
+    forgets_slab: bool,
+    is_one_of_many: bool,
+}
+
+impl Afresh {
+    /// `resolveAndWrite`: the state the listing has now. What its link follows from is held until it is
+    /// written, so none of it can change meanwhile.
+    async fn decide(
+        &self,
+        db: &mut Session,
+        [account, sku]: [&str; 2],
+    ) -> Result<Result<&'static str, Why>, Failed> {
+        let Self { facts, seller, .. } = self;
+        // One that was confirmed earlier counts as well: Catalog can have moved the listing to another card since.
+        let confirms = seller.iter().any(|one| one.dimension == PRINTING);
+        let number = self.number.as_deref().filter(|number| !number.is_empty());
+        let may_settle = names_only_edition(number, &facts.printing);
+
+        let said = Said::hold(db, account, "SHARE").await?;
+        let shared = shared_printing(&facts.printing);
+        let binds = [bind(&facts.sku), bind(&facts.product), bind(&shared)];
+        let rows = db.query(REFERENCES, &binds).await?;
+        let row = rows.first().ok_or_else(rows::unread)?;
+        let (exact, options) = (
+            column::<Option<String>>(row, "exact_item")?,
+            column::<Option<String>>(row, "exact_options")?,
+        );
+        let options = options.filter(|_| exact.is_some());
+        let mapped: Option<String> = column(row, "product_item")?;
+        let mut card = match exact.or_else(|| mapped.clone()) {
+            None => None,
+            Some(id) => {
+                // Two printings never come onto one card at once, whichever host is asked.
+                if confirms || may_settle {
+                    db.execute(LOCK, &[bind(&printing_lock(account, &id))])
+                        .await?;
+                }
+                let rows = db.query(ITEM, &[bind(&id)]).await?;
+                let card = |row| -> Result<_, Failed> {
+                    let card = Card {
+                        id,
+                        status: column(row, "status")?,
+                        language: column(row, "language_code")?,
+                        schema: column(row, "product_schema")?,
+                        variant: column(row, "card_variant")?,
+                        number: column(row, "card_number")?,
+                        blueprint: column(row, "blueprint_id")?,
+                    };
+                    card.target(options.as_deref(), mapped)
+                        .map_err(|_| rows::unread())
+                };
+                rows.first().map(card).transpose()?
+            }
+        };
+        // A statement about every listing outweighs a graded copy in stock.
+        let holds_graded = match card.as_ref().filter(|_| !said.is_all_raw()) {
+            None => false,
+            Some(card) => {
+                let rows = db
+                    .query(GRADED, &[bind(&account), bind(&card.item)])
+                    .await?;
+                column(rows.first().ok_or_else(rows::unread)?, "held")?
+            }
+        };
+        let raw = said.assertion.filter(|assertion| is_raw(assertion));
+        let form = Form {
+            raw: raw.zip(said.at).map(|(assertion, asserted_at)| Statement {
+                assertion,
+                asserted_at,
+            }),
+            may_be_slab: holds_graded || self.is_marked || self.marks_slab,
+        };
+        let mut resolution = resolve(facts, card.as_ref(), seller, &form, number);
+        let is_settled = matches!(
+            resolution,
+            Resolution::Matched {
+                settled_by_card: true,
+                ..
+            }
+        );
+        let is_held = is_settled || confirms && !matches!(resolution, Resolution::Excluded(_));
+        if let Some(card) = card.as_mut().filter(|_| is_held) {
+            let confirmation = Confirmation {
+                account,
+                card: &card.item,
+                number: card.number.as_deref(),
+                sku,
+                printing: &facts.printing,
+                is_one_of_many: self.is_one_of_many,
+            };
+            if let Some(why) = confirmation.refusal(db).await? {
+                if confirms {
+                    return Ok(Err(why));
+                }
+                // Nobody confirmed what the card alone says, so the seller is asked.
+                card.holds_other_printing = true;
+                resolution = resolve(facts, Some(card), seller, &form, number);
+            }
+        }
+        let answer = Written::of(resolution);
+        let state = answer.state;
+        let item = card.map(|card| card.item);
+        let is_written = self.write(db, [account, sku], answer, item).await?;
+        Ok(is_written.then_some(state).ok_or(Why::Changed))
+    }
+
+    async fn write(
+        &self,
+        db: &mut Session,
+        [account, sku]: [&str; 2],
+        answer: Written,
+        item: Option<String>,
+    ) -> Result<bool, Failed> {
+        let (selected, options) = (answer.selected.to_string(), answer.options.to_string());
+        let seller = choices_json(&self.seller).to_string();
+        let evidence = answer.evidence.map(|evidence| evidence.to_string());
+        let raw = answer.raw.map(|raw| raw.to_string());
+        let at = now();
+        let binds: [Param<'_>; 16] = [
+            bind(&account),
+            bind(&sku),
+            (&self.revision, Type::INT8),
+            bind(&answer.state),
+            bind(&answer.reason),
+            bind(&item),
+            bind(&answer.dimension),
+            bind(&selected),
+            bind(&answer.product),
+            bind(&seller),
+            bind(&options),
+            bind(&evidence),
+            bind(&raw),
+            (&self.marks_slab, Type::BOOL),
+            bind(&at),
+            (&self.forgets_slab, Type::BOOL),
+        ];
+        Ok(db.execute(WRITE, &binds).await? == 1)
+    }
 }
 
 /// The code of the option that was chosen, where the card still allows it.
@@ -565,40 +695,6 @@ async fn code(db: &mut Session, asked: &Asked, option: &str) -> Result<Option<St
     Ok(allowed
         .find(|one| one.id == option)
         .map(|one| one.code.clone()))
-}
-
-async fn write(
-    db: &mut Session,
-    [account, sku]: [&str; 2],
-    revision: i64,
-    answer: Written,
-    item: Option<String>,
-    seller: &[Choice],
-    marks_slab: bool,
-) -> Result<bool, Failed> {
-    let (selected, options) = (answer.selected.to_string(), answer.options.to_string());
-    let seller = choices_json(seller).to_string();
-    let evidence = answer.evidence.map(|evidence| evidence.to_string());
-    let raw = answer.raw.map(|raw| raw.to_string());
-    let at = now();
-    let binds: [Param<'_>; 15] = [
-        bind(&account),
-        bind(&sku),
-        (&revision, Type::INT8),
-        bind(&answer.state),
-        bind(&answer.reason),
-        bind(&item),
-        bind(&answer.dimension),
-        bind(&selected),
-        bind(&answer.product),
-        bind(&seller),
-        bind(&options),
-        bind(&evidence),
-        bind(&raw),
-        (&marks_slab, Type::BOOL),
-        bind(&at),
-    ];
-    Ok(db.execute(WRITE, &binds).await? == 1)
 }
 
 /// `POST /channel-skus/tcgplayer/form`: the one answer for every listing, or none any more.
@@ -702,12 +798,15 @@ impl Saying<'_> {
             (true, true) => Some(CONFIRMED),
             (true, false) => Some(DECIDED),
         };
+        // That answers the questions whether a listing is raw or a slab, too.
+        let all_raw = self.assertion == Some(ALL_RAW);
         let skus = match affected {
             None => Vec::new(),
             Some(affected) => {
+                let answered = if all_raw { ASKED_FORM } else { "false" };
                 let sql = format!(
                     "SELECT sku_id FROM inventory_channel_sku_links \
-                     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND {affected} \
+                     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND ({affected} OR ({answered})) \
                      ORDER BY length(sku_id), sku_id"
                 );
                 let rows = db.query(&sql, &[bind(&account)]).await?;
@@ -748,16 +847,23 @@ impl Saying<'_> {
 
         let mut moved = 0;
         if !skus.is_empty() {
-            let steps: [(&str, &Vec<String>); 3] = match (was_raw, is_raw) {
-                (false, _) => [
+            let (slabs, taken_back) = match all_raw {
+                true => (ASK_MARKED, TAKE_BACK_MARKED),
+                false => (ASK_SLABS, TAKE_BACK),
+            };
+            let mut steps: Vec<(&str, &Vec<String>)> = match (was_raw, is_raw) {
+                (false, _) => vec![
                     (ASK_CHANGED, &held.ask),
-                    (ASK_SLABS, &held.confirm),
+                    (slabs, &held.confirm),
                     (PROMOTE, &held.confirm),
                 ],
-                (true, true) => [(TAKE_BACK, &skus), (RENEW, &skus), ("", &skus)],
-                (true, false) => [(REOPEN, &skus), (RETURN, &skus), ("", &skus)],
+                (true, true) => vec![(taken_back, &skus), (RENEW, &skus)],
+                (true, false) => vec![(REOPEN, &skus), (RETURN, &skus)],
             };
-            for (sql, skus) in steps.into_iter().filter(|(sql, _)| !sql.is_empty()) {
+            if all_raw {
+                steps.push((REOPEN_FORMS, &skus));
+            }
+            for (sql, skus) in steps {
                 let [account, skus] = of(skus);
                 let mut binds = vec![account, skus, bind(&self.at)];
                 if [PROMOTE, RENEW].contains(&sql) {

@@ -11763,6 +11763,9 @@ pub struct ChannelSkuItem {
     /// A code the page words itself (see `views::sku_review_page::reason`); the API sends no text.
     pub reason: String,
     pub action: ChannelSkuAction,
+    /// What the seller answered about the listing, when they can take it back and start over.
+    #[serde(default)]
+    pub answers: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -11790,6 +11793,9 @@ pub struct ChannelSkuCounts {
     pub awaiting_form: u64,
     pub excluded: u64,
     pub matching: u64,
+    /// Of the matched ones, those the seller answered anything about.
+    #[serde(default)]
+    pub answered: u64,
 }
 
 /// The seller's account-level answer about the form of their TCGplayer listings.
@@ -11818,13 +11824,15 @@ struct ChannelSkuReviewBody {
 }
 
 /// A list of listings the review reads on demand: the ones that need the seller (after the first
-/// page the summary carries), the ones waiting on the form answer, or the ones Chase Sets cannot stock.
+/// page the summary carries), the ones waiting on the form answer, the ones Chase Sets cannot stock, or
+/// the matched ones the seller answered anything about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ChannelSkuGroup {
     NeedsYou,
     AwaitingForm,
     Excluded,
+    Answered,
 }
 
 impl ChannelSkuGroup {
@@ -11833,6 +11841,7 @@ impl ChannelSkuGroup {
             ChannelSkuGroup::NeedsYou => "needs-you",
             ChannelSkuGroup::AwaitingForm => "awaiting-form",
             ChannelSkuGroup::Excluded => "excluded",
+            ChannelSkuGroup::Answered => "answered",
         }
     }
 }
@@ -11849,6 +11858,8 @@ pub enum ChannelSkuAnswer {
     Choose { sku: String, option_id: String, revision: u64 },
     /// Stop stocking a listing, or stock it again.
     Ignore { sku: String, ignored: bool, revision: u64 },
+    /// Take back everything answered about a listing and have it decided afresh.
+    StartOver { sku: String, revision: u64 },
 }
 
 /// How long a page of printings may take to confirm: each is checked and written by itself.
@@ -11926,6 +11937,9 @@ impl ChannelSkuReviews for Caller<'_> {
                 format!("{CHANNEL_SKUS}/tcgplayer/{}/ignore", segment(sku)),
                 serde_json::json!({ "ignored": ignored, "revision": revision }),
             ),
+            ChannelSkuAnswer::StartOver { sku, revision } => {
+                (format!("{CHANNEL_SKUS}/tcgplayer/{}/start-over", segment(sku)), serde_json::json!({ "revision": revision }))
+            }
         };
         let _: (serde_json::Value, _) = self.write(self.request(Method::POST, &path, INVENTORY).json(&body)).await?;
         Ok(())
