@@ -3,8 +3,8 @@ use std::{error::Error, fmt};
 use chase_sets_discovery_search_paging::{
     PagingRequest,
     lexical::{
-        LexicalQueryPort, LexicalReadError, LexicalReadOptions, LexicalRequest, ReferenceFilter,
-        SearchRow, read_lexical_page,
+        FieldFilter, LexicalQueryPort, LexicalReadError, LexicalReadOptions, LexicalRequest,
+        ReferenceFilter, SearchRow, read_lexical_page,
     },
 };
 
@@ -63,7 +63,14 @@ pub async fn read_set_grid<P: LexicalQueryPort>(
         price_max: None,
         price_currency: None,
         in_stock: false,
-        field_filters: Vec::new(),
+        field_filters: read.edition.map_or_else(Vec::new, |edition| {
+            let values = edition.field_values.iter();
+            let filter = |value: &String| FieldFilter {
+                field_id: edition.field_id.to_owned(),
+                value: value.clone(),
+            };
+            values.map(filter).collect()
+        }),
         reference_filters: vec![ReferenceFilter {
             type_key: read.type_key.to_owned(),
             reference_id: read.reference_id.to_owned(),

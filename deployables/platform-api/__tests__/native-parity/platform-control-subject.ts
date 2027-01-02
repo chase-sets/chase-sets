@@ -24,7 +24,7 @@ export const platformControl: Subject = {
       "SELECT, INSERT ON platform_projection_operation_events",
       "SELECT, INSERT, UPDATE, DELETE ON platform_realtime_stream_leases, platform_realtime_stream_counters",
       `SELECT ON platform_control_leases, platform_projection_checkpoint_readiness,
-        platform_projection_checkpoint_waiters, platform_projection_wake_intents,
+        platform_projection_wake_intents,
         platform_projection_status_snapshots, platform_projection_wake_relay_cursors, platform_runner_statuses,
         platform_worker_heartbeats`,
     ],

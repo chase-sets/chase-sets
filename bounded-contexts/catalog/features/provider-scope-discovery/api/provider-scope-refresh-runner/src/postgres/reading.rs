@@ -21,6 +21,7 @@ use std::{
     time::Duration,
 };
 use tokio::time::Instant;
+use tokio_postgres::types::ToSql;
 
 /// How long the English pages of one list may take. An option whose page is not read by
 /// then has no alias, as one whose page cannot be read has none.
@@ -53,7 +54,7 @@ pub(super) const STORE: &str = "INSERT INTO catalog_provider_option_query_cache 
            diagnostic_text,
            updated_at
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, '', $8::text::jsonb, $9, NULL, NULL,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $11, $8::text::jsonb, $9, $12, $13,
            $10::text::timestamptz,
            $10::text::timestamptz + interval '15 minutes',
            $10::text::timestamptz + interval '24 hours',
@@ -69,6 +70,47 @@ pub(super) const STORE: &str = "INSERT INTO catalog_provider_option_query_cache 
            diagnostic_code = EXCLUDED.diagnostic_code,
            diagnostic_text = EXCLUDED.diagnostic_text,
            updated_at = now()";
+
+/// The options of one query on their way to where they are stored.
+pub struct Listed<'a> {
+    pub cache_key: &'a str,
+    pub provider_key: &'a str,
+    pub profile_key: &'a str,
+    pub profile_version: &'a str,
+    pub unit_key: &'a str,
+    pub query_kind: &'a str,
+    pub language_code: &'a str,
+    /// Empty where they are listed under nothing.
+    pub parent_value: &'a str,
+    /// The options as JSON, and how many there are.
+    pub options: &'a str,
+    pub count: i32,
+    /// How many the provider says there are, and how many of them a page has.
+    pub pages: Option<(i32, i32)>,
+    pub fetched_at: &'a str,
+}
+
+/// `createCatalogProviderOptionQueryCacheRecord` and its write.
+pub async fn store(handler: &Handler<'_>, listed: &Listed<'_>) -> Result<(), Error> {
+    let store = handler.prepare(STORE).await?;
+    let (total, size) = listed.pages.unzip();
+    let params: [&(dyn ToSql + Sync); 13] = [
+        &listed.cache_key,
+        &listed.provider_key,
+        &listed.profile_key,
+        &listed.profile_version,
+        &listed.unit_key,
+        &listed.query_kind,
+        &listed.language_code,
+        &listed.options,
+        &listed.count,
+        &listed.fetched_at,
+        &listed.parent_value,
+        &total,
+        &size,
+    ];
+    handler.execute(&store, &params).await.map(drop)
+}
 
 /// Two alerts read it: how many of a provider's questions failed, and how many only got
 /// options stored earlier.
@@ -202,25 +244,21 @@ async fn asked(
     let (options, count, observations) = made.await?.ok_or(Error::State)?;
     place
         .on(async |handler: &mut Handler<'_>| {
-            let store = handler.prepare(STORE).await?;
-            handler
-                .execute(
-                    &store,
-                    &[
-                        &key.hash(),
-                        &key.provider_key,
-                        &key.profile_key,
-                        &key.profile_version,
-                        &key.unit_key,
-                        &key.query_kind,
-                        &key.language_code,
-                        &options,
-                        &count,
-                        &fetched,
-                    ],
-                )
-                .await
-                .map(drop)
+            let listed = Listed {
+                cache_key: &key.hash(),
+                provider_key: &key.provider_key,
+                profile_key: &key.profile_key,
+                profile_version: &key.profile_version,
+                unit_key: &key.unit_key,
+                query_kind: &key.query_kind,
+                language_code: &key.language_code,
+                parent_value: "",
+                options: &options,
+                count,
+                pages: None,
+                fetched_at: &fetched,
+            };
+            store(handler, &listed).await
         })
         .await?;
     Ok((observations, true))

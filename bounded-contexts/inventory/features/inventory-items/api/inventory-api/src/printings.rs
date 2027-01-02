@@ -9,7 +9,10 @@ use crate::{
 };
 use chase_sets_api_mounts::{Answer, Call, Failed, rows};
 use chase_sets_event_store::{Param, Pool, Session, Type, room};
-use chase_sets_inventory_channel_sku_rematch_runner::resolution::{confirmation, same_number};
+use chase_sets_inventory_channel_sku_rematch_runner::{
+    links::{PLACED, confirmed_printing},
+    resolution::{is_same_printing, same_number},
+};
 use chase_sets_inventory_order_reservation_runner::stock::whole;
 use serde_json::{Map, Value, json};
 use std::{
@@ -20,22 +23,6 @@ use std::{
 /// `MAX_PAGE`: the listings of one answer.
 pub const MOST: usize = 100;
 
-/// One that asks about its printing again confirmed it for another card.
-macro_rules! confirmed {
-    () => {
-        "(state = 'matched' OR (seller_selection @> $4::text::jsonb AND dimension_id IS DISTINCT FROM $5))"
-    };
-}
-/// The seller's other listings of the card whose printing is known.
-pub const PLACED: &str = concat!(
-    "SELECT facts->>'printing' AS printing, ",
-    confirmed!(),
-    " AS confirmed FROM inventory_channel_sku_links \
-    WHERE account_id = $1 AND provider_key = 'tcgplayer' AND catalog_item_id = $2 AND sku_id <> $3 \
-        AND state IN ('matched', 'needs-you') AND (NOT ignored OR ",
-    confirmed!(),
-    ")"
-);
 /// Those nobody has matched yet that may be the card.
 pub static OPEN: LazyLock<String> = LazyLock::new(|| {
     let (key, candidates) = (
@@ -71,12 +58,7 @@ pub const STOCKED: &str = "SELECT EXISTS ( \
                     AND link.catalog_item_id = item.catalog_catalog_item_id AND link.state = 'matched' \
                     AND link.product_id = item.product_id)) AS held";
 
-/// What `hashtextextended` makes the lock of a card's printing from. The TypeScript takes the same.
-pub fn lock_of(account: &str, card: &str) -> String {
-    format!("inventory.channel-sku-printing:{account}:{card}")
-}
-
-/// A listing whose seller says which printing it is, and the card it becomes.
+/// A listing whose seller says which printing it is, or whose card does, and the card it becomes.
 pub struct Confirmation<'a> {
     pub account: &'a str,
     pub card: &'a str,
@@ -91,9 +73,10 @@ pub struct Confirmation<'a> {
 impl Confirmation<'_> {
     /// `printingRefusal`: why the card cannot stand for this printing. Whoever asks holds the card's printing lock.
     pub async fn refusal(&self, db: &mut Session) -> Result<Option<Why>, Failed> {
-        let asked = confirmation(self.printing);
-        let differs = |printing: Option<&str>| printing.is_some_and(|it| confirmation(it) != asked);
-        let has_confirmed = json!([{ "dimensionId": PRINTING }]).to_string();
+        let differs = |printing: Option<&str>| {
+            printing.is_some_and(|printing| !is_same_printing(printing, self.printing))
+        };
+        let has_confirmed = confirmed_printing();
         let binds = [
             bind(&self.account),
             bind(&self.card),

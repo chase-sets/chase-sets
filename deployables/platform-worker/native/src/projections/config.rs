@@ -833,7 +833,8 @@ impl Config {
             None
         };
         let promotions = catalog_promotions(promotes, &get)?;
-        if get(jobs::IMPORTS_FOR).is_some() != imports {
+        let mut its_own = [jobs::IMPORTS_FOR].into_iter().chain(jobs::SCRYDEX);
+        if its_own.any(|name| get(name).is_some() != imports) {
             return None;
         }
         let catalog_imports = match &promotions {

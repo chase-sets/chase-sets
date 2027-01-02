@@ -19,6 +19,9 @@ const SCRYFALL: &str = include_str!("../../../providers/scryfall/adapter.ts");
 const TCGDEX: &str = include_str!("../../../providers/tcgdex/adapter.ts");
 const LORCAST: &str = include_str!("../../../providers/lorcast/adapter.ts");
 const LORCANAJSON: &str = include_str!("../../../providers/lorcanajson/adapter.ts");
+const SCRYDEX: &str = include_str!("../../../providers/scrydex/adapter.ts");
+const SCRYDEX_PRINTINGS: &str = include_str!("../../../providers/scrydex/one-piece-printings.ts");
+const SEALED_FORM: &str = include_str!("../../../providers/sealed-product-form.ts");
 const MTGJSON: &str = include_str!("../../../providers/mtgjson/adapter.ts");
 const YGOJSON: &str = include_str!("../../../providers/ygojson/adapter.ts");
 const YGOPRODECK: &str = include_str!("../../../providers/ygoprodeck/adapter.ts");
@@ -46,6 +49,8 @@ const SEALED: &str = include_str!("../../../providers/tcgplayer/sealed-request-c
 const RELEASED: &str = include_str!("../../../providers/release-date-source.ts");
 const OBSERVED: &str = include_str!("../../../../read-model/queries.ts");
 const PRODUCT_LINES: &str = include_str!("../../../../read-model/integration-scope-summary.ts");
+const PAID_IMPORTS: &str =
+    include_str!("../../../../../scope-sync-batches/read-model/import-credits.ts");
 const MAPPINGS: &str = include_str!("../../../../../provider-scope-mapping/read-model/queries.ts");
 const SETTLED: &str = include_str!("../../../source-observation-settled-sync-units.ts");
 const PLANNED: &str = include_str!("../../../providers/catalog-sync-scope-planner.ts");
@@ -422,6 +427,128 @@ fn the_rules_are_the_incumbent_text() {
         ),
         (FINISHES, "", "magic-finishes.ts", 0x5177_f1f4_51a9_cdee),
         (
+            SCRYDEX,
+            "const scrydexOnePieceBaseUrl =",
+            "\nconst scrydexUsageLagDiagnostic",
+            0x6266_55c9_92de_80fe,
+        ),
+        (
+            SCRYDEX,
+            "    async *fetchPayloads(plan, fetchOptions) {",
+            "\n    async getCredentialReadiness(",
+            0xcafd_cf9c_3123_c2bc,
+        ),
+        (
+            SCRYDEX,
+            "function planScrydexSetImport(",
+            "\nfunction scrydexBulkFirstUsageEstimate(",
+            0x29f4_056a_6022_9dd5,
+        ),
+        (
+            SCRYDEX,
+            "async function fetchScrydexExpansions(",
+            "\nfunction validateScrydexPaginationPage(",
+            0xfda9_13bf_2e9a_bc84,
+        ),
+        (
+            SCRYDEX,
+            "function validateScrydexPaginationPage(",
+            "\nexport function scrydexCountQuery(",
+            0x4f4f_a84e_3ab3_0d3c,
+        ),
+        (
+            SCRYDEX,
+            "async function scrydexTransportError(",
+            "\nfunction expansionOptionItem(",
+            0xf7e6_1061_3026_34e1,
+        ),
+        (
+            SCRYDEX,
+            "function mapScrydexImportCard(",
+            "\nfunction scrydexAccountUrl(",
+            0x9f6f_e3bf_14a4_5391,
+        ),
+        (
+            SCRYDEX,
+            "function scrydexBaseUrl(",
+            "\nfunction requireScrydexCredentials(",
+            0xaeb3_9af1_2544_2c28,
+        ),
+        (
+            SCRYDEX,
+            "function scrydexProductDomainForUnit(",
+            "\nfunction scrydexOnePieceOnlyUnitKeys(",
+            0x655c_c796_d350_d22e,
+        ),
+        (
+            JOBS,
+            "      beforeProviderRequest: async () => {",
+            "\n      runImportSideEffect: createSourceObservationSideEffectRunner(jobContext),",
+            0x9adf_8131_f4e0_b8d9,
+        ),
+        (
+            SCRYDEX,
+            "async function scrydexOptionCacheIdentity(",
+            "\nasync function readScrydexCardEstimate(",
+            0x1ef1_c83d_3f3f_801c,
+        ),
+        (
+            SCRYDEX,
+            "async function cacheScrydexCardObservation(",
+            "\nfunction planScrydexSetImport(",
+            0x7bef_d8e4_d977_2f33,
+        ),
+        (
+            SCRYDEX,
+            "function scrydexBulkFirstUsageEstimate(",
+            "\nfunction selectedFieldList(",
+            0x4a9a_09fb_9eaf_7f82,
+        ),
+        (
+            SCRYDEX,
+            "async function getScrydexUsageReadiness(",
+            "\nfunction secondsSince(",
+            0x4529_a4e2_7e50_8095,
+        ),
+        (
+            SCRYDEX,
+            "async function fetchScrydexJson(",
+            "\nasync function scrydexTransportError(",
+            0xa912_343d_dc2d_40c6,
+        ),
+        (
+            SCRYDEX,
+            "function cardOptionItem(",
+            "\nfunction mapScrydexImportCard(",
+            0xffc9_9187_5c65_5712,
+        ),
+        (
+            SCRYDEX,
+            "function requireString(",
+            "\nfunction sanitizeScrydexUsage(",
+            0x8867_e3e9_724b_476f,
+        ),
+        (
+            PAID_IMPORTS,
+            "export const activePaidImportsSql = ",
+            "
+/**
+ * A worker that stalled",
+            0xb7f4_382a_8d56_9ebf,
+        ),
+        (
+            SCRYDEX_PRINTINGS,
+            "",
+            "one-piece-printings.ts",
+            0x9936_dd15_9564_a347,
+        ),
+        (
+            SEALED_FORM,
+            "",
+            "sealed-product-form.ts",
+            0xa1d2_78f9_2228_cabe,
+        ),
+        (
             LORCAST,
             "// Listed codes are a number",
             "\nexport function createLorcastProviderAdapter(",
@@ -660,9 +787,9 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CORRECTED,
             "",
             "the corrections",
-            0x6231_d25f_2514_0453,
+            0x8a46_6609_da57_446f,
         ),
-        (TCGDEX_VARIANTS, "", "the variants", 0x535f_583d_d766_580e),
+        (TCGDEX_VARIANTS, "", "the variants", 0x556f_138e_48a3_cddf),
         (REFERENCES, "", "the references", 0xc47c_6c98_68fe_23ad),
         (
             NAMES_TAKEN,

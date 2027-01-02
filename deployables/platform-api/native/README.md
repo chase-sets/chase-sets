@@ -670,13 +670,14 @@ inclusion policies and the password) does not count as missing. Whatever becomes
    [runbook](../../../docs/runbooks/catalog-provider-integration-profiles.md) names. Then it makes the records the
    Catalog begins with (its Dimensions, Fields, reference data, Components, Blueprints, Categories and display
    templates) where they are missing, ends what one that was cut off had begun, and adds what this release says more
-   of one. What an operator wrote stays, but a display template becomes the release's again, and every item is then
-   queued for its name to be put together anew. It writes this release's content types and inclusion policies over
-   those that are there. It stops at a record that is out of use, that differs from what it begins with while it is a
-   draft, or whose key another record has, and names it. It makes the profiles of product measures that were never
-   made, and writes the row of each anew from its events. Each record is one append at the version that was read,
-   where the TypeScript bootstrap makes one for each event. It leaves the read models to the worker: it neither runs
-   the projections nor tries a blocked stream again, which the TypeScript bootstrap does for reference types.
+   of one. What an operator wrote stays, but a display template becomes the release's again, and the items it is for, and
+   was for before, are queued for their names to be put together anew: those of its Blueprint, or every item where it
+   is for anything else. It writes this release's content types and inclusion policies over those that are there. It
+   stops at a record that is out of use, that differs from what it begins with while it is a draft, or whose key
+   another record has, and names it. It makes the profiles of product measures that were never made, and writes the
+   row of each anew from its events. Each record is one append at the version that was read, where the TypeScript
+   bootstrap makes one for each event. It leaves the read models to the worker: it neither runs the projections nor
+   tries a blocked stream again, which the TypeScript bootstrap does for reference types.
 3. It writes the two rows a worker has to find when it starts, where they are missing: who Marketplace is as a consumer of
    sessions and connections, and the moment label postage counts from. With `CHASE_SETS_RUNTIME_PROFILE` at `landing`, where
    no worker needs them, it writes neither.
@@ -820,17 +821,23 @@ Besides the routes that are left to it, this host needs first:
 ## In the development stack
 
 `CHASE_SETS_DEV_NATIVE_API` puts this host in front of the TypeScript API of `pnpm run dev`, with the
-contexts it names; `preview` stands for all that a preview's host answers. Unset, the stack has the
-TypeScript API alone. Build the host first with `cargo build` here, or name another build with
-`PLATFORM_API_NATIVE_BINARY`. `PLATFORM_API_RELAYS=refused` is passed on to it, and then it also answers
-`platform-health`: the browser tests wait until the API says that it is ready. Streams of events are counted
-where the TypeScript API counts them, so the host answers those of the contexts it has too.
+contexts it names; `preview` stands for all that a preview's host answers, and `all` for all that this build
+can. Unset, the stack has the TypeScript API alone. Build the host first with `cargo build` here, or name
+another build with `PLATFORM_API_NATIVE_BINARY`. Streams of events are counted where the TypeScript API counts
+them, so the host answers those of the contexts it has too.
+
+`PLATFORM_API_RELAYS=refused` is passed on to it, and then it also answers `platform-health`: the browser tests
+wait until the API says that it is ready. With `all` it asks stand-ins for Stripe, EasyPost, the Catalog's
+providers and the social sign-ins (`scripts/dev-provider-stand-ins.mjs`), whatever keys are set. They refuse
+everything and say in their log what they were asked. Voyage and eBay have none, and are asked with a developer's
+own keys. With both, the TypeScript API is not started at all. Without keys for Voyage and Scrydex it is told
+that there are none, and asks neither.
 
 The required browser tests have the TypeScript API alone. The workflow "Native Browser" runs the same specs
 through this host each day on main, and by hand
-(`gh workflow run native-browser.yml --ref <branch> -f suite=admin -f relays=refused`). Its summary tells the
-share of requests this host answered itself, the routes it left to the TypeScript API or refused, how long the
-suite took and the most memory the host had.
+(`gh workflow run native-browser.yml --ref <branch> -f suite=admin -f contexts=all -f relays=refused`). Its
+summary tells the share of requests this host answered itself, the routes it left to the TypeScript API or
+refused, how long the suite took and the most memory the host had.
 
 ## Database access
 
