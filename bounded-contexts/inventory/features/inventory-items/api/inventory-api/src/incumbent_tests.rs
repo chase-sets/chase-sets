@@ -7,7 +7,7 @@ use crate::{
     certificates, channel_sku_changes, channel_skus, checkouts, collisions, for_attention,
     for_ebay, holds, import_commits, import_creates, import_rows, import_stock, imports, items,
     jobs, location_changes, mutations, offline_sales, printings, receipts, recovered,
-    recovered_changes, reductions, restock, returned, stock, stock_intake,
+    recovered_changes, reductions, restock, returned, slab_correction, stock, stock_intake,
 };
 use chase_sets_api_mounts::{Access, Rule, Waits};
 use chase_sets_inventory_channel_sku_rematch_runner::links;
@@ -31,6 +31,10 @@ const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const RECEIPTS: &str = include_str!("../../receipt-history.ts");
 const CORRECTION_ROUTES: &str = include_str!("../../slab-correction-route.ts");
+const CORRECTIONS: &str = include_str!("../../slab-correction.ts");
+const CORRECTED: &str = include_str!("../../../domain/slab-correction.ts");
+const CORRECTED_ITEMS: &str = include_str!("../../corrected-item.ts");
+const SLAB_CHOICES: &str = include_str!("../../../integrations/catalog/slab-choices.ts");
 const INTAKE_ROUTES: &str = include_str!("../../stock-intake-route.ts");
 const INTAKE: &str = include_str!("../../stock-intake.ts");
 const INTAKE_BODIES: &str = include_str!("../../stock-intake-request.ts");
@@ -1380,6 +1384,36 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (CLAIMS, "const ITEM_STREAM = ", "", 0x69cc_3631_356d_e765),
         (
+            CORRECTION_ROUTES,
+            "const maximumText = 200;",
+            "",
+            0xc097_f922_b951_f61b,
+        ),
+        (
+            CORRECTIONS,
+            "const maximumAppends = 3;",
+            "",
+            0x0528_af2f_e532_f645,
+        ),
+        (
+            CORRECTED,
+            "/** How the one card left came in.",
+            "",
+            0x145f_8907_2a82_9e51,
+        ),
+        (
+            CORRECTED_ITEMS,
+            "export const maximumCorrectedItems",
+            "",
+            0xdafb_8a9d_303e_7e02,
+        ),
+        (
+            SLAB_CHOICES,
+            "const named = (schema",
+            "",
+            0x5871_5fdd_9c18_7595,
+        ),
+        (
             SLABS,
             "export const certificationKeySql",
             "export async function findCertifiedSlabs(",
@@ -2242,14 +2276,6 @@ const PARTS: [(&str, &str); 15] = [
     ("inventoryCheckoutReservationRoutes", HOLD_ROUTES),
 ];
 
-/// The routes the TypeScript API keeps: correcting a card asks Channels where it is for sale, ends its
-/// listings and makes a new draft, all in that process.
-const LEFT: [&str; 3] = [
-    "GET /api/inventory/items/{id}/slab-correction",
-    "POST /api/inventory/items/{id}/slab-correction",
-    "POST /api/inventory/items/{id}/slab-correction/draft",
-];
-
 /// The paths a function registers for a method, with its parameters as a rule writes them.
 fn registered(method: &str, under: &str, code: &str) -> Vec<String> {
     let call = format!("app.{method}(");
@@ -2300,27 +2326,13 @@ fn here(is_read: bool) -> impl Iterator<Item = &'static Rule> {
     rules.filter(move |rule| (rule.method == Method::GET) == is_read)
 }
 
-/// The same without those it keeps, each of which has to be one of them.
-fn expected(methods: &[&str]) -> Vec<String> {
-    let mut offered = offered(methods);
-    for left in LEFT {
-        let (method, _) = left.split_once(' ').unwrap();
-        if !methods.contains(&method.to_lowercase().as_str()) {
-            continue;
-        }
-        let at = offered.iter().position(|route| route == left);
-        offered.remove(at.unwrap_or_else(|| panic!("{left} is not there")));
-    }
-    offered
-}
-
-/// A read the TypeScript gains must be moved here, or named as one it keeps.
+/// A read the TypeScript gains must be moved here.
 #[test]
 fn every_read_is_here() {
     let paths = here(true).map(|rule| format!("GET {}", rule.path));
     let mut paths: Vec<String> = paths.collect();
     paths.sort_unstable();
-    assert_eq!(paths, expected(&["get"]));
+    assert_eq!(paths, offered(&["get"]));
 }
 
 /// The same of what changes something, which needs the permission the TypeScript asks for whatever
@@ -2341,7 +2353,7 @@ fn every_change_is_here() {
     });
     let mut named: Vec<String> = named.collect();
     named.sort_unstable();
-    assert_eq!(named, expected(&["post", "put", "patch", "delete"]));
+    assert_eq!(named, offered(&["post", "put", "patch", "delete"]));
 }
 
 #[test]
@@ -2377,6 +2389,27 @@ fn json(text: &str) -> Value {
 
 fn list(value: &Value) -> &[Value] {
     value.as_array().unwrap()
+}
+
+/// Every reason not to correct a card is one the page has words for.
+#[test]
+fn a_card_is_not_corrected_for_a_reason_there_is() {
+    let reasons = part(
+        CORRECTED,
+        "export const slabCorrectionRefusals",
+        "] as const;",
+    );
+    let here = include_str!("slab_correction.rs").split('"');
+    let here: Vec<_> = here.collect();
+    let told = here.windows(2).filter(|two| {
+        let says = ["refused(", "Refused(", "Some("];
+        says.iter().any(|says| two[0].ends_with(says))
+    });
+    let told: BTreeSet<_> = told.map(|two| two[1]).collect();
+    assert_eq!(told.len(), 8);
+    for reason in told {
+        assert!(reasons.contains(&format!("\"{reason}\",")), "{reason}");
+    }
 }
 
 /// What a read can wait for is what the workers run for the context, its reactions included. None of
@@ -2643,6 +2676,8 @@ fn a_caller_reads_the_same_words() {
         (COLLISION, collisions::NOT_ORDERS),
         (RESERVATIONS, reductions::NOT_CONFIRMED),
         (CLAIMS, certificates::UNREADABLE),
+        (WORDS, slab_correction::NO_DETAILS),
+        (CORRECTION_ROUTES, slab_correction::FORBIDDEN),
         (LISTED_SLABS, for_ebay::NO_NUMBER),
         (ROUTES, offline_sales::NO_OBJECT),
         (ROUTES, offline_sales::NOT_WHOLE),

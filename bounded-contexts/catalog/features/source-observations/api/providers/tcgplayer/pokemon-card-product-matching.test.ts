@@ -34,6 +34,17 @@ function match(
 }
 
 describe("matching a set's TCGplayer cards to Pokemon Items", () => {
+  it("keeps the ordinary Jungle keys whether the items were promoted already or have no references yet", () => {
+    const printings = ["holofoil", "1st-edition", "error-no-symbol"].map((key) => item("Flareon", "3", key));
+    const links = [
+      ["3/holofoil", "product:45129"],
+      ["3/1st-edition", "product:45129:1st-edition"],
+    ] as const;
+    for (const references of [[], links] as const) {
+      expect(match([card(45129, "Flareon", "3/64")], printings, references)).toEqual({ links, left: [] });
+    }
+  });
+
   it.each([
     ["Fearow (Delta Species)", "018/101", "Fearow \u03b4", "18"],
     ["Gardevoir ex (Delta Species)", "093/101", "Gardevoir ex \u03b4", "93"],

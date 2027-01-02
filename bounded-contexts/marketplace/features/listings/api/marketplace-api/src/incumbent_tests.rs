@@ -28,6 +28,7 @@ const ROUTES: &str = include_str!("../../route.ts");
 const PAGES: &str = include_str!("../../page-query.ts");
 const ERRORS: &str = include_str!("../../listing-errors.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
+const REPLACEMENT: &str = include_str!("../../replacement-draft.ts");
 const PHOTO_LINE: &str = include_str!("../../listing-photo-line.ts");
 const PHOTO_BUDGET: &str = include_str!("../../../domain/evidence-governance.ts");
 const REQUESTS: &str = include_str!("../../listing-request-error.ts");
@@ -3016,6 +3017,12 @@ fn the_typescript_is_the_one_this_follows() {
             "    pauseListing: async (",
             "\n    },\n",
             0x8948_3047_c3b8_2e16,
+        ),
+        (
+            REPLACEMENT,
+            "export function createReplacementDraftServices(",
+            "\nexport function createMarketplaceReplacementDraftPort(",
+            0xa507_7b8a_1ab0_9571,
         ),
         (
             RUNTIME,

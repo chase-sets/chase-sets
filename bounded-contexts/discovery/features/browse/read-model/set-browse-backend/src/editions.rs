@@ -15,11 +15,7 @@ const CARD_VARIANT: &str = "fld_seed_card_variant";
 /// The editions in the order they were printed, each by Catalog's words for its items' printing.
 const EDITIONS: [(&str, &str, &[&str]); 4] = [
     ("1st-edition", "1st Edition", &["1st Edition"]),
-    (
-        "shadowless",
-        "Shadowless",
-        &["Shadowless", "Shadowless - Red Cheeks"],
-    ),
+    ("shadowless", "Shadowless", &["Shadowless"]),
     (
         "unlimited",
         "Unlimited",
@@ -36,6 +32,7 @@ const EDITIONS: [(&str, &str, &[&str]); 4] = [
 const ONLY_EDITION: &str = "unlimited";
 /// The prints that did not come in a booster pack: the key, the name and how Catalog's words for each start.
 const SPECIAL_PRINTS: (&str, &str, &str) = ("special-prints", "Special Prints", "Special Print - ");
+const ERROR_CARDS: (&str, &str, &str) = ("error-cards", "Error Cards", "Error - ");
 
 /// How many active items of a set there are of each printing.
 #[derive(Debug)]
@@ -85,6 +82,10 @@ pub(crate) fn of(rows: &[PrintingCount]) -> Vec<SetEdition> {
     if editions.iter().all(|of| of.key == ONLY_EDITION) {
         editions.clear();
     }
+    let (key, name, printing) = ERROR_CARDS;
+    editions.extend(edition(rows, key, name, |label| {
+        label.starts_with(printing) || label == "Shadowless - Red Cheeks"
+    }));
     let (key, name, printing) = SPECIAL_PRINTS;
     let special = edition(rows, key, name, |label| label.starts_with(printing));
     editions.extend(special);
@@ -130,9 +131,10 @@ mod tests {
             let line = format!("{{ key: \"{key}\", name: \"{name}\", printings: [{printings}]");
             assert!(words.contains(&line), "{line}");
         }
-        let (key, name, printing) = SPECIAL_PRINTS;
-        let line = format!("{{ key: \"{key}\", name: \"{name}\", printing: \"{printing}\" }}");
-        assert!(incumbent.contains(&line), "{line}");
+        for (key, name, printing) in [SPECIAL_PRINTS, ERROR_CARDS] {
+            let line = format!("{{ key: \"{key}\", name: \"{name}\", printing: \"{printing}\" }}");
+            assert!(incumbent.contains(&line), "{line}");
+        }
     }
 
     #[test]
@@ -159,6 +161,7 @@ mod tests {
             row("1st Edition", 102),
             row("Shadowless", 100),
             row("Shadowless - Red Cheeks", 1),
+            row("Error - Red Cheeks (1st Edition)", 1),
             row("1999-2000 Print", 102),
         ]);
         let told: Vec<_> = of(&all)
@@ -167,9 +170,10 @@ mod tests {
             .collect();
         let expected = [
             ("1st-edition", 102, 1),
-            ("shadowless", 101, 2),
+            ("shadowless", 100, 1),
             ("unlimited", 76, 2),
             ("1999-2000", 102, 1),
+            ("error-cards", 2, 2),
         ];
         assert_eq!(told, expected);
 
@@ -177,7 +181,7 @@ mod tests {
             row("Special Print - Cosmos Foil", 2),
             row("Special Print - Snowflake Stamp", 1),
         ];
-        for (mut rows, before) in [(plain.to_vec(), 0), (all, 4)] {
+        for (mut rows, before) in [(plain.to_vec(), 0), (all, 5)] {
             rows.extend(special.clone());
             let told = of(&rows);
             assert_eq!(told.len(), before + 1);

@@ -30,7 +30,7 @@ use chase_sets_marketplace_listing_photos::{
     CONTENT_TYPES, limits,
     photos::{active, merged, stored_bytes},
     sha256,
-    studio::{BucketSettings, Drawn, LARGEST_JPEG, Miss, Settings, Studio},
+    studio::{BucketSettings, Drawn, Files, LARGEST_JPEG, Miss, Settings, Studio},
 };
 use chase_sets_marketplace_offer_policy_runner::schema::datetime;
 use chase_sets_marketplace_public_gallery::{PHOTO_BASE, PHOTO_STORAGE};
@@ -53,6 +53,17 @@ pub const ENDPOINT: &str = "MARKETPLACE_LISTING_PHOTO_S3_ENDPOINT";
 pub const KEY_ID: &str = "MARKETPLACE_LISTING_PHOTO_S3_ACCESS_KEY_ID";
 pub const SECRET: &str = "MARKETPLACE_LISTING_PHOTO_S3_SECRET_ACCESS_KEY";
 pub const PATH_STYLE: &str = "MARKETPLACE_LISTING_PHOTO_S3_FORCE_PATH_STYLE";
+/// Each setting of where photos are kept.
+pub const KEPT_IN: [&str; 8] = [
+    PHOTO_BASE,
+    PHOTO_STORAGE,
+    BUCKET,
+    REGION,
+    ENDPOINT,
+    KEY_ID,
+    SECRET,
+    PATH_STYLE,
+];
 /// The program that makes the pictures of a photo, and the libvips it does so with, as the worker's host is
 /// told them.
 pub const MAKER: &str = "NATIVE_LISTING_PICTURE_MAKER";
@@ -94,6 +105,23 @@ impl Photos {
 
 /// None without a bucket the TypeScript API keeps photos in too, or without the program.
 fn studio<'a>(of: impl Fn(&str) -> Option<&'a str>) -> Option<Studio> {
+    let (bucket, public_url) = bucket(&of)?;
+    Studio::new(Settings {
+        maker: PathBuf::from(of(MAKER)?),
+        library: PathBuf::from(of(LIBRARY)?),
+        bucket,
+        public_url,
+    })
+}
+
+/// Where photos are kept, for whoever makes none. None without a bucket the TypeScript API keeps them in too.
+pub fn files<'a>(of: impl Fn(&str) -> Option<&'a str>) -> Option<Files> {
+    let (bucket, public_url) = bucket(of)?;
+    Files::new(bucket, public_url)
+}
+
+/// The bucket, and where anyone reads what it keeps.
+fn bucket<'a>(of: impl Fn(&str) -> Option<&'a str>) -> Option<(BucketSettings<'a>, &'a str)> {
     if of(PHOTO_STORAGE) != Some("s3") {
         return None;
     }
@@ -102,19 +130,15 @@ fn studio<'a>(of: impl Fn(&str) -> Option<&'a str>) -> Option<Studio> {
         Some("1" | "true" | "yes" | "on") => true,
         Some(_) => return None,
     };
-    Studio::new(Settings {
-        maker: PathBuf::from(of(MAKER)?),
-        library: PathBuf::from(of(LIBRARY)?),
-        bucket: BucketSettings {
-            bucket: of(BUCKET)?,
-            region: of(REGION)?,
-            endpoint: of(ENDPOINT),
-            access_key_id: of(KEY_ID)?,
-            secret_access_key: of(SECRET)?,
-            path_style,
-        },
-        public_url: of(PHOTO_BASE)?,
-    })
+    let bucket = BucketSettings {
+        bucket: of(BUCKET)?,
+        region: of(REGION)?,
+        endpoint: of(ENDPOINT),
+        access_key_id: of(KEY_ID)?,
+        secret_access_key: of(SECRET)?,
+        path_style,
+    };
+    Some((bucket, of(PHOTO_BASE)?))
 }
 
 /// A refusal, or the answer of somebody else.

@@ -10,6 +10,9 @@ export const REGISTRY_GC_POLL_INTERVAL_MS = 60_000;
 export const REGISTRY_GC_READ_TIMEOUT_MS = 2 * 60_000;
 export const ACTIVE_GC_NOT_FOUND_PHRASE = "did not find an active garbage collection";
 export const REGISTRY_GC_READ_ONLY_CODE = "registry-gc-read-only";
+const AUTOMATED_GC_REASON = "automated-garbage-collection";
+const AUTOMATED_GC_PHRASE =
+  "manual garbage collection is not available while automated garbage collection is enabled for this registry";
 
 function commandOutput(command, args) {
   return new Promise((resolve, reject) => {
@@ -33,6 +36,28 @@ function commandOutput(command, args) {
 function compactFailure(error) {
   const stderr = typeof error?.stderr === "string" ? error.stderr : "";
   return stderr.replace(/\s+/g, " ").trim().slice(0, 500) || "provider command failed";
+}
+
+function isAutomatedGarbageCollection(error, registry) {
+  if (error?.code !== 1 || error.killed || error.signal) return false;
+  const streams = [error.stderr, error.stdout].filter((stream) => typeof stream === "string" && stream.trim());
+  if (streams.length !== 1) return false;
+  let response;
+  try {
+    response = JSON.parse(streams[0]);
+  } catch {
+    return false;
+  }
+  if (!Array.isArray(response?.errors) || response.errors.length !== 1) return false;
+  const detail = response.errors[0]?.detail;
+  const prefix = `GET https://api.digitalocean.com/v2/registry/${encodeURIComponent(registry)}/garbage-collection: 412 `;
+  const suffix = ` ${AUTOMATED_GC_PHRASE}`;
+  return (
+    typeof detail === "string" &&
+    detail.startsWith(prefix) &&
+    detail.endsWith(suffix) &&
+    /^\(request "[^"\r\n]+"\)$/.test(detail.slice(prefix.length, -suffix.length))
+  );
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -101,6 +126,7 @@ export async function getActiveGarbageCollection(registry, dependencies = {}) {
   } catch (error) {
     const stderr = `${error?.stderr ?? ""}\n${error?.stdout ?? ""}`;
     if (stderr.includes(ACTIVE_GC_NOT_FOUND_PHRASE)) return { kind: "none" };
+    if (isAutomatedGarbageCollection(error, registry)) return { kind: "none", reason: AUTOMATED_GC_REASON };
     return { kind: "error", reason: "provider-error", detail: compactFailure(error) };
   }
 }
@@ -134,7 +160,7 @@ export async function assertRegistryWritable(registry, dependencies = {}) {
       schemaVersion: DIGITALOCEAN_REGISTRY_GC_GATE_VERSION,
       repository: registry,
       result: "writable",
-      reason: "no-active-garbage-collection",
+      reason: active.reason ?? "no-active-garbage-collection",
       active: false,
       rootCauseCode: "",
     };
@@ -159,6 +185,9 @@ export async function waitForRegistryGarbageCollection(options, dependencies = {
     const active = await getActiveGarbageCollection(registry, dependencies);
     records.push(active);
     if (active.kind === "none") {
+      if (active.reason === AUTOMATED_GC_REASON) {
+        return { ...refusal(registry, active.reason, AUTOMATED_GC_PHRASE), uuid, records };
+      }
       if (!uuid) {
         return {
           ...refusal(registry, "missing-garbage-collection-identity", "start did not return a UUID"),

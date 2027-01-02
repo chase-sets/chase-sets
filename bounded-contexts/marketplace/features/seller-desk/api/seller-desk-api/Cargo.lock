@@ -256,6 +256,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-channels-corrected-slabs"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-ebay",
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "chase-sets-channels-desired-state-runner"
 version = "0.1.0"
 dependencies = [
@@ -290,6 +300,9 @@ dependencies = [
  "base64 0.22.1",
  "chase-sets-channels-connection-runner",
  "chase-sets-projection-runner",
+ "form_urlencoded",
+ "percent-encoding",
+ "reqwest",
  "ring",
  "serde",
  "serde_json",
@@ -543,12 +556,14 @@ name = "chase-sets-inventory-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-channels-corrected-slabs",
  "chase-sets-event-store",
  "chase-sets-inventory-channel-sku-rematch-runner",
  "chase-sets-inventory-current-item",
  "chase-sets-inventory-draft-listing-message",
  "chase-sets-inventory-import-batch-jobs-runner",
  "chase-sets-inventory-order-reservation-runner",
+ "chase-sets-marketplace-api",
  "chase-sets-owner-writes",
  "chase-sets-platform-runtime",
  "chase-sets-product-selection",
